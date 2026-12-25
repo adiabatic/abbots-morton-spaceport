@@ -1,0 +1,64 @@
+// The tests of the `probe` answer.
+namespace ams_build
+
+test "the probed configurations read as their features and carry no note" {
+    let index = overlay_index(false)
+    for config in PROBE_CONFIGS {
+        assert config_token(features_for_config(config)) == config && config_note(index, features_for_config(config)).is_none()
+    }
+}
+
+test "a cosmetic set is noted" {
+    let index = chain_index()
+    assert (config_note(index, ["ss09", "ss04", "ss06"]) ?? "") == "ss06+ss09 only redraws unjoined letters, which is not shown here."
+}
+
+test "a window's block lists each configuration's cells and junctions" {
+    let index = overlay_index(true)
+    let configs: Vec<Vec<str>> = [[], ["ss10"]]
+    let requests: Vec<SettleRequest> = []
+    for config in configs { requests.push(settle_request([0xE652, 0xE674, 0xE670, 0x20], config)) }
+    let settler = Settler.new(index, "spec.json", SHIPPED_MODES, false)
+    let answers = settler.settle(index, requests) catch { BuildError { .. } => { assert false } }
+    let block = ""
+    push_window(mut block, index, "W", configs, answers)
+    assert block == "=== window W ===\n\n[default]\n  cells : qsTea_qsOy.sole/en=None/ex=baseline/ | qsIt.sole/en=baseline/ex=None/ | space.boundary/en=None/ex=None/\n  junctions : y0,break\n\n[ss10]\n  cells : qsTea.full/en=None/ex=None/ | qsOy.sole/en=None/ex=None/ | qsIt.sole/en=None/ex=None/ | space.boundary/en=None/ex=None/\n  junctions : break,break,break\n"
+}
+
+/// What a command writes, or the line of its usage mistake, `usage` for one that says nothing more.
+priv fn command_told(command: str, arguments: [str]) -> str needs { std.sys.Host } {
+    provide { std.sys.Stdio.Capture } {
+        let ran = try { if command == "probe" { probe_command(arguments)? } else { explain_command(arguments)? } } catch {
+            BadUsage { line } => return line ?? "usage",
+            BuildError { message } => return message.clone(),
+        }
+        assert ran == 0
+        std.sys.Stdio.Capture.stdout_text() catch { std.Malformed { .. } => { assert false } }
+    }
+}
+
+/// How many configurations a probe's answer has a block for.
+priv fn blocks_in(answer: str) -> u64 { answer.split("\n[").len() - 1 }
+
+test "a probe line reads its windows before the spec, and names one combination or probes them all" {
+    provide { std.sys.Host } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-probe")?
+        defer scratch.close()?
+        let spec = "${scratch.path()}/spec.json"
+        let taste = "{\"kind\":\"taste\",\"description\":\"\",\"overlay\":null}"
+        let sets = "\"features\":{"
+        std.sys.write_text(spec, chain_dump("[]", "baseline").replace(sets, "$sets\"ss03\":$taste,\"ss05\":$taste,\"ss07\":$taste,\"ss10\":$taste,"))?
+        let all = command_told("probe", [spec.clone(), "e665:u+e666"])
+        assert all.starts_with("=== window E665:U+E666 ===\n\n[default]\n") && blocks_in(all) == PROBE_CONFIGS.len()
+        let one = command_told("probe", [spec.clone(), "E665", "--features", "ss09,ss06", "--features=ss04", "--follower-prefer-slots-off"])
+        assert one.contains("\n[ss04+ss06+ss09]\n") && blocks_in(one) == 1
+        let default = command_told("probe", [spec.clone(), "E665", "--features="])
+        assert default.contains("\n[default]\n") && blocks_in(default) == 1
+        // A boundary alone has a cell and no junction.
+        assert command_told("probe", [spec.clone(), "E665", "E666", "--features="]).contains("\n\n[default]\n  cells : qsMay.loop/en=None/ex=None/\n  junctions : \n=== window E666 ===\n")
+        assert command_told("probe", ["no-spec.json", "E665", "qsMay"]) == "not a codepoint window: QSMAY"
+        assert command_told("probe", ["no-spec.json", "E665", "--features"]) == "--features takes a list of feature names after it"
+        assert command_told("probe", ["no-spec.json", "E665", "--bogus"]) == "unknown flag --bogus"
+        assert command_told("probe", ["no-spec.json"]) == "usage" && command_told("probe", []) == "usage"
+    }
+}

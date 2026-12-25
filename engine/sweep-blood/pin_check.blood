@@ -1,0 +1,266 @@
+// The `data-expect` checker: it shapes a pin's runs with HarfBuzz and checks the glyphs and junctions against the pin ([`check_pin`]). Its failures and faults are messages a pin's author reads, with text, names and lists quoted as Python's `repr` writes them.
+//
+// A token's glyph is the first of the cluster that covers the token's first character, so a mark or a variation selector's leftover glyph in that cluster does not stand in for the letter and shifts no later token. A modifier outside the vocabulary is an error, never a pass, and a pending pin does not excuse one.
+//
+// A `|` between two Quikscript letters asserts a break and, on a font checked for its joins, that each letter beside it shapes as it does with the text split there ([`check_break_isolation`]). A `?` between two letters that do not join asserts the same, and `|?|` the break alone. A font checked for glyph identity only holds every connection a maybe.
+namespace ams_sweep
+
+priv fn structural(message: str) -> CheckStop { CheckStop { kind: .Structural, message: message.clone() } }
+
+/// Whether a glyph's base is a token's. A `space` token stands for a space or a ZWNJ, which has a glyph of its own in the engine's fonts.
+priv fn base_matches(expected: str, base: str) -> bool { base == expected || expected == "space" && base == "uni200C" }
+
+/// A run's text and how it is shaped.
+priv struct ShapedRun {
+    text: Vec<u32>,
+    slots: Vec<Glyph>,
+    junctions: Vec<u8>,
+}
+
+/// Checks one token against its glyph, and answers how it fails.
+priv fn token_failure(font: CheckFont, run: ShapedRun, token: Token, number: u64, span: (u64, u64)) -> Option<str> fails { CheckStop } {
+    let name = font.name(run.slots[first_covering(run.slots, span.0)?].id)
+    let glyph = GlyphName.parse(name) catch { SweepError { message } => fail structural(message) }
+    let expected = if token.lig_base is .Some(partner) { "${token.base}_$partner" } else { token.base.clone() }
+    if !base_matches(expected, glyph.base) { return .Some("Glyph $number: expected base $expected, got ${repr(name)}") }
+    if token.exact_glyph {
+        if !font.has_sidecar { fail CheckStop { kind: .Unknown, message: "modifier .∅ is read from the glyph-facts sidecar, and ${font.file_name} has none" } }
+        let isolated = font.facts_of(name) is .Some(facts) && facts.isolated
+        if !isolated { return .Some("Glyph $number: expected the isolated form of $expected, got ${repr(name)}") }
+    }
+    for modifier in token.variants { if !font.modifier_holds(glyph, modifier)? { return .Some("Glyph $number: expected .$modifier on ${repr(name)}") } }
+    for modifier in token.neg_variants { if font.modifier_holds(glyph, modifier)? { return .Some("Glyph $number: .$modifier must not hold on ${repr(name)}") } }
+    for at in span.0..span.1 - 1 {
+        if run.junctions[at] != LIGATURE_JUNCTION { return .Some("Glyph $number: expected one ligature glyph, got a ${repr(font.junction_text(run.junctions[at]))} junction at character $at") }
+    }
+    .None
+}
+
+/// Checks one connection against the junction after a character, and answers how it fails.
+priv fn connection_failure(font: CheckFont, run: ShapedRun, connection: Connection, number: u64, at: u64) -> Option<str> fails { CheckStop } {
+    let junction = run.junctions[at]
+    let left = font.name(run.slots[last_covering(run.slots, at)?].id)
+    let right = font.name(run.slots[last_covering(run.slots, at + 1)?].id)
+    let wanted: str = match connection {
+        .Maybe => { return .None },
+        .Break | .BreakNoIsolation => {
+            if junction == 0 { return .None }
+            "break"
+        },
+        .Join => {
+            if font.joins_at(junction, .None) { return .None }
+            "join"
+        },
+        .Height { y } => {
+            if font.joins_at(junction, .Some(y)) { return .None }
+            "join at y=$y"
+        },
+    }
+    .Some("Connection $number: expected $wanted between $left and $right, got ${repr(font.junction_text(junction))}")
+}
+
+/// Checks one reading of a run against its shaping: each token in order and then each connection. Answers the first failure. A reading whose tokens do not cover the text stops the check.
+priv fn reading_failure(font: CheckFont, run: ShapedRun, reading: ExpectParse) -> Option<str> fails { CheckStop } {
+    let spans = token_char_spans(run.text, reading.tokens) catch { SweepError { message } => fail structural(message) }
+    for number in 0..spans.len() {
+        let failure = token_failure(font, run, reading.tokens[number], number, spans[number])?
+        if failure.is_some() { return failure }
+    }
+    for number in 0..reading.connections.len() {
+        let failure = connection_failure(font, run, reading.connections[number], number, spans[number + 1].0 - 1)?
+        if failure.is_some() { return failure }
+    }
+    .None
+}
+
+/// Appends the slots of a shaped text that a token's characters give, with each cluster moved by `offset`.
+priv fn push_token_slots(slots: [Glyph], span: (u64, u64), offset: u64, mut out: Vec<Glyph>) {
+    for slot in slots {
+        let at = slot.cluster.to_u64() + offset
+        if span.0 <= at && at < span.1 { out.push(slot) }
+    }
+}
+
+priv fn same_position(a: Glyph, b: Glyph) -> bool { a.x_offset == b.x_offset && a.y_offset == b.y_offset && a.x_advance == b.x_advance }
+
+/// Slots as the isolation check's message lists them.
+priv fn slots_repr(font: CheckFont, slots: [Glyph]) -> str {
+    let out: str = "["
+    for at in 0..slots.len() {
+        let slot = slots[at]
+        if at > 0 { out.push(", ") }
+        out.push("(${repr(font.name(slot.id))}, (${slot.x_offset}, ${slot.y_offset}, ${slot.x_advance}))")
+    }
+    out.push("]")
+    out
+}
+
+/// What differs between a token's slots in the whole run and alone: `outline`, `position`, both, or nothing.
+priv fn slot_differences(mut font: CheckFont, whole: [Glyph], alone: [Glyph]) -> str fails { CheckStop } {
+    let same_count = whole.len() == alone.len()
+    let same_places = same_count
+    let same_names = same_count
+    for at in 0..std.num.min(whole.len(), alone.len()) {
+        if !same_position(whole[at], alone[at]) { same_places = false }
+        if whole[at].id != alone[at].id && font.name(whole[at].id) != font.name(alone[at].id) { same_names = false }
+    }
+    if same_places && same_names { return "" }
+    let same_outlines = same_count
+    if same_count {
+        for at in 0..whole.len() {
+            if !font.same_outline(whole[at].id, alone[at].id)? {
+                same_outlines = false
+                break
+            }
+        }
+    }
+    if same_outlines { return if same_places { "" } else { "position" } }
+    if same_places { "outline" } else { "outline + position" }
+}
+
+/// Says why a letter beside a break shapes differently when the run is split there. The breaks are each `|` between two Quikscript letters, and each `?` between two whose junction is a break. The run is shaped again with a buffer boundary at every one of them, and each letter beside one must have the same outlines, offsets and advances in both. Both shapings have `kern` off, since a kern pair is the space the font puts at that break. Tokens other than letters are left out, since the font may change a letter beside a boundary.
+priv fn check_break_isolation(mut font: CheckFont, run: ShapedRun, reading: ExpectParse, features: [str]) -> Option<str> needs { Harfbuzz } fails { CheckStop } {
+    let spans = token_char_spans(run.text, reading.tokens) catch { SweepError { message } => fail structural(message) }
+    let breaks: Vec<u64> = []
+    for at in 0..reading.connections.len() {
+        if !reading.tokens[at].base.starts_with("qs") || !reading.tokens[at + 1].base.starts_with("qs") { continue }
+        let connection = reading.connections[at]
+        if connection == .Break || connection == .Maybe && run.junctions[spans[at + 1].0 - 1] == 0 { breaks.push(at) }
+    }
+    if breaks.is_empty() { return .None }
+    let whole_run = font.shape(run.text, features, true)?
+    let pieces: Vec<(u64, Vec<Glyph>)> = []
+    let start: u64 = 0
+    for number in 0..breaks.len() + 1 {
+        let end = if number < breaks.len() { spans[breaks[number] + 1].0 } else { run.text.len() }
+        let piece = font.shape(run.text[start..end], features, true)?
+        pieces.push((start, move piece))
+        start = end
+    }
+    let whole: Vec<Glyph> = []
+    let alone: Vec<Glyph> = []
+    for number in 0..breaks.len() {
+        for side in 0..2 {
+            let token = breaks[number] + side
+            whole.clear()
+            alone.clear()
+            push_token_slots(whole_run, spans[token], 0, mut whole)
+            for piece in pieces { push_token_slots(piece.1, spans[token], piece.0, mut alone) }
+            let differs = slot_differences(mut font, whole, alone)?
+            if differs.is_empty() { continue }
+            let which = if side == 0 { "left" } else { "right" }
+            let head = "Break #${number + 1} (between tokens ${breaks[number]} and ${breaks[number] + 1}): $which glyph differs in isolation ($differs) —"
+            return .Some("$head\n  whole run: ${slots_repr(font, whole)}\n  split:     ${slots_repr(font, alone)}\nA non-joining pair must shape the same when split. A contextual lookup reads across the break.")
+        }
+    }
+    .None
+}
+
+/// The features of a run that the font lacks, in order.
+priv fn absent_features(font: CheckFont, features: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for tag in features { if !font.has_feature(tag) { out.push(tag.clone()) } }
+    out.sort()
+    out
+}
+
+/// Checks one run of a pin against its shaping, and answers why it fails. A run with no text passes, and a feature the font lacks fails the run before it is shaped. Otherwise the readings of the run's maybe-ligatures are tried in order. The first that matches passes the run, unless the isolation check then fails it, and when none matches the failure lists every reading's.
+pub fn check_run(mut font: CheckFont, run: PartitionedRun, expect: str) -> Option<str> needs { Harfbuzz } fails { CheckStop } {
+    let text = points_of(run.run.text)
+    if text.is_empty() { return .None }
+    let features = run.run.features.clone()
+    let absent = absent_features(font, features)
+    if !absent.is_empty() { return .Some("[${font.file_name}] the font has no ${std.text.join(absent, ", ")}, which run ${repr(run.run.text)} of ${repr(expect)} turns on") }
+    let slots = font.shape(text, features, false)?
+    let junctions = font.junctions(slots, text.len())?
+    let shaped = ShapedRun { text, slots, junctions }
+    let maybe = maybe_ligatures(run.tokens) catch { SweepError { message } => fail structural(message) }
+    let failures: str = ""
+    for combination in 0..1 << maybe.len() {
+        let reading = reading_at(run.tokens, run.connections, maybe, combination)
+        if !font.cursive() { for connection in mut reading.connections { connection = Connection.Maybe } }
+        let failure = reading_failure(font, shaped, reading) catch {
+            CheckStop { kind, message } => {
+                if kind != .Structural { fail CheckStop { kind, message } }
+                Option.Some("structural: $message")
+            },
+        }
+        if failure is .Some(told) {
+            failures.push("\n  Interpretation ${combination + 1}: $told")
+            continue
+        }
+        if !font.cursive() { return .None }
+        let .Some(differs) = check_break_isolation(mut font, shaped, reading, features)? else { return .None }
+        return .Some("[${font.file_name}] Isolation check failed for run ${repr(run.run.text)} in ${repr(expect)} (shaped: ${shaped_names(font, shaped.slots)}).\n$differs")
+    }
+    let listed: Vec<str> = []
+    for junction in shaped.junctions { listed.push(font.junction_text(junction)) }
+    .Some("[${font.file_name}] No interpretation matched for run ${repr(run.run.text)} in ${repr(expect)} (shaped: ${shaped_names(font, shaped.slots)}; junctions: ${repr_list(listed)}).$failures")
+}
+
+priv fn shaped_names(font: CheckFont, slots: [Glyph]) -> str {
+    let names: Vec<str> = []
+    for slot in slots { names.push(font.name(slot.id)) }
+    repr_list(names)
+}
+
+/// What [`check_pin`] finds of a pin. A refused shaping stops the pin, and its message is then all there is.
+pub struct PinOutcome {
+    pub errors: Vec<str>,
+    /// The faults of vocabulary and structure, which no pending mark excuses.
+    pub vocabulary: Vec<str>,
+    pub checked_runs: u64,
+    /// A line for each run of a font that is not given.
+    pub skipped_runs: Vec<str>,
+    pub refused: bool,
+}
+
+/// The pin's status: `error` for a refused shaping, `invalid` for any fault, `pending` for a pending pin that fails and `pending-passes` for one that passes, and otherwise `pass` or `fail`.
+pub fn PinOutcome.status(o: PinOutcome, pin: Pin) -> str {
+    if o.refused { return "error" }
+    if !o.vocabulary.is_empty() { return "invalid" }
+    if pin.pending.is_some() { return if o.errors.is_empty() { "pending-passes" } else { "pending" } }
+    if o.errors.is_empty() { "pass" } else { "fail" }
+}
+
+/// The fonts a pin's runs shape with, and why the runs of a font not given are skipped.
+pub struct PinFonts {
+    pub held: Vec<CheckFont>,
+    /// Where in `held` the fonts of the Senior and the Junior runs are.
+    pub senior: Option<u64>,
+    pub junior: Option<u64>,
+    pub senior_reason: str,
+    pub junior_reason: str,
+}
+
+/// Checks every run of a pin against the font it names. A pin that does not fit its text is one fault, with nothing else checked. A fault of one run leaves the others to be checked, and a refused shaping stops the pin.
+pub fn check_pin(grammar: Grammar, mut fonts: PinFonts, pin: Pin) -> PinOutcome needs { Harfbuzz } {
+    let out = PinOutcome { errors: [], vocabulary: [], checked_runs: 0, skipped_runs: [], refused: false }
+    let runs = pin.runs_with_tokens(grammar) catch {
+        SweepError { message } => {
+            out.vocabulary.push("${pin.source()}: ${repr(pin.expect)} does not fit its text: $message")
+            return out
+        },
+    }
+    for run in runs {
+        if run.run.text.is_empty() { continue }
+        let senior = run.run.font == .Senior
+        let place = if senior { fonts.senior } else { fonts.junior }
+        let .Some(at) = place else {
+            let reason = if senior { fonts.senior_reason.clone() } else { fonts.junior_reason.clone() }
+            out.skipped_runs.push("${run.run.font.name()} run ${repr(run.run.text)}: $reason")
+            continue
+        }
+        out.checked_runs += 1
+        let checked = try check_run(mut fonts.held[at], run, pin.expect)
+        match checked {
+            .Ok(failure) => { if failure is .Some(told) { out.errors.push(told.clone()) } },
+            .Err(stop) => match stop.kind {
+                .Unknown => out.vocabulary.push("${pin.source()}: ${stop.message}"),
+                .Structural => out.vocabulary.push("${pin.source()}: ${repr(pin.expect)} does not fit run ${repr(run.run.text)}: ${stop.message}"),
+                .Refused => { return PinOutcome { errors: [stop.message.clone()], vocabulary: [], checked_runs: 0, skipped_runs: [], refused: true } },
+            },
+        }
+    }
+    out
+}

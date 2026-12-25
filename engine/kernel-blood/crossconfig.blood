@@ -1,0 +1,421 @@
+// The windows each configuration's table takes from the others before it is folded for the last time, found by the configurations that have them.
+//
+// The emitter makes the configurations' tables one settlement lookup. A settled left's label is the same under every configuration, so a rule one configuration folds can match a window only another one reaches, and answer it wrongly: a configuration's fold decides its rules from the rows it has, and gives any other window whatever suits those. For any window, the rule that fires is the first match of whichever configuration's own first match ships earliest, because the emitter's order never moves a rule of one table ahead of an earlier one of that table that matches a window both match. A rule ships by its bucket ([`rule_bucket`]) and, inside a bucket, by the earliest configuration that holds it ([`Spellings.ranks`]). So the lookup answers a window rightly exactly when no configuration's first match with another outcome ships ahead of every first match with the right one.
+//
+// Each configuration therefore tries every configuration's published rules on its own rows ([`send_rows`]) and sends another configuration the rows whose wrong answer there would ship first. The emitter also makes one rule of the rules that share a key, so a row goes too to a configuration that publishes the key of the row's own rule with another outcome. The receiver folds the rows it takes in ([`Imports.absorb`]) like its own.
+//
+// `#NA` after a letter means that the window does not carry the slot, so the row's outcome is the same whatever stands there. Such a row is answered wrongly when any continuation through the slot reaches a rule with another outcome first.
+namespace ams_kernel
+
+/// The code of a label no rule names in a right slot.
+priv const NAMELESS: u8 = 127
+
+/// A published rule as one configuration, the source, tries it on its rows.
+@derive(Copy)
+pub struct Tried {
+    /// The configuration that publishes it.
+    pub config: u32,
+    /// A bit for each lookahead slot the rule reads.
+    pub reads: u64,
+    pub looks: [Mask; 4],
+    /// Its outcome in the source's labels.
+    pub outcome: u16,
+    /// Where it ships when its answer is right, by the earliest configuration that holds it, and where it ships as its own configuration's: the bucket above the rank.
+    pub shipped: u32,
+    pub own: u32,
+    /// The configurations that publish its key with another outcome than its own configuration does, a bit for each.
+    pub collides: u64,
+}
+
+@inline
+priv fn Tried.reads_from(t: Tried, look: u64) -> bool { (t.reads >> look) != 0 }
+
+@inline
+priv fn Tried.takes(t: Tried, look: u64, code: u8) -> bool { ((t.reads >> look) & 1) == 0 || t.looks[look].has(code.to_u32()) }
+
+/// Whether nothing past slot `look` can change any configuration's first match. The rules of a list are together by configuration, each configuration's in table order and ending at the first that reads nothing from `look` on, so this is whether every rule is such a one.
+priv fn all_settled(rules: [Tried], list: [u32], look: u64) -> bool {
+    for at in list { if rules[at.to_u64()].reads_from(look) { return false } }
+    true
+}
+
+/// The rules of a list that take a code at slot `look`, each configuration's up to the first that reads nothing after it.
+priv fn narrow_rules(rules: [Tried], list: [u32], look: u64, code: u8, mut out: Vec<u32>) {
+    out.clear()
+    let closed: u32 = 0xFFFF_FFFF
+    for at in list {
+        let rule: view Tried = rules[at.to_u64()]
+        if rule.config == closed || !rule.takes(look, code) { continue }
+        out.push(at)
+        if !rule.reads_from(look + 1) { closed = rule.config }
+    }
+}
+
+/// The configurations that answer a window wrongly where the shipped order lets that answer fire, a bit for each. `list` holds the rules that match the window, so each configuration's first is its answer. The configurations that publish the key of the source's own first match with another outcome are among them wherever their rules ship, and so is one whose wrong first match has a key another one publishes with another outcome.
+priv fn answers(rules: [Tried], list: [u32], source: u32, outcome: u16) -> u64 {
+    let right: u32 = 0xFFFF_FFFF
+    let last: u32 = 0xFFFF_FFFF
+    for at in list {
+        let rule: view Tried = rules[at.to_u64()]
+        if rule.config == last { continue }
+        last = rule.config
+        if rule.outcome == outcome { right = std.num.min(right, rule.shipped) }
+    }
+    let flagged: u64 = 0
+    last = 0xFFFF_FFFF
+    for at in list {
+        let rule: view Tried = rules[at.to_u64()]
+        if rule.config == last { continue }
+        last = rule.config
+        if rule.config == source {
+            flagged |= rule.collides
+        } else if rule.outcome != outcome && (rule.own <= right || rule.collides != 0) {
+            flagged |= 1u64 << rule.config.to_u64()
+        }
+    }
+    flagged
+}
+
+/// [`answers`] over every continuation from slot `look` on: each label some rule names there, and one that none names, which only the rules that do not read the slot take.
+priv fn continued(rules: [Tried], list: [u32], look: u64, source: u32, outcome: u16) -> u64 {
+    if look == 4 || all_settled(rules, list, look) { return answers(rules, list, source, outcome) }
+    let named = NO_BITS
+    for at in list { if ((rules[at.to_u64()].reads >> look) & 1) == 1 { named = named.either(rules[at.to_u64()].looks[look]) } }
+    named.add(NAMELESS.to_u32())
+    let flagged: u64 = 0
+    let next: Vec<u32> = []
+    // The rules each label tried so far left, as the bits of their places in the list. A longer list is tried for each label.
+    let tried: Vec<u64> = []
+    for code in 0u32..128 {
+        if !named.has(code) { continue }
+        if list.len() <= 64 {
+            let word: u64 = 0
+            for at in 0..list.len() { if rules[list[at].to_u64()].takes(look, code.to_u8()) { word |= 1u64 << at } }
+            if tried.contains(word) { continue }
+            tried.push(word)
+        }
+        narrow_rules(rules, list, look, code.to_u8(), mut next)
+        flagged |= continued(rules, next, look + 1, source, outcome)
+    }
+    flagged
+}
+
+/// One left of an input: its label and its bases.
+@derive(Copy)
+pub struct LeftSpan {
+    pub label: u16,
+    pub first: u32,
+    pub last: u32,
+}
+
+/// The lefts of one input, in key order.
+pub fn Grain.lefts(g: Grain, run: InputRun) -> Vec<LeftSpan> {
+    let out: Vec<LeftSpan> = []
+    for at in run.first..run.last {
+        let left = g.product.bases[at].left
+        let count = out.len()
+        if count > 0 && out[count - 1].label == left { out[count - 1].last = at.to_u32() + 1 } else { out.push(LeftSpan { label: left, first: at.to_u32(), last: at.to_u32() + 1 }) }
+    }
+    out
+}
+
+/// A word for a left's rows, alike for two lefts with the same right slots and outcomes.
+@overflow(wrap)
+priv fn Grain.left_word(g: Grain, left: LeftSpan) -> u64 {
+    let h: u64 = 0x51_7CC1_B727_220A
+    for at in left.first..left.last {
+        let base = g.product.bases[at.to_u64()]
+        h = scramble(h ^ base.right1.to_u64()) + 1
+        for row in base.from..base.to {
+            let held = g.product.rows[row.to_u64()]
+            h = scramble(h ^ (held.right2.to_u64() | (held.right3.to_u64() << 16) | (held.right4.to_u64() << 32) | (g.product.outcomes[held.settled.to_u64()].to_u64() << 48))) + 1
+        }
+    }
+    h
+}
+
+/// Whether two lefts have the same right slots with the same outcomes, class row by class row.
+pub fn Grain.same_left(g: Grain, a: LeftSpan, b: LeftSpan) -> bool {
+    if a.last - a.first != b.last - b.first { return false }
+    for step in 0u32..a.last - a.first {
+        let one = g.product.bases[(a.first + step).to_u64()]
+        let other = g.product.bases[(b.first + step).to_u64()]
+        if one.right1 != other.right1 || one.to - one.from != other.to - other.from { return false }
+        for place in 0u32..one.to - one.from {
+            let x = g.product.rows[(one.from + place).to_u64()]
+            let y = g.product.rows[(other.from + place).to_u64()]
+            if x.right2 != y.right2 || x.right3 != y.right3 || x.right4 != y.right4 || g.product.outcomes[x.settled.to_u64()] != g.product.outcomes[y.settled.to_u64()] { return false }
+        }
+    }
+    true
+}
+
+/// The rules of one input as a source tries them: every configuration's, in list order, without the ones a class of which names nothing the source spells, which match none of its rows. `named` holds the code of each label some rule names in a right slot, by the source's label.
+priv struct Trial {
+    rules: Vec<Tried>,
+    /// The class of each rule's backtrack, or zero, as the published rule has it.
+    backtracks: Vec<u32>,
+    codes: Vec<u8>,
+}
+
+priv fn Trial.of(p: Published, labels: CommonLabels, ranks: [u32], source: u64, input: u16, splitting: bool) -> Trial {
+    let out = Trial { rules: [], backtracks: [], codes: Vec.filled(labels.of_own[source].len(), NAMELESS) }
+    let masks: WordMap<Mask> = WordMap.new(NO_BITS)
+    let named: u8 = 0
+    for config in 0..p.rules.len() {
+        for rule in p.rules[config][input.to_u64()] {
+            let spelled = true
+            for slot in rule.slots { if slot != 0 && ((p.class_carried[(slot - 1).to_u64()] >> source) & 1) == 0 { spelled = false } }
+            if !spelled { continue }
+            let reads: u64 = 0
+            let looks: [Mask; 4] = [NO_BITS; 4]
+            for look in 0u64..4 {
+                let slot = rule.slots[look + 1]
+                if slot == 0 { continue }
+                reads |= 1u64 << look
+                if masks.get(slot.to_u64()) is .Some(mask) {
+                    looks[look] = mask
+                    continue
+                }
+                let mask = NO_BITS
+                for label in p.classes.get(slot - 1) {
+                    if !labels.carries(source, label) { continue }
+                    let own = labels.own[source][label.to_u64()].to_u64()
+                    if out.codes[own] == NAMELESS {
+                        assert named < NAMELESS
+                        out.codes[own] = named
+                        named += 1
+                    }
+                    mask.add(out.codes[own].to_u32())
+                }
+                masks.put(slot.to_u64(), mask)
+                looks[look] = mask
+            }
+            let earliest: u32 = 0xFFFF
+            for other in 0..p.rules.len() { if p.outcome(other, rule.key) != NO_LABEL { earliest = std.num.min(earliest, ranks[other]) } }
+            let bucket = rule.bucket.to_u32() << 16
+            let collides: u64 = if splitting || config == source { p.collisions(config, rule.key) } else { 0 }
+            out.rules.push(Tried { config: config.to_u32(), reads, looks, outcome: labels.own[source][rule.outcome.to_u64()], shipped: bucket | earliest, own: bucket | ranks[config], collides })
+            out.backtracks.push(rule.slots[0])
+        }
+    }
+    out
+}
+
+/// Whether some rule of a list is another configuration's.
+priv fn any_foreign(rules: [Tried], list: [u32], source: u32) -> bool {
+    for at in list { if rules[at.to_u64()].config != source { return true } }
+    false
+}
+
+/// For each left of an input, the rules whose backtrack names it, in order, and the rules without a backtrack, which every left has besides.
+priv struct ByLeft {
+    starts: Vec<u32>,
+    named: Vec<u32>,
+    loose: Vec<u32>,
+}
+
+priv fn ByLeft.of(t: Trial, p: Published, labels: CommonLabels, source: u64, lefts: [LeftSpan]) -> ByLeft {
+    let place = Vec.filled(labels.pool.len(), 0u32)
+    for at in 0..lefts.len() { place[labels.of_own[source][lefts[at].label.to_u64()].to_u64()] = at.to_u32() + 1 }
+    let out = ByLeft { starts: Vec.filled(lefts.len() + 1, 0u32), named: [], loose: [] }
+    for rule in 0..t.rules.len() {
+        if t.backtracks[rule] == 0 {
+            out.loose.push(rule.to_u32())
+            continue
+        }
+        for label in p.classes.get(t.backtracks[rule] - 1) { if place[label.to_u64()] != 0 { out.starts[place[label.to_u64()].to_u64()] += 1 } }
+    }
+    for at in 0..lefts.len() { out.starts[at + 1] += out.starts[at] }
+    let next = out.starts.clone()
+    out.named = Vec.filled(out.starts[lefts.len()].to_u64(), 0u32)
+    for rule in 0..t.rules.len() {
+        if t.backtracks[rule] == 0 { continue }
+        for label in p.classes.get(t.backtracks[rule] - 1) {
+            let at = place[label.to_u64()]
+            if at == 0 { continue }
+            out.named[next[(at - 1).to_u64()].to_u64()] = rule.to_u32()
+            next[(at - 1).to_u64()] += 1
+        }
+    }
+    out
+}
+
+@inline
+priv fn ByLeft.of_left(by: ByLeft, left: u64) -> [u32] from { by } { by.named[by.starts[left].to_u64()..by.starts[left + 1].to_u64()] }
+
+/// The rules a left has, in order, each configuration's up to the first that reads no lookahead.
+priv fn ByLeft.list(by: ByLeft, rules: [Tried], left: u64, mut out: Vec<u32>) {
+    out.clear()
+    let named = by.of_left(left)
+    let one: u64 = 0
+    let other: u64 = 0
+    let closed: u32 = 0xFFFF_FFFF
+    while one < named.len() || other < by.loose.len() {
+        let at: u32 = 0
+        if other == by.loose.len() || (one < named.len() && named[one] < by.loose[other]) {
+            at = named[one]
+            one += 1
+        } else {
+            at = by.loose[other]
+            other += 1
+        }
+        let rule: view Tried = rules[at.to_u64()]
+        if rule.config == closed { continue }
+        out.push(at)
+        if !rule.reads_from(0) { closed = rule.config }
+    }
+}
+
+/// Lefts alike in their rows and in the rules whose backtrack names them, so that one answers for all.
+priv fn alike_lefts(g: Grain, by: ByLeft, rules: [Tried], lefts: [LeftSpan], source: u32) -> Vec<Vec<u32>> {
+    let groups: Vec<Vec<u32>> = []
+    let seen: WordMap<u32> = WordMap.new(0u32)
+    let foreign = any_foreign(rules, by.loose, source)
+    for at in 0..lefts.len() {
+        let named = by.of_left(at)
+        // A left only the source's own rules match has no wrong answer.
+        if !foreign && !any_foreign(rules, named, source) { continue }
+        let word = g.left_word(lefts[at])
+        for rule in named { word = scramble(word ^ rule.to_u64()) }
+        word |= 1
+        while true {
+            let .Some(group) = seen.get(word) else {
+                seen.put(word, groups.len().to_u32())
+                groups.push([at.to_u32()])
+                break
+            }
+            let stands = groups[group.to_u64()][0].to_u64()
+            if by.of_left(stands) == named && g.same_left(lefts[stands], lefts[at]) {
+                groups[group.to_u64()].push(at.to_u32())
+                break
+            }
+            word = next_word(word)
+        }
+    }
+    groups
+}
+
+/// The configurations each row of a left goes to, as [`answers`] finds them: the rows some configuration answers wrongly, each with those configurations. `whole` holds the left's rules.
+priv fn Grain.wrong_rows(g: Grain, t: Trial, left: LeftSpan, whole: [u32], source: u32, mut out: Vec<(u32, u64)>) {
+    let n: view LabelOrder = g.order
+    let rules: [Tried] = t.rules
+    // The rules left after each slot.
+    let after1: Vec<u32> = []
+    let after2: Vec<u32> = []
+    let after3: Vec<u32> = []
+    let after4: Vec<u32> = []
+    for at in left.first.to_u64()..left.last.to_u64() {
+        let base = g.product.bases[at]
+        let open0 = base.right1 == n.na
+        if !open0 { narrow_rules(rules, whole, 0, t.codes[base.right1.to_u64()], mut after1) }
+        let last2 = NO_LABEL
+        let last3 = NO_LABEL
+        let settled = false
+        // The answer to the last outcome while nothing further can change it.
+        let known: u32 = 0xFFFF_FFFF
+        let answer: u64 = 0
+        for row in g.starts[at]..g.starts[at + 1] {
+            let class = g.class_of(row)
+            let deep = g.deep[row.to_u64()]
+            let outcome = g.product.outcomes[class.settled.to_u64()]
+            let flagged: u64 = 0
+            if open0 {
+                flagged = continued(rules, whole, 0, source, outcome)
+            } else if class.right2 == n.na && !n.is_boundary(base.right1) {
+                flagged = continued(rules, after1, 1, source, outcome)
+            } else {
+                if class.right2 != last2 {
+                    last2 = class.right2
+                    last3 = NO_LABEL
+                    known = 0xFFFF_FFFF
+                    narrow_rules(rules, after1, 1, t.codes[class.right2.to_u64()], mut after2)
+                    settled = all_settled(rules, after2, 2)
+                }
+                if settled {
+                    if known != outcome.to_u32() {
+                        known = outcome.to_u32()
+                        answer = answers(rules, after2, source, outcome)
+                    }
+                    flagged = answer
+                } else if deep.right3 == n.na && !n.is_boundary(class.right2) {
+                    flagged = continued(rules, after2, 2, source, outcome)
+                } else {
+                    if deep.right3 != last3 {
+                        last3 = deep.right3
+                        narrow_rules(rules, after2, 2, t.codes[deep.right3.to_u64()], mut after3)
+                    }
+                    if deep.right4 == n.na && !n.is_boundary(deep.right3) {
+                        flagged = continued(rules, after3, 3, source, outcome)
+                    } else {
+                        narrow_rules(rules, after3, 3, t.codes[deep.right4.to_u64()], mut after4)
+                        flagged = answers(rules, after4, source, outcome)
+                    }
+                }
+            }
+            if flagged != 0 { out.push((row, flagged)) }
+        }
+    }
+}
+
+/// A key with another label at a slot, 1 to 5 for the left and the four right slots.
+priv fn Key.with(key: Key, slot: u64, label: u16) -> Key {
+    let out = key
+    match slot {
+        1 => out.left = label,
+        2 => out.right1 = label,
+        3 => out.right2 = label,
+        4 => out.right3 = label,
+        _ => out.right4 = label,
+    }
+    out
+}
+
+/// The rows of one input that the source has to send, each with the configurations it goes to, a bit for each, in no order. `input` is the input's canonical label. In a `splitting` round a row also goes to a configuration whose wrong first match has a key another one publishes with another outcome, wherever the rule ships: two configurations can each hold the rows of only one of two outcomes and shorten their rules to one key, and the rows of the other outcome are what makes each name the slot that tells the two apart.
+///
+/// A row with a boundary in some slot takes along the rows that differ from it only by another boundary there. A receiver's boundary lefts that settle alike have to stay alike, or each becomes a block of its own, and a boundary rule and the fallback behind it each need a row to reach them.
+pub fn send_rows(g: Grain, run: InputRun, p: Published, labels: CommonLabels, ranks: [u32], source: u64, input: u16, splitting: bool) -> Vec<(u32, u64)> {
+    let elsewhere = false
+    for config in 0..p.rules.len() { if config != source && !p.rules[config][input.to_u64()].is_empty() { elsewhere = true } }
+    if !elsewhere { return [] }
+    let own = source.to_u32()
+    let trial = Trial.of(p, labels, ranks, source, input, splitting)
+    let lefts = g.lefts(run)
+    let by = ByLeft.of(trial, p, labels, source, lefts)
+    let wrong: Vec<(u32, u64)> = []
+    let found: Vec<(u32, u64)> = []
+    let list: Vec<u32> = []
+    for group in alike_lefts(g, by, trial.rules, lefts, own) {
+        let stands = lefts[group[0].to_u64()]
+        by.list(trial.rules, group[0].to_u64(), mut list)
+        wrong.clear()
+        g.wrong_rows(trial, stands, list, own, mut wrong)
+        // Lefts with the same class rows have the same rows, one after another.
+        for item in wrong {
+            let step = item.0 - g.starts[stands.first.to_u64()]
+            for other in group { found.push((g.starts[lefts[other.to_u64()].first.to_u64()] + step, item.1)) }
+        }
+    }
+    let out: Vec<(u32, u64)> = []
+    let sent: WordMap<u64> = WordMap.new(0)
+    while found.len() > 0 {
+        let item = found[found.len() - 1]
+        found.truncate(found.len() - 1)
+        let word = item.0.to_u64() + 1
+        let before = sent.get(word) ?? 0
+        let fresh = item.1 & ~before
+        if fresh == 0 { continue }
+        sent.put(word, before | fresh)
+        out.push((item.0, fresh))
+        let key = g.key(item.0)
+        let slots: [u16; 6] = [key.input, key.left, key.right1, key.right2, key.right3, key.right4]
+        for slot in 1u64..6 {
+            if slots[slot] == g.order.na || !g.order.is_boundary(slots[slot]) { continue }
+            for boundary in [g.order.edge, g.order.space, g.order.namer_dot, g.order.zwnj] {
+                if boundary == slots[slot] { continue }
+                if g.find(key.with(slot, boundary)) is .Some(kin) { found.push((kin, fresh)) }
+            }
+        }
+    }
+    out
+}

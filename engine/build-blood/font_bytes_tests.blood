@@ -1,0 +1,200 @@
+// The font tables' bytes, held to those the Rust program writes for the same glyph files.
+namespace ams_build
+
+/// The code points of the names that are not code points themselves.
+priv const FONT_BYTES_NAMES: str = "space: 0x20\na: 0x61\nacute: 0xB4\nqsPea: 0xE650\nqsTea: 0xE652\n"
+
+/// The smallest metadata a font needs.
+priv const FONT_BYTES_METADATA: str = "{font_name: A B, version: 1.500, units_per_em: 550, pixel_size: 50, ascender: 550, descender: -150, cap_height: 400, x_height: 300, strikeout_position: 200, strikeout_thickness: 50, underline_position: -100, underline_thickness: 50}"
+
+/// Letters and marks that reach past their advances on each side, below the baseline and above the ascender's row.
+priv const FONT_BYTES_DRAWN: str = "  a.prop: {bitmap: [' ## ', '#  #', '####']}\n  acute.prop: {y_offset: 7, bitmap: [' #', '# ']}\n  uni0301.prop: {advance_width: 0, is_mark: true, y_offset: 7, bitmap: [' #', '# ']}\n  uni0327.prop: {advance_width: 0, is_mark: true, y_offset: -2, bitmap: ['##', '# ']}\n"
+
+/// A font over the text of `metadata` and of the glyph records after `space`, with no layout.
+priv fn font_bytes_written(variant: Variant, bold: bool, metadata: str, body: str, sequences: [VariationSequences]) -> Written fails { BuildError } {
+    let file = parse_glyph_file("metadata: $metadata\nglyphs:\n  space.prop: {advance_width: 7}\n$body", 0)?
+    let .Some(found) = file.metadata else { assert false }
+    let font = assemble(variant, [], .Some(FontSources { metadata: found.clone(), glyphs: file.glyphs, kerning: file.kerning }), parse_glyph_names(FONT_BYTES_NAMES)?, bold, .None)?
+    write_font(variant, bold, font, sequences, Layout.none())?
+}
+
+/// A table's bytes in a font file.
+priv fn font_bytes_table(font: Written, tag: str) -> [u8] from { font } {
+    let bytes: [u8] = font.bytes
+    let at: u64 = 12
+    while bytes[at..at + 4] != std.bytes.of_str(tag).view_of() { at += 16 }
+    let start = std.bytes.load_u32_be(bytes, at + 8).to_u64()
+    bytes[start..start + std.bytes.load_u32_be(bytes, at + 12).to_u64()]
+}
+
+/// A table's bytes in hexadecimal.
+priv fn font_bytes_hex(font: Written, tag: str) -> str {
+    let out = ""
+    for byte in font_bytes_table(font, tag) { ams_kernel.push_hex(mut out, byte.to_u32(), 2) }
+    out
+}
+
+/// The length of a table and the sum of its words, for a table too long to write out.
+priv fn font_bytes_sum(font: Written, tag: str) -> (u64, u32) {
+    let table = font_bytes_table(font, tag)
+    (table.len(), tables_checksum(table))
+}
+
+/// The cmap of a font of these records in hexadecimal.
+priv fn font_bytes_cmap(body: str) -> str fails { BuildError } { font_bytes_hex(font_bytes_written(.Senior, false, FONT_BYTES_METADATA, body, [])?, "cmap") }
+
+/// The smallest metadata with one field of another value.
+priv fn font_bytes_edited(field: str, value: str) -> str {
+    let start = FONT_BYTES_METADATA.find("$field: ") ?? 0
+    let end = start
+    while FONT_BYTES_METADATA.byte(end) != ',' && FONT_BYTES_METADATA.byte(end) != '}' { end += 1 }
+    "${FONT_BYTES_METADATA[0..start]}$field: $value${FONT_BYTES_METADATA[end..]}"
+}
+
+/// The message a font is refused with when one field of its metadata has this value, or nothing.
+priv fn font_bytes_refused(field: str, value: str) -> str {
+    let _ = font_bytes_written(.Senior, false, font_bytes_edited(field, value), "", []) catch { BuildError { message } => return message }
+    ""
+}
+
+/// Metadata with every field, a text of each script system and two names of one text.
+priv const FONT_BYTES_FULL: str = "{font_name: 'Ab Cd', version: 17.009, units_per_em: 550, pixel_size: 50, ascender: 550, descender: -150, cap_height: 400, x_height: 300, strikeout_position: 210, strikeout_thickness: 45, underline_position: -110, underline_thickness: 55, copyright: 'Copyright © Someone', copyright_year: 2024, license: Free, license_url: 'https://example.com/l', sample_text: '·Pea 𐑐', vendor_url: 'https://example.com', description: Both, designer: Both, manufacturer: '†'}"
+
+test "each table of a font holds its bytes" {
+    let font = font_bytes_written(.Senior, false, FONT_BYTES_FULL, FONT_BYTES_DRAWN, [])?
+    assert font_bytes_hex(font, "head") == "000100000011024e6634cfb35f0f3cf50003022600000000000000000000000000000000ffceff9c00fa01c200000003000200000000"
+    assert font_bytes_hex(font, "hhea") == "000100000226ff6a0000015e0000ff9c00fa000100000000000000000000000000000005"
+    assert font_bytes_hex(font, "maxp") == "000050000007"
+    assert font_bytes_hex(font, "OS/2") == "0004012c01900005000000000000000000000000000000000000002d00d2000000000000000000000000800000430000000000000000000000003f3f3f3f00c00020200c0226ff6a0000022600960000000000000000012c0190000000200000"
+    assert font_bytes_hex(font, "name") == "0000001b014a0001000000000000001800000001000000000001001100180001000000000002000700290001000000000003002500300001000000000004001900550001000000000005000e006e00010000000000060016007c000100000000000800010092000100000000000900040093000100000000000a00040093000100000000000b00130097000100000000000d000400aa000100000000000e001500ae0003000104090000003000c30003000104090001002200f30003000104090002000e01150003000104090003004a012300030001040900040032016d0003000104090005001c019f0003000104090006002c01bb0003000104090008000201e70003000104090009000801e9000300010409000a000801e9000300010409000b002601f1000300010409000d00080217000300010409000e002a021f0003000104090013000e0249436f7079726967687420a9203230323420536f6d656f6e6541622043642053616e732053656e696f72526567756c6172466f6e744275696c6465723a41622043642053616e732053656e696f722e526567756c617241622043642053616e732053656e696f7220526567756c617256657273696f6e2031372e3030394162436453616e7353656e696f722d526567756c6172a0426f746868747470733a2f2f6578616d706c652e636f6d4672656568747470733a2f2f6578616d706c652e636f6d2f6c0043006f0070007900720069006700680074002000a90020003200300032003400200053006f006d0065006f006e006500410062002000430064002000530061006e0073002000530065006e0069006f00720052006500670075006c006100720046006f006e0074004200750069006c006400650072003a00410062002000430064002000530061006e0073002000530065006e0069006f0072002e0052006500670075006c0061007200410062002000430064002000530061006e0073002000530065006e0069006f007200200052006500670075006c0061007200560065007200730069006f006e002000310037002e003000300039004100620043006400530061006e007300530065006e0069006f0072002d0052006500670075006c0061007220200042006f0074006800680074007400700073003a002f002f006500780061006d0070006c0065002e0063006f006d004600720065006500680074007400700073003a002f002f006500780061006d0070006c0065002e0063006f006d002f006c00b70050006500610020d801dc50"
+    assert font_bytes_hex(font, "cmap") == "0000000200000003000000140003000100000014000400480000000e0008000200060020006100b403010327200cffff00000020006100b403010327200cffffffe1ffa1ff4ffd03fcdedffa00010000000000000000000000000000"
+    assert font_bytes_hex(font, "post") == "0003000000000000ff9200370000000000000000000000000000000000000000"
+    assert font_bytes_hex(font, "CFF ") == "0100040200010101174162436453616e7353656e696f722d526567756c61720001010135f81b02f81c031e18181818c10f8b8b1e18181818c10f8b8b0c075927f78ef856051d000000a20f8b1d0000010b121d000000af11000501011a2b32394041622043642053616e732053656e696f7220526567756c617241622043642053616e732053656e696f72756e6930333031756e6930333237756e693230304300000000010042007d0189018a018b000701010d102435455052f7f2bd16f75cf78efb5c060ef7f20ef7c0bd16f75cef595927bd5906bd16efbd27060ef75cbdf7f215bdbd5906bd16bdbd59060e8b59f7f215bdbd5906bd16bdbd59060e8b592715bdbdbdbd27060e8b0e"
+    assert font_bytes_hex(font, "gasp") == "00000001ffff0001"
+    assert font_bytes_hex(font, "hmtx") == "015e0032015e0000012c003200c800320000000000000000"
+}
+
+test "Bold and Junior differ from Senior's Regular in the names, the style bits, the outlines and the zero-width non-joiner" {
+    let font = font_bytes_written(.Senior, true, FONT_BYTES_FULL, FONT_BYTES_DRAWN, [])?
+    assert font_bytes_hex(font, "head") == "000100000011024e90ad7d905f0f3cf50003022600000000000000000000000000000000ffceff9c011301c200010003000200000000"
+    assert font_bytes_hex(font, "hhea") == "000100000226ff6a0000015e0000ff830113000100000000000000000000000000000005"
+    assert font_bytes_hex(font, "OS/2") == "0004012c01900005000000000000000000000000000000000000002d00d2000000000000000000000000800000430000000000000000000000003f3f3f3f00a00020200c0226ff6a0000022600960000000000000000012c0190000000200000"
+    assert font_bytes_hex(font, "name") == "0000001b014a00010000000000000018000000010000000000010011001800010000000000020004002900010000000000030022002d00010000000000040016004f0001000000000005000e0065000100000000000600130073000100000000000800010086000100000000000900040087000100000000000a00040087000100000000000b0013008b000100000000000d0004009e000100000000000e001500a20003000104090000003000b70003000104090001002200e70003000104090002000801090003000104090003004401110003000104090004002c01550003000104090005001c018100030001040900060026019d0003000104090008000201c30003000104090009000801c5000300010409000a000801c5000300010409000b002601cd000300010409000d000801f3000300010409000e002a01fb0003000104090013000e0225436f7079726967687420a9203230323420536f6d656f6e6541622043642053616e732053656e696f72426f6c64466f6e744275696c6465723a41622043642053616e732053656e696f722e426f6c6441622043642053616e732053656e696f7220426f6c6456657273696f6e2031372e3030394162436453616e7353656e696f722d426f6c64a0426f746868747470733a2f2f6578616d706c652e636f6d4672656568747470733a2f2f6578616d706c652e636f6d2f6c0043006f0070007900720069006700680074002000a90020003200300032003400200053006f006d0065006f006e006500410062002000430064002000530061006e0073002000530065006e0069006f00720042006f006c00640046006f006e0074004200750069006c006400650072003a00410062002000430064002000530061006e0073002000530065006e0069006f0072002e0042006f006c006400410062002000430064002000530061006e0073002000530065006e0069006f007200200042006f006c006400560065007200730069006f006e002000310037002e003000300039004100620043006400530061006e007300530065006e0069006f0072002d0042006f006c006420200042006f0074006800680074007400700073003a002f002f006500780061006d0070006c0065002e0063006f006d004600720065006500680074007400700073003a002f002f006500780061006d0070006c0065002e0063006f006d002f006c00b70050006500610020d801dc50"
+    assert font_bytes_hex(font, "CFF ") == "0100040200010101144162436453616e7353656e696f722d426f6c640001010135f81b02f81c031e18181818c10f8b8b1e18181818c10f8b8b0c075927f7a7f856051d0000009c0f8b1d00000104121d000000a9110005010117282f363d41622043642053616e732053656e696f7220426f6c6441622043642053616e732053656e696f72756e6930333031756e6930333237756e693230304300000000010042007d0189018a018b000701010d102635434f51f7f2bd16f775f78efb75060ef7f20ef7c0bd16f775ef59bdfb11595906d65915bdd659070ef75cbdf7f215d6bdbdbd405959060e8b59f7f215d6bdbdbd405959060e8b592715d6bdbdbdfb11060e8b0e"
+    font = font_bytes_written(.Junior, false, FONT_BYTES_FULL, FONT_BYTES_DRAWN, [])?
+    assert font_bytes_hex(font, "head") == "000100000011024e53aefa605f0f3cf50003022600000000000000000000000000000000ffceff9c00fa01c200000003000200000000"
+    assert font_bytes_hex(font, "maxp") == "000050000006"
+    assert font_bytes_hex(font, "OS/2") == "0004012c01900005000000000000000000000000000000000000002d00d2000000000000000000000000000000430000000000000000000000003f3f3f3f00c0002003270226ff6a0000022600960000000000000000012c0190000000200000"
+    assert font_bytes_hex(font, "name") == "0000001b014a0001000000000000001800000001000000000001001100180001000000000002000700290001000000000003002500300001000000000004001900550001000000000005000e006e00010000000000060016007c000100000000000800010092000100000000000900040093000100000000000a00040093000100000000000b00130097000100000000000d000400aa000100000000000e001500ae0003000104090000003000c30003000104090001002200f30003000104090002000e01150003000104090003004a012300030001040900040032016d0003000104090005001c019f0003000104090006002c01bb0003000104090008000201e70003000104090009000801e9000300010409000a000801e9000300010409000b002601f1000300010409000d00080217000300010409000e002a021f0003000104090013000e0249436f7079726967687420a9203230323420536f6d656f6e6541622043642053616e73204a756e696f72526567756c6172466f6e744275696c6465723a41622043642053616e73204a756e696f722e526567756c617241622043642053616e73204a756e696f7220526567756c617256657273696f6e2031372e3030394162436453616e734a756e696f722d526567756c6172a0426f746868747470733a2f2f6578616d706c652e636f6d4672656568747470733a2f2f6578616d706c652e636f6d2f6c0043006f0070007900720069006700680074002000a90020003200300032003400200053006f006d0065006f006e006500410062002000430064002000530061006e00730020004a0075006e0069006f00720052006500670075006c006100720046006f006e0074004200750069006c006400650072003a00410062002000430064002000530061006e00730020004a0075006e0069006f0072002e0052006500670075006c0061007200410062002000430064002000530061006e00730020004a0075006e0069006f007200200052006500670075006c0061007200560065007200730069006f006e002000310037002e003000300039004100620043006400530061006e0073004a0075006e0069006f0072002d0052006500670075006c0061007220200042006f0074006800680074007400700073003a002f002f006500780061006d0070006c0065002e0063006f006d004600720065006500680074007400700073003a002f002f006500780061006d0070006c0065002e0063006f006d002f006c00b70050006500610020d801dc50"
+    assert font_bytes_hex(font, "cmap") == "0000000200000003000000140003000100000014000400400000000c0008000200040020006100b403010327ffff00000020006100b403010327ffffffe1ffa1ff4ffd03fcde0001000000000000000000000000"
+    assert font_bytes_hex(font, "CFF ") == "0100040100010101174162436453616e734a756e696f722d526567756c61720001010135f81b02f81c031e18181818c10f8b8b1e18181818c10f8b8b0c075927f78ef856051d0000009a0f8b1d000000fe121d000000a511000401011a2b323941622043642053616e73204a756e696f7220526567756c617241622043642053616e73204a756e696f72756e6930333031756e693033323700000000010042007d0189018a000601010d1024354550f7f2bd16f75cf78efb5c060ef7f20ef7c0bd16f75cef595927bd5906bd16efbd27060ef75cbdf7f215bdbd5906bd16bdbd59060e8b59f7f215bdbd5906bd16bdbd59060e8b592715bdbdbdbd27060e"
+    assert font_bytes_hex(font, "hmtx") == "015e0032015e0000012c003200c80032000000000000"
+}
+
+test "Mono alone is of fixed pitch" {
+    let out = ""
+    for byte in tables_post(.Mono, Metadata.senior_default())?.data { ams_kernel.push_hex(mut out, byte.to_u32(), 2) }
+    assert out == "0003000000000000ff9c00320000000100000000000000000000000000000000"
+}
+
+test "the fields hold their greatest and least values" {
+    let font = font_bytes_written(.Senior, false, "{font_name: A B, version: 32767.999, units_per_em: 16384, pixel_size: 4681, ascender: 32767, descender: -32768, cap_height: 32767, x_height: -32768, strikeout_position: -32768, strikeout_thickness: 32767, underline_position: 32767, underline_thickness: 1}", "  a.prop: {bitmap: ['######', '#     ', '#     ', '#     ', '#     ', '#     ', '#     '], advance_width: 7}\n  uni0301.prop: {advance_width: 0, is_mark: true, y_offset: -7, bitmap: ['##']}\n", [])?
+    assert font_bytes_hex(font, "head") == "000100007fffffbe7b113b5b5f0f3cf50003400000000000000000000000000000000000edb7800176da7fff00000003000200000000"
+    assert font_bytes_hex(font, "hhea") == "000100007fff800000007fff0000db6e76da000100000000000000000000000000000004"
+    assert font_bytes_hex(font, "OS/2") == "00047fff019000050000000000000000000000000000000000007fff8000000000000000000000000000800000410000000000000000000000003f3f3f3f00c00020200c7fff800000007fff8000000000000000000080007fff000000200000"
+    assert font_bytes_hex(font, "post") == "00030000000000007fff00010000000000000000000000000000000000000000"
+    assert font_bytes_hex(font, "hmtx") == "7fff12497fff00007fff0924000000000000"
+    assert font_bytes_hex(font, "CFF ") == "010004010001010115414253616e7353656e696f722d526567756c6172000101013bf81b02f81c031e61035156c12f8b8b1e61035156c12f8b8b0c071cedb71c80011c76da1c7fff051d0000009a0f8b1d000000ef121d000000a3110004010118272e354120422053616e732053656e696f7220526567756c61724120422053616e732053656e696f72756e6930333031756e6932303043000000000100420189018a0005010113172f42441c7fff1c1249161c49241c5b6d1cb6dc060e1c7fff0e1c7fff1c0924161c12491c6db61c5b6d1c12491c924a060e8b1cedb71c8001151c24921c12491cdb6e060e8b0e"
+}
+
+test "a value its field cannot hold is refused by what it is" {
+    assert font_bytes_refused("ascender", "32768") == "the ascender 32768 does not fit its table field"
+    assert font_bytes_refused("ascender", "-32769") == "the ascender -32769 does not fit its table field"
+    assert font_bytes_refused("ascender", "-1") == "the ascender -1 does not fit its table field"
+    assert font_bytes_refused("descender", "32768") == "the descender 32768 does not fit its table field"
+    assert font_bytes_refused("descender", "-32769") == "the descender -32769 does not fit its table field"
+    assert font_bytes_refused("cap_height", "32768") == "the cap height 32768 does not fit its table field"
+    assert font_bytes_refused("x_height", "-32769") == "the x-height -32769 does not fit its table field"
+    assert font_bytes_refused("strikeout_position", "32768") == "the strikeout's position 32768 does not fit its table field"
+    assert font_bytes_refused("strikeout_position", "-32769") == "the strikeout's position -32769 does not fit its table field"
+    assert font_bytes_refused("strikeout_thickness", "32768") == "the strikeout's thickness 32768 does not fit its table field"
+    assert font_bytes_refused("underline_position", "32768") == "the underline's position 32768 does not fit its table field"
+    assert font_bytes_refused("underline_position", "-32769") == "the underline's position -32769 does not fit its table field"
+    assert font_bytes_refused("underline_thickness", "32768") == "the underline's thickness 32768 does not fit its table field"
+    assert font_bytes_refused("pixel_size", "16384") == "glyph '.notdef': its advance 114688 does not fit its table field"
+    assert font_bytes_refused("version", "32768.000") == "the version 32768 does not fit a 16.16 number"
+    assert font_bytes_refused("pixel_size", "9223372036854775807") == "glyph '.notdef': its advance 9223372036854775801 does not fit its table field"
+    assert font_bytes_refused("pixel_size", "4682") == "glyph \".notdef\": the number 32774 is past the 16-bit range"
+}
+
+test "a run of code points is one segment of a number added, or of the glyph index array where that is shorter, and the number added where they are as long" {
+    // Four letters in a row, and then with a glyph between each two.
+    assert font_bytes_cmap("  uni0061.prop: {bitmap: ['#']}\n  uni0062.prop: {bitmap: ['#']}\n  uni0063.prop: {bitmap: ['#']}\n  uni0064.prop: {bitmap: ['#']}\n")? == "0000000200000003000000140003000100000014000400300000000800080002000000200064200cffff000000200061200cffffffe1ffa1dffa00010000000000000000"
+    assert font_bytes_cmap("  uni0061.prop: {bitmap: ['#']}\n  uni0061.prop.alt: {bitmap: ['#']}\n  uni0062.prop: {bitmap: ['#']}\n  uni0062.prop.alt: {bitmap: ['#']}\n  uni0063.prop: {bitmap: ['#']}\n  uni0063.prop.alt: {bitmap: ['#']}\n  uni0064.prop: {bitmap: ['#']}\n")? == "0000000200000003000000140003000100000014000400380000000800080002000000200064200cffff000000200061200cffffffe10000dffd000100000006000000000002000400060008"
+    // Two halves of two and two, three and one, and one and three take the same bytes either way; two of two and three do not.
+    assert font_bytes_cmap("  uni0061.prop: {bitmap: ['#']}\n  uni0062.prop: {bitmap: ['#']}\n  uni0062.prop.alt: {bitmap: ['#']}\n  uni0063.prop: {bitmap: ['#']}\n  uni0064.prop: {bitmap: ['#']}\n")? == "0000000200000003000000140003000100000014000400380000000a000800020002002000620064200cffff0000002000610063200cffffffe1ffa1ffa2dffb000100000000000000000000"
+    assert font_bytes_cmap("  uni0061.prop: {bitmap: ['#']}\n  uni0062.prop: {bitmap: ['#']}\n  uni0063.prop: {bitmap: ['#']}\n  uni0063.prop.alt: {bitmap: ['#']}\n  uni0064.prop: {bitmap: ['#']}\n")? == "0000000200000003000000140003000100000014000400380000000a000800020002002000630064200cffff0000002000610064200cffffffe1ffa1ffa2dffb000100000000000000000000"
+    assert font_bytes_cmap("  uni0061.prop: {bitmap: ['#']}\n  uni0061.prop.alt: {bitmap: ['#']}\n  uni0062.prop: {bitmap: ['#']}\n  uni0063.prop: {bitmap: ['#']}\n  uni0064.prop: {bitmap: ['#']}\n")? == "0000000200000003000000140003000100000014000400380000000a000800020002002000610064200cffff0000002000610062200cffffffe1ffa1ffa2dffb000100000000000000000000"
+    assert font_bytes_cmap("  uni0061.prop: {bitmap: ['#']}\n  uni0062.prop: {bitmap: ['#']}\n  uni0062.prop.alt: {bitmap: ['#']}\n  uni0063.prop: {bitmap: ['#']}\n  uni0064.prop: {bitmap: ['#']}\n  uni0065.prop: {bitmap: ['#']}\n")? == "0000000200000003000000140003000100000014000400380000000a000800020002002000620065200cffff0000002000610063200cffffffe1ffa1ffa2dffc000100000000000000000000"
+    // Two arrays, each found from its own segment's place, around a segment of a number added.
+    assert font_bytes_cmap("  uni0061.prop: {bitmap: ['#']}\n  uni0061.prop.alt: {bitmap: ['#']}\n  uni0062.prop: {bitmap: ['#']}\n  uni0062.prop.alt: {bitmap: ['#']}\n  uni0063.prop: {bitmap: ['#']}\n  uni0070.prop: {bitmap: ['#']}\n  uni0071.prop: {bitmap: ['#']}\n  uni0072.prop: {bitmap: ['#']}\n  uni0073.prop: {bitmap: ['#']}\n  uni0074.prop: {bitmap: ['#']}\n  uni0090.prop: {bitmap: ['#']}\n  uni0090.prop.alt: {bitmap: ['#']}\n  uni0091.prop: {bitmap: ['#']}\n  uni0091.prop.alt: {bitmap: ['#']}\n  uni0092.prop: {bitmap: ['#']}\n")? == "00000002000000030000001400030001000000140004004c0000000c0008000200040020006300740092200cffff00000020006100700090200cffffffe10000ff970000e00500010000000a0000000c00000000000200040006000c000e0010"
+}
+
+test "U+FFFF closes the segments, and maps to no glyph unless the font has one" {
+    assert font_bytes_cmap("  uniFFFF.prop: {bitmap: ['#']}\n")? == "000000020000000300000014000300010000001400040028000000060004000100020020200cffff00000020200cffffffe1dff60004000000000000"
+    assert font_bytes_cmap("  uniFFFE.prop: {bitmap: ['#']}\n  uniFFFF.prop: {bitmap: ['#']}\n")? == "000000020000000300000014000300010000001400040030000000080008000200000020200cffffffff00000020200cfffeffffffe1dff6000500010000000000000000"
+    assert font_bytes_cmap("  uniFFFE.prop: {bitmap: ['#']}\n")? == "000000020000000300000014000300010000001400040030000000080008000200000020200cfffeffff00000020200cfffeffffffe1dff6000500010000000000000000"
+}
+
+test "a code point past U+FFFF is mapped by groups beside the segments" {
+    assert font_bytes_cmap("  uni0061.prop: {bitmap: ['#']}\n  u10000.prop: {bitmap: ['#']}\n  u10001.prop: {bitmap: ['#']}\n  u10003.prop: {bitmap: ['#']}\n")? == "000000040000000300000024000000040000005400030001000000240003000a00000054000400300000000800080002000000200061200cffff000000200061200cffffffe1ffa1dff700010000000000000000000c00000000004c00000000000000050000002000000020000000010000006100000061000000020000200c0000200c00000003000100000001000100000004000100030001000300000006"
+    assert font_bytes_cmap("  uniFFFF.prop: {bitmap: ['#']}\n  u10000.prop: {bitmap: ['#']}\n  u10450.prop: {bitmap: ['#']}\n  u10450.prop.alt: {bitmap: ['#']}\n  u10451.prop: {bitmap: ['#']}\n  u10452.prop: {bitmap: ['#']}\n")? == "000000040000000300000024000000040000004c00030001000000240003000a0000004c00040028000000060004000100020020200cffff00000020200cffffffe1dff60004000000000000000c00000000004c00000000000000050000002000000020000000010000200c0000200c000000020000ffff0001000000000003000104500001045000000005000104510001045200000007"
+    let font = font_bytes_written(.Senior, false, FONT_BYTES_METADATA, "  uni0061.prop: {bitmap: ['#']}\n  u10450.prop: {bitmap: ['#']}\n", [])?
+    assert font_bytes_hex(font, "OS/2") == "000400fa01900005000000000000000000000000000000000000003200c8000000000000000000000000800000010200000000000000000002003f3f3f3f00c00020ffff0226ff6a0000022600960000000000000000012c0190000000200000"
+}
+
+test "a variation sequence is listed under its selector, both in order, and a selector of no sequence is left out" {
+    let sequences = [VariationSequences { selector: 0xFE01, bases: [VariationBase { codepoint: 0x64, glyph: "uni0062" }, VariationBase { codepoint: 0x61, glyph: "uni0061.alt" }] }, VariationSequences { selector: 0xFE00, bases: [VariationBase { codepoint: 0x1F600, glyph: "uni0061" }, VariationBase { codepoint: 0x61, glyph: "uni0062" }] }, VariationSequences { selector: 0xE0100, bases: [] }, VariationSequences { selector: 0xE0101, bases: [VariationBase { codepoint: 0x62, glyph: "uni0062" }] }]
+    let font = font_bytes_written(.Senior, false, FONT_BYTES_METADATA, "  uni0061.prop: {bitmap: ['#']}\n  uni0061.prop.alt: {bitmap: ['#']}\n  uni0062.prop: {bitmap: ['#']}\n  uni0064.prop: {bitmap: ['#']}\n", sequences)?
+    assert font_bytes_hex(font, "cmap") == "00000003000000030000001c0000000500000058000300010000001c0004003c0000000a000800020002002000620064200cffff0000002000610064200cffffffe10000ffa1dffa00010000000800000000000000020004000e000000500000000300fe00000000000000002b00fe0100000000000000390e0101000000000000004700000002000061000401f60000020000000200006100030000640004000000010000620004"
+}
+
+/// The records of as many glyphs, no two of them at code points in a row.
+priv fn font_bytes_apart(count: u64) -> str {
+    let out = ""
+    for i in 0..count { out.push("  uni${std.text.fmt_hex_u64_upper(0x100 + 2 * i, 4)}.prop: {bitmap: ['#']}\n") }
+    out
+}
+
+test "segments past the 65,535 bytes a table of them holds are written as groups instead" {
+    let font = font_bytes_written(.Senior, false, FONT_BYTES_METADATA, font_bytes_apart(8187), [])?
+    assert font_bytes_sum(font, "cmap") == (65548, 0x91FC2C84)
+    assert font_bytes_sum(font, "CFF ") == (172091, 0x5E6C8387)
+    assert font_bytes_sum(font, "hmtx") == (24334, 0xB72EA3B2)
+    assert font_bytes_sum(font, "OS/2") == (96, 0x35ED8D78)
+    font = font_bytes_written(.Senior, false, FONT_BYTES_METADATA, font_bytes_apart(8188), [])?
+    assert font_bytes_sum(font, "cmap") == (98304, 0x0A4E088C)
+    assert font_bytes_sum(font, "CFF ") == (172112, 0xE9D3B177)
+    assert font_bytes_sum(font, "hmtx") == (24336, 0xB72EA3E4)
+    assert font_bytes_sum(font, "OS/2") == (96, 0x35ED8D7A)
+}
+
+/// The records of `count` glyphs with names of `length` letters before their numbers.
+priv fn font_bytes_named(count: u64, length: u64) -> str {
+    let out = "  a.prop: {bitmap: ['#']}\n"
+    let long = ""
+    for _ in 0..length { long.push("x") }
+    for i in 0..count { out.push("  a.prop.$long${1000 + i}: {bitmap: ['# #', ' # ', '# #']}\n") }
+    out
+}
+
+test "the offsets of a CFF INDEX take one byte, two or three" {
+    let font = font_bytes_written(.Senior, false, FONT_BYTES_METADATA, font_bytes_named(3, 50), [])?
+    assert font_bytes_sum(font, "CFF ") == (463, 0x6D97D813)
+    font = font_bytes_written(.Senior, false, FONT_BYTES_METADATA, font_bytes_named(6, 60), [])?
+    assert font_bytes_sum(font, "CFF ") == (812, 0x7A67BE62)
+    font = font_bytes_written(.Senior, false, FONT_BYTES_METADATA, font_bytes_named(8, 120), [])?
+    assert font_bytes_sum(font, "CFF ") == (1513, 0x77E39098)
+    font = font_bytes_written(.Senior, false, FONT_BYTES_METADATA, font_bytes_named(900, 90), [])?
+    assert font_bytes_sum(font, "CFF ") == (122600, 0x949E20D7)
+}

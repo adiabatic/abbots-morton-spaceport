@@ -1,0 +1,1 @@
+glyph_data/store.yaml: glyph b.alt.prop and glyph_data/store.yaml: glyph b.prop.alt both name b.alt in the proportional fonts, of which the compile keeps only the later; rename one

@@ -1,0 +1,932 @@
+// The rules of a font's GSUB and GPOS tables by glyph name, for the review corpus's comparison of its two fonts (`review_rest.blood`). A lookup is read into what it holds, with every glyph by its name and only the glyphs both fonts have, so two lookups with one digest do the same to every text that both fonts can draw, wherever their tables put things and whatever number a glyph has.
+//
+// A rule is spelled out, with the glyphs at each of its positions, unless it is contextual and changes a letter or moves glyphs: one lookup settles the letters with very many of those, so of them only a digest is kept. Pair adjustments are kept as tables of classes.
+//
+// A table is read at offsets checked against its end, and a read past the end is refused with a line that says where.
+namespace ams_sweep
+
+/// How many names a line or a digest spells out of a list.
+pub const NAMED: u64 = 4
+
+/// The text of a list of sets that stands for a position any other glyph fills.
+priv const ANY_OTHER: u32 = 0xFFFF_FFFF
+
+/// The word for a value that moves nothing, which every book of rules has first.
+priv const NOTHING: u32 = 1
+
+priv fn ends_before(at: u64) -> SweepError { sweep_failure("it ends before byte $at") }
+
+@inline
+pub fn raw8(table: [u8], at: u64) -> u64 fails { SweepError } {
+    if at >= table.len() { fail ends_before(at) }
+    table[at].to_u64()
+}
+
+@inline
+pub fn raw16(table: [u8], at: u64) -> u64 fails { SweepError } {
+    if at >= table.len() || table.len() - at < 2 { fail ends_before(std.num.max(at, table.len())) }
+    be16(table, at)
+}
+
+@inline
+pub fn raw16_signed(table: [u8], at: u64) -> i64 fails { SweepError } {
+    let _ = raw16(table, at)?
+    be16_signed(table, at)
+}
+
+@inline
+pub fn raw32(table: [u8], at: u64) -> u64 fails { SweepError } {
+    if at + 4 > table.len() { fail ends_before(std.num.max(at, table.len())) }
+    be32(table, at)
+}
+
+/// A table from a byte on.
+pub fn raw_from(table: [u8], at: u64) -> [u8] from { table } fails { SweepError } {
+    if at > table.len() { fail ends_before(at) }
+    table[at..]
+}
+
+/// Some bytes of a table.
+pub fn raw_slice(table: [u8], at: u64, length: u64) -> [u8] from { table } fails { SweepError } {
+    if at > table.len() || length > table.len() - at { fail sweep_failure("it ends before byte $at and the $length after it") }
+    table[at..at + length]
+}
+
+/// Refuses a run of 16-bit values that the table does not hold.
+priv fn check_words_fit(table: [u8], at: u64, count: u64) fails { SweepError } { if count > 0 && at + 2 * count > table.len() { fail ends_before(std.num.max(at, table.len())) } }
+
+/// A run of 16-bit values.
+pub fn raw16_run(table: [u8], at: u64, count: u64) -> Vec<u64> fails { SweepError } {
+    check_words_fit(table, at, count)?
+    let out: Vec<u64> = Vec.with_capacity(count)
+    for index in 0..count { out.push(be16(table, at + 2 * index)) }
+    out
+}
+
+/// A tag's four bytes as text.
+pub fn raw_tag(table: [u8], at: u64) -> str fails { SweepError } { std.text.from_utf8_lossy(raw_slice(table, at, 4)?) }
+
+/// The glyph names of two fonts, each a rank among them all in the order of their texts, so that sorted ranks are sorted names.
+pub struct GlyphRanks {
+    pub texts: Vec<str>,
+    /// By a name's symbol in the fonts' pool of names, its rank.
+    pub of_symbol: Vec<u32>,
+    /// Each font's names in glyph order.
+    pub order: Vec<Vec<u32>>,
+    /// By rank: whether both fonts have the glyph, and whether it is a Quikscript letter's.
+    pub both: Vec<bool>,
+    pub letter: Vec<bool>,
+}
+
+/// The name of the letter that a letter's glyph is of, a ligature's the first of its letters.
+pub fn letter_family(name: str) -> view str from { name } {
+    let at: u64 = 0
+    while at < name.len() && name.byte(at) != '.' && name.byte(at) != '_' { at += 1 }
+    name[0..at]
+}
+
+pub fn GlyphRanks.of(fonts: InkFonts) -> GlyphRanks {
+    let g = GlyphRanks { texts: [], of_symbol: Vec.filled(fonts.names.len() + 1, 0), order: [], both: [], letter: [] }
+    let symbols: Vec<u32> = []
+    for id in 1..=fonts.names.len() { symbols.push(id.to_u32()) }
+    symbols.sort_by() { left, right => fonts.name(ams_kernel.Sym { id: left }).cmp(fonts.name(ams_kernel.Sym { id: right })) }
+    for rank in 0..symbols.len() {
+        let name = fonts.name(ams_kernel.Sym { id: symbols[rank] }).to_owned()
+        g.of_symbol[symbols[rank]] = rank.to_u32()
+        g.letter.push(code_of(letter_family(name)).is_some())
+        g.texts.push(name)
+    }
+    let held: Vec<u8> = Vec.filled(symbols.len(), 0)
+    for side in 0..2 {
+        let order: Vec<u32> = []
+        for name in fonts.order(side) {
+            let rank = g.of_symbol[name.id]
+            order.push(rank)
+            held[rank] = held[rank] | 1 << side.to_u8()
+        }
+        g.order.push(order)
+    }
+    for sides in held { g.both.push(sides == 3) }
+    g
+}
+
+/// Glyph names with something between them.
+pub fn GlyphRanks.joined(g: GlyphRanks, names: [u32], between: str) -> str {
+    let out: str = ""
+    for at in 0..names.len() {
+        if at > 0 { out.push(between) }
+        out.push(g.texts[names[at]])
+    }
+    out
+}
+
+/// The first few of a list's names, and how many more there are, as one position of a rule.
+pub fn GlyphRanks.few(g: GlyphRanks, names: [u32]) -> str {
+    if names.is_empty() { return "any glyph" }
+    let out = g.joined(names[0..std.num.min(names.len(), NAMED)], ", ")
+    if names.len() > NAMED { out.push(" and ${names.len() - NAMED} more") }
+    out
+}
+
+/// The first few of a line's items, and how many more there are.
+pub fn some_of(items: [str]) -> str {
+    let out = std.text.join(items[0..std.num.min(items.len(), NAMED)].to_vec(), "; ")
+    if items.len() > NAMED { out.push("; and ${items.len() - NAMED} more") }
+    out
+}
+
+/// A distance in pixels, with its sign.
+pub fn pixels(value: i64) -> str {
+    let out: str = ""
+    if value % 50 == 0 {
+        push_signed(mut out, value / 50)
+        return out
+    }
+    let hundredths = value.unsigned_abs() * 2
+    out.push(if value < 0 { "-" } else { "+" })
+    std.text.push_u64(mut out, hundredths / 100)
+    out.push(".")
+    if hundredths % 100 < 10 { out.push("0") }
+    std.text.push_u64(mut out, hundredths % 100)
+    out
+}
+
+/// One rule of a lookup.
+pub struct FontRule {
+    /// What it says in full, by which two rules are the same.
+    pub said: str,
+    /// What a line says of it, empty where that is `said`.
+    title: str,
+    /// What it does, or nothing for a rule that differs whole where it differs in any glyph.
+    pub does: str,
+    /// The list of the sets of glyphs at its positions, in text order, an empty set where any other glyph fills one.
+    pub places: u32,
+    /// The first position it changes.
+    pub changes: u64,
+    /// Whether the glyph it changes is a letter's.
+    pub letters: bool,
+}
+
+pub fn FontRule.line(rule: FontRule) -> view str from { rule } { if rule.title.is_empty() { rule.said } else { rule.title } }
+
+/// A row of pair adjustments: the table of its second glyphs' classes, the words of its classes' values, a range, and whether a glyph that the table does not have is in class 0.
+@derive(Copy)
+pub struct PairRow {
+    pub seconds: u32,
+    pub values_from: u32,
+    pub values_end: u32,
+    pub others: bool,
+}
+
+/// A subtable of pair adjustments.
+pub struct PairTable {
+    /// Each covered first glyph and its row, by [`rank_key`].
+    pub firsts: ams_kernel.WordMap<u32>,
+    pub rows: Vec<PairRow>,
+    /// Tables of second glyphs, by [`rank_key`], and their classes.
+    pub seconds: Vec<ams_kernel.WordMap<u32>>,
+    pub values: Vec<u32>,
+}
+
+/// A glyph's rank as the key of a map, whose keys are not 0.
+pub fn rank_key(rank: u32) -> u64 { rank.to_u64() + 1 }
+
+/// The class of a second glyph in a row, or None where the row passes the pair on.
+pub fn PairTable.class(t: PairTable, row: PairRow, second: u32) -> Option<u32> {
+    if t.seconds[row.seconds].get(rank_key(second)) is .Some(class) { return .Some(class) }
+    if row.others { .Some(0) } else { .None }
+}
+
+/// One lookup by what it holds.
+pub struct FontLookup {
+    pub flag: str,
+    /// A digest of all of it.
+    pub digest: str,
+    /// A digest of the contextual rules that are not spelled out, if it has any.
+    pub contextual: Option<str>,
+    pub rules: Vec<FontRule>,
+    pub pairs: Vec<PairTable>,
+}
+
+/// One feature: its lookups in order, less the ones with nothing on a glyph both fonts have, and the label its parameters name.
+pub struct FontFeature {
+    pub tag: str,
+    pub lookups: Vec<u32>,
+    pub label: str,
+}
+
+/// One font's GSUB or GPOS.
+pub struct FontLayout {
+    pub lookups: Vec<FontLookup>,
+    /// By tag.
+    pub features: Vec<FontFeature>,
+    /// The scripts and languages that list each feature, sorted.
+    pub scripts: Vec<str>,
+    /// What it holds that is not read, sorted.
+    pub unread: Vec<str>,
+}
+
+/// The feature with a tag, or None.
+pub fn FontLayout.feature(l: FontLayout, tag: str) -> Option<u64> {
+    for at in 0..l.features.len() { if l.features[at].tag == tag { return .Some(at) } }
+    .None
+}
+
+/// The names, sets and words that the rules of both fonts are made of.
+pub struct RuleBook {
+    pub glyphs: GlyphRanks,
+    /// Sets of glyphs, each sorted.
+    pub sets: ams_kernel.ListPool<u32>,
+    /// What stands for each set in a digest: its names, or a digest of them where they are many.
+    priv set_texts: Vec<str>,
+    /// Lists of sets.
+    pub places: ams_kernel.ListPool<u32>,
+    /// The values of pair adjustments.
+    pub words: ams_kernel.Interner,
+}
+
+pub fn RuleBook.new(move glyphs: GlyphRanks) -> RuleBook {
+    let b = RuleBook { glyphs, sets: ams_kernel.ListPool.new(), set_texts: ["[]"], places: ams_kernel.ListPool.new(), words: ams_kernel.Interner.new() }
+    let _ = b.words.intern("nothing")
+    b
+}
+
+pub fn RuleBook.word(b: RuleBook, id: u32) -> view str from { b } { b.words.resolve(ams_kernel.Sym { id }) }
+
+/// The set of the glyphs of a list that both fonts have.
+priv fn RuleBook.position(mut b: RuleBook, names: [u32]) -> u32 {
+    let kept: Vec<u32> = []
+    for name in names { if b.glyphs.both[name] { kept.push(name) } }
+    kept.sort_unstable()
+    kept.dedup()
+    let id = b.sets.intern(kept)
+    if id.to_u64() == b.set_texts.len() {
+        let text = "[${b.glyphs.joined(kept, " ")}]"
+        b.set_texts.push(if kept.len() > NAMED { ams_kernel.sha256_hex(text) } else { text })
+    }
+    id
+}
+
+/// The set of one glyph, whether or not both fonts have it.
+priv fn RuleBook.single(mut b: RuleBook, name: u32) -> u32 {
+    let id = b.sets.intern([name])
+    if id.to_u64() == b.set_texts.len() { b.set_texts.push("[${b.glyphs.texts[name]}]") }
+    id
+}
+
+/// The texts of a rule's positions as its digest has them.
+priv fn RuleBook.push_places(b: RuleBook, mut out: str, sets: [u32]) {
+    for at in 0..sets.len() {
+        if at > 0 { out.push(" ") }
+        out.push(if sets[at] == ANY_OTHER { "any other" } else { b.set_texts[sets[at]] })
+    }
+}
+
+/// The glyphs of a rule's positions as a line has them.
+priv fn RuleBook.named_places(b: RuleBook, sets: [u32]) -> str {
+    let out: str = ""
+    for at in 0..sets.len() {
+        if at > 0 { out.push(" then ") }
+        out.push(if sets[at] == ANY_OTHER { "any glyph" } else { b.glyphs.few(b.sets.get(sets[at])) })
+    }
+    out
+}
+
+/// A rule that differs whole where it differs in any glyph.
+priv fn RuleBook.plain_rule(mut b: RuleBook, said: str, names: [u32]) -> FontRule {
+    let sets: Vec<u32> = []
+    for name in names { sets.push(b.single(name)) }
+    FontRule { said: said.clone(), title: "", does: "", places: b.places.intern(sets), changes: 0, letters: !names.is_empty() && b.glyphs.letter[names[0]] }
+}
+
+/// One table as it is read.
+priv struct LayoutReader {
+    positions: bool,
+    /// The names of the font's glyphs, by glyph.
+    names: Vec<u32>,
+    /// The lookups read so far, and which.
+    lookups: Vec<FontLookup>,
+    read: Vec<bool>,
+    /// Coverage tables by their offsets, each a list of names in its order.
+    coverages: ams_kernel.WordMap<u32>,
+    lists: ams_kernel.ListPool<u32>,
+    /// The class tables of the subtable being read, by their offsets.
+    classed: ams_kernel.WordMap<u32>,
+    classes: Vec<Vec<u32>>,
+    /// The sets of the subtable being read: a coverage table's by its offset, and a class's by its table's offset and its number.
+    kept: ams_kernel.WordMap<u32>,
+    unread: Vec<str>,
+}
+
+priv fn LayoutReader.new(positions: bool, names: [u32], lookups: u64) -> LayoutReader {
+    let r = LayoutReader { positions, names: names.to_vec(), lookups: [], read: Vec.filled(lookups, false), coverages: ams_kernel.WordMap.new(0), lists: ams_kernel.ListPool.new(), classed: ams_kernel.WordMap.new(0), classes: [], kept: ams_kernel.WordMap.new(0), unread: [] }
+    for _ in 0..lookups { r.lookups.push(FontLookup { flag: "", digest: "", contextual: .None, rules: [], pairs: [] }) }
+    r
+}
+
+/// Notes a thing that the table holds and that is not read.
+priv fn LayoutReader.note_unread(mut r: LayoutReader, what: str) { if !r.unread.contains(what) { r.unread.push(what.clone()) } }
+
+/// The name of a glyph.
+@inline
+priv fn glyph_named(names: [u32], glyph: u64) -> u32 fails { SweepError } {
+    if glyph >= names.len() { fail sweep_failure("it names glyph $glyph, past the glyph order") }
+    names[glyph]
+}
+
+/// The names of the glyphs a coverage table lists, in its order.
+pub fn coverage_names(table: [u8], at: u64, glyphs: [u32]) -> Vec<u32> fails { SweepError } {
+    let own = raw_from(table, at)?
+    let count = raw16(own, 2)?
+    let names: Vec<u32> = []
+    let format = raw16(own, 0)?
+    if format == 1 {
+        for glyph in raw16_run(own, 4, count)? { names.push(glyph_named(glyphs, glyph)?) }
+    } else if format == 2 {
+        for range in 0..count {
+            let first = raw16(own, 4 + 6 * range)?
+            for glyph in first..raw16(own, 6 + 6 * range)? + 1 { names.push(glyph_named(glyphs, glyph)?) }
+        }
+    } else {
+        fail sweep_failure("a coverage is in format $format")
+    }
+    names
+}
+
+/// The list of the glyphs a coverage table lists, in its order.
+priv fn LayoutReader.coverage(mut r: LayoutReader, table: [u8], at: u64) -> u32 fails { SweepError } {
+    if r.coverages.get(at) is .Some(found) { return found }
+    let id = r.lists.intern(coverage_names(table, at, r.names)?)
+    r.coverages.put(at, id)
+    id
+}
+
+/// The names a coverage table lists.
+priv fn LayoutReader.covered_names(mut r: LayoutReader, table: [u8], at: u64) -> Vec<u32> fails { SweepError } {
+    let id = r.coverage(table, at)?
+    r.lists.get(id).to_vec()
+}
+
+/// The set of the glyphs a coverage table lists.
+priv fn LayoutReader.covered(mut r: LayoutReader, mut b: RuleBook, table: [u8], at: u64) -> u32 fails { SweepError } {
+    let key = at << 16
+    if r.kept.get(key) is .Some(found) { return found }
+    let id = r.coverage(table, at)?
+    let set = b.position(r.lists.get(id))
+    r.kept.put(key, set)
+    set
+}
+
+/// The class of each glyph name in a class table, 0 for one it does not list.
+pub fn class_table(table: [u8], names: [u32], count: u64) -> Vec<u32> fails { SweepError } {
+    let out: Vec<u32> = Vec.filled(count, 0)
+    let format = raw16(table, 0)?
+    if format == 1 {
+        let start = raw16(table, 2)?
+        let classes = raw16_run(table, 6, raw16(table, 4)?)?
+        for index in 0..classes.len() {
+            let name = glyph_named(names, start + index)?
+            if classes[index] != 0 { out[name] = classes[index].to_u32() }
+        }
+    } else if format == 2 {
+        for range in 0..raw16(table, 2)? {
+            let at = 4 + 6 * range
+            let first = raw16(table, at)?
+            for glyph in first..raw16(table, at + 2)? + 1 {
+                let class = raw16(table, at + 4)?
+                let name = glyph_named(names, glyph)?
+                if class != 0 { out[name] = class.to_u32() }
+            }
+        }
+    } else {
+        fail sweep_failure("a class definition is in format $format")
+    }
+    out
+}
+
+/// The place of a class table among the ones read of the subtable.
+priv fn LayoutReader.classes_at(mut r: LayoutReader, count: u64, table: [u8], at: u64) -> u32 fails { SweepError } {
+    if r.classed.get(at) is .Some(found) { return found }
+    r.classes.push(class_table(raw_from(table, at)?, r.names, count)?)
+    let place = r.classes.len().to_u32() - 1
+    r.classed.put(at, place)
+    place
+}
+
+/// The set of a class's glyphs, or [`ANY_OTHER`] for class 0, which every glyph in no other class is in.
+priv fn LayoutReader.class_position(mut r: LayoutReader, mut b: RuleBook, table: [u8], at: u64, class: u64) -> u32 fails { SweepError } {
+    if class == 0 { return ANY_OTHER }
+    let key = at << 16 | class
+    if r.kept.get(key) is .Some(found) { return found }
+    let place = r.classes_at(b.glyphs.texts.len(), table, at)?
+    let names: Vec<u32> = []
+    for name in 0..r.classes[place].len() { if r.classes[place][name].to_u64() == class { names.push(name.to_u32()) } }
+    let set = b.position(names)
+    r.kept.put(key, set)
+    set
+}
+
+/// What a value record does: its adjustments, and whether it has device tables.
+priv fn LayoutReader.value(mut r: LayoutReader, table: [u8], at: u64, format: u64) -> str fails { SweepError } {
+    let out: str = ""
+    let from = at
+    for (bit, what) in [(1u64, "x"), (2, "y"), (4, "advance"), (8, "height"), (16, ""), (32, ""), (64, ""), (128, "")] {
+        if format & bit == 0 { continue }
+        let value = raw16_signed(table, from)?
+        from += 2
+        if value == 0 { continue }
+        if !out.is_empty() { out.push(", ") }
+        if bit < 16 {
+            out.push("$what ${pixels(value)}")
+        } else {
+            out.push("a device table")
+            r.note_unread("device tables")
+        }
+    }
+    if out.is_empty() { "nothing" } else { out }
+}
+
+/// The anchor at the offset that `at` holds from `base`, or None.
+priv fn LayoutReader.anchor(mut r: LayoutReader, table: [u8], base: u64, at: u64) -> Option<str> fails { SweepError } {
+    let offset = raw16(table, at)?
+    if offset == 0 { return .None }
+    let anchor = base + offset
+    if raw16(table, anchor)? != 1 { r.note_unread("anchors with a contour point or device tables") }
+    .Some("(${raw16_signed(table, anchor + 2)?}, ${raw16_signed(table, anchor + 4)?})")
+}
+
+/// Reads a lookup, once.
+priv fn LayoutReader.lookup(mut r: LayoutReader, mut b: RuleBook, table: [u8], index: u64) fails { SweepError } {
+    if index >= r.read.len() { fail sweep_failure("it names lookup $index, past its lookup list") }
+    if r.read[index] { return }
+    let list = raw16(table, 8)?
+    let at = list + raw16(table, list + 2 + 2 * index)?
+    let kind = raw16(table, at)?
+    let extended = kind == (if r.positions { 9 } else { 7 })
+    let flag = raw16(table, at + 2)?
+    let count = raw16(table, at + 4)?
+    let flags = "flag $flag"
+    if flag & 0x10 != 0 { flags.push(", mark set ${raw16(table, at + 6 + 2 * count)?}") }
+    // What a rule that applies its own lookup finds.
+    r.read[index] = true
+    r.lookups[index].flag = flags.clone()
+    r.lookups[index].digest = "the lookup this rule is in"
+    let found = FoundRules { rules: [], pairs: [], contextual: "", here: "" }
+    let said = flags.clone()
+    for subtable in 0..count {
+        let from = at + raw16(table, at + 6 + 2 * subtable)?
+        if extended {
+            kind = raw16(table, from + 2)?
+            from += raw32(table, from + 4)?
+        }
+        // The subtables of the letters' settling hold a class table or three each, which no other shares.
+        r.classed.clear()
+        r.classes.clear()
+        r.kept.clear()
+        found.here.clear()
+        r.subtable(mut b, table, from, kind, mut found)?
+        // A subtable with nothing on a glyph both fonts have is as good as absent.
+        if !found.here.is_empty() { said.push("\nsubtable of type $kind${found.here}") }
+    }
+    let contextual: Option<str> = if found.contextual.is_empty() { .None } else { .Some(ams_kernel.sha256_hex("$flags${found.contextual}")) }
+    r.lookups[index] = FontLookup { flag: flags, digest: ams_kernel.sha256_hex(said), contextual, rules: std.mem.take(mut found.rules), pairs: std.mem.take(mut found.pairs) }
+}
+
+/// What the subtables of a lookup hold: its rules and pair tables, the digests of its other contextual rules, and what the subtable being read says, each saying after a line break.
+priv struct FoundRules {
+    rules: Vec<FontRule>,
+    pairs: Vec<PairTable>,
+    contextual: str,
+    here: str,
+}
+
+priv fn LayoutReader.subtable(mut r: LayoutReader, mut b: RuleBook, table: [u8], at: u64, kind: u64, mut found: FoundRules) fails { SweepError } {
+    let format = raw16(table, at)?
+    let first = found.rules.len()
+    let digests = found.contextual.len()
+    if r.positions && (kind == 7 || kind == 8) || !r.positions && (kind == 5 || kind == 6) {
+        r.context(mut b, table, at, kind == (if r.positions { 8 } else { 6 }), mut found)?
+        for place in first..found.rules.len() { found.here.push("\n${found.rules[place].said}") }
+        found.here.push(found.contextual[digests..])
+        return
+    }
+    if r.positions && kind == 2 && (format == 1 || format == 2) {
+        let sayings: Vec<str> = []
+        let pairs = r.pairs(mut b, table, at, format, mut sayings)?
+        if !sayings.is_empty() { found.pairs.push(move pairs) }
+        sayings.sort()
+        for saying in sayings { found.here.push("\n$saying") }
+        return
+    }
+    let reads = if r.positions { (kind == 1 && (format == 1 || format == 2)) || ((kind == 3 || kind == 4 || kind == 6) && format == 1) } else { (kind == 1 && (format == 1 || format == 2)) || (kind >= 2 && kind <= 4 && format == 1) }
+    if !reads {
+        r.note_unread("a subtable of type $kind in format $format")
+        return
+    }
+    let rules: Vec<FontRule> = []
+    if r.positions { r.moves(mut b, table, at, kind, format, mut rules)? } else { r.changes(mut b, table, at, kind, format, mut rules)? }
+    rules.sort_by() { left, right => left.said.cmp(right.said) }
+    for rule in rules { found.here.push("\n${rule.said}") }
+    for rule in move rules { found.rules.push(move rule) }
+}
+
+/// The rules of a subtable that substitutes glyphs whatever is beside them, less those on a glyph only one font has.
+priv fn LayoutReader.changes(mut r: LayoutReader, mut b: RuleBook, table: [u8], at: u64, kind: u64, format: u64, mut out: Vec<FontRule>) fails { SweepError } {
+    let covered = r.covered_names(table, at + raw16(table, at + 2)?)?
+    for index in 0..covered.len() {
+        let name = covered[index]
+        if !b.glyphs.both[name] { continue }
+        let glyphs: Vec<u32> = [name]
+        let text = b.glyphs.texts[name].clone()
+        if kind == 1 {
+            let to: u32 = 0
+            if format == 1 {
+                let glyph: u64 = 0
+                while r.names[glyph] != name { glyph += 1 }
+                to = glyph_named(r.names, (glyph + raw16(table, at + 4)?) & 0xFFFF)?
+            } else {
+                to = glyph_named(r.names, raw16(table, at + 6 + 2 * index)?)?
+            }
+            glyphs.push(to)
+            out.push(b.plain_rule("$text becomes ${b.glyphs.texts[to]}", glyphs))
+            continue
+        }
+        let set = at + raw16(table, at + 6 + 2 * index)?
+        if kind != 4 {
+            for glyph in raw16_run(table, set + 2, raw16(table, set)?)? { glyphs.push(glyph_named(r.names, glyph)?) }
+            out.push(b.plain_rule("$text ${if kind == 2 { "becomes" } else { "may become one of" }} ${b.glyphs.joined(glyphs[1..], " ")}", glyphs))
+            continue
+        }
+        for ligature in raw16_run(table, set + 2, raw16(table, set)?)? {
+            let from = set + ligature
+            let to = glyph_named(r.names, raw16(table, from)?)?
+            let parts: Vec<u32> = [name]
+            for glyph in raw16_run(table, from + 4, raw16(table, from + 2)?.saturating_sub(1))? { parts.push(glyph_named(r.names, glyph)?) }
+            let known = true
+            for part in parts { known = known && b.glyphs.both[part] }
+            if !known { continue }
+            let said = "${b.glyphs.joined(parts, " ")} become ${b.glyphs.texts[to]}"
+            parts.push(to)
+            out.push(b.plain_rule(said, parts))
+        }
+    }
+}
+
+/// The rules of a subtable that moves glyphs, other than by pairs, less those on a glyph only one font has.
+priv fn LayoutReader.moves(mut r: LayoutReader, mut b: RuleBook, table: [u8], at: u64, kind: u64, format: u64, mut out: Vec<FontRule>) fails { SweepError } {
+    let covered = r.covered_names(table, at + raw16(table, at + 2)?)?
+    if kind == 1 {
+        let values = raw16(table, at + 4)?
+        for index in 0..covered.len() {
+            let value = r.value(table, if format == 1 { at + 6 } else { at + 8 + index * 2 * values.popcount() }, values)?
+            if b.glyphs.both[covered[index]] { out.push(b.plain_rule("${b.glyphs.texts[covered[index]]} moves by $value", [covered[index]])) }
+        }
+        return
+    }
+    if kind == 3 {
+        for index in 0..covered.len() {
+            let entry = r.anchor(table, at, at + 6 + 4 * index)?
+            let exit = r.anchor(table, at, at + 8 + 4 * index)?
+            // A glyph listed with neither anchor joins nothing.
+            if (entry.is_none() && exit.is_none()) || !b.glyphs.both[covered[index]] { continue }
+            out.push(b.plain_rule("${b.glyphs.texts[covered[index]]} enters at ${entry ?? "none"} and exits at ${exit ?? "none"}", [covered[index]]))
+        }
+        return
+    }
+    r.attachments(mut b, table, at, covered, mut out)?
+}
+
+/// The rules of a subtable that attaches marks to bases or to marks: one for each base and each class of marks with one anchor. A mark's anchor does nothing without a base's, so it is part of what each base's rule says.
+priv fn LayoutReader.attachments(mut r: LayoutReader, mut b: RuleBook, table: [u8], at: u64, marks: [u32], mut out: Vec<FontRule>) fails { SweepError } {
+    let bases = r.covered_names(table, at + raw16(table, at + 4)?)?
+    let count = raw16(table, at + 6)?
+    let mark_array = at + raw16(table, at + 8)?
+    let base_array = at + raw16(table, at + 10)?
+    let classes: Vec<(u64, str, Vec<u32>)> = []
+    for index in 0..marks.len() {
+        let from = mark_array + 2 + 4 * index
+        let by = r.anchor(table, mark_array, from + 2)? ?? "none"
+        let class = raw16(table, from)?
+        let place: u64 = 0
+        while place < classes.len() && !(classes[place].0 == class && classes[place].1 == by) { place += 1 }
+        if place == classes.len() { classes.push((class, by, [])) }
+        classes[place].2.push(marks[index])
+    }
+    classes.sort_by() { left, right =>
+        let order = left.0.cmp(right.0)
+        if order == .Equal { left.1.cmp(right.1) } else { order }
+    }
+    let sets: Vec<u32> = []
+    for (_, _, held) in classes { sets.push(b.position(held)) }
+    for index in 0..bases.len() {
+        let name = bases[index]
+        if !b.glyphs.both[name] { continue }
+        for place in 0..classes.len() {
+            if sets[place] == 0 { continue }
+            let .Some(anchor) = r.anchor(table, base_array, base_array + 2 + 2 * (index * count + classes[place].0))? else { continue }
+            let does = "at $anchor by ${classes[place].1}"
+            let text = b.glyphs.texts[name].clone()
+            let base = b.single(name)
+            out.push(FontRule { said: "$text takes ${b.set_texts[sets[place]]} $does", title: "$text takes ${b.glyphs.few(b.sets.get(sets[place]))} $does", does, places: b.places.intern([base, sets[place]]), changes: 0, letters: b.glyphs.letter[name] })
+        }
+    }
+}
+
+/// The word of what a pair's two value records do.
+priv fn LayoutReader.pair_value(mut r: LayoutReader, mut b: RuleBook, table: [u8], at: u64, formats: [u64; 2]) -> u32 fails { SweepError } {
+    let first = r.value(table, at, formats[0])?
+    let second = r.value(table, at + 2 * formats[0].popcount(), formats[1])?
+    b.words.intern(if second == "nothing" { first } else { "$first and the second $second" }).id
+}
+
+/// A subtable of pair adjustments, less the glyphs only one font has, and what it says of each pair of its classes.
+priv fn LayoutReader.pairs(mut r: LayoutReader, mut b: RuleBook, table: [u8], at: u64, format: u64, mut said: Vec<str>) -> PairTable fails { SweepError } {
+    let covered = r.covered_names(table, at + raw16(table, at + 2)?)?
+    let formats: [u64; 2] = [raw16(table, at + 4)?, raw16(table, at + 6)?]
+    let size = 2 * (formats[0].popcount() + formats[1].popcount())
+    let out = PairTable { firsts: ams_kernel.WordMap.new(0), rows: [], seconds: [], values: [] }
+    if format == 1 {
+        for index in 0..covered.len() {
+            let name = covered[index]
+            let set = at + raw16(table, at + 10 + 2 * index)?
+            let seconds: ams_kernel.WordMap<u32> = ams_kernel.WordMap.new(0)
+            let from = out.values.len()
+            for pair in 0..raw16(table, set)? {
+                let place = set + 2 + pair * (2 + size)
+                let second = glyph_named(r.names, raw16(table, place)?)?
+                let given = r.pair_value(mut b, table, place + 2, formats)?
+                if !b.glyphs.both[name] || !b.glyphs.both[second] { continue }
+                said.push("${b.glyphs.texts[name]} before ${b.glyphs.texts[second]} by ${b.word(given)}")
+                let class = from
+                while class < out.values.len() && out.values[class] != given { class += 1 }
+                if class == out.values.len() { out.values.push(given) }
+                if seconds.get(rank_key(second)).is_none() { seconds.put(rank_key(second), (class - from).to_u32()) }
+            }
+            if !b.glyphs.both[name] { continue }
+            out.firsts.put(rank_key(name), out.rows.len().to_u32())
+            out.rows.push(PairRow { seconds: out.seconds.len().to_u32(), values_from: from.to_u32(), values_end: out.values.len().to_u32(), others: false })
+            out.seconds.push(move seconds)
+        }
+        return out
+    }
+    let lead_count = raw16(table, at + 12)?
+    let follow_count = raw16(table, at + 14)?
+    for row in 0..lead_count {
+        let from = out.values.len()
+        for column in 0..follow_count { out.values.push(r.pair_value(mut b, table, at + 16 + (row * follow_count + column) * size, formats)?) }
+        out.rows.push(PairRow { seconds: 0, values_from: from.to_u32(), values_end: out.values.len().to_u32(), others: true })
+    }
+    let firsts = r.classes_at(b.glyphs.texts.len(), table, at + raw16(table, at + 8)?)?
+    let seconds = r.classes_at(b.glyphs.texts.len(), table, at + raw16(table, at + 10)?)?
+    let leads: Vec<Vec<u32>> = []
+    for _ in 0..lead_count { leads.push([]) }
+    for name in covered {
+        let class = r.classes[firsts][name]
+        if !b.glyphs.both[name] || class.to_u64() >= lead_count { continue }
+        leads[class].push(name)
+        out.firsts.put(rank_key(name), class)
+    }
+    let follows: Vec<Vec<u32>> = []
+    for _ in 0..follow_count { follows.push([]) }
+    let held: ams_kernel.WordMap<u32> = ams_kernel.WordMap.new(0)
+    for name in 0..r.classes[seconds].len() {
+        let class = r.classes[seconds][name]
+        if class == 0 || !b.glyphs.both[name] || class.to_u64() >= follow_count { continue }
+        follows[class].push(name.to_u32())
+        held.put(rank_key(name.to_u32()), class)
+    }
+    out.seconds.push(move held)
+    for row in 0..lead_count {
+        leads[row].sort_unstable()
+        if leads[row].is_empty() { continue }
+        let lead = b.glyphs.joined(leads[row], " ")
+        for column in 0..follow_count {
+            let value = out.values[row * follow_count + column]
+            if (column > 0 && follows[column].is_empty()) || value == NOTHING { continue }
+            said.push("[$lead] before [${b.glyphs.joined(follows[column], " ")}] by ${b.word(value)}")
+        }
+    }
+    out
+}
+
+/// The positions of one contextual rule: the glyphs before the ones it changes, those, and the glyphs after them, each a set, the first list from the nearest glyph on.
+priv struct RuleContext {
+    before: Vec<u32>,
+    changed: Vec<u32>,
+    after: Vec<u32>,
+}
+
+priv fn RuleContext.push(mut c: RuleContext, part: u64, set: u32) { if part == 0 { c.before.push(set) } else if part == 1 { c.changed.push(set) } else { c.after.push(set) } }
+
+/// Reads a contextual subtable's rules, less those that only a glyph one font lacks can meet.
+priv fn LayoutReader.context(mut r: LayoutReader, mut b: RuleBook, table: [u8], at: u64, chained: bool, mut found: FoundRules) fails { SweepError } {
+    let format = raw16(table, at)?
+    let parts: (u64, u64) = if chained { (0, 3) } else { (1, 2) }
+    if format == 3 {
+        let from = at + 2
+        let lookups: u64 = if chained { 0 } else { raw16(table, from + 2)? }
+        let context = RuleContext { before: [], changed: [], after: [] }
+        for part in parts.0..parts.1 {
+            let count = raw16(table, from)?
+            from += if chained { 2 } else { 4 }
+            for offset in raw16_run(table, from, count)? { context.push(part, r.covered(mut b, table, at + offset)?) }
+            from += 2 * count
+        }
+        if chained {
+            lookups = raw16(table, from)?
+            from += 2
+        }
+        r.contextual_rule(mut b, table, move context, from, lookups, mut found)?
+        return
+    }
+    if format != 1 && format != 2 { fail sweep_failure("a contextual subtable is in format $format, which this does not read") }
+    let covered = r.covered_names(table, at + raw16(table, at + 2)?)?
+    let from = at + 4
+    // The class tables of the glyphs before, at and after, none in format 1.
+    let classed: [u64; 3] = [0; 3]
+    if format == 2 {
+        for part in parts.0..parts.1 {
+            classed[part] = raw16(table, from)?
+            from += 2
+        }
+    }
+    let sets = raw16_run(table, from + 2, raw16(table, from)?)?
+    for set in 0..sets.len() {
+        if sets[set] == 0 { continue }
+        let held: Vec<u32> = []
+        if format == 1 {
+            if set < covered.len() { held.push(covered[set]) }
+        } else if classed[1] == 0 {
+            if set == 0 { held = covered.clone() }
+        } else {
+            let classes = r.classes_at(b.glyphs.texts.len(), table, at + classed[1])?
+            for name in covered { if r.classes[classes][name].to_u64() == set { held.push(name) } }
+        }
+        let first = b.position(held)
+        let start = at + sets[set]
+        for rule in raw16_run(table, start + 2, raw16(table, start)?)? {
+            let place = start + rule
+            let context = RuleContext { before: [], changed: [first], after: [] }
+            let lookups: u64 = 0
+            for part in parts.0..parts.1 {
+                let count = raw16(table, place)?.saturating_sub(if part == 1 { 1 } else { 0 })
+                place += 2
+                if !chained {
+                    lookups = raw16(table, place)?
+                    place += 2
+                }
+                for value in raw16_run(table, place, count)? {
+                    let filled: u32 = ANY_OTHER
+                    if format == 1 {
+                        filled = b.position([glyph_named(r.names, value)?])
+                    } else if classed[part] != 0 {
+                        filled = r.class_position(mut b, table, at + classed[part], value)?
+                    }
+                    context.push(part, filled)
+                }
+                place += 2 * count
+            }
+            if chained {
+                lookups = raw16(table, place)?
+                place += 2
+            }
+            r.contextual_rule(mut b, table, move context, place, lookups, mut found)?
+        }
+    }
+}
+
+/// Reads one contextual rule, whose `count` records of what it applies are at `at`: spelled out where it substitutes a glyph that is no letter's, and else as a digest.
+priv fn LayoutReader.contextual_rule(mut r: LayoutReader, mut b: RuleBook, table: [u8], move context: RuleContext, at: u64, count: u64, mut found: FoundRules) fails { SweepError } {
+    let places: Vec<u32> = []
+    for place in 0..context.before.len() { places.push(context.before[context.before.len() - 1 - place]) }
+    let before = places.len()
+    places.append_copy(context.changed)
+    let changed_end = places.len()
+    places.append_copy(context.after)
+    // An empty set is the first list of a pool.
+    for set in places { if set == 0 { return } }
+    let does: str = ""
+    let applied: Vec<(u64, u64)> = []
+    for record in 0..count {
+        let position = raw16(table, at + 4 * record)?
+        let index = raw16(table, at + 2 + 4 * record)?
+        r.lookup(mut b, table, index)?
+        if record > 0 { does.push(", ") }
+        does.push("at $position: ${r.lookups[index].digest}")
+        applied.push((position, index))
+    }
+    if does.is_empty() { does = "nothing" }
+    let full: str = ""
+    b.push_places(mut full, places[0..before])
+    full.push(" | ")
+    b.push_places(mut full, places[before..changed_end])
+    full.push(" | ")
+    b.push_places(mut full, places[changed_end..])
+    full.push(": $does")
+    let letters = false
+    for set in context.changed { if set != ANY_OTHER { for name in b.sets.get(set) { letters = letters || b.glyphs.letter[name] } } }
+    if r.positions || letters {
+        found.contextual.push("\n${ams_kernel.sha256_hex(full)}")
+        return
+    }
+    let acts: Vec<str> = []
+    for (position, index) in applied {
+        if position >= context.changed.len() || context.changed[position] == ANY_OTHER { continue }
+        for rule in r.lookups[index].rules {
+            let sets = b.places.get(rule.places)
+            if sets.is_empty() { continue }
+            let meets = false
+            for name in b.sets.get(sets[0]) { meets = meets || holds_id(b.sets.get(context.changed[position]), name) }
+            if meets { acts.push(rule.line().to_owned()) }
+        }
+    }
+    let title = if acts.is_empty() { "${b.named_places(context.changed)} is kept as it is" } else { some_of(acts) }
+    if before > 0 { title.push(" after ${b.named_places(places[0..before])}") }
+    if changed_end < places.len() { title.push(" before ${b.named_places(places[changed_end..])}") }
+    for place in 0..places.len() { if places[place] == ANY_OTHER { places[place] = 0 } }
+    found.rules.push(FontRule { said: full, title, does, places: b.places.intern(places), changes: before, letters })
+}
+
+/// The features that a table's lookups are run for, in the order the lookups run, one for each lookup.
+pub fn running_order(table: [u8]) -> Vec<str> fails { SweepError } {
+    let list = raw16(table, 6)?
+    let runs: Vec<(u64, str)> = []
+    for index in 0..raw16(table, list)? {
+        let record = list + 2 + 6 * index
+        let name = raw_tag(table, record)?
+        let at = list + raw16(table, record + 4)?
+        for lookup in raw16_run(table, at + 4, raw16(table, at + 2)?)? { runs.push((lookup, name.clone())) }
+    }
+    runs.sort_by() { left, right =>
+        let order = left.0.cmp(right.0)
+        if order == .Equal { left.1.cmp(right.1) } else { order }
+    }
+    let out: Vec<str> = []
+    for at in 0..runs.len() { if at == 0 || runs[at].0 != runs[at - 1].0 || runs[at].1 != runs[at - 1].1 { out.push(runs[at].1.clone()) } }
+    out
+}
+
+/// Reads a layout table of one of the fonts, `side`. A font without the table has none of its features.
+pub fn read_layout(mut b: RuleBook, table: Option<[u8]>, positions: bool, side: u64, strings: FontNames) -> FontLayout fails { SweepError } {
+    let out = FontLayout { lookups: [], features: [], scripts: [], unread: [] }
+    let .Some(bytes) = table else { return out }
+    let r = LayoutReader.new(positions, b.glyphs.order[side], raw16(bytes, raw16(bytes, 8)?)?)
+    if raw16(bytes, 2)? != 0 && raw32(bytes, 10)? != 0 { r.note_unread("feature variations") }
+    let list = raw16(bytes, 6)?
+    let tags: Vec<str> = []
+    for index in 0..raw16(bytes, list)? {
+        let record = list + 2 + 6 * index
+        let tag = raw_tag(bytes, record)?
+        let at = list + raw16(bytes, record + 4)?
+        let indices = raw16_run(bytes, at + 4, raw16(bytes, at + 2)?)?
+        indices.sort_unstable()
+        let place = out.feature(tag) ?? out.features.len()
+        if place == out.features.len() { out.features.push(FontFeature { tag: tag.clone(), lookups: [], label: "" }) }
+        for lookup in indices {
+            r.lookup(mut b, bytes, lookup)?
+            let held: view FontLookup = r.lookups[lookup]
+            if held.contextual.is_some() || !held.rules.is_empty() || !held.pairs.is_empty() { out.features[place].lookups.push(lookup.to_u32()) }
+        }
+        let parameters = raw16(bytes, at)?
+        if parameters != 0 && tag.starts_with("ss") {
+            out.features[place].label = strings.said(raw16(bytes, at + parameters + 2)?)
+        } else if parameters != 0 {
+            r.note_unread("the parameters of $tag")
+        }
+        tags.push(tag)
+    }
+    read_scripts(bytes, tags, mut out.scripts)?
+    out.features.sort_by() { left, right => left.tag.cmp(right.tag) }
+    out.unread = std.mem.take(mut r.unread)
+    out.unread.sort()
+    out.lookups = std.mem.take(mut r.lookups)
+    out
+}
+
+/// Which scripts and languages of a layout table list each feature.
+priv fn read_scripts(table: [u8], tags: [str], mut out: Vec<str>) fails { SweepError } {
+    let list = raw16(table, 4)?
+    for index in 0..raw16(table, list)? {
+        let record = list + 2 + 6 * index
+        let script = raw_tag(table, record)?
+        let at = list + raw16(table, record + 4)?
+        let languages: Vec<(str, u64)> = []
+        let fallback = raw16(table, at)?
+        if fallback != 0 { languages.push(("default", at + fallback)) }
+        for language in 0..raw16(table, at + 2)? {
+            let own = at + 4 + 6 * language
+            languages.push((raw_tag(table, own)?, at + raw16(table, own + 4)?))
+        }
+        for (language, from) in languages {
+            let required = raw16(table, from + 2)?
+            let listed = raw16_run(table, from + 6, raw16(table, from + 4)?)?
+            if required != 0xFFFF { listed.push(required) }
+            for feature in listed {
+                if feature >= tags.len() { fail sweep_failure("a language lists feature $feature, past the feature list") }
+                out.push("${tags[feature]} for ${script.trim()} ${language.trim()}")
+            }
+        }
+    }
+    out.sort()
+    out.dedup()
+}

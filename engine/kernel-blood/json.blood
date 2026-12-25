@@ -1,0 +1,412 @@
+// A strict JSON reader for the documents the kernel is handed. A parsed document is one arena: a value is a node id, and an array or object is a range of the arena's child list, so reading a document allocates no tree.
+//
+// The reader accepts and refuses what serde_json does, with its wording and positions, since a caller shows those messages: at most 127 levels of nesting, no lone surrogate escape, and a repeated key keeps its first place and its last value. A number keeps its text, and its reader decides what fits.
+namespace ams_kernel
+
+/// What a JSON value is.
+@derive(Copy, Eq)
+pub enum JsonKind { Null, False, True, Number, String, Array, Object }
+
+/// The value's kind and where the rest of it is: a number's or string's text, or the first and the count of its entries.
+@derive(Copy)
+priv struct JsonNode {
+    kind: JsonKind,
+    start: u32,
+    len: u32,
+}
+
+/// A parsed document.
+pub struct Json {
+    priv nodes: Vec<JsonNode>,
+    /// An array's entries as node ids, an object's as a key's text id and then its value's node id.
+    priv children: Vec<u32>,
+    priv texts: Vec<str>,
+    /// The document's own value.
+    pub root: u32,
+}
+
+/// A text that is not one JSON document, with serde_json's wording and its position.
+pub struct JsonError {
+    pub message: str,
+}
+
+pub fn Json.kind(doc: Json, node: u32) -> JsonKind { doc.nodes[node].kind }
+
+/// The text of a string or a number.
+pub fn Json.text(doc: Json, node: u32) -> view str from { doc } { doc.texts[doc.nodes[node].start] }
+
+/// How many entries an array or an object has.
+pub fn Json.len(doc: Json, node: u32) -> u64 { doc.nodes[node].len.to_u64() }
+
+/// An array's entry.
+pub fn Json.item(doc: Json, node: u32, at: u64) -> u32 { doc.children[doc.nodes[node].start.to_u64() + at] }
+
+/// The key of an object's entry.
+pub fn Json.key(doc: Json, node: u32, at: u64) -> view str from { doc } {
+    doc.texts[doc.children[doc.nodes[node].start.to_u64() + at * 2]]
+}
+
+/// The id of the key of an object's entry, which `text_at` reads.
+pub fn Json.key_id(doc: Json, node: u32, at: u64) -> u32 { doc.children[doc.nodes[node].start.to_u64() + at * 2] }
+
+pub fn Json.text_at(doc: Json, id: u32) -> view str from { doc } { doc.texts[id] }
+
+/// The value of an object's entry.
+pub fn Json.value(doc: Json, node: u32, at: u64) -> u32 {
+    doc.children[doc.nodes[node].start.to_u64() + at * 2 + 1]
+}
+
+/// The value an object holds under `key`.
+pub fn Json.field(doc: Json, node: u32, key: str) -> Option<u32> {
+    for at in 0..doc.len(node) {
+        if doc.key(node, at) == key { return .Some(doc.value(node, at)) }
+    }
+    .None
+}
+
+/// How many values the document holds, whose ids count up from zero.
+pub fn Json.count(doc: Json) -> u64 { doc.nodes.len() }
+
+/// Gives a string or a number another text.
+pub fn Json.set_text(mut doc: Json, node: u32, text: str) {
+    assert doc.nodes[node].kind == .Number || doc.nodes[node].kind == .String
+    let id = doc.nodes[node].start.to_u64()
+    doc.texts[id] = text.clone()
+}
+
+/// What a value is, as the messages say it.
+pub fn Json.shape(doc: Json, node: u32) -> str {
+    match doc.kind(node) {
+        .Null => "null",
+        .False | .True => "a boolean",
+        .Number => "a number",
+        .String => "a string",
+        .Array => "an array",
+        .Object => "an object",
+    }
+}
+
+priv struct JsonReader {
+    at: u64,
+    depth: u64,
+    doc: Json,
+    /// The entries of the arrays and objects that are still open.
+    open: Vec<u32>,
+    /// Whether a repeated key is refused as it is read.
+    strict: bool,
+    /// Whether a repeated key is refused once its value is read.
+    strict_after: bool,
+}
+
+/// Parses one document.
+pub fn parse_json(text: str) -> Json fails { JsonError } { parse_json_as(text, false, false)? }
+
+/// Parses one document that holds no key twice in one object. The refusal of one that does names the key and the place.
+pub fn parse_unique_json(text: str) -> Json fails { JsonError } { parse_json_as(text, true, false)? }
+
+/// Parses one document as [`parse_unique_json`] does, with a repeated key refused only once its value is read: a fault inside that value is the one told, and the place is past the value.
+pub fn parse_unique_json_by_value(text: str) -> Json fails { JsonError } { parse_json_as(text, false, true)? }
+
+priv fn parse_json_as(text: str, strict: bool, strict_after: bool) -> Json fails { JsonError } {
+    let r = JsonReader { at: 0, depth: 128, doc: Json { nodes: [], children: [], texts: [], root: 0 }, open: [], strict, strict_after }
+    r.doc.nodes.reserve(text.len() / 12)
+    let s: [u8] = text
+    let root = r.read_value(text, s)?
+    skip_blanks(mut r.at, s)
+    if r.at < s.len() { fail json_error(s, r.at + 1, "trailing characters") }
+    r.doc.root = root
+    r.doc
+}
+
+/// The error at a byte offset, counted as serde_json counts it: the line, and the bytes since its start.
+priv fn json_error(s: [u8], at: u64, message: str) -> JsonError {
+    let end = if at < s.len() { at } else { s.len() }
+    let line: u64 = 1
+    let start: u64 = 0
+    for i in 0..end {
+        if s[i] == '\n' {
+            line += 1
+            start = i + 1
+        }
+    }
+    JsonError { message: "$message at line $line column ${end - start}" }
+}
+
+priv fn skip_blanks(mut at: u64, s: [u8]) {
+    while at < s.len() && (s[at] == ' ' || s[at] == '\n' || s[at] == '\t' || s[at] == '\r') { at += 1 }
+}
+
+priv fn JsonReader.add(mut r: JsonReader, kind: JsonKind, start: u64, len: u64) -> u32 {
+    r.doc.nodes.push(JsonNode { kind, start: start.to_u32(), len: len.to_u32() })
+    (r.doc.nodes.len() - 1).to_u32()
+}
+
+priv fn JsonReader.read_word(mut r: JsonReader, s: [u8], word: [u8], kind: JsonKind) -> u32 fails { JsonError } {
+    r.at += 1
+    for expected in word {
+        if r.at >= s.len() { fail json_error(s, r.at, "EOF while parsing a value") }
+        r.at += 1
+        if s[r.at - 1] != expected { fail json_error(s, r.at, "expected ident") }
+    }
+    r.add(kind, 0, 0)
+}
+
+priv fn JsonReader.read_value(mut r: JsonReader, text: str, s: [u8]) -> u32 fails { JsonError } {
+    skip_blanks(mut r.at, s)
+    if r.at >= s.len() { fail json_error(s, r.at + 1, "EOF while parsing a value") }
+    match s[r.at] {
+        'n' => r.read_word(s, b"ull", .Null)?,
+        't' => r.read_word(s, b"rue", .True)?,
+        'f' => r.read_word(s, b"alse", .False)?,
+        '"' => {
+            r.at += 1
+            let id = r.read_string(text, s)?
+            r.add(.String, id, 0)
+        }
+        '[' => r.read_array(text, s)?,
+        '{' => r.read_object(text, s)?,
+        b => {
+            if b != '-' && (b < '0' || b > '9') { fail json_error(s, r.at + 1, "expected value") }
+            r.read_number(text, s)?
+        }
+    }
+}
+
+priv fn is_digit_at(s: [u8], at: u64) -> bool { at < s.len() && s[at] >= '0' && s[at] <= '9' }
+
+/// A number as a message quotes it: with its digits as they are written and an exponent as `e` and a sign. `mark` is where the exponent starts.
+priv fn number_text(move written: str, mark: Option<u64>) -> str {
+    let .Some(at) = mark else { return written }
+    let sign = if written.byte(at + 1) == '+' || written.byte(at + 1) == '-' { "" } else { "+" }
+    "${written[..at]}e$sign${written[at + 1..]}"
+}
+
+priv fn JsonReader.read_number(mut r: JsonReader, text: str, s: [u8]) -> u32 fails { JsonError } {
+    let start = r.at
+    if s[r.at] == '-' { r.at += 1 }
+    if r.at >= s.len() { fail json_error(s, r.at, "EOF while parsing a value") }
+    r.at += 1
+    if s[r.at - 1] == '0' {
+        if is_digit_at(s, r.at) { fail json_error(s, r.at + 1, "invalid number") }
+    } else if is_digit_at(s, r.at - 1) {
+        while is_digit_at(s, r.at) { r.at += 1 }
+    } else {
+        fail json_error(s, r.at, "invalid number")
+    }
+    if r.at < s.len() && s[r.at] == '.' {
+        r.at += 1
+        if !is_digit_at(s, r.at) {
+            fail json_error(s, r.at + 1, if r.at < s.len() { "invalid number" } else { "EOF while parsing a value" })
+        }
+        while is_digit_at(s, r.at) { r.at += 1 }
+    }
+    let mark: Option<u64> = .None
+    if r.at < s.len() && (s[r.at] == 'e' || s[r.at] == 'E') {
+        mark = .Some(r.at)
+        r.at += 1
+        if r.at < s.len() && (s[r.at] == '+' || s[r.at] == '-') { r.at += 1 }
+        if r.at >= s.len() { fail json_error(s, r.at, "EOF while parsing a value") }
+        r.at += 1
+        if !is_digit_at(s, r.at - 1) { fail json_error(s, r.at, "invalid number") }
+        while is_digit_at(s, r.at) { r.at += 1 }
+    }
+    let written = text[start..r.at].clone()
+    r.doc.texts.push(number_text(written, mark.map { move at => at - start }))
+    r.add(.Number, r.doc.texts.len() - 1, 0)
+}
+
+/// Reads a string whose opening quote is behind the reader, and answers its text's id.
+priv fn JsonReader.read_string(mut r: JsonReader, text: str, s: [u8]) -> u64 fails { JsonError } {
+    let from = r.at
+    while r.at < s.len() && s[r.at] != '"' && s[r.at] != '\\' && s[r.at] >= ' ' { r.at += 1 }
+    if r.at < s.len() && s[r.at] == '"' {
+        r.doc.texts.push(text[from..r.at].clone())
+        r.at += 1
+        return r.doc.texts.len() - 1
+    }
+    let out: str = ""
+    loop {
+        if from < r.at { out.push(text[from..r.at]) }
+        if r.at >= s.len() { fail json_error(s, r.at, "EOF while parsing a string") }
+        r.at += 1
+        match s[r.at - 1] {
+            '"' => break,
+            '\\' => r.read_escape(s, mut out)?,
+            _ => fail json_error(s, r.at, "control character (\\u0000-\\u001F) found while parsing a string"),
+        }
+        from = r.at
+        while r.at < s.len() && s[r.at] != '"' && s[r.at] != '\\' && s[r.at] >= ' ' { r.at += 1 }
+    }
+    r.doc.texts.push(move out)
+    r.doc.texts.len() - 1
+}
+
+priv fn JsonReader.read_escape(mut r: JsonReader, s: [u8], mut out: str) fails { JsonError } {
+    if r.at >= s.len() { fail json_error(s, r.at, "EOF while parsing a string") }
+    r.at += 1
+    match s[r.at - 1] {
+        '"' => out.push("\""),
+        '\\' => out.push("\\"),
+        '/' => out.push("/"),
+        'b' => out.push_scalar(8),
+        'f' => out.push_scalar(12),
+        'n' => out.push("\n"),
+        'r' => out.push("\r"),
+        't' => out.push("\t"),
+        'u' => {
+            let unit = r.read_hex_unit(s)?
+            if unit >= 0xDC00 && unit <= 0xDFFF { fail json_error(s, r.at, "lone leading surrogate in hex escape") }
+            if unit < 0xD800 || unit > 0xDBFF {
+                out.push_scalar(unit)
+                return
+            }
+            for expected in b"\\u" {
+                if r.at >= s.len() { fail json_error(s, r.at, "EOF while parsing a string") }
+                r.at += 1
+                if s[r.at - 1] != expected { fail json_error(s, r.at, "unexpected end of hex escape") }
+            }
+            let low = r.read_hex_unit(s)?
+            if low < 0xDC00 || low > 0xDFFF { fail json_error(s, r.at, "lone leading surrogate in hex escape") }
+            out.push_scalar(0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00))
+        }
+        _ => fail json_error(s, r.at, "invalid escape"),
+    }
+}
+
+priv fn JsonReader.read_hex_unit(mut r: JsonReader, s: [u8]) -> u32 fails { JsonError } {
+    if r.at + 4 > s.len() { fail json_error(s, s.len(), "EOF while parsing a string") }
+    let unit: u32 = 0
+    r.at += 4
+    for i in r.at - 4..r.at {
+        let b: u8 = s[i]
+        let digit: u8 = if b >= '0' && b <= '9' {
+            b - '0'
+        } else if b >= 'a' && b <= 'f' {
+            b - 'a' + 10
+        } else if b >= 'A' && b <= 'F' {
+            b - 'A' + 10
+        } else {
+            fail json_error(s, r.at, "invalid escape")
+        }
+        unit = unit * 16 + digit.to_u32()
+    }
+    unit
+}
+
+priv fn JsonReader.enter(mut r: JsonReader, s: [u8]) fails { JsonError } {
+    r.depth -= 1
+    if r.depth == 0 { fail json_error(s, r.at + 1, "recursion limit exceeded") }
+    r.at += 1
+}
+
+/// Moves the entries read since `mark` into the arena and answers their node.
+priv fn JsonReader.close(mut r: JsonReader, kind: JsonKind, mark: u64, count: u64) -> u32 {
+    r.at += 1
+    r.depth += 1
+    let start = r.doc.children.len()
+    for i in mark..r.open.len() { r.doc.children.push(r.open[i]) }
+    r.open.truncate(mark)
+    r.add(kind, start, count)
+}
+
+priv fn JsonReader.read_array(mut r: JsonReader, text: str, s: [u8]) -> u32 fails { JsonError } {
+    r.enter(s)?
+    let mark = r.open.len()
+    let count: u64 = 0
+    loop {
+        skip_blanks(mut r.at, s)
+        if r.at >= s.len() { fail json_error(s, r.at + 1, "EOF while parsing a list") }
+        if s[r.at] == ']' { break }
+        if count > 0 {
+            if s[r.at] != ',' { fail json_error(s, r.at + 1, "expected `,` or `]`") }
+            r.at += 1
+            skip_blanks(mut r.at, s)
+            if r.at >= s.len() { fail json_error(s, r.at + 1, "EOF while parsing a value") }
+            if s[r.at] == ']' { fail json_error(s, r.at + 1, "trailing comma") }
+        }
+        let item = r.read_value(text, s)?
+        r.open.push(item)
+        count += 1
+    }
+    r.close(.Array, mark, count)
+}
+
+/// The refusal of a repeated key where the reader stands. The object's end counts into the position where it comes next.
+priv fn JsonReader.repeated_key(r: JsonReader, s: [u8], key: u64) -> JsonError { json_error(s, if r.at < s.len() && s[r.at] == '}' { r.at + 1 } else { r.at }, "an object holds ${debug_str(r.doc.texts[key])} twice") }
+
+priv fn JsonReader.read_object(mut r: JsonReader, text: str, s: [u8]) -> u32 fails { JsonError } {
+    r.enter(s)?
+    let mark = r.open.len()
+    let count: u64 = 0
+    // The keys read so far, kept only once there are too many to compare one by one.
+    let seen: Map<str, u64> = Map.new()
+    let first: bool = true
+    loop {
+        skip_blanks(mut r.at, s)
+        if r.at >= s.len() { fail json_error(s, r.at + 1, "EOF while parsing an object") }
+        if s[r.at] == '}' { break }
+        if !first {
+            if s[r.at] != ',' { fail json_error(s, r.at + 1, "expected `,` or `}`") }
+            r.at += 1
+            skip_blanks(mut r.at, s)
+            if r.at >= s.len() { fail json_error(s, r.at + 1, "EOF while parsing a value") }
+            if s[r.at] == '}' { fail json_error(s, r.at + 1, "trailing comma") }
+        }
+        first = false
+        if s[r.at] != '"' { fail json_error(s, r.at + 1, "key must be a string") }
+        r.at += 1
+        let key = r.read_string(text, s)?
+        skip_blanks(mut r.at, s)
+        if r.strict {
+            let known = false
+            if count < 24 {
+                for i in 0..count { known = known || r.doc.texts[r.open[mark + i * 2]] == r.doc.texts[key] }
+            } else {
+                if seen.is_empty() {
+                    for i in 0..count { seen.insert(r.doc.texts[r.open[mark + i * 2]].clone(), i) }
+                }
+                known = seen.contains(r.doc.texts[key])
+            }
+            if known { fail r.repeated_key(s, key) }
+        }
+        if r.at >= s.len() { fail json_error(s, r.at + 1, "EOF while parsing an object") }
+        if s[r.at] != ':' { fail json_error(s, r.at + 1, "expected `:`") }
+        r.at += 1
+        let value = r.read_value(text, s)?
+        let held: Option<u64> = .None
+        if count < 24 {
+            for i in 0..count {
+                if r.doc.texts[r.open[mark + i * 2]] == r.doc.texts[key] { held = .Some(i) }
+            }
+        } else {
+            if seen.is_empty() {
+                for i in 0..count { seen.insert(r.doc.texts[r.open[mark + i * 2]].clone(), i) }
+            }
+            held = seen.lookup(r.doc.texts[key])
+        }
+        if held is .Some(i) {
+            if r.strict_after {
+                skip_blanks(mut r.at, s)
+                fail r.repeated_key(s, key)
+            }
+            r.open[mark + i * 2 + 1] = value
+        } else {
+            if !seen.is_empty() { seen.insert(r.doc.texts[key].clone(), count) }
+            r.open.push(key.to_u32())
+            r.open.push(value)
+            count += 1
+        }
+    }
+    r.close(.Object, mark, count)
+}
+
+test "a number keeps its digits, and its exponent gets a sign" {
+    let cases: Vec<(str, str)> = [
+        ("1e400", "1e+400"), ("1E5", "1e+5"), ("-2.50E-07", "-2.50e-07"), ("3e+4", "3e+4"), ("-0", "-0"), ("-0.0", "-0.0"), ("-0e1", "-0e+1"), ("0", "0"),
+        ("123456789012345678901234567890", "123456789012345678901234567890"), ("1.10", "1.10"),
+    ]
+    for case in cases {
+        let doc = parse_json("[${case.0}, 7]")?
+        assert doc.text(doc.item(doc.root, 0)) == case.1 && doc.text(doc.item(doc.root, 1)) == "7"
+    }
+}

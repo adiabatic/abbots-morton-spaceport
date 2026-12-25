@@ -1,0 +1,262 @@
+// What read-back holds Bold to, which is Regular: the same layout tables and cmap byte for byte, the same `usMaxContext`, glyph order and advances, and every glyph drawn as Regular's with each filled run widened by the overstrike to the right. Also the ink of a glyph, and the glyph-facts sidecar against the glyph order.
+//
+// An outline is compared as horizontal bands: its own y coordinates cut it, and the nonzero winding of the vertical edges at a band's middle gives the band's filled runs. A run with no width is no ink. Adjacent bands with the same runs are joined, so that outlines cut at different places compare alike.
+namespace ams_build
+
+priv const OVERSTRIKE: i64 = READ_PIXEL / 2
+
+/// The tables Bold holds byte for byte as Regular does.
+priv const SHARED_TABLES: [str; 4] = ["GDEF", "GSUB", "GPOS", "cmap"]
+
+/// A band of an outline: its bottom and top, and its filled runs, a run of [`InkBands.runs`].
+@derive(Copy)
+pub struct InkBand {
+    pub bottom: i64,
+    pub top: i64,
+    pub filled: OtfRun,
+}
+
+/// An outline as bands from the bottom up, each with its filled runs from left to right.
+pub struct InkBands {
+    pub bands: Vec<InkBand>,
+    pub runs: Vec<(i64, i64)>,
+}
+
+pub fn InkBands.new() -> InkBands { InkBands { bands: [], runs: [] } }
+
+/// A vertical edge, with 1 for one the outline goes up along and -1 for one it goes down along.
+@derive(Copy)
+priv struct InkEdge {
+    x: i64,
+    bottom: i64,
+    top: i64,
+    step: i64,
+}
+
+/// Adds a line's vertical edge, or refuses a diagonal one.
+priv fn push_edge(mut edges: Vec<InkEdge>, name: str, x0: i64, y0: i64, x1: i64, y1: i64) fails { BuildError } {
+    if x0 != x1 && y0 != y1 { fail build_failure("$name: the outline holds a diagonal line, which no pixel outline draws") }
+    if y0 != y1 { edges.push(InkEdge { x: x0, bottom: std.num.min(y0, y1), top: std.num.max(y0, y1), step: if y1 > y0 { 1 } else { -1 } }) }
+}
+
+/// The filled bands of an outline.
+pub fn ink_bands(name: str, ops: [CffOp]) -> InkBands fails { BuildError } {
+    let edges: Vec<InkEdge> = []
+    let no_place: i64 = 0
+    let begun = false
+    let start = (no_place, no_place)
+    let current = (no_place, no_place)
+    for op in ops {
+        let to = (op.x.to_i64(), op.y.to_i64())
+        if op.kind == .MoveTo {
+            begun = true
+            start = to
+            current = to
+        } else if begun && op.kind == .LineTo {
+            push_edge(mut edges, name, current.0, current.1, to.0, to.1)?
+            current = to
+        } else if begun && op.kind == .ClosePath {
+            push_edge(mut edges, name, current.0, current.1, start.0, start.1)?
+            current = start
+        } else {
+            let operator = match op.kind {
+                .MoveTo => "moveTo",
+                .LineTo => "lineTo",
+                .CurveTo => "curveTo",
+                .ClosePath => "closePath",
+            }
+            fail build_failure("$name: the outline holds a $operator, which no pixel outline draws")
+        }
+    }
+    let ys: Vec<i64> = []
+    for edge in edges {
+        ys.push(edge.bottom)
+        ys.push(edge.top)
+    }
+    ys.sort()
+    ys.dedup()
+    // Of two edges at one x, the one that goes down comes first.
+    edges.sort_by() { a, b => if a.x == b.x { a.step.cmp(b.step) } else { a.x.cmp(b.x) } }
+    let out = InkBands.new()
+    for at in 1..ys.len() {
+        let bottom = ys[at - 1]
+        let top = ys[at]
+        let from = list_place(out.runs.len())
+        let winding: i64 = 0
+        let left: i64 = 0
+        for edge in edges {
+            if edge.bottom > bottom || edge.top < top { continue }
+            if winding == 0 { left = edge.x }
+            winding += edge.step
+            if winding == 0 && left < edge.x { out.runs.push((left, edge.x)) }
+        }
+        out.bands.push(InkBand { bottom, top, filled: OtfRun { from, to: list_place(out.runs.len()) } })
+    }
+    out
+}
+
+/// The bands with every run widened by the overstrike to the right, and runs that then touch or overlap made one.
+priv fn overstruck(held: InkBands) -> InkBands {
+    let out = InkBands.new()
+    for band in held.bands {
+        let from = out.runs.len()
+        for run in band.filled.of(held.runs) {
+            if out.runs.len() > from {
+                let last = out.runs[out.runs.len() - 1]
+                if run.0 <= last.1 {
+                    out.runs[out.runs.len() - 1] = (last.0, std.num.max(last.1, run.1 + OVERSTRIKE))
+                    continue
+                }
+            }
+            out.runs.push((run.0, run.1 + OVERSTRIKE))
+        }
+        out.bands.push(InkBand { bottom: band.bottom, top: band.top, filled: OtfRun { from: list_place(from), to: list_place(out.runs.len()) } })
+    }
+    out
+}
+
+/// The bands with adjacent ones that have the same runs joined, and those with no run left out.
+pub fn coalesced(held: InkBands) -> InkBands {
+    let out = InkBands.new()
+    for band in held.bands {
+        if band.filled.len() == 0 { continue }
+        if !out.bands.is_empty() {
+            let last = out.bands[out.bands.len() - 1]
+            if last.top == band.bottom && last.filled.of(out.runs) == band.filled.of(held.runs) {
+                out.bands[out.bands.len() - 1] = InkBand { bottom: last.bottom, top: band.top, filled: last.filled }
+                continue
+            }
+        }
+        let from = list_place(out.runs.len())
+        push_items(mut out.runs, band.filled.of(held.runs))
+        out.bands.push(InkBand { bottom: band.bottom, top: band.top, filled: OtfRun { from, to: list_place(out.runs.len()) } })
+    }
+    out
+}
+
+/// Whether two outlines hold the same bands with the same runs.
+pub fn same_bands(one: InkBands, other: InkBands) -> bool {
+    if one.bands.len() != other.bands.len() { return false }
+    for at in 0..one.bands.len() {
+        let a = one.bands[at]
+        let b = other.bands[at]
+        if a.bottom != b.bottom || a.top != b.top || a.filled.of(one.runs) != b.filled.of(other.runs) { return false }
+    }
+    true
+}
+
+/// The box around a drawing.
+@derive(Copy, Eq)
+pub struct InkBounds {
+    pub left: i64,
+    pub bottom: i64,
+    pub right: i64,
+    pub top: i64,
+}
+
+/// The box around every point of a glyph's outline, or none for a glyph that draws nothing.
+pub fn ink_bounds(font: ReadFont, name: str, glyph: u64) -> Option<InkBounds> fails { BuildError } {
+    let ops: Vec<CffOp> = []
+    font.cff.draw(font.file.data, name, glyph, mut ops)?
+    let found: Option<InkBounds> = .None
+    for op in ops {
+        if op.kind == .ClosePath { continue }
+        if op.kind == .CurveTo { fail build_failure("the outline of $name holds a curve, which no pixel outline draws") }
+        let x = op.x.to_i64()
+        let y = op.y.to_i64()
+        found = if found is .Some(b) { .Some(InkBounds { left: std.num.min(b.left, x), bottom: std.num.min(b.bottom, y), right: std.num.max(b.right, x), top: std.num.max(b.top, y) }) } else { .Some(InkBounds { left: x, bottom: y, right: x, top: y }) }
+    }
+    found
+}
+
+/// Holds Bold to Regular, and adds what was compared to the report.
+pub fn verify_bold(mut ctx: ReadCtx, regular: ReadFont, bold: ReadFont, mut checked: ReadChecked) fails { BuildError } {
+    let stage = "bold"
+    for tag in SHARED_TABLES {
+        let one = regular.file.find_table(tag)
+        let other = bold.file.find_table(tag)
+        if one.is_some() != other.is_some() { ctx.diverge("$stage: $tag is in one font and not the other") }
+        if one is .Some(a) { if other is .Some(b) { if regular.table_bytes(a) != bold.table_bytes(b) { ctx.diverge("$stage: Bold's $tag is not byte for byte Regular's") } } }
+    }
+    if regular.max_context != bold.max_context { ctx.diverge("$stage: Bold's usMaxContext ${bold.max_context} is not Regular's ${regular.max_context}") }
+    let pen = report_pen(2)
+    pen.begin_map()
+    pen.key("glyphs")
+    if regular.names != bold.names {
+        ctx.diverge("$stage: Bold's glyph order is not Regular's")
+        pen.count(0)
+    } else {
+        let widened: u64 = 0
+        let ops: Vec<CffOp> = []
+        for glyph in 0..regular.names.len() {
+            let name = regular.names[glyph]
+            if regular.advances[glyph] != bold.advances[glyph] { ctx.diverge("$stage: $name advances ${bold.advances[glyph]} in Bold and ${regular.advances[glyph]} in Regular") }
+            regular.cff.draw(regular.file.data, name, glyph, mut ops)?
+            let expected = widened_bands(name, ops) catch {
+                BuildError { message } => {
+                    ctx.diverge("$stage: $message")
+                    continue
+                },
+            }
+            let drawn = drawn_bands(bold, name, glyph, mut ops) catch {
+                BuildError { message } => {
+                    ctx.diverge("$stage: $message")
+                    continue
+                },
+            }
+            if !same_bands(coalesced(drawn), expected) {
+                ctx.diverge("$stage: Bold's $name is not Regular's outline widened $OVERSTRIKE units to the right")
+            } else if !expected.bands.is_empty() {
+                widened += 1
+            }
+        }
+        pen.count(regular.names.len())
+        pen.key("overstruck")
+        pen.count(widened)
+        pen.key("overstrike")
+        pen.int(OVERSTRIKE)
+    }
+    pen.end_map()
+    checked.written("bold", mut pen)
+}
+
+/// Regular's outline as Bold has to draw it.
+priv fn widened_bands(name: str, ops: [CffOp]) -> InkBands fails { BuildError } { coalesced(overstruck(ink_bands(name, ops)?)) }
+
+priv fn drawn_bands(font: ReadFont, name: str, glyph: u64, mut ops: Vec<CffOp>) -> InkBands fails { BuildError } {
+    font.cff.draw(font.file.data, name, glyph, mut ops)?
+    ink_bands(name, ops)?
+}
+
+/// The names of a list in order, each once.
+priv fn distinct_names(mut names: Vec<str>) -> Vec<str> {
+    names.sort_by() { a, b => a.cmp(b) }
+    names.dedup()
+    std.mem.take(mut names)
+}
+
+priv fn first_names(names: [str]) -> str { repr_texts(names[0..std.num.min(names.len(), 5)]) }
+
+/// What is wrong with a sidecar that does not name every glyph of the font that draws a rune, or names one the font lacks. A glyph draws a rune when its name up to the first dot is the rune's.
+pub fn check_coverage(order: [str], named: [str], runes: [str]) -> Option<str> {
+    let facts: Set<str> = Set.new()
+    for name in named { facts.insert(name.clone()) }
+    let known: Set<str> = Set.new()
+    for rune in runes { known.insert(rune.clone()) }
+    let held: Set<str> = Set.new()
+    let missing: Vec<str> = []
+    for name in order {
+        held.insert(name.clone())
+        let end = std.bytes.find_byte(name, 0, name.len(), '.')
+        if known.contains(name[0..end]) && !facts.contains(name) { missing.push(name.clone()) }
+    }
+    let extra: Vec<str> = []
+    for name in named { if !held.contains(name) { extra.push(name.clone()) } }
+    if missing.is_empty() && extra.is_empty() { return .None }
+    let lacking = distinct_names(mut missing)
+    let strange = distinct_names(mut extra)
+    let parts: Vec<str> = []
+    if !lacking.is_empty() { parts.push("no facts for ${lacking.len()} rune glyph(s) of the font, ${first_names(lacking)}") }
+    if !strange.is_empty() { parts.push("facts for ${strange.len()} glyph(s) the font lacks, ${first_names(strange)}") }
+    .Some("the glyph-facts sidecar does not cover the font: ${std.text.join(parts, "; ")}")
+}

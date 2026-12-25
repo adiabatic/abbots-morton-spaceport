@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern_glyphs.py::TestTheLoader::test_a_mark_s_kern_list_loads_as_its_records",
+ "omissions": false
+}

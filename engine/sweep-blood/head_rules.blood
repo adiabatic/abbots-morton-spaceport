@@ -1,0 +1,156 @@
+// The rules of a build's windows head line: each rule's input and the tokens of its certificate. The line is megabytes of JSON, mostly rules whose slots list every member, so it is read front to back, keeping only what the readers here use.
+namespace ams_sweep
+
+/// What a head line says of its rules.
+pub struct HeadRules {
+    /// The line's `inputs` stamp.
+    pub stamp: str,
+    /// The names among the inputs and tokens, each once.
+    priv names: Vec<str>,
+    priv name_ids: Map<str, u32>,
+    /// Each rule's input, as a name.
+    priv inputs: Vec<u32>,
+    /// Every certificate's tokens, as names, and where each certificate ends among them.
+    priv tokens: Vec<u32>,
+    priv ends: Vec<u64>,
+}
+
+/// How many rules there are.
+pub fn HeadRules.len(rules: HeadRules) -> u64 { rules.inputs.len() }
+
+pub fn HeadRules.input(rules: HeadRules, rule: u64) -> view str from { rules } { rules.names[rules.inputs[rule]] }
+
+/// The tokens of a rule's certificate.
+pub fn HeadRules.certificate(rules: HeadRules, rule: u64) -> Vec<str> {
+    let from: u64 = if rule == 0 { 0 } else { rules.ends[rule - 1] }
+    let out: Vec<str> = Vec.with_capacity(rules.ends[rule] - from)
+    for at in from..rules.ends[rule] { out.push(rules.names[rules.tokens[at]].clone()) }
+    out
+}
+
+/// Reads the rules of a configuration's windows head and head file, the head file being the one the head records and its line's configuration and inputs the ones expected.
+pub fn read_head_rules(config: str, head_path: str, path: str) -> HeadRules needs { std.sys.Fs } fails { SweepError } {
+    let head = read_windows_head(head_path)?
+    let line = head_file_text(head, head_path, path)?
+    let end = line.len()
+    if end == 0 || std.bytes.find_byte(line, 0, end, '\n') != end - 1 { fail sweep_failure("$path is not one line") }
+    if !line.starts_with(WINDOWS_MARKER) { fail sweep_failure("$path is not an ams-windows/3 head line") }
+    let read = try HeadRules.of(line[WINDOWS_MARKER.len()..end - 1], config, head.inputs)
+    match move read {
+        .Ok(rules) => rules,
+        .Err(error) => fail sweep_failure("$path: the head line ${error.message}"),
+    }
+}
+
+/// Unpacks a head file, with what is wrong with it told as its reader's caller shows it.
+priv fn head_file_text(head: WindowsHead, head_path: str, path: str) -> str needs { std.sys.Fs } fails { SweepError } {
+    let raw = checked_head_file(head, path) catch {
+        HeadFileFault.Stamp { message } => fail sweep_failure("$head_path: $message"),
+        HeadFileFault.Unnamed => fail sweep_failure("$head_path: the head names no head file ${file_name(path)}"),
+        HeadFileFault.Unread { message } => fail sweep_failure(message),
+        HeadFileFault.Uncommitted => fail sweep_failure("$path is not the head file its head records: the build that wrote it never committed"),
+    }
+    let bytes = gunzip(raw) catch { SweepError { message } => fail sweep_failure("$path: $message") }
+    utf8_text(path, move bytes)?
+}
+
+/// Reads the payload of a head line, all of it after the marker.
+priv fn HeadRules.of(payload: str, config: str, inputs: str) -> HeadRules fails { SweepError } {
+    let rules = HeadRules { stamp: "", names: [], name_ids: Map.new(), inputs: [], tokens: [], ends: [] }
+    let found = ""
+    let keys = rules.read_line(payload, mut found) catch { SweepError { message } => fail sweep_failure("does not read: $message") }
+    for key in HEAD_LINE_KEYS { if !keys.contains(key) { fail sweep_failure("has no ${ams_kernel.debug_str(key)}") } }
+    if found != config { fail sweep_failure("is $found's, not $config's") }
+    if rules.stamp != inputs { fail sweep_failure("is stamped ${ams_kernel.debug_str(rules.stamp)} where its head records ${ams_kernel.debug_str(inputs)}") }
+    if rules.ends.len() != rules.inputs.len() { fail sweep_failure("carries ${rules.ends.len()} certificates for ${rules.inputs.len()} rules") }
+    rules
+}
+
+/// Reads the line's object and answers its keys.
+priv fn HeadRules.read_line(mut rules: HeadRules, s: str, mut config: str) -> Vec<str> fails { SweepError } {
+    let r = JsonStream.new()
+    let keys: Vec<str> = []
+    let key = ""
+    r.open_map(s, "an object")?
+    let first = true
+    while r.next_key(s, mut first, mut key)? {
+        if keys.contains(key) { fail r.refuse_map(s, "holds ${ams_kernel.debug_str(key)} twice") }
+        r.colon(s)?
+        if key == "config" {
+            r.read_text(s, "a string", mut config)?
+        } else if key == "inputs" {
+            r.read_text(s, "a string", mut rules.stamp)?
+        } else if key == "rules" {
+            rules.read_rules(mut r, s)?
+        } else if key == "certificates" {
+            rules.read_certificates(mut r, s)?
+        } else {
+            r.skip(s)?
+        }
+        keys.push(key.clone())
+    }
+    r.close_map(s)?
+    r.finish(s)?
+    keys
+}
+
+priv fn HeadRules.name(mut rules: HeadRules, name: str) -> u32 {
+    if rules.name_ids.lookup(name) is .Some(id) { return id }
+    let id = rules.names.len().to_u32()
+    rules.names.push(name.clone())
+    rules.name_ids.insert(name.clone(), id)
+    id
+}
+
+/// Reads the rules, each its input, five slots, its outcome, its provenance and its joint flag.
+priv fn HeadRules.read_rules(mut rules: HeadRules, mut r: JsonStream, s: str) fails { SweepError } {
+    let held = ""
+    r.open_list(s, "a list of rules")?
+    let first = true
+    while r.more(s, mut first)? {
+        r.open_list(s, "a rule's nine fields")?
+        let first_field = true
+        for field in 0..9 {
+            if !r.more(s, mut first_field)? { fail r.refuse_list(s, "invalid length $field, expected a rule's nine fields") }
+            if field == 0 || field == 6 {
+                r.read_text(s, "a string", mut held)?
+                if field == 0 { rules.inputs.push(rules.name(held)) }
+            } else if field == 8 {
+                let _ = r.read_bool(s)?
+            } else if field == 7 || !r.is_null(s)? {
+                read_texts(mut r, s, mut held)?
+            }
+        }
+        if r.more(s, mut first_field)? {
+            r.skip(s)?
+            fail r.refuse_list(s, "invalid length 10, expected a rule's nine fields")
+        }
+        r.close_list(s)?
+    }
+    r.close_list(s)?
+}
+
+/// Goes past a list of strings.
+priv fn read_texts(mut r: JsonStream, s: str, mut held: str) fails { SweepError } {
+    r.open_list(s, "a sequence")?
+    let first = true
+    while r.more(s, mut first)? { r.read_text(s, "a string", mut held)? }
+    r.close_list(s)?
+}
+
+priv fn HeadRules.read_certificates(mut rules: HeadRules, mut r: JsonStream, s: str) fails { SweepError } {
+    let held = ""
+    r.open_list(s, "a sequence")?
+    let first = true
+    while r.more(s, mut first)? {
+        r.open_list(s, "a sequence")?
+        let first_token = true
+        while r.more(s, mut first_token)? {
+            r.read_text(s, "a string", mut held)?
+            rules.tokens.push(rules.name(held))
+        }
+        r.close_list(s)?
+        rules.ends.push(rules.tokens.len())
+    }
+    r.close_list(s)?
+}

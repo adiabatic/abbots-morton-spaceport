@@ -1,6 +1,6 @@
 name: Build and Deploy
 
-# The fonts are built on the author's machine, because the Senior's table build needs more memory than a hosted runner has, and this workflow publishes them: it needs no Rust and builds no table. HACKING.md § Cutting a release gives the order.
+# The fonts are built on the author's machine, because the Senior's table build needs more memory than a hosted runner has, and this workflow publishes them: it compiles no program and builds no table. HACKING.md § Cutting a release gives the order.
 # A rehearsal is a manual run with `rehearse` set and `tag` naming a draft that `make draft-release ARGS='--rehearse --apply'` uploaded for a rehearsal/ tag. It runs what a tag push runs, short of the two steps with a public effect: it finds the draft by listing the releases, downloads the fonts and checks them against fonts.json and the commit it runs on, makes the WOFF2s, assembles the site and uploads it as the Pages artifact, uploads the release files, extracts the version's FONTLOG.md section as the release notes, builds the zip, attaches it to the draft by the draft's id and reads the draft back. Only a tag push exercises the push trigger, the Pages deployment and the PATCH that publishes the draft: a rehearsal never runs the deploy job or the publish step, and leaves its draft a draft.
 on:
   # A site-only redeploy: the pages at the ref it runs on, with the fonts of a published release. With `rehearse`, a rehearsal of the release path instead (above), which deploys nothing.

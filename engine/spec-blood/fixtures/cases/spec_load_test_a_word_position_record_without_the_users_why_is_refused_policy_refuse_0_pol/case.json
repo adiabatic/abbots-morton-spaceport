@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_word_position_record_without_the_users_why_is_refused[policy.refuse[0]-policy:\\n  refuse:\\n  - {exit: baseline, when: {word: initial}%s}\\n]",
+ "omissions": false
+}

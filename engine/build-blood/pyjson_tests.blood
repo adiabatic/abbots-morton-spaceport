@@ -1,0 +1,39 @@
+// The tests of what a message quotes.
+namespace ams_build
+
+test "a text through U+00FF is quoted as Python quotes it and no other is" {
+    assert repr_text("qsTea") == "'qsTea'"
+    assert repr_text("    ignore sub qsTea' qsIt;") == "\"    ignore sub qsTea' qsIt;\""
+    assert repr_text("both ' and \"") == "'both \\' and \"'"
+    assert repr_text("a\\b\tc\u{1}") == "'a\\\\b\\tc\\x01'"
+    assert repr_text("~\u{7f}\u{80}\u{9f}") == "'~\\x7f\\x80\\x9f'"
+    assert repr_text("\u{a0}\u{a1}\u{ac}\u{ad}\u{ae}") == "'\\xa0\u{a1}\u{ac}\\xad\u{ae}'"
+    assert repr_text("\u{ff}") == "'\u{ff}'" && repr_text("\u{100}") == UNQUOTED
+    assert repr_texts(["a", "\u{2014}"]) == "['a', $UNQUOTED]" && repr_texts([]) == "[]" && repr_texts(["ss03", "ss05"]) == "['ss03', 'ss05']"
+    assert repr_text_tuple([]) == "()" && repr_text_tuple(["qsTea"]) == "('qsTea',)" && repr_text_tuple(["qsTea", "qsOy"]) == "('qsTea', 'qsOy')"
+    assert repr_pairs([]) == "[]" && repr_pairs([(3, 5), (-1, 0)]) == "[(3, 5), (-1, 0)]"
+}
+
+priv fn name_passes(name: str) -> bool {
+    check_name(name, "a rune") catch { BuildError { .. } => { return false } }
+    true
+}
+
+test "a name that a message would have to escape is refused" {
+    assert name_passes("qsTea") && !name_passes("it's") && !name_passes("back\\slash") && !name_passes("\u{b7}Tea") && !name_passes("tab\there")
+    let told = ""
+    check_name("it's", "a rune") catch { BuildError { message } => { told = message.clone() } }
+    assert told == "a rune \"it's\" holds a character outside printable ASCII, a quotation mark or a backslash, which no rune file writes"
+}
+
+test "a text that mixes both quotation marks with a middle dot is quoted as Python quotes it" {
+    assert repr_text("ignore sub \u{b7}Tea \"q\" x'") == "'ignore sub \u{b7}Tea \"q\" x\\''"
+}
+
+test "a document's text escapes the characters json.dumps escapes" {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.INDENTED)
+    pen.text("\r\u{8}f\u{c} \u{b7}Zoo a/b")
+    assert pen.take() == "\"\\r\\bf\\f \\u00b7Zoo a/b\""
+    pen.int(3)
+    assert pen.take() == "3"
+}

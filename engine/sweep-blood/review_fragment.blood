@@ -1,0 +1,553 @@
+// A review unit's fragment: the record of it that a shard of the corpus holds and the review app reads. [`UnitWriter.write`] shapes the unit's text under each of its configurations in both fonts and records both runs, where in the text the change is, whether a machine check approves the unit, and the words of `review_words.blood`.
+//
+// Machine checks: a unit is `ink_identical` where both fonts put the same ink in the same places under every configuration, and `picture_identical` where what they draw is the same picture all the same. Neither approves a unit with no text or an unattributed one.
+//
+// Identity: a unit's content key is a SHA-256 of what a reviewer judges, so that a verdict holds for as long as that is the same: its configurations, its text and a digest of the picture each font draws under each of them. A quiet or provenance unit adds its letter, a unit that shows a few of many texts all of them, and a unit with no text its members and their glyphs' facts. The unit's id is the key's first 64 bits.
+//
+// Cluster: units with the same cluster are one card in the review app's queue. It is a digest of the distinct ink deltas of a unit's configurations. A delta that is the identity counts with how much wider the new run is, and as the unit's own where it is as wide. A unit with no text has a digest of what kind of change it is.
+namespace ams_sweep
+
+priv const IDENTITY_FORMAT: str = "table-diff/2"
+
+/// Two places of a text or a run, both included.
+@derive(Copy, Eq)
+priv struct PlaceSpan {
+    first: u64,
+    last: u64,
+}
+
+/// What every fragment of a corpus is written from.
+pub struct UnitWriter {
+    pub book: ReviewBook,
+    pub rows: ChangedRows,
+    pub fonts: InkFonts,
+    /// The configurations of the corpus.
+    pub universe: Vec<str>,
+    /// The combinations of the stylistic sets that a unit can be under beside those.
+    pub combinations: Vec<str>,
+    /// The badge of each list of configurations seen.
+    priv badges: Map<u32, ConfigBadge>,
+}
+
+pub fn UnitWriter.new(move book: ReviewBook, move rows: ChangedRows, move fonts: InkFonts, universe: [str]) -> UnitWriter { UnitWriter { book, rows, fonts, universe: universe.to_vec(), combinations: [], badges: Map.new() } }
+
+/// Whether two runs draw the same glyphs at the same places.
+priv fn same_drawing(left: [InkGlyph], right: [InkGlyph]) -> bool {
+    if left.len() != right.len() { return false }
+    for at in 0..left.len() { if left[at].name != right[at].name || left[at].x_offset != right[at].x_offset || left[at].y_offset != right[at].y_offset || left[at].x_advance != right[at].x_advance { return false } }
+    true
+}
+
+/// The last glyph whose cluster starts at or before a position of the text.
+priv fn last_ink_covering(run: [InkGlyph], position: u64) -> u64 fails { SweepError } {
+    let count: u64 = 0
+    while count < run.len() && run[count].cluster.to_u64() <= position { count += 1 }
+    if count > 0 { return count - 1 }
+    let clusters: str = ""
+    for at in 0..run.len() {
+        if at > 0 { clusters.push(", ") }
+        std.text.push_u64(mut clusters, run[at].cluster.to_u64())
+    }
+    fail sweep_failure("no glyph covers input position $position (clusters=[$clusters])")
+}
+
+/// The first glyph of the cluster that covers a position of the text.
+priv fn first_ink_covering(run: [InkGlyph], position: u64) -> u64 fails { SweepError } {
+    let at = last_ink_covering(run, position)?
+    let cluster = run[at].cluster
+    while at > 0 && run[at - 1].cluster == cluster { at -= 1 }
+    at
+}
+
+/// The code points of the cluster a glyph is of.
+priv fn covered_points(run: [InkGlyph], glyph: u64, length: u64) -> PlaceSpan {
+    let end = cluster_end(run, glyph)
+    let following = if end < run.len() { run[end].cluster.to_u64() } else { length }
+    PlaceSpan { first: run[glyph].cluster.to_u64(), last: following.saturating_sub(1) }
+}
+
+/// The advances of a run's first glyphs.
+priv fn pen_at(run: [InkGlyph], count: u64) -> i64 {
+    let out: i64 = 0
+    for at in 0..count { out += run[at].x_advance.to_i64() }
+    out
+}
+
+/// Adds the band that a run gives some code points: from the pen before the first glyph that covers the first of them to the pen after the last glyph that covers the last, and the run's advance.
+priv fn add_band(mut doc: JsonDoc, run: [InkGlyph], points: PlaceSpan) fails { SweepError } {
+    let _ = doc.begin_map()
+    doc.key("x_min")
+    let _ = doc.add_int(pen_at(run, first_ink_covering(run, points.first)?))
+    doc.key("x_max")
+    let _ = doc.add_int(pen_at(run, last_ink_covering(run, points.last)? + 1))
+    doc.key("advance_total")
+    let _ = doc.add_int(pen_at(run, run.len()))
+    doc.end_map()
+}
+
+/// The code points of the first two neighbors of a run that are the ones wanted, by name, or by the name's rune part where `by_rune` says.
+priv fn ReviewBook.neighbors(b: ReviewBook, run: [InkGlyph], left: u32, right: u32, by_rune: bool, length: u64) -> Option<PlaceSpan> {
+    for at in 1..run.len() {
+        let one = run[at - 1].name.id
+        let other = run[at].name.id
+        let holds = (one == left || (by_rune && base_label(b.name(one)) == b.name(left))) && (other == right || (by_rune && base_label(b.name(other)) == b.name(right)))
+        if holds { return .Some(PlaceSpan { first: covered_points(run, at - 1, length).first, last: covered_points(run, at, length).last }) }
+    }
+    .None
+}
+
+/// The code points where a unit's change is in its text, or None where the runs do not show it.
+priv fn ReviewBook.focus(b: ReviewBook, unit: ReviewUnit, text: [u32], before: [InkGlyph], after: [InkGlyph]) -> Option<PlaceSpan> {
+    let length = text.len()
+    match unit.subject {
+        .Cell { at } => {
+            let .Some(shown) = b.shown_cell(b.cells[at], length, before, after, 0) else { return .None }
+            .Some(covered_points(after, shown.glyph.to_u64(), length))
+        }
+        .Join { at } => {
+            let join = b.joins[at]
+            b.neighbors(if join.new.junction != 0 { after } else { before }, join.left, join.right, false, length)
+        }
+        .Glyph { at } => {
+            for run in [after, before] { for place in 0..run.len() { if run[place].name.id == b.glyphs[at].name { return .Some(covered_points(run, place, length)) } } }
+            .None
+        }
+        .Shown { .. } => .Some(PlaceSpan { first: 0, last: length - 1 }),
+        .Kern { at } => {
+            let kern = b.kerns[at]
+            b.neighbors(if kern.new.is_some() { after } else { before }, kern.leading, kern.following, true, length)
+        }
+        .Letter { rune } => {
+            let letters = spelling_text(b.name(rune).to_owned())
+            if letters.is_empty() || letters.len() > length { return .None }
+            for start in 0..=length - letters.len() { if text[start..start + letters.len()] == letters.view_of() { return .Some(PlaceSpan { first: start, last: start + letters.len() - 1 }) } }
+            .None
+        }
+    }
+}
+
+/// The two glyphs of the after run that the review app marks for a change at some code points: the first and the last that cover them, or, where that is one glyph, it and a neighbor of it. A join or a kern pair takes no neighbor.
+priv fn marked_pair(after: [InkGlyph], points: PlaceSpan, kind: ReviewKind) -> Option<PlaceSpan> fails { SweepError } {
+    let left = first_ink_covering(after, points.first)?
+    let right = last_ink_covering(after, points.last)?
+    if right > left { return .Some(PlaceSpan { first: left, last: right }) }
+    if kind == .Join || kind == .Kern { return .None }
+    if left > 0 { return .Some(PlaceSpan { first: left - 1, last: left }) }
+    if left + 1 < after.len() { return .Some(PlaceSpan { first: left, last: left + 1 }) }
+    .None
+}
+
+/// Whether a text has another at a byte's place.
+priv fn holds_at(text: str, at: u64, wanted: str) -> bool {
+    if at + wanted.len() > text.len() { return false }
+    for place in 0..wanted.len() { if text.byte(at + place) != wanted.byte(place) { return false } }
+    true
+}
+
+/// How far a glyph's name says one side of it is extended, `en` for its entry and `ex` for its exit: each `.<side>-ext-N` adds N, and each `.<side>-con-N` takes it away.
+pub fn adjustment(name: str, side: str) -> i64 fails { SweepError } {
+    let total: i64 = 0
+    let at: u64 = 0
+    while at < name.len() {
+        at = std.bytes.find_byte(name, at, name.len(), '.') + 1
+        // `en-ext-` or one of its like is seven bytes.
+        if at + 7 >= name.len() { return total }
+        let entry = holds_at(name, at, "en")
+        let grows = holds_at(name, at + 2, "-ext-")
+        if !(entry || holds_at(name, at, "ex")) || !(grows || holds_at(name, at + 2, "-con-")) { continue }
+        let end = at + 7
+        while end < name.len() && name.byte(end) >= '0' && name.byte(end) <= '9' { end += 1 }
+        if end == at + 7 { continue }
+        if entry == (side == "en") {
+            let .Some(value) = (try std.num.parse_i64(name[at + 7..end])).ok() else { fail sweep_failure("the adjustment in $name is too large to read") }
+            total = if grows { total + value } else { total - value }
+        }
+        at = end
+    }
+    total
+}
+
+/// A boundary token's kind, as a boundary mark names it.
+priv fn mark_kind(point: u32) -> Option<str> {
+    match point {
+        0x20 => .Some("space"),
+        0xB7 => .Some("namer-dot"),
+        0x200C => .Some("zwnj"),
+        _ => .None,
+    }
+}
+
+/// The first eight digits of a digest of a value's `repr`, as a cluster's id.
+priv fn cluster_of(value: Py) -> str fails { SweepError } { "c-${sha1_hex(std.bytes.of_str(value.repr()?))[0..8]}" }
+
+/// The cluster of a unit with some delta digests, in any order.
+pub fn cluster_id(move digests: Vec<str>) -> str fails { SweepError } {
+    digests.sort()
+    digests.dedup()
+    let value = Py.new()
+    value.begin()
+    for digest in digests { value.text(digest) }
+    value.end()
+    cluster_of(value)?
+}
+
+/// The cluster of a unit with no text.
+pub fn ReviewBook.structural_cluster(b: ReviewBook, unit: ReviewUnit) -> str fails { SweepError } {
+    let value = Py.new()
+    value.begin()
+    value.text(unit.kind.name())
+    match unit.subject {
+        .Glyph { .. } | .Shown { .. } => {
+            value.text(b.group(unit)?)
+            value.text("no text")
+        }
+        .Cell { at } => {
+            value.text(b.name(b.cells[at].old))
+            value.text(b.name(b.cells[at].new))
+        }
+        .Join { at } => {
+            b.push_join_value(mut value, b.joins[at].old)
+            b.push_join_value(mut value, b.joins[at].new)
+        }
+        .Kern { at } => {
+            push_kern_value(mut value, b.kerns[at].old)
+            push_kern_value(mut value, b.kerns[at].new)
+        }
+        .Letter { rune } => value.text(b.name(rune)),
+    }
+    value.end()
+    cluster_of(value)?
+}
+
+/// The glyphs a member names, each with the fonts whose glyph it means.
+pub fn ReviewBook.named_glyphs(b: ReviewBook, subject: Subject) -> Vec<(u32, [bool; 2])> {
+    let out: Vec<(u32, [bool; 2])> = []
+    match subject {
+        .Cell { at } => {
+            out.push((b.cells[at].old, [true, false]))
+            out.push((b.cells[at].new, [false, true]))
+        }
+        .Join { at } => {
+            let join = b.joins[at]
+            out.push((join.left, [join.old.junction != 0, join.new.junction != 0]))
+            out.push((join.right, [join.old.junction != 0, join.new.junction != 0]))
+        }
+        .Glyph { at } => out.push((b.glyphs[at].name, [true, true])),
+        _ => {}
+    }
+    out
+}
+
+/// Writes what a unit stands for beside its pictures, as a list.
+priv fn UnitWriter.write_meaning(mut w: UnitWriter, mut pen: JsonPen, unit: ReviewUnit) fails { SweepError } {
+    pen.begin_list()
+    if unit.text != 0 {
+        match unit.subject {
+            .Letter { rune } => {
+                pen.text(unit.kind.name())
+                pen.text(w.book.name(rune))
+            }
+            .Shown { at } => {
+                if w.book.shown[at].texts is .Some(texts) {
+                    pen.text("pairs")
+                    pen.text(texts)
+                }
+            }
+            _ => {}
+        }
+        pen.end_list()
+        return
+    }
+    let members: Vec<(Py, ReviewUnit)> = []
+    for at in 0..unit.part_count() {
+        let part = w.book.part(unit, at)
+        members.push((w.book.subject_key(part.subject), part))
+    }
+    members.sort_by() { left, right => left.0.compare(right.0) }
+    for (key, part) in members {
+        pen.begin_list()
+        pen.text(part.kind.name())
+        pen.py(key)
+        pen.begin_list()
+        for (name, sides) in w.book.named_glyphs(part.subject) { for side in 0..2 { if sides[side] { pen.opt_text(w.fonts.facts_digest(side, w.book.name(name).to_owned())?) } } }
+        pen.end_list()
+        pen.end_list()
+    }
+    pen.end_list()
+}
+
+/// The content key of a unit, from the digests of its pictures, a before and an after for each configuration.
+pub fn UnitWriter.identity(mut w: UnitWriter, unit: ReviewUnit, pictures: [(str, str)]) -> str fails { SweepError } {
+    let pen = JsonPen.new(COMPACT)
+    pen.begin_list()
+    pen.text(IDENTITY_FORMAT)
+    pen.bool(w.book.is_kerned(unit))
+    pen.texts(w.book.names_of(unit.configs))
+    if unit.text == 0 { pen.null() } else { pen.text(codepoints_text(w.book.texts.get(unit.text))) }
+    w.write_meaning(mut pen, unit)?
+    pen.begin_list()
+    for (before, after) in pictures { pen.texts([before.clone(), after.clone()]) }
+    pen.end_list()
+    pen.end_list()
+    ams_kernel.sha256_hex(pen.out)
+}
+
+/// What a unit's text shows, as the fields of its fragment between the first and the last.
+priv struct UnitLook {
+    ink_identical: bool,
+    picture_identical: bool,
+    cluster: Option<str>,
+    /// Each configuration's pictures.
+    pictures: Vec<(str, str)>,
+    /// The configurations that draw alike, in the order first met.
+    groups: Vec<Vec<str>>,
+    pair: Option<PlaceSpan>,
+    positions: Vec<u64>,
+}
+
+/// Shapes a unit's text and finds what its configurations show.
+priv fn UnitWriter.look(mut w: UnitWriter, unit: ReviewUnit, runs: [RunPair]) -> UnitLook needs { Harfbuzz } fails { SweepError } {
+    let configs = w.book.names_of(unit.configs)
+    let kerning = w.book.is_kerned(unit)
+    let text = w.book.texts.get(unit.text)
+    let out = UnitLook { ink_identical: false, picture_identical: false, cluster: .None, pictures: [], groups: [], pair: .None, positions: [] }
+    // The first configuration of each group.
+    let leads: Vec<u64> = []
+    for at in 0..runs.len() {
+        let group: u64 = 0
+        while group < leads.len() && !(same_drawing(w.fonts.run(runs[leads[group]], 0), w.fonts.run(runs[at], 0)) && same_drawing(w.fonts.run(runs[leads[group]], 1), w.fonts.run(runs[at], 1))) { group += 1 }
+        if group == leads.len() {
+            out.pictures.push((w.fonts.picture_digest(0, w.fonts.run(runs[at], 0)), w.fonts.picture_digest(1, w.fonts.run(runs[at], 1))))
+            leads.push(at)
+            out.groups.push([])
+        } else {
+            out.pictures.push(out.pictures[leads[group]].clone())
+        }
+        out.groups[group].push(configs[at].clone())
+    }
+    let before = w.fonts.run(runs[0], 0)
+    let after = w.fonts.run(runs[0], 1)
+    if w.book.focus(unit, text, before, after) is .Some(points) {
+        out.pair = marked_pair(after, points, unit.kind)?
+        if out.pair is .Some(pair) { out.positions = [pair.first, pair.last] }
+    }
+    let found: Vec<u64> = []
+    for change in shown_substitutions(text.len(), before, after, 0) { found.push(change.glyph.to_u64()) }
+    if !found.is_empty() { out.positions = found }
+    if unit.kind != .Provenance && !unit.unattributed {
+        out.ink_identical = w.fonts.ink_identical(text, configs, kerning)?
+        out.picture_identical = !out.ink_identical && w.fonts.picture_identical(text, configs, kerning)?
+    }
+    if out.ink_identical || out.picture_identical || unit.kind.no_verdict() { return out }
+    let digests: Vec<str> = []
+    for config in configs {
+        let delta = w.fonts.config_diff(text, config, kerning)?
+        let digest = delta.digest()
+        if delta.is_identity() {
+            let wider = w.fonts.width_delta(text, config, kerning)?
+            digest.push(" ")
+            if wider == 0 { digest.push(w.book.label(unit)) } else { push_signed(mut digest, wider) }
+        }
+        digests.push(move digest)
+    }
+    out.cluster = .Some(cluster_id(move digests)?)
+    out
+}
+
+/// Adds a list of a run's glyph names under a key.
+priv fn UnitWriter.add_names(w: UnitWriter, mut doc: JsonDoc, key: str, run: [InkGlyph]) {
+    doc.key(key)
+    let _ = doc.begin_list()
+    for glyph in run { let _ = doc.add_text(w.fonts.name(glyph.name)) }
+    doc.end_list()
+}
+
+/// Adds the records of a text's two runs, or empty ones for a unit with no text.
+priv fn UnitWriter.add_runs(w: UnitWriter, mut doc: JsonDoc, runs: [RunPair]) fails { SweepError } {
+    let none: Vec<InkGlyph> = []
+    let before = if runs.is_empty() { none.view_of() } else { w.fonts.run(runs[0], 0) }
+    let after = if runs.is_empty() { none.view_of() } else { w.fonts.run(runs[0], 1) }
+    doc.key("before")
+    let _ = doc.begin_map()
+    w.add_names(mut doc, "glyphs", before)
+    doc.key("junctions")
+    let _ = doc.add_texts(w.fonts.junctions(0, before))
+    doc.end_map()
+    doc.key("after")
+    let _ = doc.begin_map()
+    w.add_names(mut doc, "cells", after)
+    let junctions = w.fonts.junctions(1, after)
+    doc.key("junctions")
+    let _ = doc.add_texts(junctions)
+    doc.key("extensions")
+    let _ = doc.begin_list()
+    for at in 0..junctions.len() {
+        let extension: i64 = 0
+        if junctions[at] != "break" { extension = adjustment(w.fonts.name(after[at].name), "ex")? + adjustment(w.fonts.name(after[at + 1].name), "en")? }
+        let _ = doc.add_int(extension)
+    }
+    doc.end_list()
+    doc.end_map()
+}
+
+/// Adds the marks of a text's boundary tokens: each cluster of the after run that starts with one, with its first glyph's place and pen.
+priv fn add_marks(mut doc: JsonDoc, text: [u32], after: [InkGlyph]) fails { SweepError } {
+    let at: u64 = 0
+    let pen: i64 = 0
+    while at < after.len() {
+        let place = after[at].cluster.to_u64()
+        if place >= text.len() { fail sweep_failure("a cluster of ${codepoints_text(text)} is past its text") }
+        if mark_kind(text[place]) is .Some(kind) {
+            let _ = doc.begin_map()
+            doc.key("index")
+            let _ = doc.add_count(at)
+            doc.key("kind")
+            let _ = doc.add_text(kind)
+            doc.key("x")
+            let _ = doc.add_int(pen)
+            doc.end_map()
+        }
+        let end = cluster_end(after, at)
+        while at < end {
+            pen += after[at].x_advance.to_i64()
+            at += 1
+        }
+    }
+}
+
+/// Adds a badge's note and gate.
+priv fn ConfigBadge.add_to(badge: ConfigBadge, mut doc: JsonDoc) {
+    doc.key("config_note")
+    let _ = doc.add_opt_text(badge.note)
+    doc.key("config_gate")
+    if badge.gate.is_empty() {
+        let _ = doc.add_null()
+        return
+    }
+    let _ = doc.begin_list()
+    for at in 0..badge.gate.len() {
+        let _ = doc.begin_map()
+        doc.key("feature")
+        let _ = doc.add_text(badge.gate[at].feature)
+        doc.key("state")
+        let _ = doc.add_text(badge.gate[at].state())
+        doc.key("text")
+        let _ = doc.add_text(badge.gate[at].text(at == 0))
+        doc.end_map()
+    }
+    doc.end_list()
+}
+
+/// Adds the pair of glyphs that the review app marks, their code points and their bands in both runs, or three nulls.
+priv fn UnitWriter.add_pair(w: UnitWriter, mut doc: JsonDoc, length: u64, runs: [RunPair], pair: Option<PlaceSpan>) fails { SweepError } {
+    let .Some(marked) = pair else {
+        for key in ["pair", "pair_codepoints", "highlight"] {
+            doc.key(key)
+            let _ = doc.add_null()
+        }
+        return
+    }
+    let after = w.fonts.run(runs[0], 1)
+    let points = PlaceSpan { first: covered_points(after, marked.first, length).first, last: covered_points(after, marked.last, length).last }
+    doc.key("pair")
+    let _ = doc.begin_map()
+    doc.key("left")
+    let _ = doc.add_count(marked.first)
+    doc.key("right")
+    let _ = doc.add_count(marked.last)
+    doc.end_map()
+    doc.key("pair_codepoints")
+    let _ = doc.begin_list()
+    let _ = doc.add_count(points.first)
+    let _ = doc.add_count(points.last)
+    doc.end_list()
+    doc.key("highlight")
+    let _ = doc.begin_map()
+    doc.key("before")
+    add_band(mut doc, w.fonts.run(runs[0], 0), points)?
+    doc.key("after")
+    add_band(mut doc, after, points)?
+    doc.end_map()
+}
+
+/// The badge of a unit under some configurations: over the combinations of the stylistic sets too where one of them is a combination, and otherwise the badge it would have without them.
+pub fn UnitWriter.badge_over(w: UnitWriter, configs: [str]) -> ConfigBadge {
+    let universe = w.universe.clone()
+    for config in configs { if universe.len() == w.universe.len() && is_one_of(config, w.combinations) { for name in w.combinations { universe.push(name.clone()) } } }
+    config_badge(configs, universe)
+}
+
+/// Puts a unit's fragment in `doc`, in place of what it holds.
+pub fn UnitWriter.write(mut w: UnitWriter, unit: ReviewUnit, mut doc: JsonDoc) needs { Harfbuzz } fails { SweepError } {
+    doc.clear()
+    let configs = w.book.names_of(unit.configs)
+    let kerning = w.book.is_kerned(unit)
+    if !w.badges.contains(unit.configs) { w.badges.insert(unit.configs, w.badge_over(configs)) }
+    let runs: Vec<RunPair> = []
+    let shown = UnitLook { ink_identical: false, picture_identical: false, cluster: .None, pictures: [], groups: [configs.clone()], pair: .None, positions: [] }
+    if unit.text != 0 {
+        if configs.is_empty() { fail sweep_failure("a unit with no configuration") }
+        for config in configs { runs.push(w.fonts.runs(w.book.texts.get(unit.text), config, kerning)?) }
+        shown = w.look(unit, runs)?
+    } else if !unit.kind.no_verdict() {
+        shown.cluster = .Some(w.book.structural_cluster(unit)?)
+    }
+    let key = w.identity(unit, shown.pictures)?
+    let label = w.book.label(unit)
+    let text = w.book.texts.get(unit.text)
+    let _ = doc.begin_map()
+    for (name, value) in [("id", unit_id_for(key)?), ("content_key", key)] {
+        doc.key(name)
+        let _ = doc.add_text(value)
+    }
+    for (name, value) in [("ink_identical", shown.ink_identical), ("picture_identical", shown.picture_identical), ("no_verdict", unit.kind.no_verdict()), ("kerning", kerning)] {
+        doc.key(name)
+        let _ = doc.add_bool(value)
+    }
+    doc.key("cluster")
+    let _ = doc.add_opt_text(shown.cluster)
+    for (name, value) in [("class", unit.kind.class_id()), ("group", w.book.group(unit)?), ("row_key", label.clone())] {
+        doc.key(name)
+        let _ = doc.add_text(value)
+    }
+    let has_text = unit.text != 0
+    doc.key("codepoints")
+    let _ = if has_text { doc.add_text(codepoints_text(text)) } else { doc.add_null() }
+    doc.key("text_entities")
+    let _ = if has_text { doc.add_text(text_entities(text)) } else { doc.add_null() }
+    doc.key("notation")
+    let _ = doc.add_text(if has_text { notation(text) } else { label })
+    doc.key("notation_tokens")
+    let _ = if has_text { doc.add_texts(notation_tokens(text)) } else { doc.add_null() }
+    doc.key("configs")
+    let _ = doc.add_texts(configs)
+    if w.badges.get_view(unit.configs) is .Some(badge) { badge.add_to(mut doc) }
+    doc.key("render_groups")
+    let _ = doc.begin_list()
+    for group in shown.groups {
+        let _ = doc.begin_map()
+        doc.key("configs")
+        let _ = doc.add_texts(group)
+        doc.end_map()
+    }
+    doc.end_list()
+    doc.key("kinds")
+    let _ = doc.add_texts(w.book.names_of(unit.kinds))
+    w.add_runs(mut doc, runs)?
+    doc.key("diff_positions")
+    let _ = doc.begin_list()
+    for position in shown.positions { let _ = doc.add_count(position) }
+    doc.end_list()
+    w.add_pair(mut doc, text.len(), runs, shown.pair)?
+    doc.key("boundary_marks")
+    let _ = doc.begin_list()
+    if has_text { add_marks(mut doc, text, w.fonts.run(runs[0], 1))? }
+    doc.end_list()
+    doc.key("summary")
+    let _ = doc.add_text(w.book.summary(unit))
+    doc.key("explain")
+    let _ = doc.add_text(w.book.explain(w.rows, unit))
+    doc.key("provenance")
+    let _ = doc.add_texts(w.book.provenance(w.rows, unit))
+    doc.end_map()
+}

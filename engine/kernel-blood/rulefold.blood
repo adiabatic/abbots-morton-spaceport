@@ -1,0 +1,603 @@
+// One input's ordered rules. This order is the order of the shipped substitution rules, and nothing else states it, so this file is its specification, down to which row a rule takes its provenance from and which error comes first.
+//
+// Inside one group, the rules of one block of lefts, the boundary rules come first, then the letter rules, then the group's fallback. The fallback has no lookahead, so it catches the edge of the text, which no lookahead class can match. A block of first slots whose outcome hangs on later slots repeats that order one slot further on, before its own fallback. So inside a block every deeper rule comes before every shallower one, and a rule constrains a slot only when it constrains every slot before it. A slot an own row leaves open and an imported row carries has no boundary rule: the block's fallback answers the open row, and every boundary there with it. An outcome that is the input itself needs a rule, an identity guard, only when the nearest fallback around its rows has another outcome; otherwise the rows fall through. The groups of the committed blocks come first, then the default block's.
+//
+// A record that names one kind of boundary settles the boundaries apart. No class can name the edge, so the rules without a class at a slot are the edge's: the default block's at the left, and the fallbacks after it. The boundary glyphs that settle apart from the edge get rules of their own in front of those. Each class that names a boundary glyph names the ZWNJ too, because HarfBuzz skips a ZWNJ at a slot whose class does not name it. A raw letter never has a ZWNJ before it, so the extra member matches nothing.
+//
+// The rows of a committed block that no rule of its group answers go on to the default block's rules. A group without a fallback that has a row those would answer wrongly ends with an identity rule over its lefts. A configuration's own rows never need one, since the replay would fail; the rows it imports can.
+//
+// Rows are a configuration's own, or its own merged with the ones it imports. An imported row decides a rule's provenance or joint flag only where no own row of the block can: the block's rules are read from its first left with an own row, and where that left has only an imported row for a key, the first other left with an own row for it lends that one.
+//
+// The rows arrive in key order, so the lefts of an input, the first slots of a left, and so on down, are each contiguous runs, and every grouping here is a comparison of runs. Labels are handled as ranks ([`LabelOrder`]), which compare as their texts do.
+namespace ams_kernel
+
+/// A row in a merged list that is an imported one, by its place among the imported rows.
+pub const FOREIGN: u32 = 0x8000_0000
+
+/// One input's rows in key order. A key packs the ranks of the four right slots, the first slot highest.
+pub struct InputRows {
+    priv input: u16,
+    priv keys: Vec<u64>,
+    /// The rank of each row's outcome.
+    priv outcomes: Vec<u16>,
+    /// Each row's place in the grain, or among the imported rows with [`FOREIGN`] set.
+    priv rows: Vec<u32>,
+    priv lefts: Vec<Part>,
+    priv imported: bool,
+}
+
+/// The rows with one label at some slot: its rank, and the run of rows.
+@derive(Copy)
+priv struct Part {
+    value: u16,
+    from: u32,
+    to: u32,
+}
+
+/// What one input's fold produced: its rules in order, how many of them are identity guards, and the lefts a replay must try to reach every rule.
+pub struct RuleFold {
+    pub input: u16,
+    pub rules: Vec<Rule>,
+    pub identity_guards: i64,
+    pub replay_lefts: Vec<u16>,
+}
+
+/// Packs the ranks of a key's right slots.
+priv fn right_word(n: LabelOrder, right1: u16, right2: u16, right3: u16, right4: u16) -> u64 {
+    (n.rank_of(right1).to_u64() << 48) | (n.rank_of(right2).to_u64() << 32) | (n.rank_of(right3).to_u64() << 16) | n.rank_of(right4).to_u64()
+}
+
+/// The rows of the bases from `first` to `last`, which are one input's, merged with the rows that input imports.
+pub fn InputRows.of(g: Grain, first: u64, last: u64, imports: [ImportedRow]) -> InputRows {
+    let count = (g.starts[last] - g.starts[first]).to_u64() + imports.len()
+    let out = InputRows { input: g.product.bases[first].input, keys: Vec.with_capacity(count), outcomes: Vec.with_capacity(count), rows: Vec.with_capacity(count), lefts: [], imported: !imports.is_empty() }
+    let next: u64 = 0
+    for at in first..last {
+        let base = g.product.bases[at]
+        let left = g.order.rank_of(base.left)
+        for row in g.starts[at]..g.starts[at + 1] {
+            let deep = g.deep[row.to_u64()]
+            let class = g.class_of(row)
+            let word = right_word(g.order, base.right1, class.right2, deep.right3, deep.right4)
+            while next < imports.len() && imports[next].before(g.order, left, word) {
+                out.push_import(g.order, imports[next], next)
+                next += 1
+            }
+            out.push(left, word, g.order.rank_of(g.product.outcomes[class.settled.to_u64()]), row)
+        }
+    }
+    while next < imports.len() {
+        out.push_import(g.order, imports[next], next)
+        next += 1
+    }
+    out
+}
+
+priv fn InputRows.push(mut r: InputRows, left: u16, word: u64, outcome: u16, row: u32) {
+    let at = r.keys.len().to_u32()
+    let count = r.lefts.len()
+    if count > 0 && r.lefts[count - 1].value == left { r.lefts[count - 1].to = at + 1 } else { r.lefts.push(Part { value: left, from: at, to: at + 1 }) }
+    r.keys.push(word)
+    r.outcomes.push(outcome)
+    r.rows.push(row)
+}
+
+priv fn InputRows.push_import(mut r: InputRows, n: LabelOrder, row: ImportedRow, at: u64) {
+    r.push(n.rank_of(row.key.left), right_word(n, row.key.right1, row.key.right2, row.key.right3, row.key.right4), n.rank_of(row.outcome), at.to_u32() | FOREIGN)
+}
+
+/// Whether an imported row of the same input comes before the row with this left and these right slots.
+priv fn ImportedRow.before(row: ImportedRow, n: LabelOrder, left: u16, word: u64) -> bool {
+    let own = n.rank_of(row.key.left)
+    if own != left { return own < left }
+    right_word(n, row.key.right1, row.key.right2, row.key.right3, row.key.right4) < word
+}
+
+/// Groups parts whose rows read alike under `mask` and settle alike. The blocks come in the order of their first members, and a block's members in theirs.
+priv fn blocks_of(keys: [u64], outcomes: [u16], parts: [Part], mask: u64) -> Vec<Vec<Part>> {
+    let blocks: Vec<Vec<Part>> = []
+    let seen: WordMap<u32> = WordMap.new(0u32)
+    for part in parts {
+        let word = rows_word(keys, outcomes, part, mask)
+        while true {
+            let .Some(at) = seen.get(word) else {
+                seen.put(word, blocks.len().to_u32())
+                blocks.push([part])
+                break
+            }
+            if same_rows(keys, outcomes, blocks[at.to_u64()][0], part, mask) {
+                blocks[at.to_u64()].push(part)
+                break
+            }
+            word = next_word(word)
+        }
+    }
+    blocks
+}
+
+@overflow(wrap)
+priv fn rows_word(keys: [u64], outcomes: [u16], part: Part, mask: u64) -> u64 {
+    let h: u64 = 0x51_7CC1_B727_220A
+    for at in part.from.to_u64()..part.to.to_u64() { h = scramble(h ^ (keys[at] & mask)) + outcomes[at].to_u64() }
+    h | 1
+}
+
+@overflow(wrap)
+priv fn next_word(word: u64) -> u64 { word + 2 }
+
+priv fn same_rows(keys: [u64], outcomes: [u16], a: Part, b: Part, mask: u64) -> bool {
+    if a.to - a.from != b.to - b.from { return false }
+    for step in 0u32..a.to - a.from {
+        let one = (a.from + step).to_u64()
+        let other = (b.from + step).to_u64()
+        if ((keys[one] ^ keys[other]) & mask) != 0 || outcomes[one] != outcomes[other] { return false }
+    }
+    true
+}
+
+/// One block's rows as its rules are read from them: the rows of the left that stands for it, each with the row that lends its provenance.
+priv struct LeftRows {
+    keys: Vec<u64>,
+    outcomes: Vec<u16>,
+    rows: Vec<u32>,
+}
+
+/// The bits below slot `slot` of a packed key, for the slots after it.
+priv fn after(slot: u64) -> u64 { if slot == 3 { 0 } else { (1u64 << (48 - 16 * slot)) - 1 } }
+priv fn at_slot(key: u64, slot: u64) -> u16 { ((key >> (48 - 16 * slot)) & 0xFFFF).to_u16() }
+priv fn in_slot(value: u16, slot: u64) -> u64 { value.to_u64() << (48 - 16 * slot) }
+
+/// The rows from `from` to `to`, alike before slot `slot`, parted by their label there.
+priv fn LeftRows.parts(group: LeftRows, from: u32, to: u32, slot: u64) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for at in from..to {
+        let value = at_slot(group.keys[at.to_u64()], slot)
+        let count = out.len()
+        if count > 0 && out[count - 1].value == value { out[count - 1].to = at + 1 } else { out.push(Part { value, from: at, to: at + 1 }) }
+    }
+    out
+}
+
+/// The place of the row with this packed key.
+priv fn LeftRows.at(group: LeftRows, key: u64) -> Option<u32> {
+    let low: u64 = 0
+    let high = group.keys.len()
+    while low < high {
+        let mid = low + (high - low) / 2
+        if group.keys[mid] < key { low = mid + 1 } else { high = mid }
+    }
+    if low < group.keys.len() && group.keys[low] == key { .Some(low.to_u32()) } else { .None }
+}
+
+priv fn LeftRows.own(group: LeftRows, at: u32) -> bool { (group.rows[at.to_u64()] & FOREIGN) == 0 }
+
+/// The row a rule over a run takes its provenance and joint flag from: the run's first own row, or its first when it has none.
+priv fn LeftRows.sample(group: LeftRows, from: u32, to: u32) -> u32 {
+    for at in from..to { if group.own(at) { return at } }
+    from
+}
+
+/// The one outcome of a run, or None when it has several.
+priv fn LeftRows.uniform(group: LeftRows, part: Part) -> Option<u16> {
+    let first = group.outcomes[part.from.to_u64()]
+    for at in part.from.to_u64() + 1..part.to.to_u64() { if group.outcomes[at] != first { return .None } }
+    .Some(first)
+}
+
+/// The packed key that has a prefix's first `carried` slots and is open from there on.
+priv fn open_after(n: LabelOrder, prefix: u64, carried: u64) -> u64 {
+    let key: u64 = 0
+    for slot in 0u64..4 { key |= if slot < carried { prefix & in_slot(0xFFFF, slot) } else { in_slot(n.rank_of(n.na), slot) } }
+    key
+}
+
+/// Whether a run that shares its first `carried` slots and settles alike needs a rule that names a later slot too. It does when a row open at a slot the run carries settles to another outcome, since that row stands for every continuation its configuration spells. It does not when a row of the run leaves the next slot open.
+priv fn LeftRows.needs_a_later_slot(group: LeftRows, n: LabelOrder, part: Part, carried: u64) -> bool {
+    let prefix = group.keys[part.from.to_u64()]
+    if group.at(open_after(n, prefix, carried)).is_some() { return false }
+    let before = carried - 1
+    while before > 0 {
+        if group.at(open_after(n, prefix, before)) is .Some(open) { return group.outcomes[open.to_u64()] != group.outcomes[part.from.to_u64()] }
+        before -= 1
+    }
+    false
+}
+
+/// What the rules of one input share: the ranks and labels of the input and of the boundary glyphs, and the count of identity guards so far.
+priv struct Emission {
+    /// The rank of the input.
+    input: u16,
+    /// The boundary glyphs in the order a class names them.
+    glyphs: Vec<u16>,
+    identity_guards: i64,
+}
+
+/// Where a group's rules read from: the backtrack class they carry, and the joint flags of its rows.
+priv struct Place {
+    backtrack: RuleSlot,
+}
+
+priv fn Emission.rule(e: Emission, g: Grain, imports: [ImportedRow], index: Index, group: LeftRows, place: Place, looks: [Vec<u16>], outcome: u16, sample: u32, joint: bool) -> Rule {
+    let slots: Vec<RuleSlot> = Vec.with_capacity(5)
+    slots.push(place.backtrack.clone())
+    for look in looks {
+        let members: Vec<u32> = Vec.with_capacity(look.len())
+        for rank in look { members.push(rule_label(g.order.label[rank.to_u64()])) }
+        slots.push(RuleSlot { constrained: true, members })
+    }
+    while slots.len() < 5 { slots.push(NO_SLOT.clone()) }
+    Rule { input: rule_label(g.order.label[e.input.to_u64()]), slots, outcome: rule_label(g.order.label[outcome.to_u64()]), provenance: provenance_of(g, imports, index, group.rows[sample.to_u64()]), joint }
+}
+
+priv fn provenance_of(g: Grain, imports: [ImportedRow], index: Index, row: u32) -> Vec<str> {
+    if (row & FOREIGN) != 0 { return imports[(row & (FOREIGN - 1)).to_u64()].provenance.clone() }
+    g.provenance(index, row)
+}
+
+priv fn joint_of(g: Grain, imports: [ImportedRow], row: u32) -> bool {
+    if (row & FOREIGN) != 0 { imports[(row & (FOREIGN - 1)).to_u64()].joint } else { g.deep[row.to_u64()].joint() }
+}
+
+/// Whether a fallback with this outcome would answer rows that settle to the input, so that a rule must keep them.
+priv fn Emission.guarded_by(e: Emission, nearest: Option<u16>) -> bool { if nearest is .Some(outcome) { outcome != e.input } else { false } }
+
+/// The outcome of the nearest fallback around the rules inside a block: the one its own boundaries write, if they write one, and otherwise the enclosing one's. `boundary` is the one outcome of the block's boundaries.
+priv fn Emission.nearest_after(e: Emission, boundary: Option<u16>, enclosing: Option<u16>) -> Option<u16> {
+    if boundary is .Some(outcome) { if outcome != e.input || e.guarded_by(enclosing) { return boundary } }
+    enclosing
+}
+
+/// The blocks with the boundaries in one of them at most, and the boundary ranks taken out of the others. The block that keeps its boundaries is the one the slot's fallback answers: the one with the edge, or, where no row has the edge there, the one with `#NA`.
+priv fn boundaries_together(n: LabelOrder, move blocks: Vec<Vec<Part>>) -> (Vec<Vec<Part>>, Vec<u16>) {
+    let kept: Option<u64> = .None
+    for wanted in [n.rank_of(n.edge), n.rank_of(n.na)] {
+        if kept.is_some() { break }
+        for at in 0..blocks.len() {
+            let holds = false
+            for part in blocks[at] { if part.value == wanted { holds = true } }
+            if holds && kept.is_none() { kept = .Some(at) }
+        }
+    }
+    let apart: Vec<u16> = []
+    let out: Vec<Vec<Part>> = []
+    for at in 0..blocks.len() {
+        if kept == .Some(at) {
+            out.push(blocks[at].clone())
+            continue
+        }
+        let letters: Vec<Part> = []
+        for part in blocks[at] { if n.boundary_rank(part.value) { apart.push(part.value) } else { letters.push(part) } }
+        if !letters.is_empty() { out.push(letters) }
+    }
+    (out, apart)
+}
+
+priv fn LabelOrder.boundary_rank(n: LabelOrder, rank: u16) -> bool { n.boundary[n.label[rank.to_u64()].to_u64()] }
+
+priv fn has_boundary(n: LabelOrder, block: [Part]) -> bool {
+    for part in block { if n.boundary_rank(part.value) { return true } }
+    false
+}
+
+/// Whether a block holds a boundary glyph or the edge, and not only `#NA`.
+priv fn names_a_boundary(n: LabelOrder, block: [Part]) -> bool {
+    for part in block { if n.boundary_rank(part.value) && part.value != n.rank_of(n.na) { return true } }
+    false
+}
+
+priv fn letters_of(n: LabelOrder, block: [Part]) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for part in block { if !n.boundary_rank(part.value) { out.push(part.value) } }
+    out
+}
+
+priv fn rank_text(g: Grain, rank: u16) -> str { g.product.labels.text(g.order.label[rank.to_u64()]).to_owned() }
+
+priv fn block_repr(g: Grain, block: [Part]) -> str {
+    let items: Vec<str> = []
+    for part in block { items.push(python_repr(rank_text(g, part.value))) }
+    python_tuple(items)
+}
+
+/// The rules of the boundary glyphs at one slot. `looks` are the classes of the slots in front of it and `prefix` a key with a label of each. A glyph of `apart` has the outcome of its own row, and the others that of `sample`, the row of the block that holds the edge. `guarded` says whether some fallback would answer them otherwise than with the input. `joint` is the rules' joint flag, or None to take each one's from its row.
+///
+/// The glyphs are taken in class order, and each run of them with one outcome is one rule, whose class names every glyph before the run too. The rules of those come first, so it answers the run alone, and it always names the ZWNJ. A glyph no row carries here joins the run beside it.
+priv fn Emission.boundary_rules(mut e: Emission, g: Grain, imports: [ImportedRow], index: Index, group: LeftRows, place: Place, prefix: u64, looks: [Vec<u16>], sample: Option<u32>, apart: Vec<u16>, guarded: bool, joint: Option<bool>, mut out: Vec<Rule>) {
+    let slot = looks.len()
+    let runs: Vec<(u64, u32)> = []
+    for position in 0..e.glyphs.len() {
+        let glyph = e.glyphs[position]
+        let key = (open_after(g.order, prefix, slot) & ~in_slot(0xFFFF, slot)) | in_slot(glyph, slot)
+        let found: Option<u32> = if group.at(key) is .Some(row) { if apart.contains(glyph) { .Some(row) } else { sample } } else { .None }
+        let count = runs.len()
+        let .Some(row) = found else {
+            if count > 0 { runs[count - 1].0 = position + 1 }
+            continue
+        }
+        if count > 0 && group.outcomes[runs[count - 1].1.to_u64()] == group.outcomes[row.to_u64()] { runs[count - 1].0 = position + 1 } else { runs.push((position + 1, row)) }
+    }
+    if !guarded {
+        while runs.len() > 0 && group.outcomes[runs[runs.len() - 1].1.to_u64()] == e.input { runs.truncate(runs.len() - 1) }
+    }
+    for run in runs {
+        let outcome = group.outcomes[run.1.to_u64()]
+        if outcome == e.input { e.identity_guards += 1 }
+        let classes: Vec<Vec<u16>> = looks.to_vec()
+        classes.push(e.glyphs[0..run.0].to_vec())
+        out.push(e.rule(g, imports, index, group, place, classes, outcome, run.1, joint ?? joint_of(g, imports, group.rows[run.1.to_u64()])))
+    }
+}
+
+/// Adds a block's rules without the ones its fallback makes needless: one with the fallback's own outcome, and one that writes the input where no fallback around it writes anything else.
+priv fn Emission.screen(mut e: Emission, g: Grain, move rules: Vec<Rule>, fallback: Option<u16>, nearest: Option<u16>, mut out: Vec<Rule>) {
+    for rule in rules {
+        let outcome = g.order.rank_of(row_label(rule.outcome))
+        if outcome == e.input {
+            if !e.guarded_by(nearest) { continue }
+            e.identity_guards += 1
+        } else if fallback == .Some(outcome) {
+            continue
+        }
+        out.push(rule.clone())
+    }
+}
+
+/// The rules of the rows from `span.from` to `span.to`, which share their labels before slot `looks.len()` and need that slot named: second, third or fourth, counted from zero. `looks` are the classes of the slots before it, `enclosing` the outcome of the nearest fallback around the rows, and `joint` the rules' joint flag.
+priv fn Emission.split(mut e: Emission, g: Grain, imports: [ImportedRow], index: Index, group: LeftRows, place: Place, span: Part, looks: [Vec<u16>], enclosing: Option<u16>, joint: bool, mut out: Vec<Rule>) fails { SettleError } {
+    let n: view LabelOrder = g.order
+    let slot = looks.len()
+    let parts = group.parts(span.from, span.to, slot)
+    let settled = boundaries_together(n, blocks_of(group.keys, group.outcomes, parts, after(slot)))
+    let boundary: Option<u16> = .None
+    for block in settled.0 {
+        if has_boundary(n, block) {
+            boundary = group.uniform(block[0])
+            break
+        }
+    }
+    let nearest = e.nearest_after(boundary, enclosing)
+    let fallback: Vec<Rule> = []
+    let fallback_outcome: Option<u16> = .None
+    let boundary_row: Option<u32> = .None
+    let deeper: Vec<Rule> = []
+    let flat: Vec<Rule> = []
+    for block in settled.0 {
+        let first = block[0]
+        let bounded = has_boundary(n, block)
+        let letters = letters_of(n, block)
+        if group.uniform(first).is_some() && (slot == 3 || !group.needs_a_later_slot(n, first, slot + 1)) {
+            let sample = group.sample(first.from, first.to)
+            let outcome = group.outcomes[sample.to_u64()]
+            if bounded {
+                if names_a_boundary(n, block) { boundary_row = .Some(sample) }
+                if outcome != e.input || e.guarded_by(enclosing) {
+                    if outcome == e.input { e.identity_guards += 1 }
+                    fallback = [e.rule(g, imports, index, group, place, looks, outcome, sample, joint)]
+                    fallback_outcome = .Some(outcome)
+                }
+                continue
+            }
+            let classes: Vec<Vec<u16>> = looks.to_vec()
+            classes.push(letters)
+            flat.push(e.rule(g, imports, index, group, place, classes, outcome, sample, joint))
+            continue
+        }
+        if bounded {
+            let words = if slot == 1 { ("second", "third") } else { ("third", "fourth") }
+            fail plain_error("${rank_text(g, e.input)}: boundary ${words.0}-slot block ${block_repr(g, block)} splits by the ${words.1} slot")
+        }
+        let classes: Vec<Vec<u16>> = looks.to_vec()
+        classes.push(letters)
+        e.split(g, imports, index, group, place, first, classes, nearest, joint, mut deeper)?
+    }
+    let guarded = !fallback.is_empty() || e.guarded_by(enclosing)
+    let prefix = group.keys[span.from.to_u64()]
+    if slot > 1 { for rule in deeper { out.push(rule.clone()) } }
+    e.boundary_rules(g, imports, index, group, place, prefix, looks, boundary_row, settled.1, guarded, .Some(joint), mut out)
+    if slot == 1 { for rule in deeper { out.push(rule.clone()) } }
+    e.screen(g, move flat, fallback_outcome, nearest, mut out)
+    for rule in fallback { out.push(rule.clone()) }
+}
+
+/// One block of lefts' rules, in order, and whether they end with a fallback that has no lookahead.
+priv fn Emission.group(mut e: Emission, g: Grain, imports: [ImportedRow], index: Index, group: LeftRows, place: Place, mut out: Vec<Rule>) -> bool fails { SettleError } {
+    let n: view LabelOrder = g.order
+    let parts = group.parts(0, group.keys.len().to_u32(), 0)
+    let settled = boundaries_together(n, blocks_of(group.keys, group.outcomes, parts, after(0)))
+    let bounded: Option<u64> = .None
+    for at in 0..settled.0.len() { if bounded.is_none() && has_boundary(n, settled.0[at]) { bounded = .Some(at) } }
+    let nothing: Vec<Vec<u16>> = []
+    let fallback_outcome = e.input
+    let boundary_row: Option<u32> = .None
+    let fallback: Vec<Rule> = []
+    if bounded is .Some(at) {
+        let sampled: Vec<u32> = []
+        let outcomes: Vec<u16> = []
+        for part in settled.0[at] {
+            let .Some(row) = group.at(open_after(n, in_slot(part.value, 0), 1)) else { continue }
+            sampled.push(row)
+            let outcome = group.outcomes[row.to_u64()]
+            if !outcomes.contains(outcome) { outcomes.push(outcome) }
+        }
+        if outcomes.len() != 1 {
+            outcomes.sort()
+            let texts: Vec<str> = []
+            for outcome in outcomes { texts.push(python_repr(rank_text(g, outcome))) }
+            let shown = if texts.is_empty() { "set()" } else {
+                let set = "{"
+                set.push(std.text.join(texts, ", "))
+                set.push("}")
+                set
+            }
+            fail plain_error("${rank_text(g, e.input)}: boundary lookaheads disagree: $shown")
+        }
+        let sample = sampled[0]
+        for row in sampled {
+            if group.own(row) {
+                sample = row
+                break
+            }
+        }
+        fallback_outcome = outcomes[0]
+        boundary_row = .Some(sample)
+        if fallback_outcome != e.input { fallback.push(e.rule(g, imports, index, group, place, nothing, fallback_outcome, sample, joint_of(g, imports, group.rows[sample.to_u64()]))) }
+    }
+    e.boundary_rules(g, imports, index, group, place, 0, nothing, boundary_row, settled.1, !fallback.is_empty(), .None, mut out)
+    let nearest: Option<u16> = if fallback.is_empty() { .None } else { .Some(fallback_outcome) }
+    for at in 0..settled.0.len() {
+        if bounded == .Some(at) { continue }
+        let first = settled.0[at][0]
+        let looks: Vec<Vec<u16>> = [letters_of(n, settled.0[at])]
+        let any_own = false
+        let own_joint = false
+        let foreign_joint = false
+        for part in settled.0[at] {
+            for row in part.from..part.to {
+                let joint = joint_of(g, imports, group.rows[row.to_u64()])
+                if group.own(row) {
+                    any_own = true
+                    own_joint = own_joint || joint
+                } else {
+                    foreign_joint = foreign_joint || joint
+                }
+            }
+        }
+        let joint = if any_own { own_joint } else { foreign_joint }
+        if group.uniform(first).is_none() {
+            e.split(g, imports, index, group, place, first, looks, nearest, joint, mut out)?
+            continue
+        }
+        let sample = group.sample(first.from, first.to)
+        let outcome = group.outcomes[sample.to_u64()]
+        if outcome == fallback_outcome { continue }
+        if outcome == e.input { e.identity_guards += 1 }
+        out.push(e.rule(g, imports, index, group, place, looks, outcome, sample, joint))
+    }
+    for rule in fallback { out.push(rule.clone()) }
+    !fallback.is_empty()
+}
+
+/// The rows a block of lefts reads its rules from, the left they are mostly of, and the lefts that lent the rest.
+priv fn InputRows.group(r: InputRows, block: [Part]) -> (LeftRows, Part, Vec<u16>) {
+    let stands = block[0]
+    if r.imported {
+        for part in block {
+            let owned = false
+            for at in part.from..part.to { if (r.rows[at.to_u64()] & FOREIGN) == 0 { owned = true } }
+            if owned {
+                stands = part
+                break
+            }
+        }
+    }
+    let from = stands.from.to_u64()
+    let to = stands.to.to_u64()
+    let group = LeftRows { keys: r.keys[from..to].to_vec(), outcomes: r.outcomes[from..to].to_vec(), rows: r.rows[from..to].to_vec() }
+    let lenders: Vec<u16> = []
+    if r.imported {
+        // The lefts of a block have the same keys, so a row's place among its left's rows is its key's in every left.
+        for at in 0..group.rows.len() {
+            if (group.rows[at] & FOREIGN) == 0 { continue }
+            for other in block {
+                let row = r.rows[other.from.to_u64() + at]
+                if other.value == stands.value || (row & FOREIGN) != 0 { continue }
+                group.rows[at] = row
+                if !lenders.contains(other.value) { lenders.push(other.value) }
+                break
+            }
+        }
+    }
+    (group, stands, lenders)
+}
+
+/// The labels of a row, own or imported.
+priv fn row_labels(g: Grain, imports: [ImportedRow], row: u32) -> Vec<u32> {
+    if (row & FOREIGN) != 0 { imports[(row & (FOREIGN - 1)).to_u64()].key.rule_list() } else { g.key(row).rule_list() }
+}
+
+priv fn first_outcome(rules: [Rule], key: [u32]) -> Option<u16> {
+    for rule in rules { if rule.admits(key) { return .Some(row_label(rule.outcome)) } }
+    .None
+}
+
+/// Folds one input's rows into its ordered rules. `rune` is the token code of its letter.
+pub fn InputRows.fold(r: InputRows, g: Grain, imports: [ImportedRow], index: Index, rune: u32) -> RuleFold fails { SettleError } {
+    let n: view LabelOrder = g.order
+    let input = r.input
+    let glyphs: Vec<u16> = [n.rank_of(n.zwnj), n.rank_of(n.space), n.rank_of(n.namer_dot)]
+    let e = Emission { input: n.rank_of(input), glyphs, identity_guards: 0 }
+    let default_blocks: Vec<Vec<Part>> = []
+    let committed: Vec<Vec<Part>> = []
+    for block in blocks_of(r.keys, r.outcomes, r.lefts, 0xFFFF_FFFF_FFFF_FFFF) {
+        if has_boundary(n, block) { default_blocks.push(block.clone()) } else { committed.push(block.clone()) }
+    }
+    if default_blocks.len() > 1 {
+        let after_zwnj = false
+        for part in r.lefts { if part.value == n.rank_of(n.zwnj) { after_zwnj = true } }
+        let cause = if after_zwnj { "a letter after a ZWNJ has a label of its own" } else if !index.tells_left_boundaries_apart(rune) { "no record tells one kind of boundary on the letter's left from another" } else { "" }
+        if !cause.is_empty() {
+            let shown: Vec<str> = []
+            for block in default_blocks { shown.push(block_repr(g, block)) }
+            fail plain_error("${rank_text(g, e.input)}: boundary left contexts split across outcome blocks: [${std.text.join(shown, ", ")}] \u{2014} $cause, so the fault is in the crate's listing of the rows, not in the rune files")
+        }
+        let edge: Vec<Vec<Part>> = []
+        for block in default_blocks {
+            let holds = false
+            for part in block { if part.value == n.rank_of(n.edge) { holds = true } }
+            if holds { edge.push(block.clone()) } else { committed.push(block.clone()) }
+        }
+        default_blocks = edge
+    }
+    let replay_lefts: Vec<u16> = []
+    let groups: Vec<Vec<Rule>> = []
+    let places: Vec<Place> = []
+    let open: Vec<Vec<u32>> = []
+    for block in committed {
+        let ranks: Vec<u16> = []
+        for part in block { ranks.push(part.value) }
+        if has_boundary(n, block) {
+            ranks.push(n.rank_of(n.zwnj))
+            ranks.sort()
+        }
+        let members: Vec<u32> = []
+        for rank in ranks { members.push(rule_label(n.label[rank.to_u64()])) }
+        let place = Place { backtrack: RuleSlot { constrained: true, members } }
+        let read = r.group(block)
+        replay_lefts.push(n.label[read.1.value.to_u64()])
+        for lender in read.2 { replay_lefts.push(n.label[lender.to_u64()]) }
+        let rules: Vec<Rule> = []
+        let closed = e.group(g, imports, index, read.0, place, mut rules)?
+        let left: Vec<u32> = []
+        if !closed && r.imported {
+            let foreign = false
+            for at in read.1.from..read.1.to { if (r.rows[at.to_u64()] & FOREIGN) != 0 { foreign = true } }
+            if foreign { left = read.0.rows.clone() }
+        }
+        groups.push(rules)
+        places.push(place)
+        open.push(left)
+    }
+    let default_rules: Vec<Rule> = []
+    for block in default_blocks {
+        let read = r.group(block)
+        e.group(g, imports, index, read.0, Place { backtrack: NO_SLOT.clone() }, mut default_rules)?
+        for part in block { replay_lefts.push(n.label[part.value.to_u64()]) }
+    }
+    let rules: Vec<Rule> = []
+    for at in 0..groups.len() {
+        for row in open[at] {
+            let key = row_labels(g, imports, row)
+            if first_outcome(groups[at], key).is_some() { continue }
+            let outcome = if (row & FOREIGN) != 0 { imports[(row & (FOREIGN - 1)).to_u64()].outcome } else { g.outcome(row) }
+            if (first_outcome(default_rules, key) ?? input) == outcome { continue }
+            let provenance = provenance_of(g, imports, index, row)
+            provenance.push("identity catch-all")
+            e.identity_guards += 1
+            groups[at].push(Rule { input: rule_label(input), slots: [places[at].backtrack.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone()], outcome: rule_label(input), provenance, joint: false })
+            break
+        }
+        for rule in groups[at] { rules.push(rule.clone()) }
+    }
+    for rule in default_rules { rules.push(rule.clone()) }
+    RuleFold { input, rules, identity_guards: e.identity_guards, replay_lefts }
+}

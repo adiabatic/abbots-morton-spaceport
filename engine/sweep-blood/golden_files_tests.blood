@@ -1,0 +1,15 @@
+// How the goldens of this package are written again. `uv run python -m engine.tools.goldens` runs the tests tagged `golden`, or those of a group by their other tag, `golden-<group>`, with `AMS_LEAVE_GOLDENS` naming an empty folder, where such a test leaves what it would hold to its golden, and puts what is left in place once every test has passed. Without the variable no test leaves anything. `engine/build-blood/golden_files_tests.blood` does the same for that package.
+namespace ams_sweep
+
+/// The variable that names the folder.
+priv const LEFT_VARIABLE: str = "AMS_LEAVE_GOLDENS"
+
+priv fn leaves_goldens() -> bool needs { std.sys.Env } { std.sys.Env.var(LEFT_VARIABLE).is_some() }
+
+/// Leaves the whole text of the golden at `path` in this package's folder, the unpacked text for one that is kept packed, and answers whether goldens are asked for.
+priv fn leave_golden(path: str, made: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let .Some(folder) = std.sys.Env.var(LEFT_VARIABLE) else { return false }
+    let left = try std.sys.write_text("$folder/${ams_kernel.sha256_hex(std.bytes.of_str(path))}.json", "{\"file\":${ams_kernel.json_str("sweep-blood/$path")},\"text\":${ams_kernel.json_str(made)}}")
+    assert left.is_ok()
+    true
+}

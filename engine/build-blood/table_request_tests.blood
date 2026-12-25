@@ -1,0 +1,130 @@
+// The tests of the table build's and the settle's requests.
+namespace ams_build
+
+priv const HASH: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+/// A build's request that holds, with one text replaced by another.
+priv fn build_request_text(from: str, to: str) -> str {
+    let key = "{\"format\": \"ams-table-reuse/1\", \"spec\": \"$HASH\", \"binary\": \"$HASH\", \"structure\": \"$HASH\", \"driver\": \"$HASH\", \"configs\": \"default,ss03+ss05\", \"modes\": \"\"}"
+    let text = "{\"format\": \"ams-table-build-request/1\", \"kernel\": \"./k\", \"relink_lock\": \"l\", \"spec\": \"s\", \"directory\": \"d\", \"claims\": \"c\", \"configs\": [\"default\", \"ss03+ss05\"], \"settlement_configs\": [\"default\", \"ss03+ss05\", \"ss07\"], \"inputs\": \"fp\", \"threads\": 3, \"scratch_beside_default\": 0, \"modes\": [], \"seconds\": {\"kernel\": 1.5, \"relink\": 1, \"grace\": 1e-3}, \"record\": {\"structure\": \"$HASH\", \"code\": \"c\", \"width\": 3, \"runes\": 9}, \"reuse\": {\"force\": false, \"lines\": $key}}"
+    assert text.contains(from)
+    text.replace(from, to)
+}
+
+priv fn build_refusal(from: str, to: str) -> str {
+    let parsed = try parse_table_build(std.bytes.of_str(build_request_text(from, to)))
+    match parsed {
+        .Ok(_) => "",
+        .Err(error) => error.message.clone(),
+    }
+}
+
+test "a build's request is read whole" {
+    let request = parse_table_build(std.bytes.of_str(build_request_text("d", "d")))?
+    assert request.tables == ["default", "ss03+ss05"] && !request.every_set() && request.kept() == ["default", "ss03+ss05", "ss07"]
+    assert request.limits == RunLimits { kernel: 1_500_000_000, relink: 1_000_000_000, grace: 1_000_000 }
+    let .Some(record) = request.record else { assert false }
+    assert record.tokens() == "structure=$HASH code=c width=3 runes=9"
+    let every = build_request_text("\"claims\"", "\"every_set\": true, \"claims\"").replace("\"default,ss03+ss05\"", "\"default,ss03+ss05,every-set\"")
+    let wide = parse_table_build(std.bytes.of_str(every))?
+    assert wide.every_set() && wide.tables.len() == 3 && wide.kept().len() == 4
+}
+
+test "a build's request is refused by what is wrong with it" {
+    let cases = [
+        ("\"claims\": \"c\"", "\"claims\": \"c\", \"spec\": 1", "not an ams-table-build-request/1 request: an object holds \"spec\" twice at line 1 column 132"),
+        ("request/1", "request/2", "not an ams-table-build-request/1 request: its format is \"ams-table-build-request/2\""),
+        ("\"claims\": \"c\", ", "", "the request has no claims"),
+        ("\"claims\": \"c\"", "\"claims\": \"c\", \"more\": 1", "the request holds \"more\", which it has no field for"),
+        ("./k", "k", "kernel is \"k\", a bare name, which is hashed in this directory and run from PATH; give its path"),
+        ("[\"default\", \"ss03+ss05\"],", "[\"default\", \"DEFAULT\"],", "configs names DEFAULT twice"),
+        ("[\"default\", \"ss03+ss05\"],", "[\"Every-Set\"],", "configs names Every-Set, the table for every combination of the stylistic sets, which is no configuration: ask for it with every_set"),
+        ("[\"default\", \"ss03+ss05\"],", "[\"+a\"],", "configs names \"+a\", which is no configuration"),
+        ("[\"default\", \"ss03+ss05\"],", "[\"ss01\"],", "configs names ss01, which settlement_configs does not, so the next build would delete its tables"),
+        ("\"fp\"", "\"unstamped\"", "inputs is \"unstamped\", the kernel's word for no stamp; a build with none gives null"),
+        ("\"fp\"", "\"a b\"", "inputs is \"a b\", not printable ASCII without a space, a quotation mark or a backslash"),
+        ("\"fp\"", "null", "reuse is asked for by a build with no inputs, which keeps no windows to reuse"),
+        ("\"threads\": 3", "\"threads\": 1E3", "threads is 1e+3, not an integer from 1 to 1024"),
+        ("\"threads\": 3", "\"threads\": 4", "record.width is not the build's threads"),
+        ("\"modes\": []", "\"modes\": [\"--deep-classes-off\"]", "reuse.lines.modes is \"\", where the request's own is \"--deep-classes-off\""),
+        ("1.5", "0", "seconds.kernel is 0, not a number of seconds past 0 and up to 10000000"),
+        ("\"force\": false", "\"force\": 0", "reuse.force is not true or false"),
+        ("\"driver\": \"a", "\"driver\": \"A", "reuse.lines.driver is \"A${HASH[1..]}\", not a SHA-256"),
+    ]
+    for each in cases { assert build_refusal(each.0, each.1) == each.2 }
+}
+
+test "every field of a build's request is held to its form" {
+    for (from, to, why) in [
+        ("{\"format\": \"ams-table-build-request/1\"", "[{\"format\": \"ams-table-build-request/1\"", "not an ams-table-build-request/1 request"),
+        ("\"./k\"", "\"\"", "kernel is not a string that holds something"), ("\"./k\"", "7", "kernel is not a string that holds something"), ("\"directory\": \"d\"", "\"directory\": \"a\\u0000b\"", "directory holds a NUL"),
+        ("[\"default\", \"ss03+ss05\"],", "[],", "configs names no configuration"), ("[\"default\", \"ss03+ss05\"],", "7,", "configs is not a list"), ("\"ss07\"]", "\"SS03+ss05\"]", "settlement_configs names SS03+ss05 twice"),
+        ("[\"default\", \"ss03+ss05\"],", "[\"../x\"],", "configs names \"../x\", which is no configuration"), ("[\"default\", \"ss03+ss05\"],", "[\"a,b\"],", "configs names \"a,b\", which is no configuration"),
+        ("[\"default\", \"ss03+ss05\"],", "[\"a~\"],", "configs names \"a~\", which is no configuration"), ("[\"default\", \"ss03+ss05\"],", "[\"a[\"],", "configs names \"a[\", which is no configuration"),
+        ("[\"default\", \"ss03+ss05\"],", "[\"a:\"],", "configs names \"a:\", which is no configuration"), ("[\"default\", \"ss03+ss05\"],", "[\"a_b-c\"],", "configs names a_b-c, which settlement_configs does not"),
+        ("\"fp\"", "\"a\\\"b\"", "inputs is \"a\\\"b\", not printable ASCII"), ("\"fp\"", "\"a\\\\b\"", "inputs is \"a\\\\b\", not printable ASCII"), ("\"fp\"", "\"a\\u007f\"", "not printable ASCII"),
+        ("\"threads\": 3", "\"threads\": 0", "threads is 0, not an integer from 1 to 1024"), ("\"threads\": 3", "\"threads\": 1025", "threads is 1025, not an integer from 1 to 1024"), ("\"threads\": 3", "\"threads\": -1", "threads is -1"),
+        ("\"threads\": 3", "\"threads\": 3 3", "not an ams-table-build-request/1 request: expected"), ("\"scratch_beside_default\": 0", "\"scratch_beside_default\": \"0\"", "scratch_beside_default is \"0\""),
+        ("\"modes\": []", "\"modes\": [\"--timings\"]", "modes holds \"--timings\", which is no mode flag"), ("\"modes\": []", "\"modes\": 7", "modes is not a list"),
+        ("\"modes\": []", "\"modes\": [\"--deep-classes-off\", \"--deep-classes-off\"]", "modes holds --deep-classes-off twice"),
+        ("\"relink\": 1,", "\"relink\": 1e300,", "seconds.relink is 1e+300, not a number of seconds"), ("\"relink\": 1,", "\"relink\": -1,", "seconds.relink is -1"), ("\"relink\": 1, ", "", "seconds has no relink"), ("\"seconds\": {", "\"seconds\": {\"more\": 1, ", "seconds holds \"more\""),
+        ("\"runes\": 9", "\"runes\": 1.5", "record.runes is 1.5"), ("\"code\": \"c\"", "\"code\": \"c rss_gb=1\"", "record.code is"), ("\"runes\": 9", "\"runes\": 9, \"more\": 1", "record holds \"more\""),
+        ("\"structure\": \"$HASH\", \"code\"", "\"structure\": \"${"0".repeat(64)}\", \"code\"", "reuse.lines.structure is"), ("\"force\": false", "\"force\": false, \"more\": 1", "reuse holds \"more\""),
+        ("\"spec\": \"$HASH\"", "\"spec\": \"ab\"", "reuse.lines.spec is \"ab\", not a SHA-256"), ("\"spec\": \"$HASH\"", "\"spec\": \"g${HASH[1..]}\"", "not a SHA-256"), ("\"spec\": \"$HASH\"", "\"spec\": \"/${HASH[1..]}\"", "not a SHA-256"),
+        ("\"spec\": \"$HASH\"", "\"spec\": 7", "reuse.lines.spec is not a string"), ("\"driver\": \"$HASH\", ", "", "reuse.lines has no driver"), ("\"driver\": \"$HASH\", ", "\"driver\": \"$HASH\", \"more\": \"\", ", "reuse.lines holds \"more\""),
+        ("ams-table-reuse/1", "ams-table-reuse/2", "reuse.lines is not an ams-table-reuse/1 key"),
+        ("[\"default\", \"ss03+ss05\"],", "[\"-x\"],", "configs names \"-x\", which is no configuration"), ("\"threads\": 3", "\"threads\": 1.0", "threads is 1.0, not an integer"), ("\"fp\"", "\"two words\"", "inputs is \"two words\""),
+        ("\"threads\": 3", "\"threads\": 18446744073709551615", "threads is 18446744073709551615, not an integer"), ("\"threads\": 3", "\"threads\": 99999999999999999999", "threads is "),
+        ("\"threads\": 3", "\"threads\": 3, \"threads\": 3", "an object holds \"threads\" twice"), ("\"force\": false", "\"force\": true, \"force\": false", "an object holds \"force\" twice"),
+        ("\"grace\": 1e-3", "\"grace\": -1", "seconds.grace is -1"), ("\"binary\": \"$HASH\"", "\"binary\": \"${"A".repeat(64)}\"", "reuse.lines.binary is \"AAAA"),
+        ("\"default,ss03+ss05\"", "\"default\"", "reuse.lines.configs is \"default\", where the request's own is \"default,ss03+ss05\""),
+    ] { assert build_refusal(from, to).contains(why) }
+    let after = try parse_table_build(std.bytes.of_str("${build_request_text("d", "d")} {}"))
+    assert after is .Err(error) && error.message.starts_with("not an ams-table-build-request/1 request: ")
+    let bare = build_request_text("\"reuse\"", "\"reuse\": null}|")
+    let request = parse_table_build(std.bytes.of_str(bare[..bare.find("|")?]))?
+    assert request.reuse.is_none() && request.record.is_some()
+    let whole = build_request_text("d", "d")
+    let from = whole.find("\"record\"")?
+    assert (try parse_table_build(std.bytes.of_str("${whole[..from]}\"record\": null, ${whole[whole.find("\"reuse\"")?..]}"))) is .Err(error) && error.message.contains("reuse is asked for by a build with no record")
+}
+
+test "a settle's request names each configuration once in its key and its digests" {
+    let key = "{\"format\": \"ams-table-reuse/1\", \"spec\": \"$HASH\", \"binary\": \"$HASH\", \"structure\": \"$HASH\", \"driver\": \"$HASH\", \"configs\": \"default\", \"modes\": \"\"}"
+    let text = "{\"format\": \"ams-table-settle-request/1\", \"directory\": \"d\", \"lines\": $key, \"pending\": {\"format\": \"ams-table-reuse/1\", \"lines\": $key, \"digests\": {\"default\": \"$HASH\"}, \"files\": {}}}"
+    let request = parse_table_settle(std.bytes.of_str(text))?
+    assert request.pending.digests == [NamedText { name: "default", value: HASH }] && request.lines == request.pending.lines
+    let refused = try parse_table_settle(std.bytes.of_str(text.replace("{\"default\": \"$HASH\"}", "{}")))
+    assert refused is .Err(error) && error.message == "pending.digests holds [], where pending.lines.configs names [\"default\"]"
+    let pending = text.find("\"pending\"")?
+    for (from, to, why) in [
+        ("{\"format\": \"ams-table-reuse/1\", \"lines\"", "{\"format\": \"x\", \"lines\"", "pending is not an ams-table-reuse/1 record"), ("\"files\": {}", "\"files\": []", "pending.files is not an object"), ("\"files\": {}", "\"files\": {}, \"more\": 1", "pending holds \"more\""),
+        ("{\"default\": \"$HASH\"}", "{\"default\": 3}", "pending.digests.default is not a string"), (text[pending + 11..text.len() - 1].clone(), "null", "pending is not an object"),
+    ] {
+        let changed = try parse_table_settle(std.bytes.of_str("${text[..pending]}${text[pending..].clone().replace(from, to)}"))
+        assert changed is .Err(error) && error.message.contains(why)
+    }
+    let keyless = try parse_table_settle(std.bytes.of_str(text.replace("\"lines\": $key, \"pending\"", "\"pending\"")))
+    assert keyless is .Err(error) && error.message == "the request has no lines"
+}
+
+test "a record is written over lines of its own, with its keys in the order they came in" {
+    let lines: Vec<NamedText> = [NamedText { name: "format", value: TABLE_REUSE_FORMAT }, NamedText { name: "configs", value: "default" }]
+    let record = PendingRecord { lines, digests: [NamedText { name: "default", value: "1" }], files: [NamedText { name: "joins-default.tsv", value: "2" }, NamedText { name: "a", value: "3" }] }
+    assert record.document() == "{\n \"format\": \"ams-table-reuse/1\",\n \"lines\": {\n  \"format\": \"ams-table-reuse/1\",\n  \"configs\": \"default\"\n },\n \"digests\": {\n  \"default\": \"1\"\n },\n \"files\": {\n  \"joins-default.tsv\": \"2\",\n  \"a\": \"3\"\n }\n}\n"
+}
+
+test "a span of time is said in seconds" {
+    assert seconds_text(60_000_000_000) == "60" && seconds_text(1_500_000_000) == "1.5" && seconds_text(1) == "0.000000001" && seconds_text(12) == "0.000000012" && seconds_text(300_000) == "0.0003"
+}
+
+test "a request that is not UTF-8 is refused where its first fault stands" {
+    let raw = std.bytes.of_str("{\"a\": [1, \"b?c\"]}")
+    raw[12] = 0xff
+    let refused = try unique_json(raw)
+    assert refused is .Err(error) && error.message == "invalid unicode code point at line 1 column 15"
+    let broken = std.bytes.of_str("{\"a\" 1, \"b?c\"]}")
+    broken[10] = 0xff
+    let earlier = try unique_json(broken)
+    assert earlier is .Err(error) && error.message == "expected `:` at line 1 column 6"
+}

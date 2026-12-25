@@ -1,0 +1,93 @@
+// The font tables' tests.
+namespace ams_build
+
+priv fn tables_glyph(name: str, advance: u16, lsb: i16, boxes: [Rectangle]) -> Glyph { Glyph { name: name.clone(), advance, lsb, outline: if boxes.is_empty() { Outline.empty() } else { union_contours(boxes) } } }
+
+priv fn tables_ranges(codepoints: [u32]) -> [u32; 4] {
+    let cmap: Vec<CmapEntry> = []
+    for codepoint in codepoints { cmap.push(CmapEntry { codepoint, glyph: 1 }) }
+    tables_unicode_ranges(cmap)
+}
+
+test "the Unicode range bits follow the blocks" {
+    let latin = tables_ranges([0x41])
+    assert latin[0] == 1 && latin[1] == 0 && latin[2] == 0 && latin[3] == 0
+    let tiles = tables_ranges([0x0410, 0x1F000])
+    assert tiles[0] == 1 << 9 && tiles[1] == 1 << 25 && tiles[2] == 0 && tiles[3] == 1 << 26
+    let shavian = tables_ranges([0x10450])
+    assert shavian[0] == 0 && shavian[1] == 1 << 25 && shavian[3] == 1 << 9
+    let none = tables_ranges([0x0860])
+    assert none[0] | none[1] | none[2] | none[3] == 0
+    let mixed = tables_ranges([0xE650, 0x2010, 0x300])
+    assert mixed[0] == 0x80000040 && mixed[1] == 1 << 28 && mixed[2] | mixed[3] == 0
+}
+
+test "the average width rounds a half up over the glyphs that advance" {
+    let glyphs = [tables_glyph("a", 0, 0, []), tables_glyph("b", 100, 0, []), tables_glyph("c", 201, 0, [])]
+    assert tables_average_width(glyphs) == 151
+    assert tables_average_width(glyphs[..1]) == 0
+}
+
+test "hmtx leaves out the run of equal advances at the end but its first" {
+    let glyphs = [tables_glyph("a", 100, 0, []), tables_glyph("b", 200, 0, []), tables_glyph("c", 200, 0, []), tables_glyph("d", 200, 0, [])]
+    assert tables_long_metric_count(glyphs) == 2 && tables_long_metric_count(glyphs[2..]) == 1
+    assert tables_long_metric_count(glyphs[..2]) == 2 && tables_long_metric_count([]) == 0
+}
+
+test "the side bearings take hmtx's bearings and the outlines' widths" {
+    let glyphs = [tables_glyph("space", 350, 0, []), tables_glyph("a", 300, 50, [Rectangle { x: 50, y: 0, width: 200, height: 50 }]), tables_glyph("mark", 0, 0, [Rectangle { x: -50, y: 350, width: 100, height: 50 }])]
+    let all = tables_side_bearings(glyphs)
+    assert all.left == 0 && all.right == -100 && all.extent == 250
+    let none = tables_side_bearings(glyphs[..1])
+    assert none.left == 0 && none.right == 0 && none.extent == 0
+}
+
+test "the version string has three decimals" {
+    let cases: Vec<(f64, str)> = [(17.009, "Version 17.009"), (17.01, "Version 17.010"), (17.1, "Version 17.100"), (18.0, "Version 18.000")]
+    for case in cases {
+        let metadata = Metadata.senior_default()
+        metadata.version = case.0
+        let found = false
+        for name in tables_name_strings(.Senior, false, metadata, [])? { found = found || (name.id == 5 && name.text == case.1) }
+        assert found
+    }
+}
+
+/// The message a layout's names are refused with when one has this ID beside one of ID 256, or nothing.
+priv fn tables_label_refused(id: u16) -> str {
+    let _ = tables_name_strings(.Mono, false, Metadata.senior_default(), [LayoutName { id: 256, text: "One" }, LayoutName { id, text: "Two" }]) catch { BuildError { message } => return message }
+    ""
+}
+
+test "the layout's names take no ID of the font's" {
+    assert tables_label_refused(300) == ""
+    let taken: [u16; 4] = [1, 16, 255, 256]
+    for id in taken { assert tables_label_refused(id) == "a feature of the layout is labeled by the name ID $id (\"Two\"), which is one of the font's own names or reserved for one" }
+    let names = tables_name_strings(.Mono, false, Metadata.senior_default(), [LayoutName { id: 300, text: "Two" }])?
+    assert names[names.len() - 1].id == 300 && names[names.len() - 1].text == "Two"
+}
+
+test "a font file's directory ascends by tag and its checksum adjustment makes the file's sum the constant" {
+    let head: Vec<u8> = Vec.filled(54, 1)
+    for at in 8..12 { head[at] = 0 }
+    let file = font_file([FontTable { tag: "head", data: head }, FontTable { tag: "abcd", data: [1, 2, 3] }], [])
+    assert file.bytes.len() == 12 + 2 * 16 + 56 + 4
+    assert file.bytes[12] == 'a' && file.bytes[28] == 'h'
+    assert tables_checksum(file.bytes) == 0xB1B0AFBA
+}
+
+test "a number is written as Python writes it" {
+    assert plain_number(400.0) == "400" && plain_number(-16112.649459838867) == "-16112.649459838867" && plain_number(0.5) == "0.5"
+}
+
+test "a name past the reach of its record is refused, and one whose length wraps is written as write-fonts writes it" {
+    let long = ""
+    for _ in 0..0x10000 { long.push("x") }
+    let past = [LayoutName { id: 10, text: long.clone() }]
+    let tried = try tables_name(past)
+    let said = if tried is .Err(error) { error.message.clone() } else { "" }
+    assert said == "failed to build 'name' table: 'Table packing failed with 1 overflows'"
+    // 40,000 characters take 80,000 bytes, and the field holds the low 16 bits of that.
+    let wrapped = tables_name([LayoutName { id: 10, text: long[0..40000].clone() }])?
+    assert std.bytes.load_u16_be(wrapped.data, 6 + 12 + 8) == 14464 && wrapped.data.len() == 6 + 24 + 120000
+}

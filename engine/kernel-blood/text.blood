@@ -1,0 +1,142 @@
+// The text forms the outputs and messages are written in: Python's `json.dumps` strings in both of its settings, Rust's `{:?}` of a string for the few messages that quote a value that way, and Python's `repr` of a string.
+namespace ams_kernel
+
+/// Appends the low `width` hex digits of `x`, lowercase.
+pub fn push_hex(mut out: str, x: u32, width: u32) {
+    let digits: str = "0123456789abcdef"
+    for i in 0..width {
+        let digit = ((x >> (4 * (width - 1 - i))) & 15).to_u64()
+        out.push(digits[digit..digit + 1])
+    }
+}
+
+priv fn push_unit(mut out: str, unit: u32) {
+    out.push("\\u")
+    push_hex(mut out, unit, 4)
+}
+
+/// Appends `text` as `json.dumps` writes it with `ensure_ascii`: every character outside space to tilde as `\uXXXX` in lowercase hex, a surrogate pair past U+FFFF, and the seven short escapes.
+pub fn push_json_str(mut out: str, text: str) {
+    out.push("\"")
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let b = text.byte(at)
+        if b >= ' ' && b <= '~' && b != '"' && b != '\\' {
+            at += 1
+            continue
+        }
+        if from < at { out.push(text[from..at]) }
+        if b < 128 {
+            at += 1
+            push_short_escape(mut out, b)
+        } else {
+            let decoded = std.text.decode_char(text, at)
+            let c: u32 = decoded.c
+            at += decoded.len
+            if c < 0x10000 {
+                push_unit(mut out, c)
+            } else {
+                push_unit(mut out, 0xD800 + ((c - 0x10000) >> 10))
+                push_unit(mut out, 0xDC00 + ((c - 0x10000) & 0x3FF))
+            }
+        }
+        from = at
+    }
+    if from < at { out.push(text[from..at]) }
+    out.push("\"")
+}
+
+/// Appends `text` as `json.dumps` writes it with `ensure_ascii=False`: only the quotation mark, the backslash and the control characters below space are escaped.
+pub fn push_json_raw_str(mut out: str, text: str) {
+    out.push("\"")
+    let from: u64 = 0
+    for at in 0..text.len() {
+        let b = text.byte(at)
+        if b >= ' ' && b != '"' && b != '\\' { continue }
+        if from < at { out.push(text[from..at]) }
+        push_short_escape(mut out, b)
+        from = at + 1
+    }
+    if from < text.len() { out.push(text[from..]) }
+    out.push("\"")
+}
+
+priv fn push_short_escape(mut out: str, b: u8) {
+    match b {
+        '"' => out.push("\\\""),
+        '\\' => out.push("\\\\"),
+        '\n' => out.push("\\n"),
+        '\r' => out.push("\\r"),
+        '\t' => out.push("\\t"),
+        8 => out.push("\\b"),
+        12 => out.push("\\f"),
+        _ => push_unit(mut out, b.to_u32()),
+    }
+}
+
+/// `text` as a JSON string in the `ensure_ascii` form.
+pub fn json_str(text: str) -> str {
+    let out: str = ""
+    push_json_str(mut out, text)
+    out
+}
+
+/// Appends texts as a JSON array.
+pub fn push_json_strs(mut out: str, items: [str]) {
+    out.push("[")
+    for i in 0..items.len() {
+        if i > 0 { out.push(",") }
+        push_json_str(mut out, items[i])
+    }
+    out.push("]")
+}
+
+/// Appends `text` as Rust's `{:?}` writes a string: double quotes, with the quote, the backslash, `\t`, `\n`, `\r` and `\0` escaped, and any other control character, and any one [`is_unseen`] tells of, as `\u{…}`.
+pub fn push_debug_str(mut out: str, text: str) {
+    out.push("\"")
+    for c in text.chars() {
+        if c == '"' {
+            out.push("\\\"")
+        } else if c == '\\' {
+            out.push("\\\\")
+        } else if c == '\t' {
+            out.push("\\t")
+        } else if c == '\n' {
+            out.push("\\n")
+        } else if c == '\r' {
+            out.push("\\r")
+        } else if c == 0 {
+            out.push("\\0")
+        } else if c < ' ' || c == 127 || (c > 127 && is_unseen(c)) {
+            out.push("\\u{")
+            out.push_hex_u64(c.to_u64(), 1)
+            out.push("}")
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out.push("\"")
+}
+
+/// `text` as Rust's `{:?}` writes it.
+pub fn debug_str(text: str) -> str {
+    let out: str = ""
+    push_debug_str(mut out, text)
+    out
+}
+
+/// A list of strings as Rust's `{:?}` writes it.
+pub fn debug_strs(items: [str]) -> str {
+    let out: str = "["
+    for i in 0..items.len() {
+        if i > 0 { out.push(", ") }
+        push_debug_str(mut out, items[i])
+    }
+    out.push("]")
+    out
+}
+
+test "a quoted text escapes the characters that would not show" {
+    assert debug_str("a\u{200B}b\u{301}\u{E650}·é") == "\"a\\u{200b}b\\u{301}\\u{e650}·é\""
+}

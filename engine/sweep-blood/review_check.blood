@@ -1,0 +1,640 @@
+// The contract check that the review corpus build runs over the fragments it writes before it writes the manifest: each fragment on its own, and the fragments against the manifest's records of them. It reads both as the JSON they are written as, not the units they came from, so it holds the writing to the contract the app reads. `engine/review/build.py` states the same predicates over a corpus on disk.
+//
+// The build notes each fragment as it writes it ([`note_unit`]), which checks the fragment and keeps the little that the cross-unit checks read, and checks the manifest over all the notes at the end ([`check_corpus`]).
+namespace ams_sweep
+
+/// The table-diff classes, in the manifest's order within a section, and as a message lists them.
+priv const CLASS_IDS: [str; 5] = ["joins", "settlement", "glyphs", "kerning", "provenance-only"]
+priv const CLASS_LIST: str = "joins, settlement, glyphs, kerning, provenance-only"
+
+/// The classes that take no verdict.
+priv const NO_VERDICT_CLASS_IDS: [str; 2] = ["kerning", "provenance-only"]
+
+/// The machine checks, in the order the build tries them.
+priv const MACHINE_CHECKS: [str; 2] = ["ink_identical", "picture_identical"]
+
+/// What a fragment's `kinds` name: the row buckets, the context kind and the glyph kinds.
+priv const UNIT_KINDS: [str; 9] = ["added", "removed", "regrouped", "changed", "provenance-only", "context", "outline", "metrics", "anchors"]
+priv const UNIT_KIND_LIST: str = "added, removed, regrouped, changed, provenance-only, context, outline, metrics, anchors"
+
+/// How many of a failing check's errors the build prints.
+pub const ERRORS_SHOWN: u64 = 20
+
+priv fn is_one_of(text: str, list: [str]) -> bool {
+    for item in list { if item == text { return true } }
+    false
+}
+
+/// What the cross-unit checks read of a fragment, and what is wrong with the fragment itself.
+pub struct UnitNote {
+    /// The id as a message names it.
+    pub id: str,
+    /// The class as a message names it.
+    pub class: str,
+    pub group: str,
+    pub codepoints: Vec<u32>,
+    pub no_verdict: Option<bool>,
+    pub machine: [bool; 2],
+    pub faults: Vec<str>,
+}
+
+/// Whether a machine check approves the unit.
+pub fn UnitNote.machine_approved(note: UnitNote) -> bool { note.machine[0] || note.machine[1] }
+
+/// Whether the unit takes no verdict: a machine check approves it, or its class takes none.
+pub fn UnitNote.needs_no_verdict(note: UnitNote) -> bool { note.machine_approved() || (note.no_verdict ?? false) }
+
+/// Appends a value as Python's `repr` writes it.
+priv fn JsonDoc.push_value_repr(doc: JsonDoc, node: u32, mut out: str) {
+    match doc.kind(node) {
+        .Text => push_repr(mut out, doc.text(node)),
+        .List => {
+            out.push("[")
+            let at = doc.first(node)
+            while at < doc.after(node) {
+                if at > doc.first(node) { out.push(", ") }
+                doc.push_value_repr(at, mut out)
+                at = doc.after(at)
+            }
+            out.push("]")
+        }
+        .Map => {
+            out.push("{")
+            let at = doc.first(node)
+            while at < doc.after(node) {
+                if at > doc.first(node) { out.push(", ") }
+                push_repr(mut out, doc.text(at))
+                out.push(": ")
+                doc.push_value_repr(at + 1, mut out)
+                at = doc.after(at + 1)
+            }
+            out.push_scalar('}')
+        }
+        .Null | .False | .True | .Int | .Float | .Tenths => out.push(doc.py_str(node)),
+    }
+}
+
+/// A value as Python's `repr` writes it, and a missing one as `None`.
+priv fn JsonDoc.value_repr(doc: JsonDoc, node: Option<u32>) -> str {
+    let out: str = ""
+    if node is .Some(held) { doc.push_value_repr(held, mut out) } else { out.push("None") }
+    out
+}
+
+/// A value as a message names it: a string as itself, anything else as its `repr`.
+priv fn JsonDoc.shown(doc: JsonDoc, node: Option<u32>) -> str {
+    if node is .Some(held) && doc.is_text(held) { return doc.text(held).to_owned() }
+    doc.value_repr(node)
+}
+
+/// The value under a key, where it is a string.
+pub fn JsonDoc.text_under(doc: JsonDoc, node: u32, key: str) -> Option<str> {
+    let .Some(held) = doc.get(node, key) else { return .None }
+    if doc.is_text(held) { .Some(doc.text(held).to_owned()) } else { .None }
+}
+
+/// The value under a key, where it is a list.
+pub fn JsonDoc.list_under(doc: JsonDoc, node: u32, key: str) -> Option<u32> {
+    let .Some(held) = doc.get(node, key) else { return .None }
+    if doc.is_list(held) { .Some(held) } else { .None }
+}
+
+/// The value under a key, where it is there and not null.
+pub fn JsonDoc.value_under(doc: JsonDoc, node: u32, key: str) -> Option<u32> {
+    let .Some(held) = doc.get(node, key) else { return .None }
+    if doc.kind(held) == .Null { .None } else { .Some(held) }
+}
+
+pub fn JsonDoc.int_under(doc: JsonDoc, node: u32, key: str) -> Option<i64> {
+    let .Some(held) = doc.get(node, key) else { return .None }
+    doc.as_int(held)
+}
+
+/// The truth value under a key, or None for any other value.
+pub fn JsonDoc.bool_under(doc: JsonDoc, node: u32, key: str) -> Option<bool> {
+    let .Some(held) = doc.get(node, key) else { return .None }
+    match doc.kind(held) {
+        .True => .Some(true),
+        .False => .Some(false),
+        _ => .None,
+    }
+}
+
+priv fn JsonDoc.has_nonempty_text(doc: JsonDoc, node: u32, key: str) -> bool {
+    let .Some(held) = doc.get(node, key) else { return false }
+    doc.is_text(held) && !doc.text(held).is_empty()
+}
+
+priv fn JsonDoc.has_nonempty_list(doc: JsonDoc, node: u32, key: str) -> bool {
+    let .Some(held) = doc.list_under(node, key) else { return false }
+    doc.len(held) > 0
+}
+
+/// Whether the value under a key is the integer `count`.
+priv fn JsonDoc.counts(doc: JsonDoc, node: u32, key: str, count: u64) -> bool { doc.int_under(node, key) == .Some(count.to_i64()) }
+
+/// Whether a text is a unit id: `u-` and base58 symbols, as many as an id has.
+priv fn is_unit_id(text: str) -> bool {
+    if !text.starts_with("u-") || text.len() != 2 + ID_SYMBOLS { return false }
+    for at in 2..text.len() { if !std.bytes.of_str(BASE58).contains(text.byte(at)) { return false } }
+    true
+}
+
+/// Whether every byte is a digit of uppercase hexadecimal, and there is one.
+priv fn is_upper_hex(text: str) -> bool {
+    for at in 0..text.len() {
+        let b = text.byte(at)
+        if !(b >= '0' && b <= '9') && !(b >= 'A' && b <= 'F') { return false }
+    }
+    !text.is_empty()
+}
+
+/// Whether a text is the hexadecimal of a SHA-256.
+priv fn is_stamp(text: str) -> bool {
+    for at in 0..text.len() {
+        let b = text.byte(at)
+        if !(b >= '0' && b <= '9') && !(b >= 'a' && b <= 'f') { return false }
+    }
+    text.len() == 64
+}
+
+/// Whether a junction is in the vocabulary: `break`, `lig`, `absent`, or `y` and a height in decimal digits.
+priv fn is_junction(text: str) -> bool {
+    if text == "break" || text == "lig" || text == "absent" { return true }
+    if !text.starts_with("y") || text.len() == 1 { return false }
+    for at in 1..text.len() { if text.byte(at) < '0' || text.byte(at) > '9' { return false } }
+    true
+}
+
+priv fn JsonDoc.names_kinds(doc: JsonDoc, list: u32) -> bool {
+    let at = doc.first(list)
+    while at < doc.after(list) {
+        if !doc.is_text(at) || !is_one_of(doc.text(at), UNIT_KINDS) { return false }
+        at = doc.after(at)
+    }
+    true
+}
+
+/// The list a record holds under a key, or None where the record is no mapping.
+priv fn JsonDoc.list_in(doc: JsonDoc, record: Option<u32>, key: str) -> Option<u32> {
+    let .Some(held) = record else { return .None }
+    doc.list_under(held, key)
+}
+
+/// The errors of one fragment, each naming its id.
+priv struct UnitFaults {
+    id: str,
+    found: Vec<str>,
+}
+
+priv fn UnitFaults.need(mut f: UnitFaults, holds: bool, message: str) { if !holds { f.found.push("unit ${f.id}: $message") } }
+
+/// Checks a fragment's identity, machine flags, class and configurations.
+priv fn UnitFaults.check_head(mut f: UnitFaults, doc: JsonDoc, unit: u32) {
+    let id = doc.text_under(unit, "id")
+    f.need(is_unit_id(id ?? ""), "id must be u- and $ID_SYMBOLS base58 symbols")
+    let approving: u64 = 0
+    for check in MACHINE_CHECKS {
+        let flag = doc.bool_under(unit, check)
+        if flag == .Some(true) { approving += 1 }
+        if flag.is_none() { f.need(false, "$check must be a bool") }
+    }
+    let stamp = doc.text_under(unit, "content_key") ?? ""
+    f.need(is_stamp(stamp), "content_key must be a sha256 hex stamp")
+    let symbols: u64 = 0
+    for _ in stamp.chars() { symbols += 1 }
+    if symbols == 64 {
+        let own = try unit_id_for(stamp)
+        f.need(id.is_some() && (move own).ok() == id, "id must be the content key's own")
+    }
+    f.need(doc.bool_under(unit, "no_verdict").is_some(), "no_verdict must be a bool")
+    f.need(doc.get(unit, "batch").is_none(), "a fragment carries no batch; the manifest's human_unit_ids is the index")
+    f.need(approving <= 1, "at most one machine check may approve a unit")
+    for key in ["class", "group", "notation", "summary", "row_key", "explain"] { if !doc.has_nonempty_text(unit, key) { f.need(false, "$key must be a nonempty string") } }
+    let class = doc.text_under(unit, "class") ?? ""
+    f.need(is_one_of(class, CLASS_IDS), "class must be a table-diff class ($CLASS_LIST)")
+    f.need(doc.bool_under(unit, "no_verdict") == .Some(is_one_of(class, NO_VERDICT_CLASS_IDS)), "no_verdict must be true exactly on a unit of a class that takes no verdict")
+    f.check_configurations(doc, unit)
+}
+
+/// Checks a fragment's configurations, its badge and its render groups.
+priv fn UnitFaults.check_configurations(mut f: UnitFaults, doc: JsonDoc, unit: u32) {
+    f.need(doc.has_nonempty_list(unit, "configs"), "configs must be a nonempty list")
+    f.need(doc.get(unit, "config_note").is_some(), "config_note must be present")
+    f.need(doc.value_under(unit, "config_note").is_none() || doc.has_nonempty_text(unit, "config_note"), "config_note must be null or a nonempty string")
+    f.need(doc.get(unit, "config_gate").is_some(), "config_gate must be present")
+    f.need(doc.value_under(unit, "config_gate").is_none() || doc.has_nonempty_list(unit, "config_gate"), "config_gate must be null or a nonempty clause list")
+    if doc.list_under(unit, "config_gate") is .Some(gate) && doc.len(gate) > 0 {
+        let joined: str = ""
+        let clause = doc.first(gate)
+        while clause < doc.after(gate) {
+            let state = doc.text_under(clause, "state") ?? ""
+            f.need(doc.text_under(clause, "feature").is_some() && (state == "on" || state == "off") && doc.has_nonempty_text(clause, "text"), "config_gate clauses must carry a feature, an on/off state, and nonempty text")
+            if clause > doc.first(gate) { joined.push(" ") }
+            joined.push(doc.text_under(clause, "text") ?? "")
+            clause = doc.after(clause)
+        }
+        f.need(doc.text_under(unit, "config_note") == .Some(move joined), "config_note must be the config_gate clause texts joined")
+    }
+    f.need(doc.has_nonempty_list(unit, "render_groups"), "render_groups must be a nonempty list")
+    let grouped: Vec<str> = []
+    if doc.list_under(unit, "render_groups") is .Some(groups) {
+        let at = doc.first(groups)
+        while at < doc.after(groups) {
+            f.need(doc.has_nonempty_list(at, "configs"), "render_groups entries must carry a nonempty configs list")
+            if doc.list_under(at, "configs") is .Some(configs) { doc.push_reprs(configs, mut grouped) }
+            at = doc.after(at)
+        }
+    }
+    if doc.list_under(unit, "configs") is .Some(configs) && !grouped.is_empty() {
+        let own: Vec<str> = []
+        doc.push_reprs(configs, mut own)
+        own.sort()
+        grouped.sort()
+        let twice = false
+        for at in 1..grouped.len() { twice = twice || grouped[at] == grouped[at - 1] }
+        f.need(!twice && grouped == own, "render_groups must partition configs exactly")
+    }
+}
+
+/// Appends the `repr` of each item of a list.
+priv fn JsonDoc.push_reprs(doc: JsonDoc, list: u32, mut out: Vec<str>) {
+    let at = doc.first(list)
+    while at < doc.after(list) {
+        out.push(doc.value_repr(.Some(at)))
+        at = doc.after(at)
+    }
+}
+
+/// How many parts the colons of a text divide it into.
+priv fn colon_parts(text: str) -> u64 {
+    let parts: u64 = 1
+    for b in std.bytes.of_str(text) { if b == ':' { parts += 1 } }
+    parts
+}
+
+/// Checks a fragment's kinds, its marks, its text and its two records.
+priv fn UnitFaults.check_text(mut f: UnitFaults, doc: JsonDoc, unit: u32) {
+    let kinds = doc.list_under(unit, "kinds")
+    let known = false
+    if kinds is .Some(list) { known = doc.names_kinds(list) }
+    f.need(known && doc.has_nonempty_list(unit, "kinds"), "kinds must be a nonempty list of the row buckets, context and the glyph kinds ($UNIT_KIND_LIST)")
+    f.need(doc.list_under(unit, "provenance").is_some(), "provenance must be a list")
+    let marks = doc.list_under(unit, "boundary_marks")
+    f.need(marks.is_some(), "boundary_marks must be a list")
+    if marks is .Some(list) {
+        let mark = doc.first(list)
+        while mark < doc.after(list) {
+            f.need(doc.get(mark, "index").is_some() && doc.get(mark, "kind").is_some() && doc.get(mark, "x").is_some(), "boundary marks must carry index/kind/x")
+            mark = doc.after(mark)
+        }
+    }
+    if doc.value_under(unit, "codepoints").is_some() {
+        let points = doc.text_under(unit, "codepoints")
+        let sound = points.is_some()
+        for part in (points ?? "").split(":") { sound = sound && is_upper_hex(part) }
+        f.need(sound, "codepoints must be colon-joined uppercase hex")
+        let entities = doc.text_under(unit, "text_entities") ?? ""
+        f.need(entities.starts_with("&#x") && entities.ends_with(";"), "text_entities must be numeric character references")
+    } else {
+        let bare = true
+        for key in ["text_entities", "notation_tokens", "pair", "pair_codepoints", "highlight"] { bare = bare && doc.value_under(unit, key).is_none() }
+        f.need(bare, "a unit with no text carries no text_entities, notation_tokens, pair, pair_codepoints or highlight")
+    }
+    let before = doc.get(unit, "before")
+    let after = doc.get(unit, "after")
+    f.need(doc.list_in(before, "glyphs").is_some(), "before.glyphs must be a list")
+    f.need(doc.list_in(before, "junctions").is_some(), "before.junctions must be a list")
+    f.need(doc.list_in(after, "cells").is_some(), "after.cells must be a list")
+    f.need(doc.list_in(after, "junctions").is_some(), "after.junctions must be a list")
+    f.need(doc.list_in(after, "extensions").is_some(), "after.extensions must be a list")
+    for (side, record) in [("before", before), ("after", after)] {
+        let .Some(junctions) = doc.list_in(record, "junctions") else { continue }
+        let at = doc.first(junctions)
+        let sound = true
+        while at < doc.after(junctions) {
+            sound = sound && doc.is_text(at) && is_junction(doc.text(at))
+            at = doc.after(at)
+        }
+        if !sound { f.need(false, "$side.junctions must be break/lig/absent/yN tokens") }
+    }
+    f.need(doc.list_under(unit, "diff_positions").is_some(), "diff_positions must be a list")
+}
+
+/// Checks a fragment's pair, its span and its highlight.
+priv fn UnitFaults.check_pair(mut f: UnitFaults, doc: JsonDoc, unit: u32) {
+    let pair = doc.value_under(unit, "pair")
+    if pair is .Some(held) {
+        let sound = false
+        if doc.int_under(held, "left") is .Some(left) && doc.int_under(held, "right") is .Some(right) { sound = left < right }
+        if !sound {
+            let message = "pair must be {left, right"
+            message.push_scalar('}')
+            message.push(" with left < right")
+            f.need(false, message)
+        }
+    }
+    let tokens = doc.list_under(unit, "notation_tokens")
+    if tokens is .Some(list) && doc.text_under(unit, "codepoints") is .Some(points) { f.need(doc.len(list) == colon_parts(points), "notation_tokens must align one-to-one with codepoint positions") }
+    f.need(doc.get(unit, "pair_codepoints").is_some(), "pair_codepoints must be present")
+    let span = doc.value_under(unit, "pair_codepoints")
+    if span is .Some(held) {
+        let ends: Option<(Option<i64>, Option<i64>)> = if doc.is_list(held) && doc.len(held) == 2 {
+            let start = doc.first(held)
+            .Some((doc.as_int(start), doc.as_int(doc.after(start))))
+        } else {
+            .None
+        }
+        let ordered = false
+        if ends is .Some((.Some(start), .Some(end))) { ordered = 0 <= start && start <= end }
+        f.need(ordered, "pair_codepoints must be [start, end] with 0 <= start <= end")
+        if ends is .Some((_, last)) && tokens is .Some(list) {
+            let within = false
+            if last is .Some(end) { within = end < doc.len(list).to_i64() }
+            f.need(within, "pair_codepoints must stay within the codepoint positions")
+        }
+    }
+    let highlight = doc.value_under(unit, "highlight")
+    if highlight is .Some(held) {
+        for side in ["before", "after"] {
+            // A fragment's first key is no mapping, so it stands for a side that is not there.
+            let record = doc.get(held, side) ?? doc.first(unit)
+            let low = doc.int_under(record, "x_min")
+            let high = doc.int_under(record, "x_max")
+            let total = doc.int_under(record, "advance_total")
+            if low is .Some(x_min) && high is .Some(x_max) && total is .Some(advance) {
+                if x_min > x_max || x_max > advance { f.need(false, "highlight.$side must satisfy x_min <= x_max <= advance_total") }
+            } else {
+                f.need(false, "highlight.$side must carry integer x_min/x_max/advance_total")
+            }
+        }
+    }
+    if pair.is_some() {
+        let carried = false
+        if span is .Some(ends) && highlight is .Some(bands) { carried = doc.is_list(ends) && doc.is_map(bands) }
+        f.need(carried, "a unit with a pair carries its pair_codepoints and highlight")
+    }
+}
+
+/// Checks a fragment's cluster and what its row key says of its class.
+priv fn UnitFaults.check_class(mut f: UnitFaults, doc: JsonDoc, unit: u32, human: bool) {
+    f.need(doc.get(unit, "cluster").is_some(), "cluster must be present")
+    let cluster = doc.text_under(unit, "cluster")
+    let bare = doc.value_under(unit, "cluster").is_none()
+    f.need(bare || (cluster ?? "").starts_with("c-"), "cluster must be null or a c-XXXXXXXX signature id")
+    if human { f.need(cluster.is_some(), "human units must carry a cluster signature id") } else { f.need(bare, "machine-approved and no-verdict units must carry cluster null") }
+    let known = false
+    if doc.list_under(unit, "kinds") is .Some(list) { known = doc.names_kinds(list) }
+    f.need(known, "kinds must name the row buckets and context ($UNIT_KIND_LIST)")
+    let class = doc.text_under(unit, "class") ?? ""
+    let row_key = doc.text_under(unit, "row_key") ?? ""
+    let joins = false
+    let glyphs = true
+    let kerns = true
+    for change in row_key.split("; ") {
+        joins = joins || change.starts_with("join ")
+        glyphs = glyphs && change.starts_with("glyph ")
+        kerns = kerns && change.starts_with("kern ")
+    }
+    if class == "joins" || class == "settlement" { f.need((class == "joins") == joins, "a unit that shows a join row is in joins, and one that shows none is not") }
+    if class == "glyphs" { f.need(glyphs, "a unit in glyphs names only glyph changes in its row key") }
+    if class == "kerning" { f.need(kerns, "a unit in kerning names only kern changes in its row key") }
+    f.need(doc.bool_under(unit, "kerning") == .Some(class == "kerning" || row_key.starts_with("glyph pairs ")), "kerning must be true exactly on a unit of the kerning class or of pairs outside Quikscript, which is drawn with kerning on")
+}
+
+/// The code points of a colon-joined text of hexadecimal numbers.
+priv fn joined_points(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if text.is_empty() { return out }
+    for part in text.split(":") { out.push(parse_hex_point(part) ?? std.u32.MAX) }
+    out
+}
+
+/// Checks one fragment on its own, with every feature its badge names held to `glosses`, the manifest's `feature_descriptions`, and notes what the cross-unit checks read.
+pub fn note_unit(doc: JsonDoc, unit: u32, glosses: JsonDoc) -> UnitNote {
+    let machine: [bool; 2] = [doc.bool_under(unit, MACHINE_CHECKS[0]) == .Some(true), doc.bool_under(unit, MACHINE_CHECKS[1]) == .Some(true)]
+    let no_verdict = doc.bool_under(unit, "no_verdict")
+    let human = !machine[0] && !machine[1] && no_verdict != .Some(true)
+    let id = doc.get(unit, "id")
+    let f = UnitFaults { id: if id.is_none() { "<missing>" } else { doc.shown(id) }, found: [] }
+    f.check_head(doc, unit)
+    f.check_text(doc, unit)
+    f.check_pair(doc, unit)
+    f.check_class(doc, unit, human)
+    f.id = doc.shown(id)
+    if doc.list_under(unit, "config_gate") is .Some(gate) {
+        let clause = doc.first(gate)
+        while clause < doc.after(gate) {
+            let feature = doc.get(clause, "feature")
+            let glossed = false
+            if feature is .Some(held) && doc.is_text(held) { glossed = glosses.has_nonempty_text(0, doc.text(held)) }
+            if doc.is_map(clause) && !glossed { f.need(false, "config_gate names ${doc.value_repr(feature)}, which the manifest's feature_descriptions does not gloss") }
+            clause = doc.after(clause)
+        }
+    }
+    UnitNote { id: move f.id, class: doc.shown(doc.get(unit, "class")), group: doc.text_under(unit, "group") ?? "", codepoints: joined_points(doc.text_under(unit, "codepoints") ?? ""), no_verdict, machine, faults: move f.found }
+}
+
+/// A human unit's place in the order the app pages its units in: its class's place in the manifest, its group's families by code point, its text's length and code points, and its id.
+pub struct TriageKey {
+    pub class: u64,
+    pub ranks: Vec<u32>,
+    pub codepoints: Vec<u32>,
+    pub id: str,
+}
+
+pub fn TriageKey.of(class: u64, note: UnitNote) -> TriageKey {
+    let ranks: Vec<u32> = []
+    // A name that no letter has comes after every letter.
+    for name in note.group.split(":") { ranks.push(code_of(name) ?? 1000000) }
+    TriageKey { class, ranks, codepoints: note.codepoints.clone(), id: note.id.clone() }
+}
+
+pub fn TriageKey.compare(left: TriageKey, right: TriageKey) -> Ordering {
+    let order = left.class.cmp(right.class)
+    if order == .Equal { order = left.ranks.view_of().cmp(right.ranks.view_of()) }
+    if order == .Equal { order = left.codepoints.len().cmp(right.codepoints.len()) }
+    if order == .Equal { order = left.codepoints.view_of().cmp(right.codepoints.view_of()) }
+    if order == .Equal { order = left.id.cmp(right.id) }
+    order
+}
+
+/// What the notes of every class add up to.
+priv struct CorpusTally {
+    errors: Vec<str>,
+    units: u64,
+    rows: i64,
+    machine_by_class: Map<str, u64>,
+    /// The human units by id, each the place of its class in the manifest and its own in the class.
+    human: Map<str, (u64, u64)>,
+}
+
+/// Checks a manifest over the notes of its classes' fragments, class by class in the manifest's order and in shard order, and answers every error in the order found.
+pub fn check_corpus(manifest: JsonDoc, shards: [Vec<UnitNote>]) -> Vec<str> {
+    let t = CorpusTally { errors: [], units: 0, rows: 0, machine_by_class: Map.new(), human: Map.new() }
+    let ids: Set<str> = Set.new()
+    let classes: Vec<u32> = []
+    if manifest.list_under(0, "classes") is .Some(list) {
+        let meta = manifest.first(list)
+        while meta < manifest.after(list) {
+            let none: Vec<UnitNote> = []
+            t.check_class(manifest, meta, classes.len(), if classes.len() < shards.len() { shards[classes.len()].view_of() } else { none.view_of() }, mut ids)
+            classes.push(meta)
+            meta = manifest.after(meta)
+        }
+    }
+    t.check_totals(manifest)
+    t.check_index(manifest, classes, shards)
+    move t.errors
+}
+
+/// Checks one class's fragments against its record.
+priv fn CorpusTally.check_class(mut t: CorpusTally, doc: JsonDoc, meta: u32, place: u64, notes: [UnitNote], mut ids: Set<str>) {
+    let class = doc.shown(doc.get(meta, "id"))
+    let known = is_one_of(doc.text_under(meta, "id") ?? "", CLASS_IDS)
+    if !known { t.errors.push("class $class: not a table-diff class ($CLASS_LIST)") }
+    let takes_none = is_one_of(class, NO_VERDICT_CLASS_IDS)
+    let no_verdict = doc.bool_under(meta, "no_verdict")
+    if no_verdict != .Some(takes_none) { t.errors.push("class $class: no_verdict must be $takes_none") }
+    if no_verdict == .Some(true) && doc.has_nonempty_list(meta, "batches") { t.errors.push("class $class: a no-verdict class must carry no batches") }
+    let machine: u64 = 0
+    let checks: [u64; 2] = [0, 0]
+    for at in 0..notes.len() {
+        let note = notes[at]
+        for fault in note.faults { t.errors.push(fault.clone()) }
+        if note.class != class { t.errors.push("unit ${note.id}: class ${note.class} in shard $class") }
+        if !ids.insert(note.id.clone()) { t.errors.push("duplicate unit id ${note.id}") }
+        if !note.needs_no_verdict() { t.human.insert(note.id.clone(), (place, at)) }
+        if note.no_verdict != .Some(no_verdict == .Some(true)) {
+            let own = if note.no_verdict is .Some(flag) { repr_bool(flag) } else { "None" }
+            t.errors.push("unit ${note.id}: no_verdict $own in a class whose no_verdict is ${doc.shown(doc.get(meta, "no_verdict"))}")
+        }
+        if note.machine_approved() { machine += 1 }
+        for check in 0..2 { if note.machine[check] { checks[check] += 1 } }
+    }
+    if !doc.counts(meta, "unit_count", notes.len()) { t.errors.push("shard $class: ${notes.len()} units, manifest says ${doc.shown(doc.get(meta, "unit_count"))}") }
+    if !doc.counts(meta, "machine_approved_count", machine) { t.errors.push("class $class: $machine machine-approved units, manifest says ${doc.shown(doc.get(meta, "machine_approved_count"))}") }
+    if doc.get(meta, "machine_checks") is .Some(declared) && doc.is_map(declared) {
+        if doc.len(declared) != 2 || !doc.counts(declared, MACHINE_CHECKS[0], checks[0]) || !doc.counts(declared, MACHINE_CHECKS[1], checks[1]) {
+            let own: str = "{"
+            for check in 0..2 {
+                if check > 0 { own.push(", ") }
+                own.push("${repr(MACHINE_CHECKS[check])}: ${checks[check]}")
+            }
+            own.push_scalar('}')
+            t.errors.push("class $class: machine_checks ${doc.value_repr(.Some(declared))} != $own in the shards")
+        }
+    }
+    if machine > 0 { t.machine_by_class.insert(class.clone(), machine) }
+    t.units += notes.len()
+    t.rows += doc.int_under(meta, "row_count") ?? 0
+}
+
+/// The value at a path of two keys.
+priv fn JsonDoc.get_in(doc: JsonDoc, outer: str, key: str) -> Option<u32> {
+    let .Some(held) = doc.get(0, outer) else { return .None }
+    doc.get(held, key)
+}
+
+priv fn JsonDoc.int_in(doc: JsonDoc, outer: str, key: str) -> Option<i64> {
+    let .Some(held) = doc.get_in(outer, key) else { return .None }
+    doc.as_int(held)
+}
+
+/// Checks the manifest's totals.
+priv fn CorpusTally.check_totals(mut t: CorpusTally, doc: JsonDoc) {
+    if doc.int_in("totals", "units") != .Some(t.units.to_i64()) { t.errors.push("totals.units ${doc.shown(doc.get_in("totals", "units"))} != ${t.units} shard units") }
+    if doc.int_in("totals", "rows") != .Some(t.rows) { t.errors.push("totals.rows ${doc.shown(doc.get_in("totals", "rows"))} != ${t.rows} summed class rows") }
+}
+
+/// Whether the manifest's record of each class's machine-approved units is what the notes hold.
+priv fn CorpusTally.machine_record_holds(t: CorpusTally, doc: JsonDoc) -> bool {
+    let .Some(record) = doc.get_in("machine_approved", "by_class") else { return t.machine_by_class.is_empty() }
+    if doc.kind(record) == .Null { return t.machine_by_class.is_empty() }
+    if !doc.is_map(record) || doc.len(record) != t.machine_by_class.len() { return false }
+    let at = doc.first(record)
+    while at < doc.after(record) {
+        let .Some(count) = t.machine_by_class.lookup(doc.text(at).to_owned()) else { return false }
+        if doc.as_int(at + 1) != .Some(count.to_i64()) { return false }
+        at = doc.after(at + 1)
+    }
+    true
+}
+
+/// Checks the machine-approval record and the triage index.
+priv fn CorpusTally.check_index(mut t: CorpusTally, doc: JsonDoc, classes: [u32], shards: [Vec<UnitNote>]) {
+    let index: Vec<str> = []
+    let sound = false
+    if doc.list_under(0, "human_unit_ids") is .Some(list) {
+        let at = doc.first(list)
+        while at < doc.after(list) {
+            if doc.is_text(at) { index.push(doc.text(at).to_owned()) }
+            at = doc.after(at)
+        }
+        sound = index.len() == doc.len(list)
+    }
+    // Every listed id is a human unit's, and the distinct ones are as many as the human units.
+    let listed: Set<str> = Set.new()
+    let same = true
+    for id in index {
+        same = same && t.human.contains(id)
+        let _ = listed.insert(id.clone())
+    }
+    same = same && listed.len() == t.human.len()
+    if sound && !same { t.errors.push("human_unit_ids does not match the shards' human units") }
+    let machine: u64 = 0
+    for count in t.machine_by_class.values_view() { machine += count }
+    if doc.int_in("machine_approved", "units") != .Some(machine.to_i64()) { t.errors.push("machine_approved.units ${doc.shown(doc.get_in("machine_approved", "units"))} != $machine machine-approved shard units") }
+    if !t.machine_record_holds(doc) { t.errors.push("machine_approved.by_class does not match the shards' machine-approved counts") }
+    if sound && same {
+        let ordered: Vec<TriageKey> = Vec.with_capacity(t.human.len())
+        for (class, at) in t.human.values_view() { ordered.push(TriageKey.of(class, shards[class][at])) }
+        ordered.sort_by { left, right => left.compare(right) }
+        let paged = index.len() == ordered.len()
+        for at in 0..index.len() { paged = paged && index[at] == ordered[at].id }
+        if !paged { t.errors.push("human_unit_ids is not the triage-ordered sequence of the shards' human units") }
+    }
+    let size = doc.int_under(0, "batch_size") ?? 0
+    if size <= 0 {
+        t.errors.push("batch_size ${doc.shown(doc.get(0, "batch_size"))} is not a positive integer")
+        return
+    }
+    if !sound { return }
+    t.check_batches(doc, classes, index, size.to_u64())
+}
+
+/// Checks that each class's batches are the slices of the index that its units are in.
+priv fn CorpusTally.check_batches(mut t: CorpusTally, doc: JsonDoc, classes: [u32], index: [str], size: u64) {
+    let occupied: Vec<Vec<u64>> = []
+    for _ in classes { occupied.push([]) }
+    for at in 0..index.len() {
+        let .Some((class, _)) = t.human.lookup(index[at]) else { continue }
+        let count = occupied[class].len()
+        if count == 0 || occupied[class][count - 1] != at / size { occupied[class].push(at / size) }
+    }
+    for at in 0..classes.len() {
+        let meta = classes[at]
+        let same = false
+        if doc.list_under(meta, "batches") is .Some(list) {
+            same = doc.len(list) == occupied[at].len()
+            let item = doc.first(list)
+            for batch in occupied[at] {
+                if !same { break }
+                same = doc.as_int(item) == .Some(batch.to_i64())
+                item = doc.after(item)
+            }
+        }
+        if !same { t.errors.push("class ${doc.shown(doc.get(meta, "id"))}: batches ${doc.value_repr(doc.get(meta, "batches"))} are not the slices of $size its units occupy in human_unit_ids") }
+    }
+    if doc.int_in("totals", "batches") != .Some(((index.len() + size - 1) / size).to_i64()) { t.errors.push("totals.batches does not count the slices human_unit_ids partitions into") }
+}
+
+/// The message a failing check ends the build with: its first [`ERRORS_SHOWN`] errors.
+pub fn contract_failure(errors: [str]) -> str {
+    let out: str = "contract check failed:\n"
+    for at in 0..std.num.min(errors.len(), ERRORS_SHOWN) {
+        if at > 0 { out.push("\n") }
+        out.push(errors[at])
+    }
+    out
+}

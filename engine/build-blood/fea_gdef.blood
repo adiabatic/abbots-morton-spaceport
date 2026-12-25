@@ -1,0 +1,196 @@
+// The `GDEF` block of a feature file: its reading, its checks, and what it defines, which `fea_build.blood` writes with the mark attachment classes and the mark filtering sets of the lookups. A block that gives a glyph a class takes the place of the classes that the attachment lookups and the mark classes show; any other block leaves those in force. Of two blocks the last one counts, and nothing of the first is left.
+namespace ams_build
+
+priv const FEA_GDEF_CARETS: FeaSet = fea_set([FK_LIGATURE_CARET_BY_INDEX_KW, FK_LIGATURE_CARET_BY_POS_KW])
+priv const FEA_GDEF_WORDS: FeaSet = FEA_GDEF_CARETS.add(FK_ATTACH_KW).add(FK_GLYPH_CLASS_DEF_KW).add(FK_LIGATURE_CARET_BY_DEV_KW)
+
+/// The names of the glyph classes in messages, in the order a `GlyphClassDef` gives them, which is that of their numbers from 1 up.
+priv const FEA_GDEF_CLASSES: [str; 4] = ["Base", "Ligature", "Mark", "Component"]
+
+/// What the last `GDEF` block defines.
+pub struct FeaDefinitions {
+    /// The class of each glyph, 0 for none, or nothing when the block gives no glyph a class.
+    pub classes: Vec<u16>
+    /// The attachment points, each a glyph in the high half and a contour point in the low half.
+    pub points: Vec<u32>
+    /// The glyphs of the caret statements, each a glyph in the high half and the place of its statement in `carets` in the low half.
+    pub ligatures: Vec<u64>
+    /// The carets of each caret statement in ascending order, a run of `numbers`: contour points when `by_point`, and coordinates otherwise.
+    pub carets: Vec<FeaCarets>
+    pub numbers: Vec<i16>
+}
+
+@derive(Copy)
+pub struct FeaCarets {
+    pub by_point: bool
+    pub numbers: OtRun
+}
+
+pub fn FeaDefinitions.new() -> FeaDefinitions { FeaDefinitions { classes: [], points: [], ligatures: [], carets: [], numbers: [] } }
+
+// Reading.
+
+/// Reads a statement of a `GDEF` block. A `LigatureCaretByDev` is read over and defines nothing, as in fea-rs.
+fn FeaParser.gdef_entry(mut p: FeaParser) {
+    let recovery = FEA_TOP_LEVEL.or(FEA_GDEF_WORDS).add(FK_SEMI)
+    let end = FEA_TOP_LEVEL.or(FEA_GDEF_WORDS).add(FK_R_BRACE)
+    if p.sees(0, FK_GLYPH_CLASS_DEF_KW) {
+        p.open(FK_GDEF_CLASS_DEF_NODE)
+        p.take()
+        let class_recovery = recovery.add(FK_COMMA).add(FK_NAMED_GLYPH_CLASS).add(FK_L_SQUARE)
+        for i in 0..4 {
+            p.open(FK_GDEF_CLASS_DEF_ENTRY_NODE)
+            p.eat_class(class_recovery)
+            if i != 3 { p.expect_kind(FK_COMMA, class_recovery) }
+            p.close()
+        }
+        p.expect_semi()
+        p.close()
+    } else if p.sees(0, FK_ATTACH_KW) || p.sees_any(0, FEA_GDEF_CARETS) {
+        p.open(if p.sees(0, FK_ATTACH_KW) { FK_GDEF_ATTACH_NODE } else { FK_GDEF_LIGATURE_CARET_NODE })
+        p.take()
+        p.expect_glyphs(recovery)
+        if p.expect_kind(FK_NUMBER, recovery) {
+            while p.eat(FK_NUMBER) {}
+        }
+        p.expect_semi()
+        p.close()
+    } else if p.sees(0, FK_LIGATURE_CARET_BY_DEV_KW) {
+        p.take()
+        p.eat_until(end)
+    } else {
+        p.expect_any(FEA_GDEF_WORDS, end)
+        p.eat_until(end)
+    }
+}
+
+/// The class an entry of a `GlyphClassDef` holds, or `FEA_NOTHING` when it is left empty.
+priv fn fea_gdef_class(tree: FeaTree, entry: u32) -> u32 {
+    for item in tree.items_of(entry) {
+        if fea_class_kind(tree.kind(item)) { return item }
+    }
+    FEA_NOTHING
+}
+
+// Checking.
+
+/// Checks the glyphs and the contour points a `GDEF` block names.
+fn FeaCheck.gdef(c: FeaCheck, mut tree: FeaTree, node: u32) {
+    for statement in fea_items(tree, node) {
+        let kind = tree.kind(statement)
+        if kind == FK_GDEF_CLASS_DEF_NODE {
+            for entry in fea_nodes(tree, statement, FK_GDEF_CLASS_DEF_ENTRY_NODE) {
+                let class = fea_gdef_class(tree, entry)
+                if class != FEA_NOTHING { c.glyphs(mut tree, class) }
+            }
+        } else if kind == FK_GDEF_ATTACH_NODE || kind == FK_GDEF_LIGATURE_CARET_NODE {
+            c.glyphs(mut tree, fea_target(tree, statement))
+            if tree.find(statement, FK_LIGATURE_CARET_BY_POS_KW) != FEA_NOTHING { continue }
+            let message = if kind == FK_GDEF_ATTACH_NODE { "contourpoint indexes must be non-negative" } else { "contourpoint index must be non-negative" }
+            for number in fea_nodes(tree, statement, FK_NUMBER) {
+                if fea_short(tree.text_of(number)) is .None { tree.item_error(number, message) }
+            }
+        }
+    }
+}
+
+// Compiling.
+
+/// Takes what a `GDEF` block defines in the place of what a block before it defines.
+fn FeaCompile.gdef(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    c.definitions = FeaDefinitions.new()
+    for statement in fea_items(tree, node) {
+        match tree.kind(statement) {
+            FK_GDEF_CLASS_DEF_NODE => {
+                let entries = fea_nodes(tree, statement, FK_GDEF_CLASS_DEF_ENTRY_NODE)
+                for i in 0..entries.len() {
+                    let item = fea_gdef_class(tree, entries[i])
+                    if item != FEA_NOTHING { c.gdef_class(mut tree, item, (i + 1).to_u16()) }
+                }
+            },
+            FK_GDEF_ATTACH_NODE => {
+                let glyphs = c.gdef_target(mut tree, statement)
+                for number in fea_nodes(tree, statement, FK_NUMBER) {
+                    // The check holds a contour point to 0 to 32,767.
+                    let point = fea_signed(mut tree, number).to_u16()
+                    for glyph in glyphs { c.definitions.points.push((glyph.to_u32() << 16) | point.to_u32()) }
+                }
+            },
+            FK_GDEF_LIGATURE_CARET_NODE => {
+                let glyphs = c.gdef_target(mut tree, statement)
+                let numbers: Vec<i16> = []
+                for number in fea_nodes(tree, statement, FK_NUMBER) { numbers.push(fea_signed(mut tree, number)) }
+                numbers.sort()
+                let place = c.definitions.carets.len()
+                for glyph in glyphs { c.definitions.ligatures.push((glyph.to_u64() << 32) | place) }
+                c.definitions.carets.push(FeaCarets { by_point: tree.find(statement, FK_LIGATURE_CARET_BY_INDEX_KW) != FEA_NOTHING, numbers: OtRun.new(c.definitions.numbers.len(), numbers.len()) })
+                for number in numbers { c.definitions.numbers.push(number) }
+            },
+            _ => {},
+        }
+    }
+}
+
+/// Puts the glyphs of a `GlyphClassDef`'s entry in a class. A glyph that is in another class is an error, which ends the entry.
+priv fn FeaCompile.gdef_class(mut c: FeaCompile, mut tree: FeaTree, item: u32, class: u16) {
+    let glyphs: Vec<u16> = []
+    let _ = c.glyphs(mut tree, item, mut glyphs)
+    if c.definitions.classes.is_empty() && !glyphs.is_empty() { c.definitions.classes = Vec.filled(tree.glyphs.count, 0) }
+    for glyph in glyphs {
+        let before = c.definitions.classes[glyph.to_u64()]
+        c.definitions.classes[glyph.to_u64()] = class
+        if before == 0 || before == class { continue }
+        let message = "class includes glyph '${tree.glyphs.name_of(glyph)}', already in class ${FEA_GDEF_CLASSES[before.to_u64() - 1]}"
+        tree.item_error(item, message)
+        return
+    }
+}
+
+/// The glyphs an `Attach` or a caret statement is about.
+priv fn FeaCompile.gdef_target(c: FeaCompile, mut tree: FeaTree, statement: u32) -> Vec<u16> {
+    let glyphs: Vec<u16> = []
+    let _ = c.glyphs(mut tree, fea_target(tree, statement), mut glyphs)
+    glyphs
+}
+
+// Building.
+
+/// Puts the attachment points in the table, each glyph's in ascending order and each once.
+fn FeaDefinitions.put_points(defined: FeaDefinitions, mut gdef: OtGdef) {
+    if defined.points.is_empty() { return }
+    let rows = defined.points.clone()
+    rows.sort()
+    rows.dedup()
+    let glyphs: Vec<u16> = []
+    let i: u64 = 0
+    while i < rows.len() {
+        let glyph = (rows[i] >> 16).to_u16()
+        let points: Vec<u16> = []
+        while i < rows.len() && rows[i] >> 16 == glyph.to_u32() {
+            points.push((rows[i] & 0xFFFF).to_u16())
+            i += 1
+        }
+        glyphs.push(glyph)
+        gdef.attach_points.push(gdef.pool.add_words(points))
+    }
+    gdef.attach_coverage = gdef.pool.add_coverage(glyphs)
+}
+
+/// Puts the ligature carets in the table. A glyph has those of the first statement that names it.
+fn FeaDefinitions.put_carets(defined: FeaDefinitions, mut gdef: OtGdef) {
+    if defined.ligatures.is_empty() { return }
+    let rows = defined.ligatures.clone()
+    rows.sort()
+    let glyphs: Vec<u16> = []
+    for row in rows {
+        let glyph = (row >> 32).to_u16()
+        if glyphs.len() > 0 && glyphs[glyphs.len() - 1] == glyph { continue }
+        glyphs.push(glyph)
+        let statement = defined.carets[row & 0xFFFFFFFF]
+        gdef.caret_ligatures.push(OtRun.new(gdef.carets.len(), statement.numbers.len.to_u64()))
+        for i in statement.numbers.start()..statement.numbers.end() {
+            gdef.carets.push(OtCaret { format: if statement.by_point { 2 } else { 1 }, value: defined.numbers[i].to_i32(), device: OT_NONE })
+        }
+    }
+    gdef.caret_coverage = gdef.pool.add_coverage(glyphs)
+}

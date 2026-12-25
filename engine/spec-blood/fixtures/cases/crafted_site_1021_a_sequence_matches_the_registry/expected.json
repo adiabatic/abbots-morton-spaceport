@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay_qsIt.yaml:2 at sequence: sequence ['qsIt', 'qsDay'] disagrees with the registry's ['qsDay', 'qsIt']",
+  "issues": [
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "sequence",
+    "line": 2,
+    "message": "sequence ['qsIt', 'qsDay'] disagrees with the registry's ['qsDay', 'qsIt']"
+   }
+  ]
+ }
+}

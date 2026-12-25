@@ -1,0 +1,110 @@
+namespace ams_sweep
+
+priv const SETS_HEAD: str = "{\"config\":\"every-set\",\"inputs\":\"fp\",\"rules\":[],\"certificates\":[],\"deep_classes\":[[\"#C1\",[\"qsTea\",\"qsTea@ss03\"]]]}\n"
+
+/// The rows between spaces, in the table's order.
+priv fn rows_in_order(text: str) -> str {
+    let rows = split_words(text.replace("|", "\t"))
+    rows.sort()
+    "${std.text.join(rows, "\n")}\n"
+}
+
+/// The diff of two tables' rows for the combinations, a line for each cell change of the table and of a combination, with the cell changes `settled` known.
+priv fn combined_lines(combinations: [Combination], old: str, new: str, settled: [WindowDiff]) -> Vec<str> needs { std.sys.Host, std.tasks.Tasks, Posix } fails { SweepError, std.sys.IoError, std.os.Errno } {
+    let scratch = std.r#test.TempDir.with_prefix("ams-sweep-combined-diff")?
+    defer scratch.close()?
+    let sides: [str; 2] = ["${scratch.path()}/old", "${scratch.path()}/new"]
+    for at in 0..2 {
+        make_directories(sides[at])?
+        write_config_windows(sides[at], ams_kernel.EVERY_SET, SETS_HEAD, rows_in_order(if at == 0 { old } else { new }), "")?
+    }
+    let found = diff_combined(sides[0], sides[1], combinations, settled)?
+    let out: Vec<str> = ["${found.table.groups} ${found.table.differing} ${found.table.one_sided} ${found.table.windows}"]
+    for cell in found.table.cells { out.push(cell_line("table", cell)) }
+    for one in found.under { for cell in one.cells { out.push(cell_line(one.config, cell)) } }
+    out
+}
+
+priv fn cell_line(under: str, cell: WindowCell) -> str {
+    let witnesses: Vec<str> = []
+    for witness in cell.witnesses { witnesses.push(std.text.join(witness, " ")) }
+    "$under: ${cell.input} ${cell.old} ${cell.new} ${cell.windows}: ${std.text.join(cell.example, " ")}: ${std.text.join(witnesses, ", ")}"
+}
+
+priv const KEPT_ROWS: str = "qsIt|#EDGE|qsTea|#NA|#NA|#NA|qsIt.o qsIt@ss04|#EDGE|qsTea@ss03|#NA|#NA|#NA|qsIt.a qsIt@ss04|#EDGE|qsTea@ss03_ss05|#NA|#NA|#NA|qsIt.a qsOy|#EDGE|qsTea@ss05|#NA|#NA|#NA|qsOy.a qsOy|#EDGE|qsTea|#NA|#NA|#NA|qsOy.a qsOy|#EDGE|qsTea@ss03|#NA|#NA|#NA|qsOy.a "
+
+/// Five windows in which ·Tea changes, under one name for each choice of its sets.
+priv fn tea_rows(outcome: str) -> str { "${KEPT_ROWS}qsTea|qsOy.a|qsIt@ss04|#EDGE|#NA|#NA|$outcome qsTea@ss03|qsIt.a|#EDGE|#EDGE|#NA|#NA|$outcome qsTea@ss03|qsOy.a|qsIt@ss04|#EDGE|#NA|#NA|$outcome qsTea@ss03_ss05|qsIt.a|qsOy|#EDGE|#NA|#NA|$outcome qsTea@ss05|qsOy.a|#EDGE|#EDGE|#NA|#NA|$outcome" }
+
+// The window of ·Tea with ss05 alone has no ·It on any path to it, so it is no combination's. The window that ·Tea makes without ss03 too comes after the one that the combination alone changes, though it costs no more.
+test "a combination's witness is a path over the names it picks that has a letter of each of its groups" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let (_, combinations) = mini_combinations()?
+        let made = combined_lines(combinations, tea_rows("qsTea.x"), tea_rows("qsTea.y"), [])?
+        assert made == [
+            "11 5 0 5",
+            "table: qsTea@ss03 qsTea.x qsTea.y 2: qsTea@ss03 qsIt.a #EDGE #EDGE * *: ",
+            "table: qsTea@ss03_ss05 qsTea.x qsTea.y 1: qsTea@ss03_ss05 qsIt.a qsOy #EDGE * *: ",
+            "ss03+ss04: qsTea@ss03 qsTea.x qsTea.y 2: qsTea@ss03 qsIt.a #EDGE #EDGE * *: qsIt@ss04 qsTea@ss03, qsOy qsTea@ss03 qsIt@ss04",
+            "ss03+ss04+ss05: qsTea@ss03_ss05 qsTea.x qsTea.y 1: qsTea@ss03_ss05 qsIt.a qsOy #EDGE * *: qsIt@ss04 qsTea@ss03_ss05 qsOy",
+        ]
+        // A change that a settled configuration's diff has is not the table's own, and stays the combinations'.
+        let cell = WindowCell { input: "qsTea", old: "qsTea.x", new: "qsTea.y", windows: 1, example: [], witnesses: [] }
+        let settled = WindowDiff { config: "ss03", groups: 0, differing: 0, one_sided: 0, windows: 1, cells: [cell], seconds: 0.0 }
+        let known = combined_lines(combinations, tea_rows("qsTea.x"), tea_rows("qsTea.y"), [settled])?
+        assert known.len() == 3 && known[1] == made[3] && known[2] == made[4]
+        assert combined_lines(combinations, tea_rows("qsTea.x"), tea_rows("qsTea.x"), [])? == ["11 0 0 0"]
+    }
+}
+
+/// Nine letters after ·Tea before which ·It changes whether ss03 is on or not, and a longer window that changes only with it on. A window longer still changes either way too, though the rows without ss03 do not single its last letter out.
+priv fn it_rows(outcome: str) -> str {
+    let out = "${KEPT_ROWS}qsOy|#EDGE|qsIt@ss04|#NA|#NA|#NA|qsOy.a qsIt@ss04|qsOy.a|qsTea@ss03|qsMay|qsMay|#NA|$outcome qsIt@ss04|qsOy.a|qsTea@ss03|qsPea|qsMay|qsDay|$outcome qsIt@ss04|qsOy.a|qsTea|qsPea|qsMay|#NA|$outcome"
+    for next in ["qsAh", "qsDay", "qsEt", "qsIt", "qsLow", "qsOy", "qsPea", "qsSee", "qsUtter"] { for tea in ["qsTea", "qsTea@ss03"] { out.push(" qsIt@ss04|qsOy.a|$tea|$next|#EDGE|#NA|$outcome") } }
+    out
+}
+
+test "a window that the combination alone changes is a witness beside cheaper ones" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let (_, combinations) = mini_combinations()?
+        assert combined_lines(combinations, it_rows("qsIt.x"), it_rows("qsIt.y"), [])? == [
+            "26 19 0 21",
+            "table: qsIt@ss04 qsIt.x qsIt.y 21: qsIt@ss04 qsOy.a qsTea@ss03 qsAh #EDGE *: ",
+            "ss03+ss04: qsIt@ss04 qsIt.x qsIt.y 10: qsIt@ss04 qsOy.a qsTea@ss03 qsAh #EDGE *: qsOy qsIt@ss04 qsTea@ss03 qsMay qsMay, qsOy qsIt@ss04 qsTea@ss03 qsAh, qsOy qsIt@ss04 qsTea@ss03 qsDay, qsOy qsIt@ss04 qsTea@ss03 qsEt, qsOy qsIt@ss04 qsTea@ss03 qsLow",
+        ]
+    }
+}
+
+// ·Oy before ·It has two cells, by the letter after ·It, and a path does not tell them apart, so the windows of ·It after each have one text. The rows without ss03 have a window after only one of the cells, so the other is a change of the combination alone.
+test "two windows with one text are one witness" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let (_, combinations) = mini_combinations()?
+        let sides: Vec<str> = []
+        for outcome in ["qsIt.x", "qsIt.y"] { sides.push("${KEPT_ROWS}qsOy|#EDGE|qsIt@ss04|qsTea|#NA|#NA|qsOy.a qsOy|#EDGE|qsIt@ss04|qsTea@ss03|#NA|#NA|qsOy.b qsIt@ss04|qsOy.a|qsTea|#EDGE|#NA|#NA|$outcome qsIt@ss04|qsOy.a|qsTea@ss03|#EDGE|#NA|#NA|$outcome qsIt@ss04|qsOy.b|qsTea@ss03|#EDGE|#NA|#NA|$outcome") }
+        let made = combined_lines(combinations, sides[0], sides[1], [])?
+        assert made.len() == 3 && made[2] == "ss03+ss04: qsIt@ss04 qsIt.x qsIt.y 2: qsIt@ss04 qsOy.a qsTea@ss03 #EDGE * *: qsOy qsIt@ss04 qsTea@ss03"
+    }
+}
+
+// The snapshot names ·Tea with ss03 alone, so its window under ss03, ss04 and ss05 is the one it has under ss03 and ss04.
+test "a table that names a letter otherwise is read once for each combination" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let combinations = Combination.all(test_markers(["qsTea ss03", "qsIt ss04"]), test_markers(["qsTea ss02 ss03 ss05", "qsIt ss04"]), combined_view())?
+        let first = "qsIt|#EDGE|qsTea|#NA|#NA|#NA|qsIt.o qsIt@ss04|#EDGE|qsTea@ss03|#NA|#NA|#NA|qsIt.a "
+        let old = "${first}qsIt@ss04|#EDGE|qsTea|#NA|#NA|#NA|qsIt.a qsTea|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.x qsTea@ss03|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.x"
+        let new = "${first}qsIt@ss04|#EDGE|qsTea@ss05|#NA|#NA|#NA|qsIt.a qsIt@ss04|#EDGE|qsTea@ss03_ss05|#NA|#NA|#NA|qsIt.a qsTea|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.w qsTea@ss03|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.x qsTea@ss03_ss05|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.y qsTea@ss05|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.x"
+        assert combined_lines(combinations, old, new, [])? == ["6 1 0 1", "table: qsTea@ss03_ss05 qsTea.x qsTea.y 1: qsTea@ss03_ss05 qsIt.a #EDGE #EDGE * *: ", "ss03+ss04+ss05: qsTea@ss03_ss05 qsTea.x qsTea.y 1: qsTea@ss03_ss05 qsIt.a #EDGE #EDGE * *: qsIt@ss04 qsTea@ss03_ss05"]
+    }
+}
+
+// The cheapest path to ·Tea after `qsPea.a` has no ·It, so before ·May the witness goes the longer way through it. Before an ·It it need not. The path through ·It without ss04 is no path of the combination.
+test "a combination's witness goes the longer way where only that has all its letters" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let (_, combinations) = mini_combinations()?
+        let edges = "qsPea|#EDGE|qsTea@ss03|#NA|#NA|#NA|qsPea.a qsOy|#EDGE|qsIt|#NA|#NA|#NA|qsOy.b qsIt|qsOy.b|qsTea@ss03|#NA|#NA|#NA|qsPea.a qsOy|#EDGE|qsIt@ss04|#NA|#NA|#NA|qsOy.a qsIt@ss04|qsOy.a|qsPea|#NA|#NA|#NA|qsIt.a qsPea|qsIt.a|qsTea@ss03|#NA|#NA|#NA|qsPea.a"
+        let sides: Vec<str> = []
+        for outcome in ["qsTea.x", "qsTea.y"] { sides.push("$edges qsTea@ss03|qsPea.a|qsMay|#EDGE|#NA|#NA|$outcome qsTea@ss03|qsPea.a|qsIt@ss04|#EDGE|#NA|#NA|$outcome") }
+        let made = combined_lines(combinations, sides[0], sides[1], [])?
+        assert made.len() == 3 && made[2] == "ss03+ss04: qsTea@ss03 qsTea.x qsTea.y 2: qsTea@ss03 qsPea.a qsIt@ss04 #EDGE * *: qsPea qsTea@ss03 qsIt@ss04, qsOy qsIt@ss04 qsPea qsTea@ss03 qsMay"
+    }
+}

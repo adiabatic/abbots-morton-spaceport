@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:4 at ductus.bar: single-motion ductus must name its only motion 'sole' (the reserved name for one-motion runes; the pen-motion label lives in the ductus prose), not 'bar'",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "ductus.bar",
+    "line": 4,
+    "message": "single-motion ductus must name its only motion 'sole' (the reserved name for one-motion runes; the pen-motion label lives in the ductus prose), not 'bar'"
+   }
+  ]
+ }
+}

@@ -1,0 +1,360 @@
+// What read-back holds of a compiled font's layout tables: GSUB, GPOS and GDEF decoded into flat lists, which `otf.blood` fills. A part of a table is a run of one of the lists.
+namespace ams_build
+
+/// A run of items in one of the lists a decoded table keeps.
+@derive(Copy, Eq)
+pub struct OtfRun {
+    pub from: u32,
+    pub to: u32,
+}
+
+pub const OTF_EMPTY: OtfRun = OtfRun { from: 0, to: 0 }
+
+/// The run of a rule set whose offset is NULL.
+pub const OTF_ABSENT: OtfRun = OtfRun { from: 0xFFFF_FFFF, to: 0xFFFF_FFFF }
+
+@inline
+pub fn OtfRun.len(r: OtfRun) -> u64 { (r.to - r.from).to_u64() }
+
+@inline
+pub fn OtfRun.is_absent(r: OtfRun) -> bool { r.from == 0xFFFF_FFFF }
+
+/// A place in a list, or a list's length, as the lists of read-back keep it. A list of 2^32 items stops the program: cut to 32 bits, its places would name other items. A glyph and a code point, which are read from 16 or 24 bits or held to their range first, pass too.
+@inline
+pub fn list_place(at: u64) -> u32 {
+    assert at < 0xFFFF_FFFF
+    at.to_u32()
+}
+
+/// The items of a run.
+@inline
+pub fn OtfRun.of<T>(r: OtfRun, items: [T]) -> [T] from { items } { items[r.from.to_u64()..r.to.to_u64()] }
+
+/// The glyphs a read-back has met: the font's in glyph order, then every other name a plan or an intent gives, each named by its place.
+pub struct OtfGlyphs {
+    /// The names in the order of their places, each with nothing.
+    priv names: Map<str, u8>,
+    /// How many glyphs the glyph order holds.
+    pub order: u64,
+}
+
+pub fn OtfGlyphs.new(order: [str]) -> OtfGlyphs fails { BuildError } {
+    let names: Map<str, u8> = Map.new()
+    for name in order {
+        if names.index_of_str_opt(name).is_some() { fail build_failure("the glyph order names $name twice, which no font compile writes") }
+        names.ensure_str(name, 0)
+    }
+    OtfGlyphs { names, order: order.len() }
+}
+
+pub fn OtfGlyphs.none() -> OtfGlyphs { OtfGlyphs { names: Map.new(), order: 0 } }
+
+/// How many glyphs have a place.
+pub fn OtfGlyphs.len(g: OtfGlyphs) -> u64 { g.names.len() }
+
+/// The glyph with a name, which is given a place past the glyph order when no glyph has it.
+pub fn OtfGlyphs.intern(mut g: OtfGlyphs, name: str) -> u32 {
+    if g.names.index_of_str_opt(name) is .Some(found) { return list_place(found) }
+    list_place(g.names.ensure_str(name, 0))
+}
+
+pub fn OtfGlyphs.find(g: OtfGlyphs, name: str) -> Option<u32> { if g.names.index_of_str_opt(name) is .Some(found) { .Some(list_place(found)) } else { .None } }
+
+/// The glyph of the font with a name.
+pub fn OtfGlyphs.in_font(g: OtfGlyphs, name: str) -> Option<u32> {
+    let .Some(found) = g.find(name) else { return .None }
+    if found.to_u64() < g.order { .Some(found) } else { .None }
+}
+
+@inline
+pub fn OtfGlyphs.name(g: OtfGlyphs, glyph: u32) -> view str from { g } { g.names.keys_view()[glyph.to_u64()] }
+
+/// Each glyph's place in the order of the names' code points, by which messages sort glyphs.
+pub fn OtfGlyphs.ranks(g: OtfGlyphs) -> Vec<u32> {
+    let order: Vec<u32> = []
+    for at in 0..g.names.len() { order.push(list_place(at)) }
+    order.sort_by() { a, b => g.name(a).cmp(g.name(b)) }
+    let ranks: Vec<u32> = Vec.filled(order.len(), 0)
+    for at in 0..order.len() { ranks[order[at].to_u64()] = list_place(at) }
+    ranks
+}
+
+/// A substitution or positioning record of a rule: which glyph of its input, and the lookup applied there.
+@derive(Copy, Eq)
+pub struct OtfRecord {
+    pub sequence: u16,
+    pub lookup: u16,
+}
+
+/// A ValueRecord's placements and advances, 0 where its format leaves one out. `held` is false for a format with no field.
+@derive(Copy, Eq)
+pub struct OtfValue {
+    pub held: bool,
+    pub x_placement: i16,
+    pub y_placement: i16,
+    pub x_advance: i16,
+    pub y_advance: i16,
+}
+
+pub const OTF_NO_VALUE: OtfValue = OtfValue { held: false, x_placement: 0, y_placement: 0, x_advance: 0, y_advance: 0 }
+
+/// Whether the record moves its glyph.
+pub fn OtfValue.moves(v: OtfValue) -> bool { v.x_placement != 0 || v.y_placement != 0 || v.x_advance != 0 || v.y_advance != 0 }
+
+/// An anchor, or its absence.
+@derive(Copy, Eq)
+pub struct OtfAnchor {
+    pub held: bool,
+    pub x: i16,
+    pub y: i16,
+}
+
+pub const OTF_NO_ANCHOR: OtfAnchor = OtfAnchor { held: false, x: 0, y: 0 }
+
+/// A contextual or chained-context rule. In a subtable of format 1 its backtrack, input and lookahead are runs of [`OtfPool.glyphs`], of format 2 runs of the same list holding classes, and of format 3 runs of [`OtfLayout.runs`], one coverage each. The input of formats 1 and 2 leaves out the first glyph.
+@derive(Copy)
+pub struct OtfRule {
+    pub backtrack: OtfRun,
+    pub input: OtfRun,
+    pub lookahead: OtfRun,
+    pub records: OtfRun,
+}
+
+/// A ligature and its components after the first.
+@derive(Copy)
+pub struct OtfLigature {
+    pub glyph: u32,
+    pub components: OtfRun,
+}
+
+/// A pair record of a format-1 pair adjustment.
+@derive(Copy, Eq)
+pub struct OtfPair {
+    pub second: u32,
+    pub one: OtfValue,
+    pub two: OtfValue,
+}
+
+/// A class pair of a format-2 pair adjustment whose values move a glyph.
+@derive(Copy, Eq)
+pub struct OtfClassPair {
+    pub first: u16,
+    pub second: u16,
+    pub one: OtfValue,
+    pub two: OtfValue,
+}
+
+/// A mark's class and anchor.
+@derive(Copy, Eq)
+pub struct OtfMark {
+    pub class: u16,
+    pub anchor: OtfAnchor,
+}
+
+@derive(Copy, Eq)
+pub enum OtfKind {
+    SingleSubst,
+    MultipleSubst,
+    AlternateSubst,
+    LigatureSubst,
+    ContextSubst,
+    ChainSubst,
+    SinglePos,
+    PairPos,
+    CursivePos,
+    MarkBasePos,
+    MarkLigPos,
+    MarkMarkPos,
+    ContextPos,
+    ChainPos,
+}
+
+/// A decoded subtable, an extension's unwrapped. Which list `items` is a run of depends on the kind:
+///
+/// - `SingleSubst`: the substitutes, in [`OtfPool.glyphs`], one for each covered glyph.
+/// - `MultipleSubst` and `AlternateSubst`: [`OtfLayout.runs`], a run of glyphs for each covered glyph.
+/// - `LigatureSubst`: [`OtfLayout.runs`], a run of [`OtfLayout.ligatures`] for each covered glyph.
+/// - The contextual kinds: in formats 1 and 2 [`OtfLayout.runs`], a run of [`OtfLayout.rules`] for each covered glyph or input class, absent for a NULL offset; in format 3 the one rule.
+/// - `SinglePos`: [`OtfLayout.values`], one in format 1 and one for each covered glyph in format 2.
+/// - `PairPos`: in format 1 [`OtfLayout.runs`], a run of [`OtfLayout.pairs`] for each covered glyph; in format 2 the moving [`OtfLayout.class_pairs`].
+/// - `CursivePos`: [`OtfLayout.anchors`], an entry and an exit for each covered glyph.
+/// - The mark attachments: [`OtfLayout.marks`], one for each covered mark.
+@derive(Copy)
+pub struct OtfSubtable {
+    pub kind: OtfKind,
+    pub format: u16,
+    pub value_format: u16,
+    /// The covered glyphs in coverage order, in [`OtfPool.glyphs`].
+    pub covered: OtfRun,
+    pub items: OtfRun,
+    /// ClassDefs, in [`OtfPool.classed`]: a format-2 contextual subtable's three, and a format-2 pair adjustment's first (`input`) and second (`lookahead`).
+    pub backtrack: OtfRun,
+    pub input: OtfRun,
+    pub lookahead: OtfRun,
+    /// A mark attachment's bases, in [`OtfPool.glyphs`], and their anchors, in [`OtfLayout.anchors`], `classes` for each base. The anchors of a mark-to-ligature attachment are read and left out.
+    pub bases: OtfRun,
+    pub base_anchors: OtfRun,
+    pub classes: u16,
+}
+
+/// The kind by the name messages give it.
+pub fn OtfSubtable.kind_name(s: OtfSubtable) -> str {
+    match s.kind {
+        .SingleSubst => "SingleSubst",
+        .MultipleSubst => "MultipleSubst",
+        .AlternateSubst => "AlternateSubst",
+        .LigatureSubst => "LigatureSubst",
+        .ContextSubst => "ContextSubst",
+        .ChainSubst => "ChainContextSubst",
+        .SinglePos => "SinglePos",
+        .PairPos => "PairPos",
+        .CursivePos => "CursivePos",
+        .MarkBasePos => "MarkBasePos",
+        .MarkLigPos => "MarkLigPos",
+        .MarkMarkPos => "MarkMarkPos",
+        .ContextPos => "ContextPos",
+        .ChainPos => "ChainContextPos",
+    }
+}
+
+/// Whether messages give the subtable no format, as they do for a substitution of no context.
+pub fn OtfSubtable.is_unnumbered(s: OtfSubtable) -> bool {
+    match s.kind {
+        .SingleSubst => true,
+        .MultipleSubst => true,
+        .AlternateSubst => true,
+        .LigatureSubst => true,
+        _ => false,
+    }
+}
+
+/// The format as messages give it.
+pub fn OtfSubtable.format_name(s: OtfSubtable) -> str { if s.is_unnumbered() { "None" } else { "${s.format}" } }
+
+/// Whether the subtable is a contextual or a chained-context one, of either table.
+pub fn OtfSubtable.is_chain(s: OtfSubtable) -> bool {
+    match s.kind {
+        .ContextSubst => true,
+        .ChainSubst => true,
+        .ContextPos => true,
+        .ChainPos => true,
+        _ => false,
+    }
+}
+
+@derive(Copy)
+pub struct OtfLookup {
+    /// The type the lookup declares, which for an extension lookup is the extension type.
+    pub kind: u16,
+    pub flag: u16,
+    pub mark_filtering_set: Option<u16>,
+    pub subtables: OtfRun,
+}
+
+pub struct OtfScript {
+    pub tag: str,
+    pub has_default: bool,
+    /// The default language system's required feature, and its features in [`OtfLayout.indices`].
+    pub required: u16,
+    pub features: OtfRun,
+    pub language_systems: u64,
+}
+
+pub struct OtfFeature {
+    pub tag: str,
+    /// Lookup indices, in [`OtfLayout.indices`].
+    pub lookups: OtfRun,
+}
+
+/// The glyph lists and ClassDefs of a table. A coverage or a ClassDef that several subtables name is decoded once.
+pub struct OtfPool {
+    pub glyphs: Vec<u32>,
+    /// A ClassDef's glyphs of a class other than 0, in glyph order, each with its class in the low 16 bits.
+    pub classed: Vec<u64>,
+    pub coverages: ams_kernel.WordMap<u64>,
+    pub class_defs: ams_kernel.WordMap<u64>,
+}
+
+pub fn OtfPool.new() -> OtfPool { OtfPool { glyphs: [], classed: [], coverages: ams_kernel.WordMap.new<u64>(0), class_defs: ams_kernel.WordMap.new<u64>(0) } }
+
+@inline
+pub fn otf_classed_glyph(entry: u64) -> u32 { (entry >> 16).to_u32() }
+
+@inline
+pub fn otf_class(entry: u64) -> u16 { (entry & 0xFFFF).to_u16() }
+
+/// The highest class a ClassDef gives.
+pub fn OtfPool.top_class(p: OtfPool, def: OtfRun) -> u64 {
+    let top: u64 = 0
+    for entry in def.of(p.classed) { top = std.num.max(top, entry & 0xFFFF) }
+    top
+}
+
+/// A decoded GSUB or GPOS table.
+pub struct OtfLayout {
+    pub scripts: Vec<OtfScript>,
+    pub features: Vec<OtfFeature>,
+    pub lookups: Vec<OtfLookup>,
+    pub indices: Vec<u16>,
+    pub subtables: Vec<OtfSubtable>,
+    pub pool: OtfPool,
+    pub runs: Vec<OtfRun>,
+    pub rules: Vec<OtfRule>,
+    pub records: Vec<OtfRecord>,
+    pub ligatures: Vec<OtfLigature>,
+    pub values: Vec<OtfValue>,
+    pub pairs: Vec<OtfPair>,
+    pub class_pairs: Vec<OtfClassPair>,
+    pub marks: Vec<OtfMark>,
+    pub anchors: Vec<OtfAnchor>,
+}
+
+pub fn OtfLayout.new() -> OtfLayout {
+    OtfLayout { scripts: [], features: [], lookups: [], indices: [], subtables: [], pool: OtfPool.new(), runs: [], rules: [], records: [], ligatures: [], values: [], pairs: [], class_pairs: [], marks: [], anchors: [] }
+}
+
+@inline
+pub fn OtfLayout.glyphs_of(t: OtfLayout, run: OtfRun) -> [u32] from { t } { run.of(t.pool.glyphs) }
+
+@inline
+pub fn OtfLayout.subtables_of(t: OtfLayout, lookup: u64) -> [OtfSubtable] from { t } { t.lookups[lookup].subtables.of(t.subtables) }
+
+/// The rules of a contextual subtable, in order.
+pub fn OtfLayout.rules_of(t: OtfLayout, s: OtfSubtable) -> [OtfRule] from { t } {
+    if s.format == 3 { return s.items.of(t.rules) }
+    let from: u32 = 0
+    let to: u32 = 0
+    for run in s.items.of(t.runs) {
+        if run.is_absent() || run.from == run.to { continue }
+        if from == to { from = run.from }
+        to = run.to
+    }
+    t.rules[from.to_u64()..to.to_u64()]
+}
+
+/// Adds the lookups that the contextual rules of a lookup apply, in rule order.
+pub fn OtfLayout.push_invoked(t: OtfLayout, lookup: u64, mut out: Vec<u16>) {
+    for subtable in t.subtables_of(lookup) {
+        if !subtable.is_chain() { continue }
+        for rule in t.rules_of(subtable) { for record in rule.records.of(t.records) { out.push(record.lookup) } }
+    }
+}
+
+/// The lookups that the features register.
+pub fn OtfLayout.indices_of_features(t: OtfLayout) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for feature in t.features { for index in feature.lookups.of(t.indices) { out.push(index) } }
+    out
+}
+
+/// GDEF's glyph classes, mark attachment classes and mark glyph sets.
+pub struct OtfGdef {
+    pub pool: OtfPool,
+    /// The glyph class definition, or none where its offset is NULL, which a shaper takes for no class definition at all.
+    pub glyph_classes: Option<OtfRun>,
+    pub mark_attachment: OtfRun,
+    /// Each mark glyph set's glyphs, in coverage order.
+    pub mark_sets: Vec<OtfRun>,
+}
+
+pub fn OtfGdef.new() -> OtfGdef { OtfGdef { pool: OtfPool.new(), glyph_classes: .None, mark_attachment: OTF_EMPTY, mark_sets: [] } }

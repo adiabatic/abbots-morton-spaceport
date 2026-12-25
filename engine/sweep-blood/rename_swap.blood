@@ -1,0 +1,17 @@
+// The one call that swaps two directories in place, which the land swaps a new corpus in for the served one with.
+namespace ams_sweep
+
+/// Swaps what two paths name in one call. An error of the call keeps its number, by which a caller tells a file system that has no swap.
+pub fn swap_paths(a: str, b: str) needs { Posix } fails { std.os.Errno } {
+    provide { std.mem.Arena } {
+        let one = c_path(a)?
+        let other = c_path(b)?
+        if std.os.linux() {
+            // AT_FDCWD and RENAME_EXCHANGE
+            let _ = Posix.renameat2(-100, one, -100, other, 2)?
+        } else {
+            // RENAME_SWAP
+            let _ = Posix.renamex(one, other, 2)?
+        }
+    }
+}

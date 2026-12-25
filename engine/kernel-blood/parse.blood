@@ -1,0 +1,727 @@
+// Strict parsing of an `ams-spec/1` dump into the interned model, refusing what `kernel_io.spec_of` refuses. A record has exactly the fields its dataclass in `engine/pipeline/model.py` declares: a missing field and an unknown one are both errors, because a dump from another `model.py` is wrong, not partial.
+//
+// Key order inside a record is not checked; key order inside a mapping is kept, because settlement reads it. Four refusals are stricter than Python's, and no canonical dump meets one: an integer outside `i64`, JSON nested past 127 levels, a lone surrogate escape, and a ligature `sequence` of exactly one component.
+//
+// `Parser` is also what the kern request and the ligature outgoing request are read with.
+//
+// The fields are listed here by hand. A field added to a dataclass of `model.py` is in the dump that Python writes at once, and this parser refuses that dump until the field is added here, to the model and to `emit.blood`.
+namespace ams_kernel
+
+pub const SPEC_FORMAT: str = "ams-spec/1"
+
+/// A document this build cannot read. The message starts with where in the tree the fault is.
+pub struct IngestError {
+    pub message: str,
+}
+
+/// The reader's state: the pool it interns into, and the steps from the document's root to the value it is at, one frame for each open record, list or mapping.
+pub struct Parser {
+    pub symbols: Interner,
+    priv path: Vec<Step>,
+}
+
+/// One step from the document's root: a list's index, or the text id of an object's key.
+@derive(Copy)
+priv struct Step {
+    is_key: bool,
+    at: u32,
+}
+
+/// An open record: its node, and the entry the next field is expected at.
+@derive(Copy)
+pub struct Fields {
+    pub node: u32,
+    priv next: u64,
+}
+
+pub fn Parser.new() -> Parser { Parser { symbols: Interner.new(), path: [] } }
+
+/// The error `message` at the parser's place in `doc`.
+pub fn Parser.error(p: Parser, doc: Json, message: str) -> IngestError {
+    if p.path.is_empty() { return IngestError { message: message.clone() } }
+    let out: str = "at "
+    for i in 0..p.path.len() {
+        if i > 0 { out.push(".") }
+        let step = p.path[i]
+        if step.is_key { out.push(doc.text_at(step.at)) } else { out.push_u64(step.at.to_u64()) }
+    }
+    out.push(": ")
+    out.push(message)
+    IngestError { message: out }
+}
+
+/// Opens a frame for a list's or mapping's entries.
+pub fn Parser.enter(mut p: Parser) { p.path.push(Step { is_key: false, at: 0 }) }
+
+/// Names the entry of an object the innermost frame is at.
+pub fn Parser.step_key(mut p: Parser, doc: Json, node: u32, at: u64) {
+    let top = p.path.len() - 1
+    p.path[top] = Step { is_key: true, at: doc.key_id(node, at) }
+}
+
+/// Names the entry of a list the innermost frame is at.
+pub fn Parser.step_index(mut p: Parser, at: u64) {
+    let top = p.path.len() - 1
+    p.path[top] = Step { is_key: false, at: at.to_u32() }
+}
+
+pub fn Parser.leave(mut p: Parser) { p.path.truncate(p.path.len() - 1) }
+
+pub fn Parser.text(p: Parser, doc: Json, node: u32) -> str fails { IngestError } {
+    if doc.kind(node) != .String { fail p.error(doc, "expected a string, got ${doc.shape(node)}") }
+    doc.text(node).to_owned()
+}
+
+pub fn Parser.symbol(mut p: Parser, doc: Json, node: u32) -> Sym fails { IngestError } {
+    if doc.kind(node) != .String { fail p.error(doc, "expected a string, got ${doc.shape(node)}") }
+    p.symbols.intern(doc.text(node))
+}
+
+pub fn Parser.integer(p: Parser, doc: Json, node: u32) -> i64 fails { IngestError } {
+    if doc.kind(node) != .Number { fail p.error(doc, "expected an integer, got ${doc.shape(node)}") }
+    let text = doc.text(node)
+    if !text.contains(".") && !text.contains("e") && !text.contains("E") {
+        if (try std.num.parse_i64(text)).ok() is .Some(value) { return value }
+    }
+    fail p.error(doc, "expected an integer within i64, got the number $text")
+}
+
+pub fn Parser.boolean(p: Parser, doc: Json, node: u32) -> bool fails { IngestError } {
+    match doc.kind(node) {
+        .True => true,
+        .False => false,
+        _ => fail p.error(doc, "expected a boolean, got ${doc.shape(node)}"),
+    }
+}
+
+/// How many entries an array has.
+pub fn Parser.sequence(p: Parser, doc: Json, node: u32) -> u64 fails { IngestError } {
+    if doc.kind(node) != .Array { fail p.error(doc, "expected an array, got ${doc.shape(node)}") }
+    doc.len(node)
+}
+
+/// How many entries an object has.
+pub fn Parser.mapping(p: Parser, doc: Json, node: u32) -> u64 fails { IngestError } {
+    if doc.kind(node) != .Object { fail p.error(doc, "expected an object, got ${doc.shape(node)}") }
+    doc.len(node)
+}
+
+/// Checks that a value is an array of `arity` entries.
+pub fn Parser.fixed(p: Parser, doc: Json, node: u32, arity: u64) fails { IngestError } {
+    let count = p.sequence(doc, node)?
+    if count != arity { fail p.error(doc, "expected an array of $arity entries, got $count") }
+}
+
+/// Opens a record of the spec model, whose fields `model.py` declares.
+pub fn Parser.open(mut p: Parser, doc: Json, node: u32, name: str, declared: [str]) -> Fields fails { IngestError } {
+    p.open_as(doc, node, name, declared, "model.py declares")?
+}
+
+/// Opens a record whose fields `authority` names, and a frame for them. The record's reader ends with `leave`.
+pub fn Parser.open_as(mut p: Parser, doc: Json, node: u32, name: str, declared: [str], authority: str) -> Fields fails { IngestError } {
+    if doc.kind(node) != .Object { fail p.error(doc, "a $name is a JSON object, not ${doc.shape(node)}") }
+    let count = doc.len(node)
+    let in_order: bool = count == declared.len()
+    if in_order {
+        for i in 0..count {
+            if doc.key(node, i) != declared[i] {
+                in_order = false
+                break
+            }
+        }
+    }
+    if !in_order {
+        let missing: Vec<str> = []
+        for field in declared {
+            if doc.field(node, field).is_none() { missing.push(field.clone()) }
+        }
+        let unknown: Vec<str> = []
+        for i in 0..count {
+            let known: bool = false
+            for field in declared {
+                if doc.key(node, i) == field { known = true }
+            }
+            if !known { unknown.push(doc.key(node, i).to_owned()) }
+        }
+        if !missing.is_empty() || !unknown.is_empty() {
+            fail p.error(doc, "a $name carries exactly the fields $authority: missing ${debug_strs(missing)}, unknown ${debug_strs(unknown)}")
+        }
+    }
+    p.enter()
+    Fields { node, next: 0 }
+}
+
+/// The value of a declared field, which the parser is then at.
+pub fn Parser.take(mut p: Parser, doc: Json, mut f: Fields, name: str) -> u32 {
+    let at = f.next
+    f.next += 1
+    if at >= doc.len(f.node) || doc.key(f.node, at) != name {
+        at = 0
+        while doc.key(f.node, at) != name { at += 1 }
+    }
+    p.step_key(doc, f.node, at)
+    doc.value(f.node, at)
+}
+
+pub fn Parser.take_symbol(mut p: Parser, doc: Json, mut f: Fields, name: str) -> Sym fails { IngestError } {
+    let node = p.take(doc, mut f, name)
+    p.symbol(doc, node)?
+}
+
+pub fn Parser.take_opt_symbol(mut p: Parser, doc: Json, mut f: Fields, name: str) -> Option<Sym> fails { IngestError } {
+    let node = p.take(doc, mut f, name)
+    p.opt_symbol(doc, node)?
+}
+
+pub fn Parser.opt_symbol(mut p: Parser, doc: Json, node: u32) -> Option<Sym> fails { IngestError } {
+    if doc.kind(node) == .Null { return .None }
+    .Some(p.symbol(doc, node)?)
+}
+
+pub fn Parser.take_text(mut p: Parser, doc: Json, mut f: Fields, name: str) -> str fails { IngestError } {
+    let node = p.take(doc, mut f, name)
+    p.text(doc, node)?
+}
+
+pub fn Parser.take_opt_text(mut p: Parser, doc: Json, mut f: Fields, name: str) -> Option<str> fails { IngestError } {
+    let node = p.take(doc, mut f, name)
+    if doc.kind(node) == .Null { return .None }
+    .Some(p.text(doc, node)?)
+}
+
+pub fn Parser.take_integer(mut p: Parser, doc: Json, mut f: Fields, name: str) -> i64 fails { IngestError } {
+    let node = p.take(doc, mut f, name)
+    p.integer(doc, node)?
+}
+
+pub fn Parser.take_opt_integer(mut p: Parser, doc: Json, mut f: Fields, name: str) -> Option<i64> fails { IngestError } {
+    let node = p.take(doc, mut f, name)
+    if doc.kind(node) == .Null { return .None }
+    .Some(p.integer(doc, node)?)
+}
+
+pub fn Parser.take_boolean(mut p: Parser, doc: Json, mut f: Fields, name: str) -> bool fails { IngestError } {
+    let node = p.take(doc, mut f, name)
+    p.boolean(doc, node)?
+}
+
+/// Reads an array of texts as symbols.
+pub fn Parser.symbols_of(mut p: Parser, doc: Json, node: u32) -> Vec<Sym> fails { IngestError } {
+    let count = p.sequence(doc, node)?
+    let out: Vec<Sym> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        out.push(p.symbol(doc, doc.item(node, i))?)
+    }
+    p.leave()
+    out
+}
+
+pub fn Parser.take_symbols(mut p: Parser, doc: Json, mut f: Fields, name: str) -> Vec<Sym> fails { IngestError } {
+    let node = p.take(doc, mut f, name)
+    p.symbols_of(doc, node)?
+}
+
+/// Reads an array of two integers.
+priv fn read_opt_pair(mut p: Parser, doc: Json, node: u32) -> Option<(i64, i64)> fails { IngestError } {
+    if doc.kind(node) == .Null { return .None }
+    p.fixed(doc, node, 2)?
+    p.enter()
+    p.step_index(0)
+    let first = p.integer(doc, doc.item(node, 0))?
+    p.step_index(1)
+    let second = p.integer(doc, doc.item(node, 1))?
+    p.leave()
+    .Some((first, second))
+}
+
+priv fn read_opt_symbol_table(mut p: Parser, doc: Json, node: u32) -> Option<Vec<(Sym, Sym)>> fails { IngestError } {
+    if doc.kind(node) == .Null { return .None }
+    let count = p.mapping(doc, node)?
+    let out: Vec<(Sym, Sym)> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        let key = p.symbols.intern(doc.key(node, i))
+        let value = p.symbol(doc, doc.value(node, i))?
+        out.push((key, value))
+    }
+    p.leave()
+    .Some(out)
+}
+
+priv fn read_against(mut p: Parser, doc: Json, node: u32) -> Option<(Sym, Option<Sym>)> fails { IngestError } {
+    if doc.kind(node) == .Null { return .None }
+    p.fixed(doc, node, 2)?
+    p.enter()
+    p.step_index(0)
+    let rune = p.symbol(doc, doc.item(node, 0))?
+    p.step_index(1)
+    let record = p.opt_symbol(doc, doc.item(node, 1))?
+    p.leave()
+    .Some((rune, record))
+}
+
+priv fn read_opt_provenance(mut p: Parser, doc: Json, node: u32) -> Option<Provenance> fails { IngestError } {
+    if doc.kind(node) == .Null { return .None }
+    if doc.kind(node) != .Array || doc.len(node) != 2 {
+        fail p.error(doc, "a provenance is a [file, path] pair, not ${doc.shape(node)}")
+    }
+    p.enter()
+    p.step_index(0)
+    let file = p.symbol(doc, doc.item(node, 0))?
+    p.step_index(1)
+    let path = p.symbol(doc, doc.item(node, 1))?
+    p.leave()
+    .Some(Provenance { file, path })
+}
+
+/// Parses one dump into the interned model.
+pub fn parse_spec(text: str) -> Spec fails { IngestError } {
+    let doc = parse_json(text) catch {
+        JsonError { message } => fail IngestError { message: "not an $SPEC_FORMAT dump: $message" },
+    }
+    if doc.kind(doc.root) != .Object {
+        fail IngestError { message: "not an $SPEC_FORMAT dump: the text is not a JSON object" }
+    }
+    let marker: str = "absent"
+    if doc.field(doc.root, "format") is .Some(node) {
+        marker = if doc.kind(node) == .String { debug_str(doc.text(node)) } else { doc.shape(node) }
+        if doc.kind(node) == .String && doc.text(node) == SPEC_FORMAT { marker = "" }
+    }
+    if !marker.is_empty() { fail IngestError { message: "not an $SPEC_FORMAT dump: format marker is $marker" } }
+    let p = Parser.new()
+    let root = read_root(mut p, doc)?
+    Spec { symbols: move p.symbols, root }
+}
+
+priv fn read_root(mut p: Parser, doc: Json) -> ResolvedSpec fails { IngestError } {
+    let f = p.open(doc, doc.root, "ams-spec/1 dump", ["format", "runes", "registry"])?
+    let node = p.take(doc, mut f, "runes")
+    let count = p.mapping(doc, node)?
+    let runes: Vec<(Sym, Rune)> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        let key = p.symbols.intern(doc.key(node, i))
+        let rune = read_rune(mut p, doc, doc.value(node, i))?
+        runes.push((key, rune))
+    }
+    p.leave()
+    let node = p.take(doc, mut f, "registry")
+    let registry = read_registry(mut p, doc, node)?
+    p.leave()
+    ResolvedSpec { runes, registry }
+}
+
+priv fn read_rune(mut p: Parser, doc: Json, node: u32) -> Rune fails { IngestError } {
+    let f = p.open(doc, node, "Rune", ["name", "codepoint", "sequence", "ductus", "notes", "mono", "stances", "policy"])?
+    let name = p.take_symbol(doc, mut f, "name")?
+    let codepoint = p.take_opt_integer(doc, mut f, "codepoint")?
+    let sequence: Option<Vec<Sym>> = .None
+    let node = p.take(doc, mut f, "sequence")
+    if doc.kind(node) != .Null {
+        let symbols = p.symbols_of(doc, node)?
+        // A sequence's readers assume at least two components, and the loader never writes one.
+        if symbols.len() == 1 { fail p.error(doc, "a ligature sequence names at least two components") }
+        sequence = .Some(symbols)
+    }
+    let node = p.take(doc, mut f, "ductus")
+    let count = p.mapping(doc, node)?
+    let ductus: Vec<(Sym, str)> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        let key = p.symbols.intern(doc.key(node, i))
+        ductus.push((key, p.text(doc, doc.value(node, i))?))
+    }
+    p.leave()
+    let notes = p.take_opt_text(doc, mut f, "notes")?
+    let node = p.take(doc, mut f, "mono")
+    let mono: Option<Bitmap> = if doc.kind(node) == .Null { .None } else { .Some(read_bitmap(mut p, doc, node)?) }
+    let node = p.take(doc, mut f, "stances")
+    let count = p.mapping(doc, node)?
+    let stances: Vec<(Sym, Stance)> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        let key = p.symbols.intern(doc.key(node, i))
+        let stance = read_stance(mut p, doc, doc.value(node, i))?
+        stances.push((key, stance))
+    }
+    p.leave()
+    let node = p.take(doc, mut f, "policy")
+    let policy = read_policy(mut p, doc, node)?
+    p.leave()
+    Rune { name, codepoint, sequence, ductus, notes, mono, stances, policy }
+}
+
+priv fn read_policy(mut p: Parser, doc: Json, node: u32) -> Policy fails { IngestError } {
+    let f = p.open(doc, node, "Policy", ["order", "refuse", "prefer", "extend", "contract", "resolve", "groups"])?
+    let order = p.take_symbols(doc, mut f, "order")?
+    let refuse = take_records(mut p, doc, mut f, "refuse")?
+    let prefer = take_records(mut p, doc, mut f, "prefer")?
+    let extend = take_records(mut p, doc, mut f, "extend")?
+    let contract = take_records(mut p, doc, mut f, "contract")?
+    let resolve = take_records(mut p, doc, mut f, "resolve")?
+    let groups = take_symbol_lists(mut p, doc, mut f, "groups")?
+    p.leave()
+    Policy { order, refuse, prefer, extend, contract, resolve, groups }
+}
+
+priv fn take_records(mut p: Parser, doc: Json, mut f: Fields, name: str) -> Vec<PolicyRecord> fails { IngestError } {
+    let node = p.take(doc, mut f, name)
+    let count = p.sequence(doc, node)?
+    let out: Vec<PolicyRecord> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        out.push(read_record(mut p, doc, doc.item(node, i))?)
+    }
+    p.leave()
+    out
+}
+
+/// A mapping of names to lists of names.
+priv fn take_symbol_lists(mut p: Parser, doc: Json, mut f: Fields, name: str) -> Vec<(Sym, Vec<Sym>)> fails { IngestError } {
+    let node = p.take(doc, mut f, name)
+    let count = p.mapping(doc, node)?
+    let out: Vec<(Sym, Vec<Sym>)> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        let key = p.symbols.intern(doc.key(node, i))
+        out.push((key, p.symbols_of(doc, doc.value(node, i))?))
+    }
+    p.leave()
+    out
+}
+
+priv const RECORD_FIELDS: [str; 18] = [
+    "kind", "when", "id", "stance", "entry", "exit", "cell", "over", "mode", "by", "ok", "bind", "trim", "split", "against",
+    "pick", "why", "provenance",
+]
+
+priv fn read_record(mut p: Parser, doc: Json, node: u32) -> PolicyRecord fails { IngestError } {
+    let f = p.open(doc, node, "PolicyRecord", RECORD_FIELDS)?
+    let kind = p.take_symbol(doc, mut f, "kind")?
+    let node = p.take(doc, mut f, "when")
+    let when = read_when(mut p, doc, node)?
+    let id = p.take_opt_symbol(doc, mut f, "id")?
+    let stance = p.take_opt_symbol(doc, mut f, "stance")?
+    let entry = p.take_opt_symbol(doc, mut f, "entry")?
+    let exit = p.take_opt_symbol(doc, mut f, "exit")?
+    let node = p.take(doc, mut f, "cell")
+    let cell = read_opt_symbol_table(mut p, doc, node)?
+    let node = p.take(doc, mut f, "over")
+    let over = read_opt_symbol_table(mut p, doc, node)?
+    let mode = p.take_opt_symbol(doc, mut f, "mode")?
+    let by = p.take_opt_integer(doc, mut f, "by")?
+    let node = p.take(doc, mut f, "ok")
+    let ok = read_opt_pair(mut p, doc, node)?
+    let bind = p.take_opt_symbol(doc, mut f, "bind")?
+    let trim = p.take_opt_integer(doc, mut f, "trim")?
+    let node = p.take(doc, mut f, "split")
+    let split = read_opt_pair(mut p, doc, node)?
+    let node = p.take(doc, mut f, "against")
+    let against = read_against(mut p, doc, node)?
+    let node = p.take(doc, mut f, "pick")
+    let pick = read_opt_symbol_table(mut p, doc, node)?
+    let why = p.take_opt_text(doc, mut f, "why")?
+    let node = p.take(doc, mut f, "provenance")
+    let provenance = read_opt_provenance(mut p, doc, node)?
+    p.leave()
+    PolicyRecord { kind, when, id, stance, entry, exit, cell, over, mode, by, ok, bind, trim, split, against, pick, why, provenance }
+}
+
+priv fn read_when(mut p: Parser, doc: Json, node: u32) -> When fails { IngestError } {
+    let f = p.open(doc, node, "When", ["left", "right", "self_entry", "self_exit", "word", "feature"])?
+    let node = p.take(doc, mut f, "left")
+    let left: Option<Condition> = if doc.kind(node) == .Null { .None } else { .Some(read_condition(mut p, doc, node)?) }
+    let node = p.take(doc, mut f, "right")
+    let right: Option<Condition> = if doc.kind(node) == .Null { .None } else { .Some(read_condition(mut p, doc, node)?) }
+    let self_entry = p.take_opt_symbol(doc, mut f, "self_entry")?
+    let self_exit = p.take_opt_symbol(doc, mut f, "self_exit")?
+    let word = p.take_opt_symbol(doc, mut f, "word")?
+    let feature = p.take_opt_symbol(doc, mut f, "feature")?
+    p.leave()
+    When { left, right, self_entry, self_exit, word, feature }
+}
+
+priv const CONDITION_FIELDS: [str; 8] = ["family", "klass", "stance", "joined_at", "stroke", "is_token", "except_", "then"]
+
+priv fn read_condition(mut p: Parser, doc: Json, node: u32) -> Condition fails { IngestError } {
+    let f = p.open(doc, node, "Condition", CONDITION_FIELDS)?
+    let family = p.take_symbols(doc, mut f, "family")?
+    let klass = p.take_symbols(doc, mut f, "klass")?
+    let stance = p.take_symbols(doc, mut f, "stance")?
+    let joined_at = p.take_opt_symbol(doc, mut f, "joined_at")?
+    let stroke = p.take_opt_symbol(doc, mut f, "stroke")?
+    let is_token = p.take_opt_symbol(doc, mut f, "is_token")?
+    let except_ = take_conditions(mut p, doc, mut f, "except_")?
+    let node = p.take(doc, mut f, "then")
+    let then: Vec<Condition> = []
+    if doc.kind(node) != .Null { then.push(read_condition(mut p, doc, node)?) }
+    p.leave()
+    Condition { family, klass, stance, joined_at, stroke, is_token, except_, then }
+}
+
+priv fn take_conditions(mut p: Parser, doc: Json, mut f: Fields, name: str) -> Vec<Condition> fails { IngestError } {
+    let node = p.take(doc, mut f, name)
+    let count = p.sequence(doc, node)?
+    let out: Vec<Condition> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        out.push(read_condition(mut p, doc, doc.item(node, i))?)
+    }
+    p.leave()
+    out
+}
+
+priv fn read_stance(mut p: Parser, doc: Json, node: u32) -> Stance fails { IngestError } {
+    let f = p.open(doc, node, "Stance", ["name", "motion", "traits", "bitmap", "bitmaps", "surface"])?
+    let name = p.take_symbol(doc, mut f, "name")?
+    let motion = p.take_symbol(doc, mut f, "motion")?
+    let traits = p.take_symbols(doc, mut f, "traits")?
+    let node = p.take(doc, mut f, "bitmap")
+    let bitmap = read_bitmap(mut p, doc, node)?
+    let node = p.take(doc, mut f, "bitmaps")
+    let count = p.mapping(doc, node)?
+    let bitmaps: Vec<(Sym, Bitmap)> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        let key = p.symbols.intern(doc.key(node, i))
+        bitmaps.push((key, read_bitmap(mut p, doc, doc.value(node, i))?))
+    }
+    p.leave()
+    let node = p.take(doc, mut f, "surface")
+    let surface = read_surface(mut p, doc, node)?
+    p.leave()
+    Stance { name, motion, traits, bitmap, bitmaps, surface }
+}
+
+priv fn read_bitmap(mut p: Parser, doc: Json, node: u32) -> Bitmap fails { IngestError } {
+    let f = p.open(doc, node, "Bitmap", ["rows", "y_offset"])?
+    let rows = p.take_symbols(doc, mut f, "rows")?
+    let y_offset = p.take_integer(doc, mut f, "y_offset")?
+    p.leave()
+    Bitmap { rows, y_offset }
+}
+
+priv fn read_surface(mut p: Parser, doc: Json, node: u32) -> Surface fails { IngestError } {
+    let f = p.open(doc, node, "Surface", ["entries", "exits", "pairings", "cells", "unlocks", "require"])?
+    let entries = take_rows(mut p, doc, mut f, "entries")?
+    let exits = take_rows(mut p, doc, mut f, "exits")?
+    let node = p.take(doc, mut f, "pairings")
+    let pairings = read_pairings(mut p, doc, node)?
+    let node = p.take(doc, mut f, "cells")
+    let count = p.sequence(doc, node)?
+    let cells: Vec<CellBinding> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        cells.push(read_cell_binding(mut p, doc, doc.item(node, i))?)
+    }
+    p.leave()
+    let node = p.take(doc, mut f, "unlocks")
+    let count = p.sequence(doc, node)?
+    let unlocks: Vec<Unlock> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        unlocks.push(read_unlock(mut p, doc, doc.item(node, i))?)
+    }
+    p.leave()
+    let require = p.take_symbols(doc, mut f, "require")?
+    p.leave()
+    Surface { entries, exits, pairings, cells, unlocks, require }
+}
+
+priv fn take_rows(mut p: Parser, doc: Json, mut f: Fields, name: str) -> Vec<(Sym, SurfaceRow)> fails { IngestError } {
+    let node = p.take(doc, mut f, name)
+    let count = p.mapping(doc, node)?
+    let out: Vec<(Sym, SurfaceRow)> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        let key = p.symbols.intern(doc.key(node, i))
+        out.push((key, read_row(mut p, doc, doc.value(node, i))?))
+    }
+    p.leave()
+    out
+}
+
+priv const ROW_FIELDS: [str; 12] = [
+    "height", "x", "stroke", "joined", "joined_x", "unjoined", "stub", "scope", "selectable", "ink_y", "x_off_convention",
+    "provenance",
+]
+
+priv fn read_row(mut p: Parser, doc: Json, node: u32) -> SurfaceRow fails { IngestError } {
+    let f = p.open(doc, node, "SurfaceRow", ROW_FIELDS)?
+    let height = p.take_symbol(doc, mut f, "height")?
+    let x = p.take_integer(doc, mut f, "x")?
+    let stroke = p.take_opt_symbol(doc, mut f, "stroke")?
+    let joined = p.take_opt_symbol(doc, mut f, "joined")?
+    let joined_x = p.take_opt_integer(doc, mut f, "joined_x")?
+    let unjoined = p.take_opt_symbol(doc, mut f, "unjoined")?
+    let node = p.take(doc, mut f, "stub")
+    let stub: Option<Stub> = if doc.kind(node) == .Null { .None } else { .Some(read_stub(mut p, doc, node)?) }
+    let scope = take_conditions(mut p, doc, mut f, "scope")?
+    let selectable = p.take_boolean(doc, mut f, "selectable")?
+    let ink_y = p.take_opt_integer(doc, mut f, "ink_y")?
+    let x_off_convention = p.take_boolean(doc, mut f, "x_off_convention")?
+    let node = p.take(doc, mut f, "provenance")
+    let provenance = read_opt_provenance(mut p, doc, node)?
+    p.leave()
+    SurfaceRow { height, x, stroke, joined, joined_x, unjoined, stub, scope, selectable, ink_y, x_off_convention, provenance }
+}
+
+priv fn read_stub(mut p: Parser, doc: Json, node: u32) -> Stub fails { IngestError } {
+    let f = p.open(doc, node, "Stub", ["cols", "inks_when"])?
+    let node = p.take(doc, mut f, "cols")
+    let count = p.sequence(doc, node)?
+    let cols: Vec<i64> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        cols.push(p.integer(doc, doc.item(node, i))?)
+    }
+    p.leave()
+    let inks_when = p.take_symbol(doc, mut f, "inks_when")?
+    p.leave()
+    Stub { cols, inks_when }
+}
+
+priv fn read_pairing(mut p: Parser, doc: Json, node: u32) -> Pairing fails { IngestError } {
+    let f = p.open(doc, node, "Pairing", ["entry", "exit"])?
+    let entry = p.take_symbol(doc, mut f, "entry")?
+    let exit = p.take_symbol(doc, mut f, "exit")?
+    p.leave()
+    Pairing { entry, exit }
+}
+
+priv fn read_pairing_list(mut p: Parser, doc: Json, node: u32) -> Vec<Pairing> fails { IngestError } {
+    let count = p.sequence(doc, node)?
+    let out: Vec<Pairing> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        out.push(read_pairing(mut p, doc, doc.item(node, i))?)
+    }
+    p.leave()
+    out
+}
+
+priv fn read_pairings(mut p: Parser, doc: Json, node: u32) -> Pairings fails { IngestError } {
+    let f = p.open(doc, node, "Pairings", ["never", "only"])?
+    let node = p.take(doc, mut f, "never")
+    let never = read_pairing_list(mut p, doc, node)?
+    let node = p.take(doc, mut f, "only")
+    let only: Option<Vec<Pairing>> = if doc.kind(node) == .Null { .None } else { .Some(read_pairing_list(mut p, doc, node)?) }
+    p.leave()
+    Pairings { never, only }
+}
+
+priv fn read_cell_binding(mut p: Parser, doc: Json, node: u32) -> CellBinding fails { IngestError } {
+    let f = p.open(doc, node, "CellBinding", ["entry", "exit", "bitmap", "entry_x", "exit_x", "provenance"])?
+    let entry = p.take_symbol(doc, mut f, "entry")?
+    let exit = p.take_symbol(doc, mut f, "exit")?
+    let bitmap = p.take_symbol(doc, mut f, "bitmap")?
+    let entry_x = p.take_opt_integer(doc, mut f, "entry_x")?
+    let exit_x = p.take_opt_integer(doc, mut f, "exit_x")?
+    let node = p.take(doc, mut f, "provenance")
+    let provenance = read_opt_provenance(mut p, doc, node)?
+    p.leave()
+    CellBinding { entry, exit, bitmap, entry_x, exit_x, provenance }
+}
+
+priv fn read_unlock(mut p: Parser, doc: Json, node: u32) -> Unlock fails { IngestError } {
+    let f = p.open(doc, node, "Unlock", ["feature", "entry", "exit", "pairing", "when", "why", "provenance"])?
+    let feature = p.take_symbol(doc, mut f, "feature")?
+    let entry = p.take_opt_symbol(doc, mut f, "entry")?
+    let exit = p.take_opt_symbol(doc, mut f, "exit")?
+    let node = p.take(doc, mut f, "pairing")
+    let pairing: Option<Pairing> = if doc.kind(node) == .Null { .None } else { .Some(read_pairing(mut p, doc, node)?) }
+    let node = p.take(doc, mut f, "when")
+    let when: Option<When> = if doc.kind(node) == .Null { .None } else { .Some(read_when(mut p, doc, node)?) }
+    let why = p.take_opt_text(doc, mut f, "why")?
+    let node = p.take(doc, mut f, "provenance")
+    let provenance = read_opt_provenance(mut p, doc, node)?
+    p.leave()
+    Unlock { feature, entry, exit, pairing, when, why, provenance }
+}
+
+priv const REGISTRY_FIELDS: [str; 6] = ["heights", "boundary_tokens", "features", "interactions", "predicate_classes", "families"]
+
+priv fn read_registry(mut p: Parser, doc: Json, node: u32) -> ScriptRegistry fails { IngestError } {
+    let f = p.open(doc, node, "ScriptRegistry", REGISTRY_FIELDS)?
+    let node = p.take(doc, mut f, "heights")
+    let count = p.mapping(doc, node)?
+    let heights: Vec<(Sym, i64)> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        let key = p.symbols.intern(doc.key(node, i))
+        heights.push((key, p.integer(doc, doc.value(node, i))?))
+    }
+    p.leave()
+    let node = p.take(doc, mut f, "boundary_tokens")
+    let count = p.mapping(doc, node)?
+    let boundary_tokens: Vec<(Sym, BoundaryToken)> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        let key = p.symbols.intern(doc.key(node, i))
+        let g = p.open(doc, doc.value(node, i), "BoundaryToken", ["codepoint", "splits_runs"])?
+        let codepoint = p.take_integer(doc, mut g, "codepoint")?
+        let splits_runs = p.take_boolean(doc, mut g, "splits_runs")?
+        p.leave()
+        boundary_tokens.push((key, BoundaryToken { codepoint, splits_runs }))
+    }
+    p.leave()
+    let node = p.take(doc, mut f, "features")
+    let count = p.mapping(doc, node)?
+    let features: Vec<(Sym, FeatureInfo)> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        let key = p.symbols.intern(doc.key(node, i))
+        let g = p.open(doc, doc.value(node, i), "FeatureInfo", ["kind", "description", "overlay"])?
+        let kind = p.take_symbol(doc, mut g, "kind")?
+        let description = p.take_text(doc, mut g, "description")?
+        let overlay = p.take_opt_symbol(doc, mut g, "overlay")?
+        p.leave()
+        features.push((key, FeatureInfo { kind, description, overlay }))
+    }
+    p.leave()
+    let node = p.take(doc, mut f, "interactions")
+    let count = p.sequence(doc, node)?
+    let interactions: Vec<Vec<Sym>> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        interactions.push(p.symbols_of(doc, doc.item(node, i))?)
+    }
+    p.leave()
+    let predicate_classes = take_symbol_lists(mut p, doc, mut f, "predicate_classes")?
+    let node = p.take(doc, mut f, "families")
+    let count = p.mapping(doc, node)?
+    let families: Vec<(Sym, FamilyInfo)> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        let key = p.symbols.intern(doc.key(node, i))
+        let g = p.open(doc, doc.value(node, i), "FamilyInfo", ["codepoint", "sequence"])?
+        let codepoint = p.take_opt_integer(doc, mut g, "codepoint")?
+        let node = p.take(doc, mut g, "sequence")
+        let sequence: Option<Vec<Sym>> = if doc.kind(node) == .Null { .None } else { .Some(p.symbols_of(doc, node)?) }
+        p.leave()
+        families.push((key, FamilyInfo { codepoint, sequence }))
+    }
+    p.leave()
+    p.leave()
+    ScriptRegistry { heights, boundary_tokens, features, interactions, predicate_classes, families }
+}

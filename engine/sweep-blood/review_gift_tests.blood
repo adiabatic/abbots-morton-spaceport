@@ -1,0 +1,10 @@
+namespace ams_sweep
+
+test "a smaller combination takes a larger one's shorter text in place of its own" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        let smaller = combination_json("ss03+ss04", "default ss03 ss04", [], "cabab", [])
+        let larger = combination_json("ss03+ss04+ss07", "default ss03 ss04 ss03+ss04", [], "abab", [])
+        let answers = stand_answers_with(stand_request(6, 0, [smaller, larger]), 1, 1, "", true)?
+        assert std.text.join(answer_lines(answers[0]), "; ") == "ss03+ss04: 1; cell g1 g1 g1.after 4: abab (g0 g0)"
+    }
+}

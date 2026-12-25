@@ -1,0 +1,560 @@
+// The words of a review unit: its row key ([`ReviewBook.label`]), its one-line summary, the text of its explain panel, the records it credits, and the letter pair it is grouped under.
+//
+// The explain panel lists the changed rows a member stands for, by configuration, the configurations with the same lines together. A cell change's rows are those of the letters of its two cells that settle to either cell after a glyph it is seen after, or all of those letters' rows where none does.
+namespace ams_sweep
+
+/// How many rows of one configuration list the panel has, how many members of a slot, and how many left glyphs.
+priv const EXPLAIN_ROWS: u64 = 12
+priv const EXPLAIN_MEMBERS: u64 = 6
+priv const EXPLAIN_LEFTS: u64 = 12
+
+/// The glyphs that boundary tokens draw, and what a sentence calls them.
+priv const BOUNDARY_WORDS: [(str, str); 3] = [("space", "a space"), ("uni200C", "a ZWNJ"), ("periodcentered", "a namer dot")]
+
+/// The group of a unit whose glyph is in no Quikscript family.
+priv const OTHER_GROUP: str = "non-quikscript"
+
+/// The letter families that a glyph's name or a label names, a ligature's in order, none for a boundary token's glyph or a run's edge.
+pub fn label_families(name: str) -> Vec<str> {
+    let base = base_label(name)
+    let out: Vec<str> = []
+    if base.starts_with("#") { return out }
+    for (glyph, _) in BOUNDARY_WORDS { if base == glyph { return out } }
+    for part in base.to_owned().split("_") { if code_of(part).is_some() { out.push(part.clone()) } }
+    out
+}
+
+/// Appends an integer with its sign, a plus for 0.
+pub fn push_signed(mut out: str, value: i64) {
+    if value >= 0 { out.push("+") }
+    std.text.push_i64(mut out, value)
+}
+
+/// Appends what a join table gives a pair, as a sentence says it.
+priv fn ReviewBook.push_join_words(b: ReviewBook, mut out: str, value: JoinState) {
+    if value.junction == 0 {
+        out.push("no such pair")
+    } else if b.name(value.junction) == "break" {
+        out.push("a break")
+    } else {
+        out.push("a join at the ${b.name(value.junction)}")
+        if value.extension != 0 { out.push(", extended ${value.extension}") }
+    }
+}
+
+priv fn ReviewBook.push_join_label(b: ReviewBook, mut out: str, value: JoinState) {
+    if value.junction == 0 {
+        out.push("none")
+        return
+    }
+    out.push(b.name(value.junction))
+    push_signed(mut out, value.extension)
+}
+
+/// Appends a kern value as a sentence says it.
+priv fn push_kern_words(mut out: str, value: Option<i64>) {
+    let .Some(held) = value else {
+        out.push("no such pair")
+        return
+    }
+    if held == 0 {
+        out.push("not kerned")
+        return
+    }
+    out.push("kerned ")
+    push_signed(mut out, held)
+}
+
+priv fn push_kern_label(mut out: str, value: Option<i64>) { if value is .Some(held) { push_signed(mut out, held) } else { out.push("none") } }
+
+/// Appends one member's part of the row key.
+priv fn ReviewBook.push_part_label(b: ReviewBook, mut out: str, unit: ReviewUnit) {
+    match unit.subject {
+        .Cell { at } => {
+            let cell = b.cells[at]
+            out.push("settlement ${b.name(cell.rune)}: ${b.name(cell.old)} -> ${b.name(cell.new)}")
+        }
+        .Join { at } => {
+            let join = b.joins[at]
+            out.push("join ${b.name(join.left)} + ${b.name(join.right)}: ")
+            b.push_join_label(mut out, join.old)
+            out.push(" -> ")
+            b.push_join_label(mut out, join.new)
+        }
+        .Glyph { at } => out.push("glyph ${b.name(b.glyphs[at].name)}: ${b.joined(b.glyphs[at].differs, ", ")}"),
+        .Shown { at } => out.push("glyph ${b.shown[at].what}: ${b.shown[at].old} -> ${b.shown[at].new}"),
+        .Kern { at } => {
+            let kern = b.kerns[at]
+            out.push("kern ${b.name(kern.leading_side)} + ${b.name(kern.following_side)}: ")
+            push_kern_label(mut out, kern.old)
+            out.push(" -> ")
+            push_kern_label(mut out, kern.new)
+        }
+        .Letter { rune } => out.push("${unit.kind.name()} ${b.name(rune)}"),
+    }
+}
+
+/// The unit's row key: what each of its members is.
+pub fn ReviewBook.label(b: ReviewBook, unit: ReviewUnit) -> str {
+    let out: str = ""
+    for at in 0..unit.part_count() {
+        if at > 0 { out.push("; ") }
+        b.push_part_label(mut out, b.part(unit, at))
+    }
+    out
+}
+
+/// Appends a glyph's name or a label as a sentence says it.
+priv fn push_shown_name(mut out: str, name: str) {
+    let families = label_families(name)
+    for at in 0..families.len() {
+        if at == 0 {
+            push_letter_name(mut out, families[at])
+        } else {
+            out.push("+")
+            push_bare_letter_name(mut out, families[at])
+        }
+    }
+    if !families.is_empty() { return }
+    let base = base_label(name)
+    if base == RUN_START {
+        out.push("the start of the text")
+        return
+    }
+    for (glyph, words) in BOUNDARY_WORDS {
+        if base == glyph {
+            out.push(words)
+            return
+        }
+    }
+    out.push(name)
+}
+
+/// What a glyph's kind of difference is called in a sentence.
+priv fn differs_words(kind: str) -> str {
+    match kind {
+        "metrics" => "advance or sidebearing",
+        "anchors" => "cursive anchors",
+        _ => kind.clone(),
+    }
+}
+
+/// The names of a glyph's differences with something between them.
+priv fn ReviewBook.push_differs(b: ReviewBook, mut out: str, glyph: GlyphSubject, between: str) {
+    let kinds = b.lists.get(glyph.differs)
+    for at in 0..kinds.len() {
+        if at > 0 { out.push(between) }
+        out.push(differs_words(b.name(kinds[at]).to_owned()))
+    }
+}
+
+/// The glyphs of the new build that a cell change is seen after, sorted.
+priv fn ReviewBook.seen_after(b: ReviewBook, cell: u32) -> Vec<u32> {
+    let lefts = b.lists.get(b.lefts[cell])
+    let out: Vec<u32> = []
+    for at in 0..lefts.len() { if at % 2 == 1 { out.push(lefts[at]) } }
+    b.sort_names(mut out)
+    out
+}
+
+/// Appends what one unit shows, as a sentence without its period.
+priv fn ReviewBook.push_part_summary(b: ReviewBook, mut out: str, unit: ReviewUnit) {
+    match unit.subject {
+        .Cell { at } => {
+            let cell = b.cells[at]
+            // A merged unit has no left glyphs of its own, so its sentence counts none; its members' are in the explain panel.
+            let count = if unit.members_end == unit.members_from { b.seen_after(at).len() } else { 0 }
+            push_shown_name(mut out, b.name(cell.new))
+            out.push(" settles to ${b.name(cell.new)}, where the accepted build settles it to ${b.name(cell.old)}, after $count left glyph${if count == 1 { "" } else { "s" }}")
+        }
+        .Join { at } => {
+            let join = b.joins[at]
+            push_shown_name(mut out, b.name(join.left))
+            out.push(" meets ")
+            push_shown_name(mut out, b.name(join.right))
+            out.push(" (${b.name(join.left)} + ${b.name(join.right)}) in ")
+            b.push_join_words(mut out, join.new)
+            out.push(", where the accepted build has ")
+            b.push_join_words(mut out, join.old)
+        }
+        .Glyph { at } => b.push_glyph_summary(mut out, b.glyphs[at]),
+        .Shown { at } => out.push(b.shown[at].sentence),
+        .Kern { at } => {
+            let kern = b.kerns[at]
+            push_shown_name(mut out, b.name(kern.leading))
+            out.push(" before ")
+            push_shown_name(mut out, b.name(kern.following))
+            out.push(" (${b.name(kern.leading_side)} | ${b.name(kern.following_side)}) is ")
+            push_kern_words(mut out, kern.new)
+            out.push(", where the accepted build has it ")
+            push_kern_words(mut out, kern.old)
+        }
+        .Letter { rune } => {
+            push_shown_name(mut out, b.name(rune))
+            out.push(if unit.kind == .Provenance { "'s rules credit other records and settle as before" } else if unit.unattributed { "'s rules changed, and this text draws differently with every glyph name alike" } else { "'s rules changed, and no candidate text shows it settled differently" })
+        }
+    }
+}
+
+priv fn ReviewBook.push_glyph_summary(b: ReviewBook, mut out: str, glyph: GlyphSubject) {
+    let name = b.name(glyph.name)
+    let shown: str = ""
+    push_shown_name(mut shown, name)
+    out.push(shown)
+    if shown != name { out.push(" ($name)") }
+    let kinds = b.joined(glyph.differs, " ")
+    if kinds == "added" {
+        out.push(" is a glyph the accepted build lacks")
+    } else if kinds == "removed" {
+        out.push(", a glyph of the accepted build, is gone")
+    } else {
+        out.push(" is drawn differently than in the accepted build: its ")
+        b.push_differs(mut out, glyph, " and ")
+        out.push(" changed")
+    }
+}
+
+/// The unit's one line: what its first member shows, and for a merged unit how many members of each kind its picture is for.
+pub fn ReviewBook.summary(b: ReviewBook, unit: ReviewUnit) -> str {
+    let out: str = ""
+    b.push_part_summary(mut out, unit)
+    if unit.part_count() < 2 { return out }
+    out.push(" (one picture for ")
+    let counted = false
+    for (kind, noun) in [(ReviewKind.Join, "join row"), (ReviewKind.Settlement, "cell change"), (ReviewKind.Glyph, "glyph change"), (ReviewKind.Kern, "kern pair")] {
+        let count: u64 = 0
+        for at in 0..unit.part_count() { if b.part(unit, at).kind == kind { count += 1 } }
+        if count == 0 { continue }
+        if counted { out.push(" and ") }
+        counted = true
+        out.push("$count $noun${if count == 1 { "" } else { "s" }}")
+    }
+    out.push(")")
+    out
+}
+
+/// Appends a slot's members, the first few of them where there are more.
+priv fn push_slot(mut out: str, members: str) {
+    let count: u64 = 1
+    let shown = members.len()
+    for at in 0..members.len() {
+        if members.byte(at) != ' ' { continue }
+        if count == EXPLAIN_MEMBERS { shown = at }
+        count += 1
+    }
+    out.push(members[0..shown])
+    if count > EXPLAIN_MEMBERS { out.push(" \u{2026} ($count in all)") }
+}
+
+/// Appends a changed row's line, with a line break before it.
+priv fn ReviewBook.push_row_line(b: ReviewBook, mut out: str, row: ChangedRow) {
+    out.push("\n    ")
+    push_padded_bucket(mut out, row.bucket.name())
+    out.push(b.name(row.input))
+    for slot in 0..5 {
+        if row.slots[slot] == 0 {
+            if slot < 3 { out.push(" / -") }
+            continue
+        }
+        out.push(" / ")
+        push_slot(mut out, b.name(row.slots[slot]))
+    }
+    out.push(": ")
+    b.push_row_value(mut out, row.old)
+    out.push(" -> ")
+    b.push_row_value(mut out, row.new)
+}
+
+/// Appends a bucket's name in a column ten wide, and a space.
+priv fn push_padded_bucket(mut out: str, bucket: str) {
+    out.push(bucket)
+    for _ in bucket.len()..std.num.max(bucket.len(), 10) { out.push(" ") }
+    out.push(" ")
+}
+
+priv fn ReviewBook.push_row_value(b: ReviewBook, mut out: str, value: RowValue) {
+    if value.outcome == 0 {
+        out.push("-")
+        return
+    }
+    out.push(b.name(value.outcome))
+    if value.joint { out.push(" [joint]") }
+}
+
+/// The runes whose rows a member stands for.
+pub fn ReviewBook.runes_of(b: ReviewBook, unit: ReviewUnit) -> Vec<u32> {
+    let out: Vec<u32> = []
+    match unit.subject {
+        .Cell { at } => {
+            for name in [b.cells[at].old, b.cells[at].new] {
+                // A letter whose rows changed is in the book, so one that is not has none.
+                if b.names.find(base_label(b.name(name))) is .Some(rune) { if !out.contains(rune.id) { out.push(rune.id) } }
+            }
+        }
+        .Letter { rune } => out.push(rune),
+        _ => {}
+    }
+    out
+}
+
+/// Which rows a cell change can come from: the ones that settle to either cell, and whose backtrack has one of the glyphs it is seen after, if it is constrained.
+priv struct CellRows {
+    old: u32,
+    new: u32,
+    lefts: Set<u32>,
+    /// By a slot's name, whether one of its members is among the left glyphs.
+    slots: ams_kernel.WordMap<bool>,
+}
+
+priv fn CellRows.takes(mut c: CellRows, b: ReviewBook, row: ChangedRow) -> bool {
+    if row.old.outcome != c.old && row.old.outcome != c.new && row.new.outcome != c.old && row.new.outcome != c.new { return false }
+    if row.slots[0] == 0 { return true }
+    if c.slots.get(row.slots[0].to_u64()) is .Some(known) { return known }
+    let holds = false
+    for member in b.name(row.slots[0]).to_owned().split(" ") { if b.names.find(member) is .Some(name) { holds = holds || c.lefts.contains(name.id) } }
+    c.slots.put(row.slots[0].to_u64(), holds)
+    holds
+}
+
+/// The lines of a member's changed rows under one configuration, each after a line break, and how many they are.
+priv fn row_lines(b: ReviewBook, rows: ChangedRows, unit: ReviewUnit, runes: [u32], config: u32, mut cell: Option<CellRows>) -> (str, u64) {
+    let out: str = ""
+    let count: u64 = 0
+    if unit.subject is .Join { at } {
+        let join = b.joins[at]
+        out.push("\n    ")
+        push_padded_bucket(mut out, join.bucket())
+        out.push("${b.name(join.left)} + ${b.name(join.right)}: ")
+        b.push_join_words(mut out, join.old)
+        out.push(" -> ")
+        b.push_join_words(mut out, join.new)
+        return (out, 1)
+    }
+    for rune in runes {
+        let .Some(at) = rows.span(config, rune) else { continue }
+        for place in rows.spans[at].from..rows.spans[at].end {
+            if !rows.belongs(b, place, config) { continue }
+            // Taken out and put back, so that what the test keeps of a slot stays.
+            if std.mem.take(mut cell) is .Some(wanted) {
+                let fits = wanted.takes(b, rows.rows[place])
+                cell = .Some(move wanted)
+                if !fits { continue }
+            }
+            b.push_row_line(mut out, rows.rows[place])
+            count += 1
+        }
+    }
+    (out, count)
+}
+
+/// Appends the changed rows of a member, the configurations with the same lines together.
+priv fn ReviewBook.push_changed_rows(b: ReviewBook, rows: ChangedRows, mut out: str, unit: ReviewUnit) {
+    let runes = b.runes_of(unit)
+    let cell: Option<CellRows> = .None
+    if unit.subject is .Cell { at } {
+        let lefts: Set<u32> = Set.new()
+        for left in b.lists.get(b.lefts[at]) { let _ = lefts.insert(left) }
+        cell = .Some(CellRows { old: b.cells[at].old, new: b.cells[at].new, lefts, slots: ams_kernel.WordMap.new(false) })
+    }
+    // The distinct lines, how many each is, and the configurations with them.
+    let listed: Vec<(str, u64, str)> = []
+    for config in b.lists.get(unit.configs) {
+        let any = unit.kind == .Join && !holds_id(rows.unasked, config)
+        for rune in runes { any = any || rows.span(config, rune).is_some() }
+        if !any { continue }
+        let (lines, count) = row_lines(b, rows, unit, runes, config, mut cell)
+        if count == 0 {
+            let none: Option<CellRows> = .None
+            let every = row_lines(b, rows, unit, runes, config, mut none)
+            count = every.1
+            lines = every.0
+        }
+        let at: u64 = 0
+        while at < listed.len() && listed[at].0 != lines { at += 1 }
+        if at < listed.len() {
+            listed[at].2.push(", ${b.name(config)}")
+        } else {
+            listed.push((move lines, count, b.name(config).to_owned()))
+        }
+    }
+    if listed.is_empty() { return }
+    out.push("\n  changed rows:")
+    for at in 0..listed.len() {
+        out.push("\n  ${listed[at].2}:")
+        let text: view str = listed[at].0
+        let end: u64 = 0
+        for _ in 0..std.num.min(listed[at].1, EXPLAIN_ROWS) { end = std.bytes.find_byte(text, end + 1, text.len(), '\n') }
+        out.push(text[0..end])
+        if listed[at].1 > EXPLAIN_ROWS { out.push("\n    \u{2026} and ${listed[at].1 - EXPLAIN_ROWS} more") }
+    }
+}
+
+/// The text of the unit's explain panel.
+pub fn ReviewBook.explain(b: ReviewBook, rows: ChangedRows, unit: ReviewUnit) -> str {
+    let out = "${unit.kind.class_id()} (${b.joined(unit.kinds, ", ")}): ${b.summary(unit)}.\n  configurations: ${b.joined(unit.configs, ", ")}\n  text: "
+    out.push(if unit.text == 0 { "none" } else { notation(b.texts.get(unit.text)) })
+    out.push(" (${b.name(unit.found_by)})")
+    for at in 0..unit.part_count() {
+        let part = b.part(unit, at)
+        out.push("\n")
+        b.push_part_label(mut out, part)
+        out.push(":")
+        b.push_part_facts(mut out, part)
+        b.push_changed_rows(rows, mut out, part)
+    }
+    out
+}
+
+/// Appends the lines of a member that say what each build has.
+priv fn ReviewBook.push_part_facts(b: ReviewBook, mut out: str, part: ReviewUnit) {
+    match part.subject {
+        .Cell { at } => {
+            let lefts = b.seen_after(at)
+            out.push("\n  seen after: ")
+            for place in 0..std.num.min(lefts.len(), EXPLAIN_LEFTS) {
+                if place > 0 { out.push(", ") }
+                out.push(b.name(lefts[place]))
+            }
+            if lefts.len() > EXPLAIN_LEFTS { out.push(" \u{2026} (${lefts.len()} in all)") }
+        }
+        .Join { at } => {
+            out.push("\n  before: ")
+            b.push_join_words(mut out, b.joins[at].old)
+            out.push("\n  after:  ")
+            b.push_join_words(mut out, b.joins[at].new)
+        }
+        .Glyph { at } => {
+            out.push("\n  changed: ")
+            b.push_differs(mut out, b.glyphs[at], ", ")
+            let old = b.digest_text(b.glyphs[at].old)
+            let new = b.digest_text(b.glyphs[at].new)
+            out.push("\n  facts:   ${old[0..std.num.min(old.len(), 12)]} -> ${new[0..std.num.min(new.len(), 12)]}")
+        }
+        .Shown { at } => {
+            let shown: view ShownChange = b.shown[at]
+            out.push("\n  before: ${shown.old}\n  after:  ${shown.new}")
+            if shown.texts is .Some(texts) { out.push("\n  every ${if shown.kerned { "pair" } else { "text" }}: $texts") }
+        }
+        .Kern { at } => {
+            out.push("\n  before: ")
+            push_kern_words(mut out, b.kerns[at].old)
+            out.push("\n  after:  ")
+            push_kern_words(mut out, b.kerns[at].new)
+            if part.record != 0 { out.push("\n  set by: ${b.name(part.record)}") }
+        }
+        .Letter { .. } => {}
+    }
+}
+
+/// A pointer without the white space around it, as `str.strip` takes it off.
+priv fn stripped_pointer(pointer: str) -> view str from { pointer } {
+    let from = pointer.len()
+    let end: u64 = 0
+    let at: u64 = 0
+    while at < pointer.len() {
+        let read = std.text.decode_char(pointer, at)
+        if !is_py_space(read.c) {
+            if from == pointer.len() { from = at }
+            end = at + read.len
+        }
+        at += read.len
+    }
+    pointer[std.num.min(from, end)..end]
+}
+
+/// Whether `str.isspace` takes a character for white space.
+priv fn is_py_space(code: u32) -> bool {
+    match code {
+        0x20 | 0x85 | 0xA0 | 0x1680 | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 => true,
+        _ => (code >= 0x09 && code <= 0x0D) || (code >= 0x1C && code <= 0x1F) || (code >= 0x2000 && code <= 0x200A),
+    }
+}
+
+/// The records that the unit's rows credit, sorted. Of a cell change's rows, only a value that settles to one of its cells counts.
+pub fn ReviewBook.provenance(b: ReviewBook, rows: ChangedRows, unit: ReviewUnit) -> Vec<str> {
+    let out: Vec<str> = []
+    let credits: Vec<u32> = []
+    for at in 0..unit.part_count() {
+        let part = b.part(unit, at)
+        if part.record != 0 { out.push(b.name(part.record).to_owned()) }
+        let wanted: Option<CellChange> = .None
+        if part.subject is .Cell { at: cell } { wanted = .Some(b.cells[cell]) }
+        for config in b.lists.get(part.configs) {
+            for rune in b.runes_of(part) {
+                let .Some(span) = rows.span(config, rune) else { continue }
+                for place in rows.spans[span].from..rows.spans[span].end {
+                    if !rows.belongs(b, place, config) { continue }
+                    for value in [rows.rows[place].old, rows.rows[place].new] {
+                        if value.outcome == 0 { continue }
+                        if wanted is .Some(cell) { if value.outcome != cell.old && value.outcome != cell.new { continue } }
+                        if credits.is_empty() || credits[credits.len() - 1] != value.provenance { credits.push(value.provenance) }
+                    }
+                }
+            }
+        }
+    }
+    credits.sort_unstable()
+    credits.dedup()
+    for credit in credits {
+        for pointer in b.name(credit).to_owned().split(";") {
+            let record = stripped_pointer(pointer)
+            if !record.is_empty() { out.push(record.to_owned()) }
+        }
+    }
+    out.sort()
+    out.dedup()
+    out
+}
+
+/// The families on either side of a junction, the last of the left label's and the first of the right one's, with a colon between.
+priv fn family_pair(left: str, right: str) -> str {
+    let before = label_families(left)
+    let after = label_families(right)
+    let out: str = ""
+    if !before.is_empty() { out.push(before[before.len() - 1]) }
+    if !after.is_empty() {
+        if !out.is_empty() { out.push(":") }
+        out.push(after[0])
+    }
+    out
+}
+
+/// The group a unit stands in: the pair of families its change lies between, or the family it is of.
+pub fn ReviewBook.group(b: ReviewBook, unit: ReviewUnit) -> str fails { SweepError } {
+    match unit.subject {
+        .Glyph { at } => {
+            let families = label_families(b.name(b.glyphs[at].name))
+            if families.is_empty() { OTHER_GROUP } else { families[0].clone() }
+        }
+        .Shown { at } => family_of(b.shown[at].lead) ?? OTHER_GROUP,
+        .Join { at } => {
+            let join = b.joins[at]
+            let pair = family_pair(b.name(join.left), b.name(join.right))
+            if !pair.is_empty() { return pair }
+            let old = Py.new()
+            let new = Py.new()
+            b.push_join_value(mut old, join.old)
+            b.push_join_value(mut new, join.new)
+            base_label("JoinChange(left=${repr(b.name(join.left))}, right=${repr(b.name(join.right))}, old=${old.repr()?}, new=${new.repr()?})").to_owned()
+        }
+        .Kern { at } => {
+            let kern = b.kerns[at]
+            let pair = family_pair(b.name(kern.leading), b.name(kern.following))
+            if !pair.is_empty() { return pair }
+            let old = if kern.old is .Some(held) { std.text.show(held) } else { "None" }
+            let new = if kern.new is .Some(held) { std.text.show(held) } else { "None" }
+            base_label("KernChange(leading_side=${repr(b.name(kern.leading_side))}, following_side=${repr(b.name(kern.following_side))}, leading=${repr(b.name(kern.leading))}, following=${repr(b.name(kern.following))}, old=$old, new=$new)").to_owned()
+        }
+        .Cell { at } => {
+            let cell = b.cells[at]
+            let settled = if label_families(b.name(cell.new)).is_empty() { cell.old } else { cell.new }
+            let left = if unit.left == 0 { RUN_START } else { b.name(unit.left).to_owned() }
+            let pair = family_pair(left, b.name(settled))
+            if pair.is_empty() { base_label(b.name(cell.rune)).to_owned() } else { pair }
+        }
+        .Letter { rune } => {
+            let families = label_families(b.name(rune))
+            if families.is_empty() { base_label(b.name(rune)).to_owned() } else { families[0].clone() }
+        }
+    }
+}

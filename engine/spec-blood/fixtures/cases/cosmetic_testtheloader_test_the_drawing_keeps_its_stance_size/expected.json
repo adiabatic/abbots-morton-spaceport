@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:24 at cosmetic[0].bitmap: the cosmetic drawing is 2x6 but stance 'sole' is 1x6: a cosmetic drawing keeps its stance's size, so the letter takes the same space",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "cosmetic[0].bitmap",
+    "line": 24,
+    "message": "the cosmetic drawing is 2x6 but stance 'sole' is 1x6: a cosmetic drawing keeps its stance's size, so the letter takes the same space"
+   }
+  ]
+ }
+}

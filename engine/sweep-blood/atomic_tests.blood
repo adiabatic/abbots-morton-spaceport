@@ -1,0 +1,63 @@
+namespace ams_sweep
+
+test "a staging file stands beside the file it replaces" {
+    assert staging_path("nested/file.json", "", ".tmp") == "nested/file.json.tmp"
+    assert staging_path("nested/file.json", ".", ".partial") == "nested/.file.json.partial"
+    assert staging_path("file.json", ".", ".partial") == ".file.json.partial" && staging_path("/file", "", ".lock") == "/file.lock"
+    assert staging_path("nested/", "", ".tmp") == "nested.tmp" && staging_path("nested/..", "", ".tmp") == "nested/../.tmp"
+}
+
+priv fn half_a_fill(mut file: StagedFile) needs { Posix } fails { SweepError } {
+    file.write(b"half")?
+    fail sweep_failure("the fill failed")
+}
+
+test "a file is replaced whole or not at all" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-atomic")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let path = "$at/nested/file.json"
+        let staging = staging_path(path, "", ".tmp")
+        replace_bytes(path, staging, true, b"old")?
+        let failed = try replace_file(path, staging, true) { file => try half_a_fill(mut file) }
+        assert failed is .Err(error) && error.message == "the fill failed"
+        assert std.sys.Fs.read_text(path)? == "old" && !std.sys.Fs.exists(staging)?
+        assert replace_file(path, staging, false) { file => try file.write(b"newer") }? == 5
+        assert std.sys.Fs.read_text(path)? == "newer" && !std.sys.Fs.exists(staging)?
+    }
+}
+
+test "a replacement that cannot take its name says both names, and leaves no staging file" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-atomic")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let taken = "$at/taken"
+        make_directories("$taken/inside")?
+        let refused = try replace_bytes(taken, "$taken.tmp", true, b"x")
+        assert refused is .Err(error) && error.message == "renaming $taken.tmp to $taken: ${errno_text(std.os.Errno { code: std.os.EISDIR })}"
+        assert !std.sys.Fs.exists("$taken.tmp")?
+        let path = "$at/file"
+        replace_bytes(path, "$path.tmp", false, b"new")?
+        make_directories("$path.blocked")?
+        let blocked = try replace_bytes(path, "$path.blocked", true, b"newer")
+        assert blocked is .Err(error) && error.message == "$path.blocked, staged for $path: ${errno_text(std.os.Errno { code: std.os.EISDIR })}"
+        assert std.sys.Fs.read_text(path)? == "new" && is_directory("$path.blocked")
+    }
+}
+
+test "a committed replacement is marked done, and one that fails is not" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-atomic")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let life = Lifeline.unwatched()
+        defer life.close()
+        make_directories("$at/taken/inside")?
+        let refused = try replace_bytes_committed(life, "$at/taken", "$at/taken.partial", false, b"x")
+        assert refused.is_err() && !life.commit() { mut commit => commit.is_done }
+        replace_bytes_committed(life, "$at/record", "$at/record.partial", false, b"whole")?
+        assert life.commit() { mut commit => commit.is_done } && std.sys.Fs.read_text("$at/record")? == "whole"
+    }
+}

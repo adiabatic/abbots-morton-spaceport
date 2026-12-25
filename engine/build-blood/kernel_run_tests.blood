@@ -1,0 +1,135 @@
+// The tests of what the wait for a kernel gathers and what is told of it, over small shell programs whose ends come in a fixed order.
+namespace ams_build
+
+priv const A_MINUTE: u64 = 60_000_000_000
+
+/// A run's gathered ends: the kernel's status and what it wrote on standard error.
+priv fn ends_with(returncode: i32, errors: str) -> Gathered {
+    let stderr = std.bytes.Bytes.new()
+    stderr.push_str(errors)
+    Gathered { exited: .Some((returncode, 1, .None)), stdout: std.bytes.Bytes.new(), stderr, taken: [], killed: .None, failures: [.None, .None, .None], broken: [] }
+}
+
+/// What is told of a run of `build-tables` that ended so, where the status [`KERNEL_FOUND`] is a finding.
+priv fn told_of(move gathered: Gathered, watch: RunWatch) -> str needs { std.sys.Clock } {
+    let child = KernelChild {
+        verb: "build-tables", kernel: "ams-kernel", relink_lock: "", binary: .None, arguments: ["build-tables"], allocator: false, stdin: -1, theirs: [], feeds: [], limits: RunLimits { kernel: A_MINUTE, relink: A_MINUTE, grace: A_MINUTE }, finds: true, withdrawn: [],
+    }
+    let came = try kernel_came_to(move gathered, child, watch)
+    match came {
+        .Ok(ended) => if ended.found { "a finding: ${ended.errors}" } else { "clean" },
+        .Err(failure) => match failure {
+            .Stopped { signal } => "stopped $signal",
+            .Failed { message } => message.clone(),
+            .GivenUp => "given up",
+        },
+    }
+}
+
+/// Waits for `pid` with these events told before the wait begins, and `waiting` ends to come in all.
+priv fn gathered_of(watch: RunWatch, pid: i32, move events: Vec<KernelEvent>, waiting: u64) -> Gathered needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.os.Errno } {
+    let bell = open_bell()?
+    let wake = Wake.open()?
+    for _ in 0..events.len() { let _ = ams_sweep.Posix.write(bell.1, b"e")? }
+    let crew = KernelCrew { payloads: 0, counts: OutputCounts.none(), bell: bell.1, wake: wake.read, state: Mutex.new(CrewState { jobs: [], feeds: [], events: move events }) }
+    let came = gather_kernel(crew, KernelProcess { pid, stdout: -1, stderr: -1 }, bell.0, waiting, ["default"], RunLimits { kernel: A_MINUTE, relink: A_MINUTE, grace: A_MINUTE }, mut wake, watch)
+    let KernelCrew { state, .. } = crew
+    let _ = Mutex.into_inner(move state)
+    wake.close()
+    close_file(bell.0)
+    close_file(bell.1)
+    came
+}
+
+test "a failure of the run's own is a kill only of a kernel that stays" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        for (script, code) in [("exit 3", 3i32), ("exec sleep 60", -9)] {
+            for kind in [FAILED_TAKER, FAILED_FEED] {
+                let watch = RunWatch.new()
+                defer watch.release()
+                let pid = start_watched(watch, script, -1)?
+                let own = code > 0
+                if own { ams_sweep.wait_exit(pid) catch { ams_sweep.SweepError { message } => fail build_failure(message) } }
+                let event: KernelEvent = if kind == FAILED_TAKER { .Taken { place: 0, taken: .Err("no space") } } else { .Fed { label: "spec", whole: .Err("no space") } }
+                let message = if kind == FAILED_TAKER { "default: no space" } else { "spec: no space" }
+                let began = std.sys.Clock.now()
+                let gathered = gathered_of(watch, pid, [move event], 2)?
+                assert own || std.sys.Clock.now() - began >= SETTLES_NS
+                assert gathered.exited is .Some(ended) && ended.0 == code && !watch.has_child()
+                assert gathered.failures[kind] == .Some(message.clone())
+                // Not for its limit, a minute later.
+                let killed = match gathered.killed {
+                    .None => "",
+                    .Some(why) => match why {
+                        .Lost { message: told } => told.clone(),
+                        .Late { waited } => "late: $waited",
+                    },
+                }
+                assert killed == (if own { "" } else { message })
+            }
+        }
+    }
+}
+
+test "a finding is none of a run that went wrong" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let watch = RunWatch.new()
+        defer watch.release()
+        assert told_of(ends_with(KERNEL_FOUND, "a disagreement\n"), watch) == "a finding: a disagreement"
+        for kind in [FAILED_STREAM, FAILED_FEED, FAILED_TAKER] {
+            let gathered = ends_with(KERNEL_FOUND, "a disagreement\n")
+            gathered.failures[kind] = .Some("no space")
+            assert told_of(move gathered, watch) == "the kernel exited 3 on build-tables: a disagreement (and no space)"
+        }
+        for late in [false, true] {
+            let gathered = ends_with(KERNEL_FOUND, "a disagreement\n")
+            gathered.killed = .Some(if late { .Late { waited: "it is late" } } else { .Lost { message: "no space" } })
+            assert told_of(move gathered, watch) == "the kernel exited 3 on build-tables: a disagreement"
+        }
+        let unseen = ends_with(KERNEL_FOUND, "a disagreement\n")
+        unseen.exited = .None
+        unseen.failures[FAILED_STREAM] = .Some("waiting for process 7: gone")
+        assert told_of(move unseen, watch) == "waiting for process 7: gone"
+        let _ = watch.stop(std.os.SIGINT)
+        assert told_of(ends_with(KERNEL_FOUND, "a disagreement\n"), watch) == "stopped 2"
+    }
+}
+
+test "a wait that fails is told by its cause, and its pid is signaled no more" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let watch = RunWatch.new()
+        defer watch.release()
+        let pid = start_watched(watch, "exit 0", -1)?
+        // The child is reaped behind the watch's back, as nothing in the driver does.
+        let reaped = try {
+            ams_sweep.wait_exit(pid)?
+            ams_sweep.reap(pid)?
+        }
+        assert reaped is .Ok(.Some(_)) && watch.has_child()
+        let gathered = gathered_of(watch, pid, [], 1)?
+        assert !watch.has_child() && told_of(move gathered, watch).starts_with("waiting for process $pid: ")
+    }
+}
+
+test "an exit waits a moment for the stop that may have caused it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix } {
+        let watch = RunWatch.new()
+        defer watch.release()
+        let began = std.sys.Clock.now()
+        assert told_of(ends_with(7, ""), watch) == "the kernel exited 7 on build-tables: " && std.sys.Clock.now() - began >= SETTLES_NS
+        let _ = watch.stop(std.os.SIGINT)
+        assert told_of(ends_with(7, ""), watch) == "stopped 2"
+    }
+}
+
+test "what a killed kernel wrote on standard error is told" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let watch = RunWatch.new()
+        defer watch.release()
+        for late in [false, true] {
+            let gathered = ends_with(-9, "[t] parse 0.1s\n")
+            gathered.killed = .Some(if late { .Late { waited: "it is late" } } else { .Lost { message: "no space" } })
+            assert told_of(move gathered, watch) == "${if late { "it is late on build-tables (ams-kernel build-tables)" } else { "no space" }} (the kernel wrote: [t] parse 0.1s)"
+        }
+    }
+}

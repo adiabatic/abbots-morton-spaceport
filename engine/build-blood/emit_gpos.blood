@@ -1,0 +1,413 @@
+// The positioning half of the feature text: the `curs` feature, which joins letters by their anchors, and the kern lookup.
+//
+// **Cursive registrations.** Each glyph registers at every height of [`CURS_HEIGHT_YS`] where it has an entry or an exit; an entry that only the `curs` lookups cover counts where the glyph has no live one there. Of two glyphs with one name the later one's anchors hold. A locked cell, which follows a ZWNJ and enters nowhere, registers with no anchor at each height where one of its rune's stances declares an entry, unless it has anchors there. A registry height or an anchor at any other height is refused, since no lookup would hold it.
+//
+// **The kern lookup** is a chained-context lookup. HarfBuzz skips a ZWNJ in a positioning rule's input and CoreText does not, so a pair lookup would kern a pair across a ZWNJ in one of them alone. Here every kerned case has a rule for the two glyphs side by side and one with a ZWNJ between them, and the first rule that matches applies, so both shapers kern the pair once: a break at a ZWNJ is to look like any other break between the same two shapes, which is the author's ruling. A rule calls a lookup that moves the first glyph's advance by one value. The font's `kern` feature also holds the Latin kern lookups (`latin_fea.blood`), which come before every `curs` lookup where these come after them; read-back tells the two apart by that.
+//
+// Leading sides that take the same values before the same following sides form one group, and a group has one rule for each value, in value order, from all its glyphs to all the glyphs that take the value. A rule that would move a join is refused: its first glyph may have no exit, and its second no entry.
+namespace ams_build
+
+/// Font units a pixel.
+pub const PIXEL: i64 = 50
+/// How many pixels an anchor's x is shifted by, the ink's offset in its glyph.
+pub const INK_X_OFFSET: i64 = 1
+
+/// The heights of the `curs` lookups in their order, in pixels.
+pub const CURS_HEIGHT_YS: [i64; 4] = [0, 5, 6, 8]
+
+priv const FEA_ZWNJ: str = "uni200C"
+priv const KERN_LOOKUP: str = "qs_kern"
+
+/// The two shapes of rule that the kern lookup asks of a shaper, as behavior classes.
+pub const KERN_BEHAVIOR_CLASSES: [str; 2] = ["kern:adjacent", "kern:one-zwnj"]
+
+/// The most pixels a kern may be, either way: a value field has 16 bits, in font units.
+priv const MOST_KERN: i64 = 655
+
+/// A glyph's anchors at one height, in font units.
+pub struct CursGlyph {
+    pub name: ams_kernel.Sym,
+    pub entry: Option<(i64, i64)>,
+    pub exit: Option<(i64, i64)>,
+}
+
+/// The glyphs that register at one height, in name order.
+pub struct CursHeight {
+    pub y: i64,
+    pub glyphs: Vec<CursGlyph>,
+}
+
+/// One rule of the kern lookup, which stands for the adjacent pair and the pair across a ZWNJ.
+@derive(Eq)
+pub struct KernPlanRule {
+    pub lead_class: str,
+    pub lead: Vec<str>,
+    pub follow_class: str,
+    pub follow: Vec<str>,
+    /// How far the first glyph's advance moves, in font units.
+    pub value: i64,
+}
+
+/// The anchors, in pixels, that decide whether the kern lookup may name a settled cell's glyph.
+@derive(Copy, Eq)
+pub struct KernEnds {
+    /// The live entry, or the one that only the `curs` lookups cover.
+    pub entry: Option<(i64, i64)>,
+    pub exit: Option<(i64, i64)>,
+}
+
+/// An anchor of a glyph in font units. A coordinate past 64 bits wraps.
+priv fn curs_units(anchor: Option<(i64, i64)>) -> Option<(i64, i64)> {
+    let .Some(at) = anchor else { return .None }
+    .Some((at.0.wrapping_add(INK_X_OFFSET).wrapping_mul(PIXEL), at.1.wrapping_mul(PIXEL)))
+}
+
+priv fn listed_curs_heights() -> str {
+    let out = "CURS_HEIGHT_YS lists "
+    for at in 0..CURS_HEIGHT_YS.len() {
+        if at > 0 { out.push(", ") }
+        out.push_i64(CURS_HEIGHT_YS[at])
+    }
+    out.push(", and no curs lookup is written for another")
+    out
+}
+
+/// The position of a height in [`CURS_HEIGHT_YS`].
+priv fn curs_height_at(y: i64) -> Option<u64> {
+    for at in 0..CURS_HEIGHT_YS.len() { if CURS_HEIGHT_YS[at] == y { return .Some(at) } }
+    .None
+}
+
+priv fn check_curs_anchor(pool: ams_kernel.Interner, record: ams_kernel.GlyphRecord, side: str, anchor: Option<(i64, i64)>) fails { BuildError } {
+    let .Some(at) = anchor else { return }
+    if curs_height_at(at.1).is_some() { return }
+    fail build_failure("${pool.resolve(record.name)} carries $side at (${at.0}, ${at.1}): ${listed_curs_heights()}")
+}
+
+priv fn anchor_at(anchor: Option<(i64, i64)>, y: i64) -> Option<(i64, i64)> {
+    let .Some(at) = anchor else { return .None }
+    if at.1 == y { anchor } else { .None }
+}
+
+/// One of the six groups of the minted glyphs: the settled cells, the raw letters, the marker and lock copies, the cosmetic copies, the variation glyphs and the namer dots.
+pub fn minted_group(minted: Minted, group: u64) -> [ChainGlyph] from { minted } {
+    match group {
+        0 => minted.cells,
+        1 => minted.raw.bare,
+        2 => minted.raw.copies,
+        3 => minted.cosmetic.glyphs,
+        4 => minted.variation.glyphs,
+        _ => minted.dots,
+    }
+}
+
+/// The glyphs of the first `groups` groups with every cell once, each glyph as its group and its place there. A later group's glyph takes the place of an earlier one's of the same cell.
+pub fn minted_places(minted: Minted, groups: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let places: Map<ams_kernel.KernCell, u64> = Map.new()
+    for group in 0..groups {
+        let glyphs = minted_group(minted, group)
+        for at in 0..glyphs.len() {
+            if places.lookup(glyphs[at].cell) is .Some(place) {
+                out[place] = (group, at)
+            } else {
+                places.insert(glyphs[at].cell.clone(), out.len())
+                out.push((group, at))
+            }
+        }
+    }
+    out
+}
+
+/// The registrations of the minted glyphs, the settled cells' and the raw glyphs with their copies and the cosmetic ones, for every height of [`CURS_HEIGHT_YS`].
+pub fn cursive_registrations(index: ams_kernel.Index, pool: ams_kernel.Interner, minted: Minted) -> Vec<CursHeight> fails { BuildError } {
+    let glyphs = minted_places(minted, 4)
+    for at in 0..index.names.ys.len() {
+        if curs_height_at(index.names.ys[at]).is_some() { continue }
+        fail build_failure("the registry's height ${index.resolve(index.names.height_syms[at])} is at y ${index.names.ys[at]}: ${listed_curs_heights()}")
+    }
+    let heights: Vec<CursHeight> = []
+    let places: Vec<Map<ams_kernel.Sym, u64>> = []
+    for y in CURS_HEIGHT_YS {
+        heights.push(CursHeight { y, glyphs: [] })
+        places.push(Map.new())
+    }
+    for place in glyphs {
+        let record: view ams_kernel.GlyphRecord = minted_group(minted, place.0)[place.1].record
+        check_curs_anchor(pool, record, "a cursive entry", record.entry)?
+        check_curs_anchor(pool, record, "a coverage-only entry", record.entry_curs_only)?
+        check_curs_anchor(pool, record, "a cursive exit", record.exit)?
+        for at in 0..heights.len() {
+            let y = heights[at].y
+            let entry = anchor_at(record.entry, y)
+            if entry.is_none() { entry = anchor_at(record.entry_curs_only, y) }
+            let exit = anchor_at(record.exit, y)
+            if entry.is_none() && exit.is_none() { continue }
+            let held = CursGlyph { name: record.name, entry: curs_units(entry), exit: curs_units(exit) }
+            if places[at].lookup(record.name) is .Some(place) {
+                heights[at].glyphs[place] = held
+            } else {
+                places[at].insert(record.name, heights[at].glyphs.len())
+                heights[at].glyphs.push(held)
+            }
+        }
+    }
+    for place in glyphs {
+        let glyph: view ChainGlyph = minted_group(minted, place.0)[place.1]
+        let locked = false
+        for token in glyph.cell.adjustments { locked = locked || pool.resolve(token) == "locked" }
+        if !locked { continue }
+        let .Some(rune) = index.rune(glyph.cell.rune) else { continue }
+        for stance in rune.stances {
+            for row in stance.1.surface.entries {
+                let .Some(y) = height_y(index, row.0) else { continue }
+                let .Some(at) = curs_height_at(y) else { continue }
+                if places[at].contains(glyph.record.name) { continue }
+                places[at].insert(glyph.record.name, heights[at].glyphs.len())
+                heights[at].glyphs.push(CursGlyph { name: glyph.record.name, entry: .None, exit: .None })
+            }
+        }
+    }
+    for height in mut heights { height.glyphs.sort_by() { a, b => pool.resolve(a.name).cmp(pool.resolve(b.name)) } }
+    heights
+}
+
+priv fn push_anchor(mut out: str, anchor: Option<(i64, i64)>) {
+    let .Some(at) = anchor else {
+        out.push("<anchor NULL>")
+        return
+    }
+    out.push("<anchor ")
+    out.push_i64(at.0)
+    out.push(" ")
+    out.push_i64(at.1)
+    out.push(">")
+}
+
+/// The text of the `curs` feature: a lookup for each height that has a glyph.
+pub fn emit_curs(pool: ams_kernel.Interner, heights: [CursHeight]) -> str {
+    let out = "feature curs {\n"
+    let written = false
+    for height in heights {
+        if height.glyphs.is_empty() { continue }
+        if written { out.push("\n") }
+        written = true
+        out.push("    lookup qs_cursive_y${height.y} {\n")
+        for glyph in height.glyphs {
+            out.push("        pos cursive ")
+            out.push(pool.resolve(glyph.name))
+            out.push(" ")
+            push_anchor(mut out, glyph.entry)
+            out.push(" ")
+            push_anchor(mut out, glyph.exit)
+            out.push(";\n")
+        }
+        out.push("    } qs_cursive_y${height.y};")
+    }
+    out.push("\n} curs;\n")
+    out
+}
+
+/// The name of the lookup that moves an advance by a value.
+pub fn kern_value_lookup(value: i64) -> str {
+    let sign = if value < 0 { "m" } else { "p" }
+    "qs_kern_value_$sign${value.unsigned_abs()}"
+}
+
+/// Each settled cell's glyph with its [`KernEnds`].
+pub fn kern_ends(pool: ams_kernel.Interner, cells: [ChainGlyph]) -> Map<str, KernEnds> {
+    let out: Map<str, KernEnds> = Map.new()
+    for cell in cells {
+        let entry = cell.record.entry
+        if entry.is_none() { entry = cell.record.entry_curs_only }
+        out.insert(pool.resolve(cell.record.name).to_owned(), KernEnds { entry, exit: cell.record.exit })
+    }
+    out
+}
+
+/// The leading sides of one row: the row's following sides by rank with their values, in order, and the group's sides.
+priv struct KernGroupPlan {
+    key: Vec<(u32, i64)>,
+    sides: Vec<u32>,
+}
+
+/// The rank of each name among them all: equal for equal names, and in name order.
+priv fn name_ranks(names: [str]) -> Vec<u32> {
+    let order: Vec<u32> = []
+    // A side's number is a `u32` already ([`KernSides`]).
+    assert names.len() <= 0xFFFF_FFFF
+    for at in 0..names.len() { order.push(at.to_u32()) }
+    order.sort_by() { a, b => names[a].cmp(names[b]) }
+    let out = Vec.filled(names.len(), 0u32)
+    let rank: u32 = 0
+    for at in 0..order.len() {
+        if at > 0 && names[order[at]] != names[order[at - 1]] { rank += 1 }
+        out[order[at]] = rank
+    }
+    out
+}
+
+/// The first side of each side's face and name, by index: two sides of one face and one name are one.
+priv fn first_sides(sides: KernSides, ranks: [u32]) -> Vec<u32> {
+    let first: Map<u32, u32> = Map.new()
+    let out: Vec<u32> = []
+    for at in 0..sides.names.len() {
+        let key = ranks[at] * 2 + (if sides.leading_face[at] { 1 } else { 0 })
+        if first.lookup(key) is .Some(held) {
+            out.push(held)
+        } else {
+            first.insert(key, at.to_u32())
+            out.push(at.to_u32())
+        }
+    }
+    out
+}
+
+/// The glyphs of each side, by the side's index.
+priv fn glyphs_of_sides(list: [(str, u32)], first: [u32]) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for _ in 0..first.len() { out.push([]) }
+    for entry in list { out[first[entry.1]].push(entry.0.clone()) }
+    out
+}
+
+/// The kern lookup's rules. `ends` holds the anchors of the settled cells' glyphs, and a glyph it lacks has none. The message of a refusal is the kern plan's own.
+pub fn kern_plan(sides: KernSides, ends: Map<str, KernEnds>) -> Vec<KernPlanRule> fails { BuildError } {
+    let ranks = name_ranks(sides.names)
+    let first = first_sides(sides, ranks)
+    // Each leading side's row, as its following sides with their values in the order the pairs first name them, and the leading sides in that order.
+    let rows: Vec<Vec<(u32, i64)>> = []
+    for _ in 0..sides.names.len() { rows.push([]) }
+    let leads: Vec<u32> = []
+    let places: Map<u64, u64> = Map.new()
+    for pair in sides.pairs {
+        if pair.2 == 0 { continue }
+        let leading = first[pair.0]
+        let following = first[pair.1]
+        if pair.2 < -MOST_KERN || pair.2 > MOST_KERN {
+            fail build_failure("the kern of ${sides.names[leading]} before ${sides.names[following]} is ${pair.2} pixels of $PIXEL units, past the 16-bit field a kern value goes in")
+        }
+        if rows[leading].is_empty() { leads.push(leading) }
+        let key = (leading.to_u64() << 32) | following.to_u64()
+        if places.lookup(key) is .Some(place) {
+            rows[leading][place] = (following, pair.2 * PIXEL)
+        } else {
+            places.insert(key, rows[leading].len())
+            rows[leading].push((following, pair.2 * PIXEL))
+        }
+    }
+    let lead_glyphs = glyphs_of_sides(sides.leading, first)
+    let follow_glyphs = glyphs_of_sides(sides.following, first)
+    let groups: Vec<KernGroupPlan> = []
+    for side in leads {
+        let key: Vec<(u32, i64)> = []
+        for taken in rows[side] { key.push((ranks[taken.0], taken.1)) }
+        key.sort()
+        let place = groups.len()
+        for at in 0..groups.len() {
+            if groups[at].key == key {
+                place = at
+                break
+            }
+        }
+        if place == groups.len() { groups.push(KernGroupPlan { key, sides: [] }) }
+        groups[place].sides.push(side)
+    }
+    // Each group by its leading sides' names, sorted. No two groups share a side.
+    let order: Vec<(Vec<u32>, u64)> = []
+    for at in 0..groups.len() {
+        let names: Vec<u32> = []
+        for side in groups[at].sides { names.push(ranks[side]) }
+        names.sort()
+        order.push((names, at))
+    }
+    order.sort()
+    let rules: Vec<KernPlanRule> = []
+    for number in 0..order.len() {
+        let group: view KernGroupPlan = groups[order[number].1]
+        let lead: Vec<str> = []
+        for side in group.sides { for glyph in lead_glyphs[side] { lead.push(glyph.clone()) } }
+        lead.sort()
+        for name in lead {
+            if ends.lookup(name) is .Some(held) && held.exit is .Some(exit) {
+                fail build_failure("$name exits at (${exit.0}, ${exit.1}) but a kern record adjusts it as the first glyph of a break; a glyph with a live exit is on no leading side")
+            }
+        }
+        let row: [(u32, i64)] = rows[group.sides[0]]
+        let values: Vec<i64> = []
+        for taken in row { values.push(taken.1) }
+        values.sort()
+        let distinct: u64 = 0
+        for at in 0..values.len() {
+            if at > 0 && values[at] == values[at - 1] { continue }
+            let value = values[at]
+            let follow: Vec<str> = []
+            for taken in row { if taken.1 == value { for glyph in follow_glyphs[taken.0] { follow.push(glyph.clone()) } } }
+            follow.sort()
+            for name in follow { check_follower(sides, ends, name)? }
+            if !lead.is_empty() && !follow.is_empty() {
+                rules.push(KernPlanRule { lead_class: "@qs_kern_lead_$number", lead: lead.clone(), follow_class: "@qs_kern_follow_${number}_$distinct", follow, value })
+            }
+            distinct += 1
+        }
+    }
+    rules
+}
+
+/// Refuses a glyph with an entry after a kerned break.
+priv fn check_follower(sides: KernSides, ends: Map<str, KernEnds>, name: str) fails { BuildError } {
+    let .Some(held) = ends.lookup(name) else { return }
+    let .Some(entry) = held.entry else { return }
+    let side = ""
+    for listed in sides.following { if listed.0 == name { side = sides.names[listed.1].clone() } }
+    fail build_failure("$name carries a cursive entry anchor at (${entry.0}, ${entry.1}) but follows a kerned break, so the kern lookup would read it after a glyph it adjusts; a `selectable: false` entry row gives every cell of its stance that anchor (`surface.resolve_cell`). Remove the kern records that reach its following side ($side), or give the stance's entry row `selectable: true`")
+}
+
+priv fn push_glyph_set(mut out: str, names: [str]) {
+    out.push("[")
+    for at in 0..names.len() {
+        if at > 0 { out.push(" ") }
+        out.push(names[at])
+    }
+    out.push("]")
+}
+
+/// The kern lookup's text: a lookup for each value, the rules' classes and the `kern` feature. It is empty without a rule.
+pub fn emit_kern(rules: [KernPlanRule]) -> str {
+    let out = ""
+    if rules.is_empty() { return out }
+    let values: Vec<i64> = []
+    for rule in rules { if !values.contains(rule.value) { values.push(rule.value) } }
+    values.sort()
+    for value in values {
+        let adjusted: Vec<str> = []
+        for rule in rules { if rule.value == value { for name in rule.lead { adjusted.push(name.clone()) } } }
+        adjusted.sort()
+        let once: Vec<str> = []
+        for name in move adjusted { if once.is_empty() || once[once.len() - 1] != name { once.push(move name) } }
+        let lookup = kern_value_lookup(value)
+        out.push("lookup $lookup {\n    pos ")
+        push_glyph_set(mut out, once)
+        out.push(" <0 0 $value 0>;\n} $lookup;\n")
+    }
+    let declared: Set<str> = Set.new()
+    for rule in rules {
+        if declared.insert(rule.lead_class.clone()) { push_kern_class(mut out, rule.lead_class, rule.lead) }
+        if declared.insert(rule.follow_class.clone()) { push_kern_class(mut out, rule.follow_class, rule.follow) }
+    }
+    out.push("feature kern {\n    lookup $KERN_LOOKUP {\n")
+    for rule in rules {
+        let lookup = kern_value_lookup(rule.value)
+        out.push("        pos ${rule.lead_class}' lookup $lookup ${rule.follow_class};\n")
+        out.push("        pos ${rule.lead_class}' lookup $lookup $FEA_ZWNJ ${rule.follow_class};\n")
+    }
+    out.push("    } $KERN_LOOKUP;\n} kern;\n")
+    out
+}
+
+priv fn push_kern_class(mut out: str, name: str, members: [str]) {
+    out.push(name)
+    out.push(" = ")
+    push_glyph_set(mut out, members)
+    out.push(";\n")
+}

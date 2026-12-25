@@ -1,0 +1,142 @@
+// The vocabulary the review corpus writes a text and a unit in: each Quikscript code point's family, a text's letter names and numeric character references, and a unit's id.
+namespace ams_sweep
+
+/// Each Quikscript letter's code point and family, in code point order.
+pub const LETTERS: [(u32, str); 44] = [
+    (0xE650, "qsPea"), (0xE651, "qsBay"), (0xE652, "qsTea"), (0xE653, "qsDay"), (0xE654, "qsKey"), (0xE655, "qsGay"), (0xE656, "qsThaw"), (0xE657, "qsThey"),
+    (0xE658, "qsFee"), (0xE659, "qsVie"), (0xE65A, "qsSee"), (0xE65B, "qsZoo"), (0xE65C, "qsShe"), (0xE65D, "qsJai"), (0xE65E, "qsCheer"), (0xE65F, "qsJay"),
+    (0xE660, "qsYe"), (0xE661, "qsWay"), (0xE662, "qsHe"), (0xE663, "qsWhy"), (0xE664, "qsIng"), (0xE665, "qsMay"), (0xE666, "qsNo"), (0xE667, "qsLow"),
+    (0xE668, "qsRoe"), (0xE669, "qsLoch"), (0xE66A, "qsLlan"), (0xE66B, "qsExcite"), (0xE66C, "qsExam"), (0xE670, "qsIt"), (0xE671, "qsEat"), (0xE672, "qsEt"),
+    (0xE673, "qsEight"), (0xE674, "qsAt"), (0xE675, "qsI"), (0xE676, "qsAh"), (0xE677, "qsAwe"), (0xE678, "qsOx"), (0xE679, "qsOy"), (0xE67A, "qsUtter"),
+    (0xE67B, "qsOut"), (0xE67C, "qsOwe"), (0xE67D, "qsFoot"), (0xE67E, "qsOoze"),
+]
+
+/// The place in [`LETTERS`] of a code point, or None for one no letter has.
+priv fn letter_at(point: u32) -> Option<u64> {
+    if point >= 0xE650 && point <= 0xE66C { return .Some((point - 0xE650).to_u64()) }
+    if point >= 0xE670 && point <= 0xE67E { return .Some((point - 0xE670).to_u64() + 29) }
+    .None
+}
+
+/// The family of a code point, or None for one no letter has.
+pub fn family_of(point: u32) -> Option<str> {
+    let .Some(at) = letter_at(point) else { return .None }
+    .Some(LETTERS[at].1.clone())
+}
+
+/// The code point of a family, or None for a name no letter has.
+pub fn code_of(family: str) -> Option<u32> {
+    if !family.starts_with("qs") { return .None }
+    for at in 0..LETTERS.len() { if LETTERS[at].1 == family { return .Some(LETTERS[at].0) } }
+    .None
+}
+
+/// Appends a family's letter name: `·` and the name without its `qs`, but `·-ing` and `·J’ai`.
+pub fn push_letter_name(mut out: str, family: str) {
+    out.push("·")
+    push_bare_letter_name(mut out, family)
+}
+
+/// Appends a family's letter name without its `·`.
+pub fn push_bare_letter_name(mut out: str, family: str) {
+    if family == "qsIng" {
+        out.push("-ing")
+    } else if family == "qsJai" {
+        out.push("J\u{2019}ai")
+    } else if family.len() > 2 {
+        out.push(family[2..family.len()])
+    }
+}
+
+/// Appends a code point's display token: its letter's name, a boundary token's sign, or `U+` and its hexadecimal.
+priv fn push_point_name(mut out: str, point: u32) {
+    if letter_at(point) is .Some(at) {
+        push_letter_name(mut out, LETTERS[at].1)
+        return
+    }
+    match point {
+        0x20 => out.push("\u{2423}"),
+        0xB7 => out.push("·"),
+        0x200C => out.push("\u{25CA}ZWNJ"),
+        _ => {
+            out.push("U+")
+            out.push(std.text.fmt_hex_u64_upper(point.to_u64(), 4))
+        }
+    }
+}
+
+/// A text's caption: letters run together, and a boundary token or other code point stands apart, with a space before it and before the letter after it.
+pub fn notation(text: [u32]) -> str {
+    let out: str = ""
+    let after_letter = false
+    for point in text {
+        let letter = letter_at(point).is_some()
+        if !out.is_empty() && !(letter && after_letter) { out.push(" ") }
+        push_point_name(mut out, point)
+        after_letter = letter
+    }
+    out
+}
+
+/// A text's display tokens, one a code point.
+pub fn notation_tokens(text: [u32]) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(text.len())
+    for point in text {
+        let name: str = ""
+        push_point_name(mut name, point)
+        out.push(move name)
+    }
+    out
+}
+
+/// A text's numeric character references: for each code point `&#x`, its uppercase hexadecimal of at least four digits, and `;`.
+pub fn text_entities(text: [u32]) -> str {
+    let out: str = ""
+    for point in text {
+        out.push("&#x")
+        out.push(std.text.fmt_hex_u64_upper(point.to_u64(), 4))
+        out.push(";")
+    }
+    out
+}
+
+/// A text's code points as a unit's `codepoints` writes them: uppercase hexadecimal of at least four digits, with colons between.
+pub fn codepoints_text(text: [u32]) -> str {
+    let out: str = ""
+    for at in 0..text.len() {
+        if at > 0 { out.push(":") }
+        out.push(std.text.fmt_hex_u64_upper(text[at].to_u64(), 4))
+    }
+    out
+}
+
+/// The symbols of a unit id after its `u-`: Bitcoin's base58 alphabet.
+pub const BASE58: str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+/// How many base58 symbols a unit id has.
+pub const ID_SYMBOLS: u64 = 11
+
+/// The first 64 bits of a hexadecimal digest as eleven base58 symbols, the most significant first.
+pub fn base58_64(digest: str) -> str fails { SweepError } {
+    let value: u64 = 0
+    let bytes: [u8] = digest
+    let read: u64 = 0
+    while read < 16 && read < bytes.len() {
+        let b = bytes[read]
+        let digit: u64 = if b >= '0' && b <= '9' { (b - '0').to_u64() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u64() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u64() + 10 } else { break }
+        value = value << 4 | digit
+        read += 1
+    }
+    if read < 16 { fail sweep_failure("${ams_kernel.debug_str(digest)} is not a hexadecimal digest") }
+    let places: [u64; 11] = [0; 11]
+    for at in 0..ID_SYMBOLS {
+        places[ID_SYMBOLS - 1 - at] = value % 58
+        value = value / 58
+    }
+    let out: str = ""
+    for place in places { out.push(BASE58[place..place + 1]) }
+    out
+}
+
+/// A unit's id: `u-` and the first 64 bits of its content key in base58.
+pub fn unit_id_for(content_key: str) -> str fails { SweepError } { "u-${base58_64(content_key)?}" }

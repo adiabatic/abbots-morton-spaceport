@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "script.yaml:18 at kern_glyphs[0]: 'qsTea' is a rune; a kern record names a rune with `family:`, not as a kern glyph",
+  "issues": [
+   {
+    "file": "script.yaml",
+    "path": "kern_glyphs[0]",
+    "line": 18,
+    "message": "'qsTea' is a rune; a kern record names a rune with `family:`, not as a kern glyph"
+   }
+  ]
+ }
+}

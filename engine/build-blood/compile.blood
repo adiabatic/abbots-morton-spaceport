@@ -1,0 +1,737 @@
+// The command `compile`: a request in, OpenType fonts out. It reads the runes' glyph records from the request and the font's other glyphs from the files the request names (`font_data.blood`), assembles the glyphs (`assembly.blood`), compiles or copies the layout tables, writes Regular and, when asked, Bold with the one layout (`font_tables.blood`), and answers one line of JSON.
+//
+// Every font is made in memory before a file is written, so a run that fails writes nothing. Each file is then written beside its path and renamed over it once all are written, so a path holds its old bytes or its new ones whole. The temporary files of a run that is killed stay beside the paths, and the next run that writes there removes them, once they are older than a few seconds and no process holds them locked. The same request gives the same bytes on every run.
+//
+// `ams-build compile <request> [--timings]` reads one JSON object. `compile_exec.request_document` writes it. A request of [`KERN_REQUEST_FORMAT`] is a kern request instead (`kern_compile.blood`), which has the same answer.
+//
+// # The request
+//
+// These fields and no others, no object holding a key twice:
+//
+// - `format`: [`COMPILE_REQUEST_FORMAT`].
+// - `variant`: `senior`, `junior` or `mono`.
+// - `glyphs`: the runes' glyph records, each `{"name", "bitmap", "y_offset", "advance_width"}`: the rows top first, an integer, and an integer or null, all in pixels. A Senior record has its glyph's own name, and a Junior or Mono one its key in the glyph data (`assembly.blood`).
+// - `variation_sequences`: `[[selector, [[code point, glyph], …]], …]`, no selector and no code point of one twice.
+// - `glyph_files`: the paths of the glyph files in the order they merge (`font_data.blood`), or null for a Senior of the runes alone, whose metadata is [`Metadata.senior_default`]'s.
+// - `glyph_names`: the path of the glyph-name map.
+// - `layout`: where the layout tables come from. Regular and Bold take the same ones. It is one of:
+//   - null, for no layout tables and a `usMaxContext` of 0;
+//   - `{"compile": {"features", "fea"}}`, for the tables compiled from the font's feature file, which is the Latin features its glyph data gives, a blank line and the Quikscript feature code, an empty part left out. `features` is null for no Quikscript code; a path, for one file that holds it whole; `{"substitution", "cursive", "kern"}`, the paths of the emission's three texts, `kern` null when no pair is kerned; or, for Junior alone, `{"junior": {"letters", "cosmetic", "cosmetic_sets", "isolated_sets", "shorts"}}`, the parts of [`JuniorCode`], with `letters` as `[[glyph, letter], …]` and `cosmetic` as `[[set, [[letter, copy], …]], …]`. `fea` is the path the feature file is written at, with a newline after it, or null for none. A font with no feature text has no layout tables and no feature file;
+//   - `{"copy": <font>}`, for the GDEF, GSUB and GPOS of the font at that path, as their bytes stand, and its `usMaxContext`;
+//   - `{"departure": <font>}`, which every Mono compile has and no other: the path of Departure Mono, whose glyphs Mono bundles and whose layout tables it takes in its own glyph order (`departure.blood`).
+// - `outputs`: `{"regular": <path>, "bold": <path> or null}`. No two of these paths and the feature file's are one path.
+//
+// # The answer
+//
+// One line of JSON on standard output, `{"format": "ams-compile/1", "fonts": […]}`, an entry for each font written, Regular first: `{"style", "path", "glyphs", "bytes", "tables"}`, how many glyphs and bytes it has and each table's `[tag, length]` in file order.
+//
+// After it, on standard error, comes a `[warn] the feature text: …` line for each warning of the feature compiler, and with `--timings` a `[t] <stage> <secs>s` line for each stage: `compile_read` (the request and every file it names), `compile_assembly`; for a layout that is compiled `compile_feature_text`, `compile_features` (the feature compiler), `compile_pack` (the dispatch of the settlement lookup, with counts of what it wrote) and `compile_layout_write`; for Mono `compile_departure`; then `compile_write` (the fonts made in memory) and `compile_total`.
+//
+// A request that is not as said here, a file that cannot be read or written, and data that no font can be made of end the run with exit status 1, a one-line message on standard error and no answer.
+namespace ams_build
+
+/// The value of every request's `format`.
+pub const COMPILE_REQUEST_FORMAT: str = "ams-compile-request/1"
+/// The value of every answer's `format`.
+pub const COMPILE_ANSWER_FORMAT: str = "ams-compile/1"
+
+priv const COMPILE_JUNIOR_PART: str = "layout.compile.features.junior"
+
+/// The files of the emission's three feature texts. No pair is kerned when `kern` is none.
+pub struct RuneFeatureFiles { pub substitution: str, pub cursive: str, pub kern: Option<str> }
+
+/// The files a request names for the Quikscript feature code of a layout it compiles.
+pub enum FeatureFiles {
+    /// No Quikscript feature code: the font compiles its Latin features alone.
+    None,
+    /// One file that holds the whole code.
+    Text(str),
+    Rune(RuneFeatureFiles),
+    /// No file: Junior's code is written from its parts.
+    Junior(JuniorCode),
+}
+
+/// The emission's three feature texts, `kern` empty when no pair is kerned.
+pub struct RuneFeatureTexts { pub substitution: str, pub cursive: str, pub kern: str }
+
+/// The Quikscript feature code a font compiles after its Latin features, in memory: what `FeatureFiles` names, read, or what a caller in this process holds.
+pub enum Quikscript {
+    None,
+    Text(str),
+    Rune(RuneFeatureTexts),
+    Junior(JuniorCode),
+}
+
+/// The emission's three texts as the one text the feature file holds: a newline between the substitution and the cursive text whatever they hold, and the kern text after another when it is not empty.
+pub fn RuneFeatureTexts.joined(texts: RuneFeatureTexts) -> str {
+    let out = "${texts.substitution}\n${texts.cursive}"
+    if !texts.kern.is_empty() {
+        out.push("\n")
+        out.push(texts.kern)
+    }
+    out
+}
+
+/// The code as one text, empty for none. Junior's is written with the mid-word glyphs `midword`.
+pub fn Quikscript.text(quikscript: Quikscript, midword: [str]) -> str {
+    match quikscript {
+        .None => "",
+        .Text(text) => text.clone(),
+        .Rune(texts) => texts.joined(),
+        .Junior(code) => code.feature_code(midword),
+    }
+}
+
+/// Where the layout tables come from. Regular and Bold take the same ones.
+pub enum LayoutSource {
+    /// No layout tables, and a `usMaxContext` of 0.
+    None,
+    /// The GDEF, GSUB and GPOS of the font at a path, as their bytes stand, and its `usMaxContext`.
+    Copy(str),
+    /// The tables compiled from the font's feature file: the Quikscript code's files, and the path the feature file is written at, if any.
+    Compile(FeatureFiles, Option<str>),
+    /// Mono's: the path of Departure Mono, whose glyphs Mono bundles and whose layout tables it takes in its own glyph order.
+    Departure(str),
+}
+
+/// A request.
+pub struct CompileRequest {
+    pub variant: Variant,
+    pub glyphs: Vec<RuneGlyph>,
+    pub sequences: Vec<VariationSequences>,
+    /// The glyph files in the order they merge, or none for a Senior of runes alone.
+    pub glyph_files: Option<Vec<str>>,
+    pub glyph_names: str,
+    pub layout: LayoutSource,
+    pub regular: str,
+    pub bold: Option<str>,
+}
+
+/// Refuses a JSON text in which an object holds a key twice, as well as one that is not JSON.
+pub fn check_unique_keys(text: str) fails { BuildError } {
+    let reader = ams_sweep.JsonStream.new()
+    try {
+        compile_unique_value(mut reader, text)?
+        reader.finish(text)?
+    } catch { ams_sweep.SweepError { message, .. } => fail build_failure(message) }
+}
+
+priv fn compile_unique_value(mut reader: ams_sweep.JsonStream, text: str) fails { ams_sweep.SweepError } {
+    let first = true
+    let opening = reader.next_byte(text)
+    if opening == '[' {
+        reader.open_list(text, "a JSON value")?
+        while reader.more(text, mut first)? { compile_unique_value(mut reader, text)? }
+        reader.close_list(text)?
+    } else if opening == '{' {
+        reader.open_map(text, "a JSON value")?
+        let keys: Set<str> = Set.new()
+        let key = ""
+        while reader.next_key(text, mut first, mut key)? {
+            if !keys.insert(key.clone()) { fail reader.refuse_map(text, "an object holds ${ams_kernel.debug_str(key)} twice") }
+            reader.colon(text)?
+            compile_unique_value(mut reader, text)?
+        }
+        reader.close_map(text)?
+    } else if opening == '"' {
+        // A string is read, not skipped: only a reading refuses half of a surrogate pair.
+        let held = ""
+        reader.read_text(text, "a JSON value", mut held)?
+    } else {
+        let read = try reader.skip(text)
+        let .Err(error) = read else { return }
+        if reader.next_byte(text) == 0 && compile_cut_number(text) { fail reader.refuse_value(text, "EOF while parsing a value") }
+        fail error
+    }
+}
+
+/// Whether a text ends within a number.
+priv fn compile_cut_number(text: str) -> bool {
+    let from = text.len()
+    while from > 0 {
+        let byte = text.byte(from - 1)
+        if !(byte >= '0' && byte <= '9') && byte != '-' && byte != '+' && byte != '.' && byte != 'e' && byte != 'E' { break }
+        from -= 1
+    }
+    let held = ""
+    let reader = ams_sweep.JsonStream.new()
+    let read = try reader.read_text(text[from..], "a JSON value", mut held)
+    let .Err(error) = read else { return false }
+    from < text.len() && error.message.starts_with("EOF")
+}
+
+/// Refuses a value that is not an object of exactly these fields, which are given in order.
+pub fn check_exact_object(doc: ams_kernel.Json, node: u32, what: str, fields: [str]) fails { BuildError } {
+    if doc.kind(node) != .Object { fail build_failure("$what is ${ams_sweep.shape_of(doc, node)}, not an object") }
+    let held: Vec<str> = []
+    for at in 0..doc.len(node) { held.push(doc.key(node, at).to_owned()) }
+    held.sort_by() { a, b => a.cmp(b) }
+    let same = held.len() == fields.len()
+    if same { for at in 0..held.len() { same = same && held[at] == fields[at] } }
+    if !same { fail build_failure("$what holds the fields ${ams_kernel.debug_strs(held)}, where it holds exactly ${ams_kernel.debug_strs(fields)}") }
+}
+
+priv fn compile_field(doc: ams_kernel.Json, node: u32, field: str) -> u32 { ams_sweep.field_of(doc, node, field) }
+
+priv fn compile_text(doc: ams_kernel.Json, node: u32, what: str) -> str fails { BuildError } {
+    if doc.kind(node) != .String { fail build_failure("$what is ${ams_sweep.shape_of(doc, node)}, not a string") }
+    doc.text(node).to_owned()
+}
+
+priv fn compile_check_list(doc: ams_kernel.Json, node: u32, what: str) fails { BuildError } {
+    if doc.kind(node) != .Array { fail build_failure("$what is ${ams_sweep.shape_of(doc, node)}, not a list") }
+}
+
+priv fn compile_integer(doc: ams_kernel.Json, node: u32, what: str) -> i64 fails { BuildError } {
+    if doc.kind(node) == .Number {
+        let read: Option<i64> = try std.num.parse_i64(doc.text(node))
+        if read is .Some(number) { return number }
+    }
+    fail build_failure("$what is ${ams_sweep.shape_of(doc, node)}, not an integer")
+}
+
+priv fn compile_codepoint(doc: ams_kernel.Json, node: u32, what: str) -> u32 fails { BuildError } {
+    let number = compile_integer(doc, node, what)?
+    if number < 0 || number > 0x10FFFF { fail build_failure("$what $number is not a code point") }
+    number.to_u32()
+}
+
+priv fn compile_optional_text(doc: ams_kernel.Json, node: u32, what: str) -> Option<str> fails { BuildError } {
+    if doc.kind(node) == .Null { return .None }
+    .Some(compile_text(doc, node, what)?)
+}
+
+priv fn compile_texts(doc: ams_kernel.Json, node: u32, what: str, item: str) -> Vec<str> fails { BuildError } {
+    compile_check_list(doc, node, what)?
+    let out: Vec<str> = Vec.with_capacity(doc.len(node))
+    for at in 0..doc.len(node) { out.push(compile_text(doc, doc.item(node, at), item)?) }
+    out
+}
+
+priv fn compile_text_pairs(doc: ams_kernel.Json, node: u32, what: str) -> Vec<(str, str)> fails { BuildError } {
+    compile_check_list(doc, node, what)?
+    let out: Vec<(str, str)> = Vec.with_capacity(doc.len(node))
+    for at in 0..doc.len(node) {
+        let pair = doc.item(node, at)
+        compile_check_list(doc, pair, what)?
+        if doc.len(pair) != 2 { fail build_failure("$what holds an entry other than a pair of strings") }
+        let first = compile_text(doc, doc.item(pair, 0), what)?
+        out.push((move first, compile_text(doc, doc.item(pair, 1), what)?))
+    }
+    out
+}
+
+/// Reads one request.
+pub fn parse_compile_request(text: str) -> CompileRequest fails { BuildError } {
+    check_unique_keys(text) catch { BuildError { message } => fail build_failure("not an $COMPILE_REQUEST_FORMAT request: $message") }
+    let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail build_failure("not an $COMPILE_REQUEST_FORMAT request: $message") }
+    settle_numbers(mut doc)
+    compile_request_of(doc)?
+}
+
+/// The request a document holds, whose objects hold no key twice.
+priv fn compile_request_of(doc: ams_kernel.Json) -> CompileRequest fails { BuildError } {
+    let top = doc.root
+    if doc.kind(top) == .Object {
+        let format = doc.field(top, "format")
+        if format is .Some(told) {
+            if !ams_sweep.is_the_text(doc, told, COMPILE_REQUEST_FORMAT) { fail build_failure("not an $COMPILE_REQUEST_FORMAT request: its format is ${ams_sweep.json_value_text_of_build(doc, told)}") }
+        } else {
+            fail build_failure("not an $COMPILE_REQUEST_FORMAT request: its format is absent")
+        }
+    }
+    check_exact_object(doc, top, "the request", ["format", "glyph_files", "glyph_names", "glyphs", "layout", "outputs", "variant", "variation_sequences"])?
+    let told = compile_text(doc, compile_field(doc, top, "variant"), "variant")?
+    let variant: Variant = if told == "senior" { .Senior } else if told == "junior" { .Junior } else if told == "mono" { .Mono } else {
+        fail build_failure("variant is ${ams_kernel.debug_str(told)}, not \"senior\", \"junior\" or \"mono\"")
+    }
+    let glyphs = compile_glyphs(doc, compile_field(doc, top, "glyphs"))?
+    let sequences = compile_sequences(doc, compile_field(doc, top, "variation_sequences"))?
+    let files = compile_field(doc, top, "glyph_files")
+    let glyph_files: Option<Vec<str>> = if doc.kind(files) == .Null { .None } else { .Some(compile_texts(doc, files, "glyph_files", "a glyph file")?) }
+    if variant != .Senior && glyph_files.is_none() { fail build_failure("a ${variant.label()} compile names its glyph files") }
+    let layout = compile_layout_source(doc, compile_field(doc, top, "layout"), variant)?
+    let departs = layout is .Departure(_)
+    if (variant == .Mono) != departs { fail build_failure("a mono compile takes its layout from Departure Mono (`layout.departure`), and no other compile does") }
+    let outputs = compile_field(doc, top, "outputs")
+    check_exact_object(doc, outputs, "outputs", ["bold", "regular"])?
+    let regular = compile_text(doc, compile_field(doc, outputs, "regular"), "outputs.regular")?
+    let bold = compile_optional_text(doc, compile_field(doc, outputs, "bold"), "outputs.bold")?
+    if bold is .Some(path) && path == regular { fail build_failure("outputs.regular and outputs.bold name one path") }
+    if layout is .Compile(_, .Some(fea)) {
+        let bold_too = if bold is .Some(path) { path == fea } else { false }
+        if fea == regular || bold_too { fail build_failure("layout.compile.fea and a font of outputs name one path") }
+    }
+    let glyph_names = compile_text(doc, compile_field(doc, top, "glyph_names"), "glyph_names")?
+    CompileRequest { variant, glyphs, sequences, glyph_files, glyph_names, layout, regular, bold }
+}
+
+priv fn compile_glyphs(doc: ams_kernel.Json, node: u32) -> Vec<RuneGlyph> fails { BuildError } {
+    compile_check_list(doc, node, "glyphs")?
+    let glyphs: Vec<RuneGlyph> = Vec.with_capacity(doc.len(node))
+    for at in 0..doc.len(node) {
+        let record = doc.item(node, at)
+        let what = "glyphs[$at]"
+        check_exact_object(doc, record, what, ["advance_width", "bitmap", "name", "y_offset"])?
+        let bitmap = compile_texts(doc, compile_field(doc, record, "bitmap"), "$what.bitmap", "a row of $what.bitmap")?
+        let width = compile_field(doc, record, "advance_width")
+        let advance_width: Option<i64> = if doc.kind(width) == .Null { .None } else { .Some(compile_integer(doc, width, "$what.advance_width")?) }
+        let name = compile_text(doc, compile_field(doc, record, "name"), "$what.name")?
+        glyphs.push(RuneGlyph { name, bitmap, y_offset: compile_integer(doc, compile_field(doc, record, "y_offset"), "$what.y_offset")?, advance_width })
+    }
+    glyphs
+}
+
+/// The variation sequences: `[[selector, [[code point, glyph], …]], …]`.
+priv fn compile_sequences(doc: ams_kernel.Json, node: u32) -> Vec<VariationSequences> fails { BuildError } {
+    compile_check_list(doc, node, "variation_sequences")?
+    let out: Vec<VariationSequences> = []
+    for at in 0..doc.len(node) {
+        let entry = doc.item(node, at)
+        let what = "variation_sequences[$at]"
+        compile_check_list(doc, entry, what)?
+        if doc.len(entry) != 2 { fail build_failure("$what is not [selector, sequences]") }
+        let selector = compile_codepoint(doc, doc.item(entry, 0), "$what's selector")?
+        for known in out { if known.selector == selector { fail build_failure("the selector ${font_data_codepoint(selector)} is listed twice") } }
+        let list = doc.item(entry, 1)
+        compile_check_list(doc, list, what)?
+        let bases: Vec<VariationBase> = Vec.with_capacity(doc.len(list))
+        let seen: Set<u32> = Set.new()
+        for place in 0..doc.len(list) {
+            let sequence = doc.item(list, place)
+            compile_check_list(doc, sequence, what)?
+            if doc.len(sequence) != 2 { fail build_failure("$what holds a sequence other than [code point, glyph]") }
+            let codepoint = compile_codepoint(doc, doc.item(sequence, 0), "a base of $what")?
+            if !seen.insert(codepoint) { fail build_failure("$what lists the base ${font_data_codepoint(codepoint)} twice") }
+            bases.push(VariationBase { codepoint, glyph: compile_text(doc, doc.item(sequence, 1), "a glyph of $what")? })
+        }
+        out.push(VariationSequences { selector, bases })
+    }
+    out
+}
+
+priv fn compile_layout_source(doc: ams_kernel.Json, node: u32, variant: Variant) -> LayoutSource fails { BuildError } {
+    if doc.kind(node) == .Null { return .None }
+    if doc.kind(node) == .Object && doc.field(node, "compile").is_some() {
+        check_exact_object(doc, node, "layout", ["compile"])?
+        let compiled = compile_field(doc, node, "compile")
+        check_exact_object(doc, compiled, "layout.compile", ["fea", "features"])?
+        let features = compile_feature_files(doc, compile_field(doc, compiled, "features"), variant)?
+        return .Compile(move features, compile_optional_text(doc, compile_field(doc, compiled, "fea"), "layout.compile.fea")?)
+    }
+    if doc.kind(node) == .Object && doc.field(node, "departure").is_some() {
+        check_exact_object(doc, node, "layout", ["departure"])?
+        return .Departure(compile_text(doc, compile_field(doc, node, "departure"), "layout.departure")?)
+    }
+    check_exact_object(doc, node, "layout", ["copy"])?
+    .Copy(compile_text(doc, compile_field(doc, node, "copy"), "layout.copy")?)
+}
+
+priv fn compile_feature_files(doc: ams_kernel.Json, node: u32, variant: Variant) -> FeatureFiles fails { BuildError } {
+    let what = "layout.compile.features"
+    if doc.kind(node) == .Null { return .None }
+    if doc.kind(node) == .String { return .Text(doc.text(node).to_owned()) }
+    if doc.kind(node) == .Object && doc.field(node, "junior").is_some() {
+        if variant != .Junior { fail build_failure("$what names Junior's feature code for a ${variant.label()} compile") }
+        check_exact_object(doc, node, what, ["junior"])?
+        return .Junior(compile_junior_code(doc, compile_field(doc, node, "junior"))?)
+    }
+    check_exact_object(doc, node, what, ["cursive", "kern", "substitution"])?
+    let substitution = compile_text(doc, compile_field(doc, node, "substitution"), "$what.substitution")?
+    let cursive = compile_text(doc, compile_field(doc, node, "cursive"), "$what.cursive")?
+    .Rune(RuneFeatureFiles { substitution, cursive, kern: compile_optional_text(doc, compile_field(doc, node, "kern"), "$what.kern")? })
+}
+
+priv fn compile_junior_code(doc: ams_kernel.Json, node: u32) -> JuniorCode fails { BuildError } {
+    let what = COMPILE_JUNIOR_PART
+    check_exact_object(doc, node, what, ["cosmetic", "cosmetic_sets", "isolated_sets", "letters", "shorts"])?
+    let sets = compile_field(doc, node, "cosmetic")
+    compile_check_list(doc, sets, "$what.cosmetic")?
+    let cosmetic: Vec<CosmeticSet> = []
+    for at in 0..doc.len(sets) {
+        let entry = doc.item(sets, at)
+        compile_check_list(doc, entry, "$what.cosmetic")?
+        if doc.len(entry) != 2 { fail build_failure("$what.cosmetic holds an entry other than [set, pairs]") }
+        let tag = compile_text(doc, doc.item(entry, 0), "$what.cosmetic")?
+        cosmetic.push(CosmeticSet { tag, pairs: compile_text_pairs(doc, doc.item(entry, 1), "$what.cosmetic")? })
+    }
+    let letters = compile_text_pairs(doc, compile_field(doc, node, "letters"), "$what.letters")?
+    let cosmetic_sets = compile_texts(doc, compile_field(doc, node, "cosmetic_sets"), "$what.cosmetic_sets", "$what.cosmetic_sets")?
+    let isolated_sets = compile_texts(doc, compile_field(doc, node, "isolated_sets"), "$what.isolated_sets", "$what.isolated_sets")?
+    let shorts = compile_texts(doc, compile_field(doc, node, "shorts"), "$what.shorts", "$what.shorts")?
+    JuniorCode { letters, cosmetic, cosmetic_sets, isolated_sets, shorts }
+}
+
+/// Reads a font file. The failures name the path.
+pub fn read_font(path: str) -> ams_sweep.FontFile needs { std.sys.Fs } fails { BuildError } {
+    check_path(path)?
+    let data = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail build_failure("$path: ${ams_kernel.io_text(kind)}") }
+    ams_sweep.FontFile.open(move data) catch { ams_sweep.FontFault { message } => fail build_failure("$path: $message") }
+}
+
+/// Where a font's table lies, none when its table directory names none. A table the directory places past the file's end is refused.
+pub fn declared_table(font: ams_sweep.FontFile, tag: str) -> Option<ams_sweep.TableSpan> fails { BuildError } {
+    let found = font.find_table(tag)
+    if found.is_none() {
+        for at in 0..font.records {
+            if ams_sweep.be32(font.data, 12 + 16 * at) == ams_sweep.tag_number(tag) { fail build_failure("its table directory names a $tag table at bytes the file does not hold") }
+        }
+    }
+    found
+}
+
+/// The layout tables of the font at a path and its `usMaxContext`, which is 0 for an `OS/2` before version 2.
+pub fn copy_layout(path: str) -> Layout needs { std.sys.Fs } fails { BuildError } {
+    let font = read_font(path)?
+    let layout = Layout.none()
+    for tag in LAYOUT_TAGS {
+        let found = declared_table(font, tag) catch { BuildError { message } => fail build_failure("$path: $message") }
+        if found is .Some(span) { layout.tables.push(FontTable { tag: tag.clone(), data: font.data.view_of()[span.start..span.end].to_vec() }) }
+    }
+    layout.max_context = compile_max_context(font) catch { BuildError { message } => fail build_failure("$path: OS/2: $message") }
+    layout
+}
+
+/// A font's `usMaxContext`, which an `OS/2` of version 2 or later holds, and 0 where the table ends before it.
+priv fn compile_max_context(font: ams_sweep.FontFile) -> u16 fails { BuildError } {
+    let .Some(span) = font.find_table("OS/2") else { fail build_failure("the OS/2 table is missing") }
+    let length = span.end - span.start
+    if length < 78 { fail build_failure("An offset was out of bounds") }
+    if ams_sweep.be16(font.data, span.start) < 2 || length < 96 { 0 } else { ams_sweep.be16(font.data, span.start + 94).to_u16() }
+}
+
+/// The `[t] <stage> <seconds>s` lines a run records, to the millisecond.
+pub struct CompileTimings { priv lines: str }
+
+pub fn CompileTimings.new() -> CompileTimings { CompileTimings { lines: "" } }
+
+/// Records a stage that began at `since` and ends now.
+pub fn CompileTimings.record(mut t: CompileTimings, label: str, since: u64) needs { std.sys.Clock } { t.push(label, std.sys.Clock.now() - since, "") }
+
+/// Records a stage of so many nanoseconds, with what follows them on its line.
+pub fn CompileTimings.push(mut t: CompileTimings, label: str, nanoseconds: u64, tail: str) {
+    t.lines.push("[t] $label ${std.text.fmt_f64_fixed_ties_even(nanoseconds.to_f64() / 1000000000.0, 3)}s$tail\n")
+}
+
+pub fn CompileTimings.text(t: CompileTimings) -> str { t.lines.clone() }
+
+/// A file to write.
+pub struct OutputFile { pub path: str, pub bytes: Vec<u8> }
+
+/// What the answer says of a font written.
+pub struct FontEntry { pub style: str, pub path: str, pub glyphs: u64, pub bytes: u64, pub tables: Vec<TableLength> }
+
+/// What a compile makes, in memory: the files, which are the fonts and then the feature file where one is written, what the answer says of each font, and the feature compiler's warnings, each one line.
+pub struct Compiled { pub files: Vec<OutputFile>, pub fonts: Vec<FontEntry>, pub warnings: Vec<str> }
+
+/// Compiles the fonts a request asks for from a glyph-name map, glyph files and Quikscript feature code that are read. `start` is when the run began reading.
+pub fn compile_from(request: CompileRequest, names: Map<str, u32>, sources: Option<FontSources>, quikscript: Quikscript, mut timings: CompileTimings, start: u64) -> Compiled needs { std.sys.Fs, std.sys.Clock } fails { BuildError } {
+    let layout = Layout.none()
+    if request.layout is .Copy(path) { layout = copy_layout(path)? }
+    let departure: Option<Departure> = .None
+    let bundled: Option<DepartureFile> = .None
+    if request.layout is .Departure(path) {
+        let .Some(found) = sources else { fail build_failure("a mono compile names its glyph files") }
+        let (drawn, file) = read_departure(path, found.metadata.pixel_size)?
+        departure = .Some(drawn)
+        bundled = .Some(file)
+    }
+    timings.record("compile_read", start)
+
+    let assembling = std.sys.Clock.now()
+    let records = font_records(request.variant, request.glyphs, sources, departure)?
+    let regular = assemble_records(request.variant, records, names, false, departure)?
+    let bold: Option<Assembled> = if request.bold.is_some() { .Some(assemble_records(request.variant, records, names, true, departure)?) } else { .None }
+    timings.record("compile_assembly", assembling)
+    let warnings: Vec<str> = []
+    let feature_file: Option<OutputFile> = .None
+    if request.layout is .Compile(_, path) {
+        let featuring = std.sys.Clock.now()
+        let kerning: Map<str, KernRule> = if sources is .Some(found) { found.kerning.clone() } else { Map.new() }
+        let FontRecords { metadata, glyphs } = records
+        let latin = latin_fea(glyphs, kerning, metadata.pixel_size)?
+        let midword: Vec<str> = if quikscript is .Junior(_) && sources is .Some(found) { midword_glyphs(found, names) } else { [] }
+        let text = fea_assemble(latin, quikscript.text(midword))
+        timings.record("compile_feature_text", featuring)
+        if !text.is_empty() {
+            let order: Vec<str> = Vec.with_capacity(regular.glyphs.len())
+            for glyph in regular.glyphs { order.push(glyph.name.clone()) }
+            let CompiledLayout { tables, max_context, dispatched, warnings: told, stages } = compile_layout(order, text)?
+            timings.push("compile_features", stages.features, "")
+            timings.push("compile_pack", stages.pack, compile_dispatch_tail(dispatched))
+            timings.push("compile_layout_write", stages.serialize, "")
+            warnings = told
+            for LayoutTable { tag, bytes } in move tables { layout.tables.push(FontTable { tag, data: std.bytes.Bytes.into_vec(move bytes) }) }
+            layout.max_context = max_context
+            if path is .Some(place) {
+                text.push("\n")
+                feature_file = .Some(OutputFile { path: place.clone(), bytes: std.bytes.of_str(text) })
+            }
+        }
+    }
+    if bundled is .Some(file) {
+        let remapping = std.sys.Clock.now()
+        layout = departure_layout(file, regular.glyph_ids())?
+        timings.record("compile_departure", remapping)
+    }
+
+    let writing = std.sys.Clock.now()
+    let made = Compiled { files: [], fonts: [], warnings }
+    made.add_font(request, "Regular", request.regular, regular, layout)?
+    if bold is .Some(font) && request.bold is .Some(path) { made.add_font(request, "Bold", path, font, layout)? }
+    timings.record("compile_write", writing)
+    if feature_file is .Some(file) { made.files.push(OutputFile { path: file.path.clone(), bytes: file.bytes.clone() }) }
+    made
+}
+
+/// What the dispatch wrote, for the line of its stage: the counts summed over the lookups dispatched, or nothing when none was.
+priv fn compile_dispatch_tail(dispatched: [OtDispatched]) -> str {
+    if dispatched.is_empty() { return "" }
+    let sums: [u64; 5] = [0; 5]
+    for i in 0..dispatched.len() {
+        sums[0] += dispatched[i].nested_lookups.len()
+        sums[1] += dispatched[i].bucketed_rules
+        sums[2] += dispatched[i].outer_packed_rules + dispatched[i].nested_packed_rules
+        sums[3] += dispatched[i].format2_subtables
+        sums[4] += dispatched[i].kept_format3
+    }
+    " (${dispatched.len()} dispatched, ${sums[0]} nested lookups, ${sums[1]} bucketed rules, ${sums[2]} pieces, ${sums[3]} format-2 subtables, ${sums[4]} kept whole)"
+}
+
+/// Writes one font in memory.
+priv fn Compiled.add_font(mut made: Compiled, request: CompileRequest, style: str, path: str, font: Assembled, layout: Layout) fails { BuildError } {
+    let Written { bytes, tables } = write_font(request.variant, style == "Bold", font, request.sequences, layout) catch { BuildError { message } => fail build_failure("$style: $message") }
+    made.fonts.push(FontEntry { style: style.clone(), path: path.clone(), glyphs: font.glyphs.len(), bytes: bytes.len(), tables })
+    made.files.push(OutputFile { path: path.clone(), bytes })
+}
+
+/// Reads the Quikscript feature code a request names.
+priv fn FeatureFiles.read(files: FeatureFiles) -> Quikscript needs { std.sys.Fs } fails { BuildError } {
+    match files {
+        .None => .None,
+        .Text(path) => .Text(font_data_text(path)?),
+        .Rune(paths) => {
+            let substitution = font_data_text(paths.substitution)?
+            let cursive = font_data_text(paths.cursive)?
+            let kern = if paths.kern is .Some(path) { font_data_text(path)? } else { "" }
+            .Rune(RuneFeatureTexts { substitution, cursive, kern })
+        },
+        .Junior(code) => .Junior(code.clone()),
+    }
+}
+
+/// Compiles the fonts a request asks for, reading every file it names.
+priv fn compile_fonts(request: CompileRequest, mut timings: CompileTimings) -> Compiled needs { std.sys.Fs, std.sys.Clock } fails { BuildError } {
+    let start = std.sys.Clock.now()
+    let quikscript: Quikscript = if request.layout is .Compile(files, _) { files.read()? } else { .None }
+    let names = read_glyph_names(request.glyph_names)?
+    let sources: Option<FontSources> = if request.glyph_files is .Some(files) { .Some(read_sources(files, names)?) } else { .None }
+    compile_from(request, names, sources, quikscript, mut timings, start)?
+}
+
+/// `.<name>.ams-build-<pid>-<index>.tmp` beside a path: the temporary file an output is written to before it is renamed.
+priv fn compile_staging_path(path: str, index: u64) -> str { ams_sweep.staging_path(path, ".", ".ams-build-${std.os.current_pid()}-$index.tmp") }
+
+/// The process a temporary file's name carries, or none for a name of another form.
+priv fn compile_staged_pid(name: str) -> Option<u32> {
+    if !name.starts_with(".") || !name.ends_with(".tmp") || name.len() < 5 { return .None }
+    let rest = name[1..name.len() - 4]
+    let mark = ".ams-build-"
+    let at = rest.rfind(mark) ?? rest.len()
+    if at == rest.len() { return .None }
+    let tail = rest[at + mark.len()..]
+    let split = tail.find("-") ?? tail.len()
+    if split == 0 || split + 1 >= tail.len() { return .None }
+    for place in split + 1..tail.len() { if !std.text.is_ascii_digit(tail.byte(place)) { return .None } }
+    // A number may carry a plus sign.
+    let digits = if tail.byte(0) == '+' { tail[1..split] } else { tail[0..split] }
+    if digits.is_empty() { return .None }
+    let pid: u64 = 0
+    for place in 0..digits.len() {
+        let digit = digits.byte(place)
+        if !std.text.is_ascii_digit(digit) { return .None }
+        pid = pid * 10 + (digit - '0').to_u64()
+        if pid > 0xFFFFFFFF { return .None }
+    }
+    .Some(pid.to_u32())
+}
+
+/// Whether a file's name is one a temporary file of some process has.
+pub fn is_staged_name(name: str) -> bool { compile_staged_pid(name).is_some() }
+
+/// How many nanoseconds a temporary file of another process stays untouched before it may be taken for abandoned.
+priv const COMPILE_ABANDONED_AFTER: i64 = 10_000_000_000
+
+/// A path's directory, `.` for a bare name.
+priv fn compile_directory(path: str) -> str {
+    let parent = ams_sweep.parent_path(path) ?? ""
+    if parent.is_empty() { "." } else { parent }
+}
+
+/// Locks a file whole, and answers whether it could.
+priv fn compile_lock(fd: i32, waits: bool) -> Result<bool, std.os.Errno> needs { ams_sweep.Posix } {
+    loop {
+        let locked = try ams_sweep.Posix.flock(fd, if waits { std.os.LOCK_EX } else { std.os.LOCK_EX | std.os.LOCK_NB })
+        let .Err(error) = locked else { return .Ok(true) }
+        if error.code == std.os.EINTR { continue }
+        return if !waits && error.code == std.os.EAGAIN { .Ok(false) } else { .Err(error) }
+    }
+}
+
+/// Removes the temporary files that stopped runs of other processes left in the directories the files are written to: each older than ten seconds that no process holds locked. One that cannot be read or removed is left.
+priv fn compile_remove_abandoned(files: [OutputFile]) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Clock } {
+    let directories: Vec<str> = []
+    for file in files {
+        let directory = compile_directory(file.path)
+        let known = false
+        for other in directories { known = known || other == directory }
+        if !known { directories.push(directory) }
+    }
+    for directory in directories {
+        let listed = try std.sys.Fs.list(directory)
+        let .Ok(entries) = listed else { continue }
+        for entry in entries {
+            let .Some(pid) = compile_staged_pid(entry.name) else { continue }
+            if pid == std.os.current_pid() { continue }
+            let path = ams_sweep.path_in(directory, entry.name)
+            let found = try std.sys.Fs.lstat(path)
+            let .Ok(stat) = found else { continue }
+            if std.sys.Clock.wall().ns - stat.modified.ns < COMPILE_ABANDONED_AFTER { continue }
+            let opened = try ams_sweep.open_file(path, std.os.O_RDONLY, 0)
+            let .Ok(fd) = opened else { continue }
+            if compile_lock(fd, false) is .Ok(true) { ams_sweep.remove_file_quietly(path) }
+            let _ = ams_sweep.Posix.close(fd)
+        }
+    }
+}
+
+/// The file a path names, to tell two paths of one file whatever their spelling: a file that exists by its number, and one still to be made by its directory's number and its name in lower case, since a file system that ignores case holds `X.otf` and `x.otf` as one. On one that tells them apart, two new files whose names differ only in case are refused as well.
+@derive(Eq)
+priv struct CompileIdentity { device: u64, file: u64, name: str }
+
+priv fn compile_identity(path: str) -> CompileIdentity needs { std.sys.Fs } fails { BuildError } {
+    check_path(path)?
+    let found = try std.sys.Fs.lstat(path)
+    if found is .Ok(stat) {
+        if stat.kind != .File { fail build_failure("$path is not a regular file") }
+        return CompileIdentity { device: stat.dev, file: stat.inode, name: "" }
+    }
+    if found is .Err(error) && error.kind != .NotFound { fail build_failure("$path: ${ams_kernel.io_text(error.kind)}") }
+    // The last component passes over a `/` or `/.` at the end, which a rename to the path does not.
+    let slash = path.rfind("/") ?? path.len()
+    let last = if slash == path.len() { path } else { path[slash + 1..] }
+    let name = ams_sweep.path_name(path) ?? ""
+    if name.is_empty() || name != last { fail build_failure("$path names no file") }
+    let directory = compile_directory(path)
+    let holder = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(directory)) catch { std.sys.IoError { kind, .. } => fail build_failure("$path: ${ams_kernel.io_text(kind)}") }
+    if holder.kind != .Dir { fail build_failure("$path: $directory is not a directory") }
+    CompileIdentity { device: holder.dev, file: holder.inode, name: std.text.lower(name) }
+}
+
+/// A temporary file of this run: its path, the output it is for, and the descriptor that holds it locked until the renames are done.
+priv struct CompileStaged { path: str, output: u64, fd: i32 }
+
+priv fn compile_drop_staged(staged: [CompileStaged], from: u64) needs { ams_sweep.Posix } {
+    for at in from..staged.len() { ams_sweep.remove_file_quietly(staged[at].path) }
+    for file in staged { if file.fd >= 0 { let _ = ams_sweep.Posix.close(file.fd) } }
+}
+
+/// Writes each file whose bytes the file at its path does not hold, replacing every one or none. Before anything is written, each path must name a regular file or one still to be made in a directory that exists, and no two may name one file. Each file is then written to a temporary file beside its path, and once every write has succeeded each is renamed over its path. A write that fails removes the temporary files. A rename fails only when the file system changes under the run, and the renames before it stand.
+pub fn write_files(files: [OutputFile]) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Clock } fails { BuildError } {
+    let known: Vec<CompileIdentity> = []
+    for file in files {
+        let found = compile_identity(file.path)?
+        for at in 0..known.len() { if known[at] == found { fail build_failure("${files[at].path} and ${file.path} name one file") } }
+        known.push(found)
+    }
+    compile_remove_abandoned(files)
+    let staged: Vec<CompileStaged> = []
+    for index in 0..files.len() {
+        if compile_holds(files[index]) { continue }
+        let path = compile_staging_path(files[index].path, index)
+        let opened = try ams_sweep.open_file(path, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC, 0o666)
+        let fd: i32 = -1
+        let failed: Option<std.os.Errno> = .None
+        match opened {
+            .Ok(made) => { fd = made },
+            .Err(error) => { failed = .Some(error) },
+        }
+        staged.push(CompileStaged { path, output: index, fd })
+        if failed.is_none() && compile_lock(fd, true) is .Err(error) { failed = .Some(error) }
+        if failed.is_none() {
+            let written = try ams_sweep.write_whole(fd, files[index].bytes)
+            if written is .Err(error) { failed = .Some(error) }
+        }
+        if failed is .Some(error) {
+            compile_drop_staged(staged, 0)
+            fail build_failure("${files[index].path}: ${ams_sweep.errno_text(error)}")
+        }
+    }
+    for at in 0..staged.len() {
+        let path = files[staged[at].output].path.clone()
+        let renamed = try ams_sweep.rename_file(staged[at].path, path)
+        if renamed is .Err(error) {
+            compile_drop_staged(staged, at)
+            fail build_failure("$path: ${ams_sweep.errno_text(error)}")
+        }
+    }
+    compile_drop_staged(staged, staged.len())
+}
+
+/// Whether the file at an output's path holds its bytes.
+priv fn compile_holds(file: OutputFile) -> bool needs { std.sys.Fs } {
+    let found = try std.sys.Fs.lstat(file.path)
+    let .Ok(stat) = found else { return false }
+    if stat.len != file.bytes.len() { return false }
+    let read = try std.sys.Fs.read(file.path)
+    if read is .Ok(held) { held.view_of() == file.bytes.view_of() } else { false }
+}
+
+/// The answer line: one entry for each font written, in order.
+pub fn compile_answer(fonts: [FontEntry]) -> str { "{\"format\":\"$COMPILE_ANSWER_FORMAT\",\"fonts\":${font_entries(fonts)}}\n" }
+
+/// The answer's list of fonts.
+pub fn font_entries(fonts: [FontEntry]) -> str {
+    let out = "["
+    for font in fonts {
+        if out.len() > 1 { out.push(",") }
+        out.push("{\"style\":\"${font.style}\",\"path\":")
+        ams_kernel.push_json_raw_str(mut out, font.path)
+        out.push(",\"glyphs\":${font.glyphs},\"bytes\":${font.bytes},\"tables\":[")
+        for at in 0..font.tables.len() {
+            if at > 0 { out.push(",") }
+            out.push("[\"${font.tables[at].tag}\",${font.tables[at].length}]")
+        }
+        out.push("]}")
+    }
+    out.push("]")
+    out
+}
+
+/// The command: compiles the fonts of a request, writes them and answers. The feature compiler's warnings and then the timings, when asked for, go to standard error after the answer.
+pub fn run_compile(rest: [str]) needs { std.sys.Host, ams_sweep.Posix } fails { BuildError, BadUsage } {
+    let timed = false
+    let named: Vec<str> = []
+    for argument in rest {
+        if argument == "--timings" { timed = true } else if argument.starts_with("-") { fail unknown_flag(argument) } else { named.push(argument.clone()) }
+    }
+    if named.len() != 1 { fail bad_usage() }
+    let start = std.sys.Clock.now()
+    let timings = CompileTimings.new()
+    let text = font_data_text(named[0])?
+    let kern = kern_request_document(text)?
+    let made: Compiled = if kern is .Some(doc) { run_kern_request(doc, mut timings, start)? } else {
+        let request = parse_compile_request(text)?
+        text = ""
+        let compiled = compile_fonts(request, mut timings)?
+        write_files(compiled.files)?
+        timings.record("compile_total", start)
+        compiled
+    }
+    write_answer(compile_answer(made.fonts))?
+    let notes = ""
+    for warning in made.warnings { notes.push("[warn] the feature text: $warning\n") }
+    if timed { notes.push(timings.text()) }
+    if notes.is_empty() { return }
+    ams_sweep.write_whole(2, std.bytes.of_str(notes)) catch { std.os.Errno { code } => fail build_failure("stderr: ${ams_sweep.errno_text(std.os.Errno { code })}") }
+}

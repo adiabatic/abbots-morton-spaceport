@@ -1,0 +1,6 @@
+Package {
+    name: "ams_kernel"
+    version: "0.1.0"
+    entry: "ams_kernel.main"
+    ffi: Ffi { symbols: ["mallopt"] }
+}

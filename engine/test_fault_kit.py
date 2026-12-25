@@ -18,11 +18,29 @@ import pytest
 from engine.pipeline import kern, manual_pins, minting, run_build, spec_load, table_build_exec
 from engine.review import store_lock
 from engine.review.landing import clone_tree
-from engine.tools import fault_kit, pins_exec, write_meter
+from engine.tools import (
+    blood_build,
+    blood_harfbuzz,
+    crate_build,
+    fault_kit,
+    harfbuzz_source,
+    pins_exec,
+    programs,
+    write_meter,
+)
 from engine.tools.artifact_cycle import AFTER_TABLES_CRATE_FILE
+from engine.tools.contracts_closure import ImportGraph
 from engine.tools.write_meter import Member, WriteReading
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+MANIFESTS = {
+    language: fault_kit.load_manifest(language=language) for language in (programs.RUST, programs.BLOOD)
+}
+PATCHED = [
+    pytest.param(row, id=f"{language}-{row.id}")
+    for language, manifest in MANIFESTS.items()
+    for row in manifest.rows
+]
 
 GATES = {
     "string-replay": {
@@ -218,7 +236,7 @@ def test_a_change_to_what_makes_the_plan_or_the_shipped_order_selects_their_gate
 
 def test_rows_that_patch_either_crate_run_after_the_python_rows():
     """A row whose patch touches the kernel crate or the build crate sorts with the crate rows, after every Python row, so neither crate is rebuilt for a Python row; the manifest's emission faults (05, 06, 08, 09, 10) and its compile faults (07, 15, 16, 17) patch the build crate."""
-    manifest = fault_kit.load_manifest()
+    manifest = MANIFESTS[programs.RUST]
     crate_rows = {row.id for row in manifest.rows if row.crate}
     assert {"05", "06", "07", "08", "09", "10", "15", "16", "17"} <= crate_rows
     for row_id in ("05", "07", "15", "16", "17"):
@@ -553,6 +571,35 @@ def test_a_row_inert_on_both_sides_is_not_covered(tmp_path):
     assert [control["alphabet"] for control in report["base_control"]] == [["qsAh"]]
 
 
+@pytest.mark.parametrize(
+    "said",
+    [
+        "engine.pipeline.kernel_exec.KernelBuildError: the kernel did not build (blood exited 1):",
+        "the conformance sweep failed: the sweep binary did not build (cargo exited 101):",
+    ],
+)
+def test_a_patch_whose_program_does_not_compile_is_stale_and_not_lost(tmp_path, said):
+    """The patch applies, the step fails at the build the tools report, and the base, where the fault is caught, makes the row one to re-author."""
+    repo, base = _clone(tmp_path)
+    manifest = _fault_manifest(tmp_path, repo)
+    broken = f"""import sys
+from pathlib import Path
+
+if "FAULT = True" in Path("engine/pipeline/gate.py").read_text():
+    sys.exit("{said}\\nerror: refused")
+out = Path("engine/out/build")
+out.mkdir(parents=True, exist_ok=True)
+(out / "effect.txt").write_text("clean\\n")
+"""
+    _commit(repo, {"step.py": broken}, "the patched program does not compile")
+    status, report = _run(tmp_path, manifest, repo, base=base)
+    assert status == 1
+    [row] = report["rows"]
+    assert (row["on_candidate"], row["on_base"], row["result"]) == ("stale-patch", "caught", "re-author")
+    assert row["note"] == fault_kit.NOT_BUILT_NOTE
+    assert [step["exit"] for step in row["steps"]] == [1]
+
+
 def test_a_base_without_the_alphabet_switch_is_not_run(tmp_path):
     repo, base = _clone(tmp_path, switch=False)
     manifest = _fault_manifest(tmp_path, repo)
@@ -600,7 +647,7 @@ def test_the_tree_is_the_work_tree_and_a_refresh_clones_only_what_moved(tmp_path
         (source / relative / binary).write_bytes(binary.encode())
     root, store = source / "var" / "perf" / "kit", source / "var" / "perf" / "kit-controls"
 
-    commit = fault_kit.prepare_tree(source, root, store)
+    commit = fault_kit.prepare_tree(source, root, store, programs.RUST)
     assert _git(root, "status", "--porcelain") == ""
     assert (_git(root, "rev-parse", "HEAD"), _git(root, "rev-parse", "HEAD^")) == (commit, head)
     assert _git(root, "ls-files").split() == [".gitignore", "edited.txt", "kept.txt", "new.txt"]
@@ -615,13 +662,13 @@ def test_the_tree_is_the_work_tree_and_a_refresh_clones_only_what_moved(tmp_path
     edited = (root / "edited.txt").stat().st_mtime_ns
     (source / "edited.txt").write_text("again\n")
     (root / ".git" / "index.lock").write_text("")
-    assert fault_kit.prepare_tree(source, root, store) not in (commit, head)
+    assert fault_kit.prepare_tree(source, root, store, programs.RUST) not in (commit, head)
     assert (root / "kept.txt").stat().st_mtime_ns == kept
     assert (root / "edited.txt").stat().st_mtime_ns > edited
     assert (root / "edited.txt").read_text() == "again\n"
 
     clean = _commit(source, {}, "the edits")
-    assert fault_kit.prepare_tree(source, root, store) == clean
+    assert fault_kit.prepare_tree(source, root, store, programs.RUST) == clean
     assert _git(root, "rev-parse", "HEAD") == clean
     assert _git(root, "status", "--porcelain") == ""
 
@@ -629,7 +676,7 @@ def test_the_tree_is_the_work_tree_and_a_refresh_clones_only_what_moved(tmp_path
     foreign.mkdir()
     (foreign / "work.txt").write_text("not the kit's\n")
     with pytest.raises(fault_kit.Refused, match="other than the kit's tree"):
-        fault_kit.prepare_tree(source, foreign, store)
+        fault_kit.prepare_tree(source, foreign, store, programs.RUST)
     assert (foreign / "work.txt").read_text() == "not the kit's\n"
 
 
@@ -650,7 +697,7 @@ def test_every_rows_alphabet_narrows_the_store_and_holds_a_manual_pin_and_a_liga
         and not manual_pins.missing_letters(pin.text, whole)
     ]
     assert pins
-    for row in fault_kit.load_manifest().rows:
+    for row in (row for manifest in MANIFESTS.values() for row in manifest.rows):
         narrowed = spec_load.narrowed(spec, row.alphabet)
         alphabet = manual_pins.spec_codepoints(narrowed)
         assert any(not manual_pins.missing_letters(pin.text, alphabet) for pin in pins), row.id
@@ -666,11 +713,11 @@ def store_spec():
 
 @pytest.mark.parametrize(
     "alphabet",
-    sorted({row.alphabet for row in fault_kit.load_manifest().rows}),
+    sorted({row.alphabet for manifest in MANIFESTS.values() for row in manifest.rows}),
     ids=fault_kit.alphabet_slug,
 )
 def test_the_kern_stage_resolves_over_every_rows_alphabet(store_spec, alphabet):
-    """Every control build runs the kern stage over its alphabet's tables, whose breaks are not the whole alphabet's: a narrowed alphabet reaches only some of a rune's cells, and some breaks the whole alphabet never does, so its sides and its records' match sets can differ from the whole alphabet's, and the stage leaves every record error to the whole alphabet's build (`engine/kernel-rs/src/kern_records.rs`'s **Matching and precedence** paragraph and `engine/kernel-rs/src/kern_pairs.rs`'s **Errors.** paragraph). Each alphabet's tables are built by the crate from the rune store, and its kern records resolved over them as the control's build resolves them, so a rune or punctuation edit that would fail a control's kern stage fails here, in a gate that runs on such an edit; nothing else builds the kit's controls."""
+    """Every control build runs the kern stage over its alphabet's tables, whose breaks are not the whole alphabet's: a narrowed alphabet reaches only some of a rune's cells, and some breaks the whole alphabet never does, so its sides and its records' match sets can differ from the whole alphabet's, and the stage leaves every record error to the whole alphabet's build (`engine/kernel-blood/kern_records.blood`'s **Precedence.** paragraph and what `engine/kernel-blood/kern_pairs.blood` says of `E-KERN-NARROWER`). Each alphabet's tables are built by the kernel from the rune store, and its kern records resolved over them as the control's build resolves them, so a rune or punctuation edit that would fail a control's kern stage fails here, in a gate that runs on such an edit; nothing else builds the kit's controls."""
     spec = spec_load.narrowed(store_spec, alphabet)
     assert spec.narrowed
     tables, _digests = table_build_exec.build_tables(spec)
@@ -679,13 +726,18 @@ def test_the_kern_stage_resolves_over_every_rows_alphabet(store_spec, alphabet):
     assert resolution.pairs
 
 
-def test_every_row_names_known_gates_and_an_existing_patch():
-    manifest = fault_kit.load_manifest()
+@pytest.mark.parametrize("language", MANIFESTS)
+def test_every_row_names_known_gates_and_an_existing_patch_to_its_language(language):
+    """No effect file is a windows table's or its head's: both carry the stamp of the programs' sources, which any patch to a program changes, so a fault that does nothing would pass for one its gate missed."""
+    manifest = MANIFESTS[language]
     assert manifest.rows
+    home = fault_kit.MANIFEST.parent / "faults" / ("blood" if language == programs.BLOOD else "")
     for row in manifest.rows:
-        assert row.patch_file == fault_kit.MANIFEST.parent / "faults" / f"{row.id}.patch"
+        assert row.patch_file == home / f"{row.id}.patch"
+        assert all(path.startswith(fault_kit.LANGUAGE_HOMES[language]) for path in row.patched_files), row.id
         assert row.patch_file.is_file() and row.patched_files, row.id
         assert set(row.gates) <= set(manifest.gates), row.id
+        assert not any("/windows-" in path for path in row.effect), row.id
     for gate in manifest.gates.values():
         for module in gate.modules:
             assert fault_kit.module_files(fault_kit.ROOT, module), module
@@ -791,10 +843,208 @@ def _misfits(patch_text: str, root: Path) -> list[str]:
     return misfits
 
 
-@pytest.mark.parametrize("row", fault_kit.load_manifest().rows, ids=lambda row: row.id)
+def test_every_row_has_a_patch_to_the_blood_packages():
+    """A run over the Blood programs leaves out a row without one, so a fault with only a patch to the crates goes unexercised there."""
+    assert MANIFESTS[programs.BLOOD].unpatched == ()
+
+
+@pytest.mark.parametrize("row", PATCHED)
 def test_every_rows_patch_applies_to_the_work_tree(row):
     """The kit applies each row's patch to its tree, a copy of this work tree, and reports a patch that does not apply as `stale-patch`, so the fault the row stands for goes unexercised; but the kit runs only by hand. This applies each row's patch to the work tree's files as `git apply --check` does (`_misfits`), so an edit that moves the lines a patch names fails here, in a gate that runs on that edit, and the patch is re-authored in the same change, by redoing the old patch's edit by hand and writing `git diff` over the row's patch file. It reads the patch and the files it patches in this process, where a spawned `git apply` would leave the test's inputs untraced, so the contracts lane reruns it on an edit to either."""
     assert _misfits(row.patch_file.read_text(encoding="utf-8"), fault_kit.ROOT) == []
+
+
+def _blood_row(**blood: Any) -> dict:
+    return {**_fault_row("01", ["qsAh"]), "blood": {"patch": "faults/blood/01.patch", **blood}}
+
+
+def test_a_rows_blood_mapping_replaces_what_it_states_and_keeps_the_rest(tmp_path):
+    """The Blood programs run the row's own alphabet, effect and steps but for the keys its `blood` holds; the crates never read the mapping, and a row without one is left out of a Blood run and refused by name."""
+    (tmp_path / "faults" / "blood").mkdir(parents=True)
+    for name in ("01", "02", "blood/01"):
+        path = "engine/kernel-blood/live.blood" if "/" in name else "engine/kernel-rs/src/engine.rs"
+        (tmp_path / "faults" / f"{name}.patch").write_text(_header_patch(path))
+    step = {"argv": ["true"], "gate": "check", "exit": 1, "require": {"output": ["red"]}}
+
+    def parsed(row: dict, language: str):
+        document = {
+            "format": fault_kit.FORMAT,
+            "gates": CHECK_GATES,
+            "rows": [row, _fault_row("02", ["qsAh"])],
+        }
+        return fault_kit.parse_manifest(document, tmp_path, language)
+
+    plain = parsed(_blood_row(), programs.BLOOD)
+    rust = parsed(_blood_row(alphabet=["qsBay"], steps=[step]), programs.RUST)
+    own = parsed(_blood_row(alphabet=["qsBay"], steps=[step]), programs.BLOOD)
+    assert ([row.id for row in rust.rows], rust.unpatched) == (["01", "02"], ())
+    assert ([row.id for row in own.rows], own.unpatched) == (["01"], ("02",))
+    assert rust.rows[0].patched_files == {"engine/kernel-rs/src/engine.rs"}
+    assert own.rows[0].patched_files == {"engine/kernel-blood/live.blood"}
+    assert own.rows[0].crate
+    assert plain.rows[0].alphabet == rust.rows[0].alphabet == ("qsAh",)
+    assert plain.rows[0].steps == rust.rows[0].steps
+    assert (own.rows[0].alphabet, own.rows[0].effect) == (("qsBay",), rust.rows[0].effect)
+    assert own.rows[0].steps[0].argv == ("true",)
+    with pytest.raises(fault_kit.ManifestError, match="02, without a patch for the blood programs"):
+        fault_kit.select(own, "01,02", None, tmp_path)
+    for wrong in ({"gates": ["check"]}, {"patch": "faults/01.patch"}):
+        with pytest.raises(fault_kit.ManifestError):
+            parsed(_blood_row(**wrong), programs.BLOOD)
+
+
+@pytest.mark.parametrize(
+    ("changed", "gates"),
+    [
+        (
+            "engine/kernel-blood/fold.blood",
+            {"enumeration", "fold", "string-replay", "witness", "shipped-order", "conform", "deep-replay"},
+        ),
+        (
+            "engine/package.lock",
+            {
+                "enumeration",
+                "fold",
+                "string-replay",
+                "witness",
+                "shipped-order",
+                "read-back",
+                "conform",
+                "deep-replay",
+            },
+        ),
+        (
+            "engine/build-blood/table_build.blood",
+            {"enumeration", "fold", "string-replay", "witness", "shipped-order"},
+        ),
+        ("engine/build-blood/table_gates.blood", {"string-replay", "witness", "shipped-order"}),
+        ("engine/build-blood/emit_gsub.blood", {"shipped-order", "read-back"}),
+        ("engine/build-blood/readback_gsub.blood", {"read-back"}),
+        ("engine/sweep-blood/sweep_run.blood", {"conform"}),
+        ("engine/kernel-blood/fold_tests.blood", set()),
+        ("engine/build-blood/explain.blood", set()),
+        ("engine/kernel-rs/src/engine.rs", set()),
+        ("engine/build-rs/src/run_build.rs", set()),
+    ],
+)
+def test_a_change_to_a_package_touches_the_gates_that_run_it(changed, gates):
+    """Which gates a run over the Blood programs takes a change to touch, by the manifest's own parts; a run over the crates takes the same change to touch none, unless it is to the crates."""
+    graph = ImportGraph(REPO_ROOT)
+    for language, expected in ((programs.BLOOD, gates), (programs.RUST, set())):
+        manifest = MANIFESTS[language]
+        touched = {
+            gate.name
+            for gate in manifest.gates.values()
+            if changed in fault_kit.gate_paths(gate, graph, language)
+            or (gate.crate and fault_kit.crate_path(changed, language))
+        }
+        if language == programs.BLOOD or "-rs/" not in changed:
+            assert touched == expected, language
+        else:
+            assert touched
+
+
+def test_auto_names_the_changed_paths_only_the_other_languages_rows_cover(capsys, tmp_path, monkeypatch):
+    crate, package = "engine/kernel-rs/src/engine.rs", "engine/kernel-blood/engine.blood"
+    shared = "engine/pipeline/run_build_exec.py"
+    changed = frozenset([crate, package, shared, "engine/perf/faults.yaml", "FONTLOG.md"])
+    rust, blood = MANIFESTS[programs.RUST], MANIFESTS[programs.BLOOD]
+    for own, other, path in ((blood, rust, crate), (rust, blood, package)):
+        line = fault_kit.covered_elsewhere(own, other, changed, REPO_ROOT)
+        assert line == (
+            f"fault kit: only the {other.language} programs' rows cover {path}; {programs.asking_for(other.language)} to run them"
+        )
+        assert fault_kit.covered_elsewhere(own, other, changed - {path}, REPO_ROOT) is None
+    monkeypatch.setattr(programs, "LANGUAGE", programs.BLOOD)
+    (tmp_path / "changed").write_text(f"{crate}\n")
+    assert fault_kit.main(["--list", "--rows", "auto", "--changed", str(tmp_path / "changed")]) == 0
+    said = capsys.readouterr().out
+    assert said.startswith("fault kit: only the rust programs' rows cover engine/kernel-rs/src/engine.rs;")
+    assert "  yes  " not in said
+
+
+def test_the_languages_keep_their_controls_apart(tmp_path):
+    assert len(set(fault_kit.STORE_PATHS.values())) == len(fault_kit.STORE_PATHS) == 2
+    repo, _ = _clone(tmp_path)
+    (tmp_path / "seed" / "out").mkdir(parents=True)
+    keys = {
+        fault_kit.control_key(repo, ["qsAh"], [["true"]], ["effect"], tmp_path / "seed", language)
+        for language in fault_kit.STORE_PATHS
+    }
+    assert len(keys) == 2
+
+
+def test_a_snapshot_of_the_blood_programs_puts_the_programs_back(tmp_path):
+    """A faulted binary is replaced by the control's as the build's output is, so the next row compiles only what its own patch changes; a snapshot of the crates' build holds no programs and leaves theirs alone."""
+    root = tmp_path / "tree"
+    (root / "engine" / "out").mkdir(parents=True)
+    held = root / fault_kit.BLOOD_TARGET / "ams-kernel"
+    held.parent.mkdir(parents=True)
+    held.write_text("clean")
+    for language, after in ((programs.RUST, "faulted"), (programs.BLOOD, "clean")):
+        held.write_text("clean")
+        slot = tmp_path / f"tree-{language}"
+        fault_kit.take_snapshot(root, slot, {"programs": language})
+        held.write_text("faulted")
+        (root / "engine" / "out" / "stray").write_text("faulted")
+        fault_kit.restore_out(root, slot)
+        assert held.read_text() == after
+        assert not (root / "engine" / "out" / "stray").exists()
+
+
+def test_the_tree_takes_the_blood_programs_whose_sources_it_holds(tmp_path):
+    """The compiler's store and the HarfBuzz source come over with each program the tree's sources build. A binary another edit's sources built stays behind, and nothing of what comes over dirties the tree, by the repository's own ignore files."""
+    source = tmp_path / "main"
+    source.mkdir()
+    _git(source, "init", "-q")
+    _git(source, "config", "core.excludesFile", os.devnull)
+    files = {
+        relative: (REPO_ROOT / relative).read_text()
+        for relative in (
+            ".gitignore",
+            "engine/.gitignore",
+            "engine/sweep-blood/.gitignore",
+            "engine/package.lock",
+        )
+    }
+    files |= {f"engine/{package}/main.blood": f"{package}\n" for package in blood_build.PACKAGES}
+    _commit(source, files, "start")
+    home = source / blood_harfbuzz.PACKAGE_HOME
+    for path, text in (
+        (home / harfbuzz_source.STAMP_NAME, "stamp\n"),
+        (source / fault_kit.BLOOD_STORE / "store-main" / "objects", "store"),
+    ):
+        path.parent.mkdir(parents=True)
+        path.write_text(text)
+    target = source / fault_kit.BLOOD_TARGET
+    target.mkdir(parents=True, exist_ok=True)
+    for name in blood_build.PROGRAMS:
+        (target / name).write_text(f"{name} built")
+        sources = "stale" if name == "ams-spec" else blood_build.sources_digest(source, name)
+        crate_build.record_path(target / name).write_text(crate_build.record_text(target / name, sources))
+    root = source / "var" / "perf" / "kit"
+    store = source / "var" / "perf" / "controls"
+    fault_kit.prepare_tree(source, root, store, programs.BLOOD)
+    assert _git(root, "status", "--porcelain") == ""
+    assert (root / blood_harfbuzz.PACKAGE_HOME / harfbuzz_source.STAMP_NAME).read_text() == "stamp\n"
+    assert (root / fault_kit.BLOOD_STORE / "store-main" / "objects").read_text() == "store"
+    held = {name for name in blood_build.PROGRAMS if (root / fault_kit.BLOOD_TARGET / name).exists()}
+    assert held == set(blood_build.PROGRAMS) - {"ams-spec"}
+    for name in held:
+        binary = root / fault_kit.BLOOD_TARGET / name
+        assert crate_build.current(
+            binary, crate_build.record_path(binary), blood_build.sources_digest(root, name)
+        )
+    assert not any((root / relative).exists() for relative in fault_kit.CRATE_RELEASES)
+
+    faulted = root / fault_kit.BLOOD_TARGET / "ams-kernel"
+    faulted.write_text("left faulted")
+    (root / fault_kit.BLOOD_STORE / "store-main" / "of-a-fault").write_text("grown")
+    (home / harfbuzz_source.STAMP_NAME).write_text("another\n")
+    fault_kit.prepare_tree(source, root, store, programs.BLOOD)
+    assert faulted.read_text() == "ams-kernel built"
+    assert not (root / fault_kit.BLOOD_STORE / "store-main" / "of-a-fault").exists()
+    assert (root / blood_harfbuzz.PACKAGE_HOME / harfbuzz_source.STAMP_NAME).read_text() == "another\n"
 
 
 TWENTY_LINES = "".join(f"line {number}\n" for number in range(1, 21))

@@ -1,0 +1,46 @@
+""	tokens [] connections []
+"  \t "	tokens [] connections []
+"　·Pea　"	tokens [{'base': 'qsPea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections []
+"·Pea"	tokens [{'base': 'qsPea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections []
+"·Pea ·Tea"	tokens [{'base': 'qsPea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsTea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections [join]
+"·Pea   ·Tea"	tokens [{'base': 'qsPea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsTea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections [join]
+"·Pea ~x~ ·Tea"	tokens [{'base': 'qsPea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsTea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections [height 5]
+"·Pea ~b~ ·Tea ~t~ ·Day ~6~ ·Low"	tokens [{'base': 'qsPea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsTea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsDay', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsLow', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections [height 0, height 8, height 6]
+"·Pea | ·Tea"	tokens [{'base': 'qsPea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsTea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections [break]
+"·Pea|·Tea"	tokens [{'base': 'qsPea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsTea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections [break]
+"·Pea ? ·Tea"	tokens [{'base': 'qsPea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsTea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections [maybe]
+"·Pea |?| ·Tea"	tokens [{'base': 'qsPea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsTea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections [break_no_isolation]
+"·Day+Utter"	tokens [{'base': 'qsDay', 'lig_base': 'qsUtter', 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections []
+"·Day+?Utter ·Low+|Utter"	tokens [{'base': 'qsDay', 'lig_base': 'qsUtter', 'lig_mode': 'maybe', 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsLow', 'lig_base': 'qsUtter', 'lig_mode': 'maybe_break', 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections [join]
+"·Day+Utter.half"	tokens [{'base': 'qsDay', 'lig_base': 'qsUtter', 'lig_mode': None, 'variants': ['half'], 'neg_variants': [], 'exact_glyph': False}] connections []
+"·Roe.!ex-y0.exit.en-ext-1"	tokens [{'base': 'qsRoe', 'lig_base': None, 'lig_mode': None, 'variants': ['exit', 'en-ext-1'], 'neg_variants': ['ex-y0'], 'exact_glyph': False}] connections []
+"·Day+Utter ? ·Pea.!half.alt"	tokens [{'base': 'qsDay', 'lig_base': 'qsUtter', 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsPea', 'lig_base': None, 'lig_mode': None, 'variants': ['alt'], 'neg_variants': ['half'], 'exact_glyph': False}] connections [maybe]
+"·May.∅"	tokens [{'base': 'qsMay', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': True}] connections []
+"·-ing ~b~ ·J'ai ~x~ ·J’ai | ·Jai"	tokens [{'base': 'qsIng', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsJai', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsJai', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsJai', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections [height 0, height 5, break]
+"◊space ·Pea ◊ZWNJ"	tokens [{'base': 'space', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsPea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'space', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections [join, join]
+"\\. ·Pea \\-"	tokens [{'base': 'period', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsPea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'hyphen', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections [join, join]
+"\\= ~x~ \\·"	tokens [{'base': 'equal', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'periodcentered', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections [height 5]
+"\\ | ·Tea"	tokens [{'base': 'qsPea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}, {'base': 'qsTea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections [break]
+"\\A"	tokens [{'base': 'uni0041', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections []
+"\\\\"	tokens [{'base': 'backslash', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections []
+"\\\""	tokens [{'base': 'quotedbl', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections []
+"\\☃"	tokens [{'base': 'uni2603', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections []
+"\\😀"	tokens [{'base': 'uni1F600', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False}] connections []
+"\\ ·Pea"	error Expected glyph token at pos 0: '\\ ·Pea'
+"·Pea | \\\t·Tea"	error Expected glyph token at pos 7: '\\\t·Tea'
+"·Pea | \\\u0001 ·Tea"	error Expected glyph token at pos 7: '\\\x01 ·Tea'
+"·Pea \\"	error Expected glyph token at pos 5: '\\'
+"◊tab"	error Unknown lozenge name: ◊tab
+"◊"	error Expected glyph token at pos 0: '◊'
+"·Pea·Tea"	error Expected connection operator at pos 4: '·Tea'
+"·Pea |"	error Expected glyph token at pos 6: ''
+"| ·Pea"	error Expected glyph token at pos 0: '| ·Pea'
+"·Pea.∅.∅"	error Exact glyph assertion .∅ appears more than once in '·Pea.∅.∅'
+"·Pea.∅.half"	error Exact glyph assertion .∅ cannot be combined with other variant assertions in '·Pea.∅.half'
+"·Jaix"	error Expected connection operator at pos 4: 'x'
+"·Pea.X"	error Expected connection operator at pos 4: '.X'
+"·Pea+x"	error Expected connection operator at pos 4: '+x'
+"·pea"	error Expected glyph token at pos 0: '·pea'
+"·Pea ~q~ ·Tea"	error Expected glyph token at pos 5: '~q~ ·Tea'
+"·Pea\u001c·Tea"	error Expected connection operator at pos 4: '\x1c·Tea'
+"·Pea | | ·Tea"	error Expected glyph token at pos 7: '| ·Tea'

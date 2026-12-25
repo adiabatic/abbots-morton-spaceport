@@ -1,0 +1,115 @@
+// Work shared between threads. A few workers take the items of a list in order, each a loop on a thread of its own with whatever state it keeps between items, so the memory of a run follows the number of workers and not the length of the list.
+namespace ams_kernel
+
+/// The items of a list that are still to be taken, and the first of them known to have failed.
+pub struct Worklist {
+    priv count: u64,
+    priv next: Atomic<u64>,
+    priv failed: Atomic<u64>,
+}
+
+pub fn Worklist.new(count: u64) -> Worklist { Worklist { count, next: Atomic.new(0), failed: Atomic.new(std.u64.MAX) } }
+
+/// The next item, or None when the list is used up or an item before it has failed. Every item listed before the first failure is given out, so the earliest failure is the same whatever the schedule.
+pub fn Worklist.claim(list: Worklist) -> Option<u64> {
+    let at = list.next.fetch_add(1, .Relaxed)
+    if at >= list.count || at > list.failed.load(.Relaxed) { .None } else { .Some(at) }
+}
+
+/// Records that an item failed, after which no later one is given out.
+pub fn Worklist.fail_at(list: Worklist, at: u64) {
+    let held = list.failed.load(.Relaxed)
+    while at < held {
+        let swapped = list.failed.compare_exchange(held, at, .Relaxed, .Relaxed)
+        if swapped.1 { return }
+        held = swapped.0
+    }
+}
+
+/// What one worker made: its answers, each with the item it belongs to, in list order, and the failure that stopped it, if one did.
+///
+/// A worker is a closure given to `std.tasks.run_workers`. It makes the state it keeps between items, then takes items with [`WorkerAnswers.next`] and hands each one's outcome to [`WorkerAnswers.put`] until there is none left, and answers this. [`gather`] puts the workers' answers together.
+pub struct WorkerAnswers<T, E> {
+    priv placed: Vec<(u64, T)>,
+    priv failure: Vec<(u64, E)>,
+}
+
+pub fn WorkerAnswers.new<T, E>() -> WorkerAnswers<T, E> { WorkerAnswers { placed: [], failure: [] } }
+
+/// The next item for this worker, or None when it has failed or the list has no more.
+pub fn WorkerAnswers.next<T, E>(mine: WorkerAnswers<T, E>, list: Worklist) -> Option<u64> {
+    if mine.failure.is_empty() { list.claim() } else { .None }
+}
+
+/// Keeps the outcome of an item.
+pub fn WorkerAnswers.put<T, E>(mut mine: WorkerAnswers<T, E>, list: Worklist, at: u64, move outcome: Result<T, E>) {
+    match move outcome {
+        .Ok(done) => mine.placed.push((at, done)),
+        .Err(error) => {
+            list.fail_at(at)
+            mine.failure.push((at, error))
+        },
+    }
+}
+
+/// The answers of `count` items in list order, or the failure of the earliest item that failed.
+pub fn gather<T, E>(move made: Vec<WorkerAnswers<T, E>>, count: u64) -> Result<Vec<T>, E> {
+    let first = std.u64.MAX
+    for worker in made { for item in worker.failure { first = std.num.min(first, item.0) } }
+    if first != std.u64.MAX {
+        for worker in move made { for item in move worker.failure { if item.0 == first { return .Err(item.1) } } }
+        assert false
+    }
+    // Each worker's items ascend, so the last item of the list is the last of some worker's.
+    let out: Vec<T> = Vec.with_capacity(count)
+    while out.len() < count {
+        let left = count - out.len() - 1
+        for worker in mut made {
+            let last = worker.placed.len()
+            if last == 0 || worker.placed[last - 1].0 != left { continue }
+            if (try worker.placed.pop()).ok() is .Some(item) { out.push(item.1) }
+            break
+        }
+    }
+    out.reverse()
+    .Ok(move out)
+}
+
+/// How many threads may run at once when `asked` are asked for and there are `items` items.
+pub fn worker_count(asked: u64, items: u64) -> u64 needs { std.tasks.Tasks } {
+    std.num.max(std.num.min(std.num.min(asked, items), std.tasks.Tasks.width()), 1)
+}
+
+/// Doubles the items of a list, failing at the last of every `every`.
+priv fn doubled(count: u64, workers: u64, every: u64) -> Result<Vec<u64>, u64> needs { std.tasks.Tasks } {
+    let list = Worklist.new(count)
+    let made = std.tasks.run_workers(workers) { _ =>
+        let mine: WorkerAnswers<u64, u64> = WorkerAnswers.new()
+        while mine.next(list) is .Some(at) { mine.put(list, at, if at % every == every - 1 { .Err(at) } else { .Ok(at * 2) }) }
+        mine
+    }
+    gather(move made, count)
+}
+
+test "answers come in list order and the earliest failure is reported, at any width" {
+    provide { std.tasks.PoolTasks } {
+        for workers in 1..5 {
+            let whole: Vec<u64> = match doubled(20, workers, 100) {
+                .Ok(items) => items.clone(),
+                .Err(at) => [],
+            }
+            assert whole.len() == 20 && whole == [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38]
+            assert doubled(50, workers, 7) == .Err(6)
+        }
+    }
+}
+
+test "a list gives out every item before the first failure" {
+    let list = Worklist.new(5)
+    assert list.claim() == .Some(0) && list.claim() == .Some(1)
+    list.fail_at(3)
+    assert list.claim() == .Some(2)
+    list.fail_at(1)
+    list.fail_at(2)
+    assert list.claim().is_none()
+}

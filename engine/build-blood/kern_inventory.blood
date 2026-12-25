@@ -1,0 +1,571 @@
+// `ams-build kern-inventory`: the kern inventory, `kern-inventory.json`, which holds the witness texts that the review app's kerning view draws. A build makes its inventory over the glyph chain's minted cells, through the same functions as this command: [`read_inventory_sources`], the keep check and [`write_inventory`].
+//
+// **The request** is one JSON object, `ams-kern-inventory-request/1`, with the glyph chain's fields but `emit` and `compile`, with every `outputs` path null and `answered` empty, and an `inventory` section of exactly `pages`, the Manual's pages as `{"name", "path"}` in the order of `kern_inventory.MANUAL_PAGES`, `glyph_names`, the path of the glyph-name map, and `target`, the path of the inventory. A page or a map that does not exist is read as missing. The map is read on every run, for the stamp, and parsed only where the spec has kern glyphs, whose code points it gives.
+//
+// **The stamp** is the request's `inputs`, under `tables`, and a digest of the other sources, under `manual`: the SHA-256 of a line for each page and one for the map, each a name, a tab, and the SHA-256 of the bytes or `missing`. `kern_inventory.sources_digest` computes the same digest.
+//
+// **The run**, each step's failure ending it: the request, the pages and the map; the spec; the kern glyphs' code points; the Manual's words; the late-formation guard's whole sweep, unless the texts settle from canned answers; the tables and the minting; the kern request, the breaks and the resolution; the witnesses; the document; its shape check; the file.
+//
+// **The keep check** ([`InventorySources.kept`]) keeps a document that has exactly this run's stamp, holds the inventory's shape and lists the facing pairs that the run's kern stage resolved, in order. A document is only ever renamed into place whole, so one that carries the stamp is what a run over these sources wrote, unless the file was edited or damaged where it lies. A change that leaves the shape and the pairs' names is not found: a list emptied or cut where nothing left refers to what it lost, or a pair's `configs`, `reach`, `members` or witness altered to a value the shape allows. The gates' position check (`run_build_gates.kern_inventory_check_failure`) finds an altered text that the font shapes otherwise than the document says, and none of the rest. Once the file is deleted, the next build writes it anew.
+//
+// **The answer** is one line of JSON, and the exit status is 0 whichever it is. It holds `format` and one of:
+// - `state`, which is `built`, with the counts `texts`, `pairs` and `settled`, `sources`, the count of witnesses each step of the search found, and `file`, what writing it did: `changed`, `written` or `kept`.
+// - `issues`, the kern stage's authoring errors as `[code, message]`, with `configs`, the configurations the breaks were collected over.
+// - `internal`, the message of a broken invariant of the kern stage.
+// - `inventory_error`, the message for a kern glyph that no code point types, a witness that the search or the document refuses, or a document that breaks its own shape.
+//
+// No file is written with the last three. With `--kern-request` it is the kern request in place of an answer, and nothing settles and no file is written. The timings go to standard error after it.
+namespace ams_build
+
+pub const INVENTORY_REQUEST_FORMAT: str = "ams-kern-inventory-request/1"
+priv const INVENTORY_ANSWER_FORMAT: str = "ams-kern-inventory-answer/1"
+/// The name that the glyph-name map's line has in the digest.
+priv const GLYPH_NAMES_LABEL: str = "postscript_glyph_names.yaml"
+/// How many of a document's shape errors its refusal names.
+priv const SHAPE_ERRORS_NAMED: u64 = 5
+priv const INVENTORY_USAGE: str = "usage: ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]"
+
+/// A request's `inventory` section.
+pub struct InventoryPaths {
+    /// Each page's name and path.
+    pub pages: Vec<(str, str)>,
+    pub glyph_names: str,
+    pub target: str,
+}
+
+priv struct InventoryRequest {
+    chain: ChainRequest,
+    inventory: InventoryPaths,
+}
+
+priv fn parse_inventory_request(text: str) -> InventoryRequest fails { BuildError } {
+    let doc = parse_request_json(text, INVENTORY_REQUEST_FORMAT)?
+    let top = doc.root
+    if doc.kind(top) != .Object { fail build_failure("not an $INVENTORY_REQUEST_FORMAT request: it is ${ams_sweep.shape_of(doc, top)}, not an object") }
+    check_request_format(doc, top, INVENTORY_REQUEST_FORMAT)?
+    for stage in [("emit", "emission"), ("compile", "compile")] {
+        if doc.field(top, stage.0).is_some() { fail build_failure("the request holds `${stage.0}`, the glyph chain's ${stage.1}, which the kern inventory does not run") }
+    }
+    let .Some(section) = doc.field(top, "inventory") else { fail build_failure("the request holds no `inventory` section") }
+    let chain = read_chain_request(doc, top, [], ["inventory"])?
+    let writes = !chain.answered.is_empty()
+    for output in chain.outputs.named() { writes = writes || output.1.is_some() }
+    if writes {
+        fail build_failure("the request names a glyph chain file to write or answer, which the kern inventory does not write: every `outputs` path is null and `answered` is empty")
+    }
+    let inventory = read_inventory_section(doc, section)?
+    InventoryRequest { chain, inventory }
+}
+
+/// Reads an `inventory` section: exactly `pages`, `glyph_names` and `target`, each page named once.
+pub fn read_inventory_section(doc: ams_kernel.Json, section: u32) -> InventoryPaths fails { BuildError } {
+    check_fields(doc, section, "inventory", ["pages", "glyph_names", "target"])?
+    let listed = request_field(doc, section, "pages")
+    check_items(doc, listed, "inventory.pages")?
+    let pages: Vec<(str, str)> = []
+    for at in 0..doc.len(listed) {
+        let what = "inventory.pages[$at]"
+        let page = doc.item(listed, at)
+        check_fields(doc, page, what, ["name", "path"])?
+        let name = request_name(doc, request_field(doc, page, "name"), "$what.name")?
+        for held in pages { if held.0 == name { fail build_failure("$what names the page $name a second time") } }
+        let path = request_name(doc, request_field(doc, page, "path"), "$what.path")?
+        pages.push((name, path))
+    }
+    let target = request_name(doc, request_field(doc, section, "target"), "inventory.target")?
+    let glyph_names = request_name(doc, request_field(doc, section, "glyph_names"), "inventory.glyph_names")?
+    InventoryPaths { pages, glyph_names, target }
+}
+
+/// The inventory's sources besides the tables, read once, and the stamp of a document built from them.
+pub struct InventorySources {
+    pages: Vec<ManualPage>,
+    /// The glyph-name map's bytes, or None for a map that does not exist.
+    glyph_names: Option<Vec<u8>>,
+    stamp_tables: str,
+    stamp_manual: str,
+}
+
+/// The digest of the inventory's sources besides the tables, which its stamp carries.
+priv fn sources_digest(pages: [ManualPage], glyph_names: Option<Vec<u8>>) -> str {
+    let lines = ""
+    for page in pages { push_digest_line(mut lines, page.name, page.bytes) }
+    push_digest_line(mut lines, GLYPH_NAMES_LABEL, glyph_names)
+    ams_kernel.sha256_hex(std.bytes.of_str(lines))
+}
+
+priv fn push_digest_line(mut lines: str, name: str, bytes: Option<Vec<u8>>) {
+    if !lines.is_empty() { lines.push("\n") }
+    lines.push(name)
+    lines.push("\t")
+    if bytes is .Some(held) { lines.push(ams_kernel.sha256_hex(held)) } else { lines.push("missing") }
+}
+
+/// Reads the pages and the glyph-name map. `inputs` is the stamp of the tables.
+pub fn read_inventory_sources(paths: InventoryPaths, inputs: str) -> InventorySources needs { std.sys.Fs } fails { BuildError } {
+    let pages = read_manual_pages(paths.pages)?
+    let glyph_names = read_if_present(paths.glyph_names)?
+    let stamp_manual = sources_digest(pages, glyph_names)
+    InventorySources { pages, glyph_names, stamp_tables: inputs.clone(), stamp_manual }
+}
+
+/// Each kern glyph's code point, by its name or by what stands before the first point in it. Answers the refusal for a glyph that has none. The map at `path` is parsed only when there are kern glyphs.
+priv fn glyph_codepoints(payload: ams_kernel.KernRequest, path: str, glyph_names: Option<Vec<u8>>, mut marks: Vec<(ams_kernel.Sym, u32)>) -> Option<str> fails { BuildError } {
+    if payload.glyphs.is_empty() { return .None }
+    let .Some(bytes) = glyph_names else { fail build_failure("$path: no such file, so no kern glyph has a code point") }
+    if ams_kernel.utf8_flaw(bytes) is .Some(flaw) { fail build_failure("$path: not UTF-8 text: $flaw") }
+    let text = std.bytes.to_str(bytes) catch { std.Malformed { .. } => { assert false } }
+    let names = parse_glyph_names(text) catch { BuildError { message } => fail build_failure("$path:$message") }
+    for glyph in payload.glyphs {
+        let name = payload.text(glyph.key).to_owned()
+        let point = resolve_codepoint(name, names)
+        if point.is_none() { point = resolve_codepoint(name[0..std.bytes.find_byte(name, 0, name.len(), '.')], names) }
+        let .Some(found) = point else { return .Some("the kern glyph $name has no code point, so no text can be typed with it") }
+        marks.push((glyph.key, found))
+    }
+    .None
+}
+
+/// Adds the inventory section over these sources to the kern records: each kern glyph's code point, the Manual's words over the alphabet's code points and those, and the stamp. Answers the inventory's refusal for a kern glyph that no code point types.
+pub fn InventorySources.section(sources: InventorySources, index: ams_kernel.Index, mut payload: ams_kernel.KernRequest, glyph_names_path: str) -> Option<str> fails { BuildError } {
+    let marks: Vec<(ams_kernel.Sym, u32)> = []
+    if glyph_codepoints(payload, glyph_names_path, sources.glyph_names, mut marks)? is .Some(refusal) { return .Some(refusal.clone()) }
+    let letters: Set<u32> = Set.new()
+    for entry in index.spec.root.runes {
+        if entry.1.codepoint is .Some(point) { if point >= 0 && point <= 0xFFFF_FFFF { let _ = letters.insert(point.to_u32()) } }
+    }
+    let mark_points: Vec<u32> = []
+    for mark in marks { mark_points.push(mark.1) }
+    let words = manual_words(sources.pages, move letters, mark_points)?
+    let points: Vec<u32> = []
+    let word_ends: Vec<u32> = []
+    for at in 0..words.len() {
+        for point in words.of(at) { points.push(point) }
+        word_ends.push(points.len().to_u32())
+    }
+    payload.inventory = [ams_kernel.InventoryInput { points, word_ends, marks, stamp_tables: sources.stamp_tables.clone(), stamp_manual: sources.stamp_manual.clone() }]
+    .None
+}
+
+/// Whether a document's head, its format and its stamp, is another than these sources', as far as a pass that holds nothing of the document can say. The pass takes a repeated key's last value, as a parse does, and leaves a head of another shape to the parse.
+priv fn InventorySources.head_differs(sources: InventorySources, text: str) -> bool fails { ams_sweep.SweepError } {
+    let r = ams_sweep.JsonStream.new()
+    r.open_map(text, "an inventory")?
+    let first = true
+    let inner = true
+    let key = ""
+    let format = ""
+    let tables = ""
+    let manual = ""
+    while r.next_key(text, mut first, mut key)? {
+        r.colon(text)?
+        if key == "format" {
+            r.read_text(text, "a format", mut format)?
+        } else if key == "stamp" {
+            tables.clear()
+            manual.clear()
+            r.open_map(text, "a stamp")?
+            inner = true
+            while r.next_key(text, mut inner, mut key)? {
+                r.colon(text)?
+                if key == "tables" { r.read_text(text, "a stamp", mut tables)? } else if key == "manual" { r.read_text(text, "a digest", mut manual)? } else { return true }
+            }
+            r.close_map(text)?
+        } else {
+            r.skip(text)?
+        }
+    }
+    r.close_map(text)?
+    r.finish(text)?
+    format != ams_kernel.INVENTORY_FORMAT || tables != sources.stamp_tables || manual != sources.stamp_manual
+}
+
+/// Whether a parsed document is of the format and has exactly these sources' stamp.
+priv fn InventorySources.stamped(sources: InventorySources, doc: ams_kernel.Json) -> bool {
+    let top = Option.Some(doc.root)
+    let stamp = shape_get(doc, top, "stamp")
+    equals_text(doc, shape_get(doc, top, "format"), ams_kernel.INVENTORY_FORMAT)
+        && equals_text(doc, shape_get(doc, stamp, "tables"), sources.stamp_tables)
+        && equals_text(doc, shape_get(doc, stamp, "manual"), sources.stamp_manual)
+        && doc.len(stamp ?? doc.root) == 2
+}
+
+/// Whether a document that holds the inventory's shape lists exactly these facing pairs in order, each the names of its two sides.
+priv fn lists_facing(doc: ams_kernel.Json, facing: [(str, str)]) -> bool {
+    let top = Option.Some(doc.root)
+    let sides = shape_get(doc, top, "sides") ?? 0
+    let pairs = shape_get(doc, top, "pairs") ?? 0
+    if doc.len(pairs) != facing.len() { return false }
+    for at in 0..facing.len() {
+        let pair = Option.Some(doc.item(pairs, at))
+        let .Some(lead) = shape_index(doc, shape_get(doc, pair, "lead"), doc.len(sides)) else { return false }
+        let .Some(follow) = shape_index(doc, shape_get(doc, pair, "follow"), doc.len(sides)) else { return false }
+        if !equals_text(doc, shape_get(doc, .Some(doc.item(sides, lead)), "name"), facing[at].0) { return false }
+        if !equals_text(doc, shape_get(doc, .Some(doc.item(sides, follow)), "name"), facing[at].1) { return false }
+    }
+    true
+}
+
+/// The keep check: whether the file at `target` is an inventory with exactly these sources' stamp that holds the inventory's shape and lists the facing pairs `facing`, each the names of its leading and its following side. The file is parsed only once its head holds, because an ordinary build finds an inventory of other tables in place, and a parsed one takes several times its bytes.
+pub fn InventorySources.kept(sources: InventorySources, target: str, facing: [(str, str)]) -> bool needs { std.sys.Fs } {
+    let read = try std.sys.Fs.read(target)
+    let bytes: Vec<u8> = []
+    match move read {
+        .Ok(held) => { bytes = move held },
+        .Err(_error) => { return false },
+    }
+    let text = Vec.into_str(move bytes) catch { std.Malformed { .. } => { return false } }
+    if (try sources.head_differs(text)).ok() ?? false { return false }
+    let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { .. } => { return false } }
+    text.clear()
+    settle_numbers(mut doc)
+    sources.stamped(doc) && check_inventory_shape(doc).is_empty() && lists_facing(doc, facing)
+}
+
+/// The counts that the answer and a build's `[t] kern_inventory` line carry.
+@derive(Eq)
+pub struct InventoryCounts {
+    pub texts: u64,
+    pub pairs: u64,
+    pub settled: u64,
+    /// How many pairs each step of the search found a witness for, by the step's name in sorted order.
+    pub sources: Vec<(str, u64)>,
+}
+
+/// What building the inventory comes to.
+pub enum InventoryBuilt {
+    /// The document's text with its last newline.
+    Document(str, InventoryCounts),
+    /// The authoring errors, with the collection's configurations.
+    Issues(Vec<str>, Vec<ams_kernel.KernIssue>),
+    /// The message of an invariant that fails.
+    Internal(str),
+    /// Why there is no inventory.
+    Refused(str),
+}
+
+/// How the witness texts settle: through the kernel's walks, or from canned answers read from a path.
+pub enum InventorySettlement {
+    Walks(SettleModes),
+    Canned(ams_kernel.SettleAnswers, str),
+}
+
+/// What an inventory is built over, beside the spec and the pool of the glyphs' names.
+@derive(Copy)
+pub struct InventoryInputs {
+    /// The settled cells' glyphs, in minting order.
+    pub cells: view Vec<ChainGlyph>,
+    /// Each letter with its ss10 copy, in the spec's rune order.
+    pub ss10_copies: view Vec<(ams_kernel.Sym, ams_kernel.Sym)>,
+    /// Each configuration's paths, table and join table, in table order.
+    pub paths: view Vec<TablePaths>,
+    pub tables: view Vec<Table>,
+    pub joins: view Vec<ams_kernel.JoinTable>,
+}
+
+/// Finds the witnesses and lays out the document. A fault's message begins with `source`, the file whose fault it is.
+priv fn witness_inventory<S: ams_kernel.Settle>(l: ams_kernel.LadderInputs, mut cells: ams_kernel.CellSpace, mut settler: S, source: str, mut clock: ams_kernel.Timings) -> InventoryBuilt needs { std.sys.Clock } fails { BuildError } {
+    let since = std.sys.Clock.now()
+    let found = ams_kernel.find_witnesses(l, mut cells, mut settler) catch {
+        ams_kernel.InventoryFault { message, refusal } => {
+            if !refusal { fail build_failure("$source: $message") }
+            return .Refused(message)
+        },
+    }
+    // Settling and searching take turns, so each is recorded as if it had just run by itself.
+    let ended = std.sys.Clock.now()
+    clock.record("inventory_settle", ended - std.num.min(found.settling, ended))
+    clock.record("inventory_ladder", since + std.num.min(found.settling, ended - since))
+    since = std.sys.Clock.now()
+    let document = ""
+    ams_kernel.push_inventory(l, cells, found, mut document) catch {
+        ams_kernel.InventoryFault { message, refusal } => {
+            if !refusal { fail build_failure("$source: $message") }
+            return .Refused(message)
+        },
+    }
+    let counts = InventoryCounts { texts: found.texts.len(), pairs: found.pairs.len(), settled: found.settled, sources: found.source_counts() }
+    clock.record("inventory_document", since)
+    .Document(document, counts)
+}
+
+/// The engine modes a walk settles in.
+priv fn walked_modes(modes: SettleModes) -> ams_kernel.Modes {
+    let out = ams_kernel.PLAIN_MODES
+    out.simulated = modes.simulated
+    out.follower_slots = modes.follower_slots
+    out
+}
+
+/// Builds the inventory's document. `payload` holds the kern records and the inventory section, `request_name` names the request in an error of its collection, its resolution or its walks, and `spec` the spec in a feature it never mentions.
+pub fn build_inventory(
+    index: ams_kernel.Index,
+    mut pool: ams_kernel.Interner,
+    spec: str,
+    request_name: str,
+    move payload: ams_kernel.KernRequest,
+    inputs: InventoryInputs,
+    settlement: InventorySettlement,
+    mut clock: ams_kernel.Timings,
+) -> InventoryBuilt needs { std.sys.Clock } fails { BuildError } {
+    let built = kern_request(index, mut pool, move payload, inputs.cells.view_of(), inputs.ss10_copies.view_of(), inputs.paths.view_of(), inputs.tables.view_of()) catch { BuildError { message } => fail build_failure("$request_name: $message") }
+    let request = std.mem.replace(mut built.request, ams_kernel.empty_kern_request())
+    let since = std.sys.Clock.now()
+    let c = kern_collection(index, move request, inputs.joins.view_of()) catch { BuildError { message } => fail build_failure("$request_name: $message") }
+    let collected = try c.collect()
+    let gathered = try c.collect_reaches()
+    clock.record("kern_breaks", since)
+    let breaks = ams_kernel.Breaks.new()
+    match move collected {
+        .Ok(found) => { breaks = move found },
+        .Err(error) => { return .Internal(error.message.clone()) },
+    }
+    since = std.sys.Clock.now()
+    let outcome = ams_kernel.resolve_breaks(index, c, breaks) catch { ams_kernel.KernFault { message } => fail build_failure("$request_name: $message") }
+    match move outcome {
+        .Issues(issues) => .Issues(c.configs.clone(), move issues),
+        .Resolved(resolution) => {
+            clock.record("kern_resolve", since)
+            let source = match settlement { .Canned(_answers, path) => path.clone(), .Walks(_modes) => request_name.clone() }
+            let reached = match move gathered { .Ok(found) => move found, .Err(error) => fail build_failure("$source: ${error.message}") }
+            let cells = ams_kernel.CellSpace.new(c.request, resolution.cells)
+            let ladder = ams_kernel.LadderInputs { index, collection: c, breaks, reached, resolution }
+            let out = match settlement {
+                .Canned(answers, path) => {
+                    let settler = ams_kernel.CannedSettle.new(index, answers, mut cells) catch { ams_kernel.KernFault { message } => fail build_failure("$path: $message") }
+                    witness_inventory(ladder, mut cells, mut settler, path, mut clock)?
+                },
+                .Walks(modes) => {
+                    let walks = ams_kernel.walk_settler(index, c, spec, walked_modes(modes))
+                    witness_inventory(ladder, mut cells, mut walks, request_name, mut clock)?
+                },
+            }
+            move out
+        },
+    }
+}
+
+/// The refusal of a document that breaks the inventory's shape, or None for one that holds it.
+priv fn broken_shape(document: str) -> Option<str> fails { BuildError } {
+    let doc = ams_kernel.parse_json(document) catch { ams_kernel.JsonError { message } => fail build_failure("the kern inventory is not JSON: $message") }
+    let errors = check_inventory_shape(doc)
+    if errors.is_empty() { return .None }
+    errors.truncate(SHAPE_ERRORS_NAMED)
+    .Some("the kern inventory breaks its own shape: ${std.text.join(errors, "; ")}")
+}
+
+/// What [`write_inventory`] did.
+pub enum InventoryWritten {
+    Built(InventoryCounts, FileOutcome),
+    Issues(Vec<str>, Vec<ams_kernel.KernIssue>),
+    Internal(str),
+    Refused(str),
+}
+
+/// Builds the inventory as [`build_inventory`] does, checks its shape and puts it at `target`. A refusal writes nothing.
+pub fn write_inventory(
+    index: ams_kernel.Index,
+    mut pool: ams_kernel.Interner,
+    spec: str,
+    request_name: str,
+    move payload: ams_kernel.KernRequest,
+    inputs: InventoryInputs,
+    settlement: InventorySettlement,
+    target: str,
+    form: PutForm,
+    mut clock: ams_kernel.Timings,
+) -> InventoryWritten needs { std.sys.Clock, std.sys.Fs, std.sys.Env, ams_sweep.Posix } fails { BuildError } {
+    let built = build_inventory(index, mut pool, spec, request_name, move payload, inputs, settlement, mut clock)?
+    match move built {
+        .Issues(configs, issues) => .Issues(move configs, move issues),
+        .Internal(message) => .Internal(move message),
+        .Refused(message) => .Refused(move message),
+        .Document(document, counts) => {
+            let since = std.sys.Clock.now()
+            let broken = broken_shape(document)?
+            clock.record("inventory_check", since)
+            if broken is .Some(refusal) { return .Refused(refusal.clone()) }
+            since = std.sys.Clock.now()
+            let outcome = replace_output(target, std.bytes.of_str(document), form)?
+            clock.record("inventory_write", since)
+            .Built(move counts, outcome)
+        },
+    }
+}
+
+priv fn inventory_answer(written: InventoryWritten) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(INVENTORY_ANSWER_FORMAT)
+    match written {
+        .Built(counts, outcome) => {
+            pen.key("state")
+            pen.text("built")
+            pen.key("texts")
+            pen.count(counts.texts)
+            pen.key("pairs")
+            pen.count(counts.pairs)
+            pen.key("settled")
+            pen.count(counts.settled)
+            pen.key("sources")
+            pen.begin_map()
+            for source in counts.sources {
+                pen.key(source.0)
+                pen.count(source.1)
+            }
+            pen.end_map()
+            pen.key("file")
+            pen.text(outcome.name())
+        },
+        .Issues(configs, issues) => {
+            pen.key("issues")
+            pen.begin_list()
+            for issue in issues {
+                pen.begin_list()
+                pen.text(issue.code)
+                pen.text(issue.message)
+                pen.end_list()
+            }
+            pen.end_list()
+            pen.key("configs")
+            pen.texts(configs)
+        },
+        .Internal(message) => {
+            pen.key("internal")
+            pen.text(message)
+        },
+        .Refused(message) => {
+            pen.key("inventory_error")
+            pen.text(message)
+        },
+    }
+    pen.end_map()
+    pen.out.push("\n")
+    pen.take()
+}
+
+/// What the command line asks for.
+@derive(Eq)
+priv struct InventoryPlan {
+    spec: str,
+    request: str,
+    answers: Option<str>,
+    modes: SettleModes,
+    timings: bool,
+    echo: bool,
+}
+
+/// Reads the arguments. A usage mistake fails with the line that names it, if any.
+priv fn plan_inventory(rest: [str]) -> InventoryPlan fails { BadUsage } {
+    let positionals: Vec<str> = []
+    let plan = InventoryPlan { spec: "", request: "", answers: .None, modes: SHIPPED_MODES, timings: false, echo: false }
+    for argument in rest {
+        if argument.starts_with("--settle-answers=") {
+            let path = argument["--settle-answers=".len()..].clone()
+            if path.is_empty() || plan.answers.is_some() { fail BadUsage { line: .Some("--settle-answers= takes one path, once") } }
+            plan.answers = .Some(path)
+        } else if argument == "--timings" {
+            plan.timings = true
+        } else if argument == "--kern-request" {
+            plan.echo = true
+        } else if !mode_flag(argument, mut plan.modes) {
+            if argument.starts_with("-") { fail unknown_flag(argument) }
+            positionals.push(argument.clone())
+        }
+    }
+    if positionals.len() != 2 { fail bad_usage() }
+    plan.spec = positionals[0].clone()
+    plan.request = positionals[1].clone()
+    plan
+}
+
+priv fn read_run_file(path: str) -> str needs { std.sys.Fs } fails { BuildError } {
+    check_path(path)?
+    ams_kernel.read_file(path) catch { ams_kernel.RunError { message, .. } => fail build_failure(message) }
+}
+
+/// Runs the command and answers what it writes to standard output.
+priv fn run_inventory(plan: InventoryPlan, mut clock: ams_kernel.Timings) -> str needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
+    let since = std.sys.Clock.now()
+    let text = read_run_file(plan.request)?
+    let request = parse_inventory_request(text) catch { BuildError { message } => fail build_failure("${plan.request}: $message") }
+    text.clear()
+    let sources = read_inventory_sources(request.inventory, request.chain.inputs)?
+    clock.record("kern_inventory_read", since)
+
+    since = std.sys.Clock.now()
+    let index = read_spec_index(plan.spec)?
+    clock.record("kern_inventory_spec", since)
+
+    since = std.sys.Clock.now()
+    let payload = std.mem.replace(mut request.chain.kern, ams_kernel.empty_kern_request())
+    let refused = sources.section(index, mut payload, request.inventory.glyph_names)?
+    if refused is .Some(refusal) { return inventory_answer(.Refused(refusal.clone())) }
+    clock.record("manual_words", since)
+
+    let settlement = InventorySettlement.Walks(plan.modes)
+    if !plan.echo {
+        if plan.answers is .Some(path) {
+            let held = read_run_file(path)?
+            let answers = ams_kernel.parse_settle_answers(mut payload.symbols, held) catch { ams_kernel.IngestError { message } => fail build_failure("$path: $message") }
+            settlement = .Canned(move answers, path.clone())
+        } else {
+            since = std.sys.Clock.now()
+            let guard = ams_kernel.Guard.new(index)
+            let swept = try ams_kernel.sweep_guard(mut guard, index)
+            if swept is .Err(error) { fail build_failure("${plan.spec}: ${error.message}") }
+            clock.record("guard_sweep", since)
+        }
+    }
+
+    since = std.sys.Clock.now()
+    let pool = glyph_pool(index)
+    let tables: Vec<Table> = []
+    let joins: Vec<ams_kernel.JoinTable> = []
+    for paths in request.chain.tables {
+        let read = read_table(paths, request.chain.inputs)?
+        tables.push(std.mem.replace(mut read.table, no_table()))
+        joins.push(std.mem.replace(mut read.joins, ams_kernel.JoinTable { config: "", rows: [] }))
+    }
+    let reachable: Vec<Vec<ams_kernel.KernCell>> = []
+    for table in tables { reachable.push(table_cells(mut pool, table)) }
+    let cells = mint_cells(index, mut pool, reachable)?
+    let raw = mint_raw(index, mut pool)?
+    clock.record("glyph_minting", since)
+    if plan.echo {
+        let built = kern_request(index, mut pool, move payload, cells, raw.ss10_copies, request.chain.tables, tables) catch { BuildError { message } => fail build_failure("${plan.request}: $message") }
+        let line = ams_kernel.emit_kern_request(built.request)
+        line.push("\n")
+        return line
+    }
+    let inputs = InventoryInputs { cells, ss10_copies: raw.ss10_copies, paths: request.chain.tables, tables, joins }
+    let written = write_inventory(index, mut pool, plan.spec, plan.request, move payload, inputs, settlement, request.inventory.target, .Over, mut clock)?
+    inventory_answer(written)
+}
+
+/// A table that holds nothing.
+priv fn no_table() -> Table { Table { config: "", cells: [], beside: [], cited: Set.new(), rules: 0 } }
+
+/// The reachable cells of a table, with their names in the glyph pool.
+pub fn table_cells(mut pool: ams_kernel.Interner, table: Table) -> Vec<ams_kernel.KernCell> {
+    let out: Vec<ams_kernel.KernCell> = Vec.with_capacity(table.cells.len())
+    for cell in table.cells { out.push(cell_named(mut pool, cell.rune, cell.stance, cell.entry, cell.exit, cell.adjustments)) }
+    out
+}
+
+/// Runs `kern-inventory` over the arguments after its name, and answers its exit status. Its usage is a line of its own.
+pub fn kern_inventory_command(rest: [str]) -> u8 needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
+    let plan = plan_inventory(rest) catch {
+        BadUsage { line } => {
+            if line is .Some(told) { ams_sweep.write_err("ams-build: $told\n") }
+            ams_sweep.write_err("$INVENTORY_USAGE\n")
+            return 2
+        },
+    }
+    let clock = ams_kernel.Timings.new(plan.timings)
+    let answer = run_inventory(plan, mut clock)?
+    write_answer(answer)?
+    clock.finish("kern_inventory_total")
+    0
+}

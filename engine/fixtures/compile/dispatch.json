@@ -1,0 +1,4565 @@
+{
+ "both": {
+  "tables": ["CFF ", "GSUB", "OS/2", "cmap", "gasp", "head", "hhea", "hmtx", "maxp", "name", "post"],
+  "glyph_order": [
+   ".notdef",
+   "space",
+   "periodcentered",
+   "periodcentered.lowered",
+   "uni200C",
+   "qsPea",
+   "qsPea.wide",
+   "qsTea",
+   "qsTea.half",
+   "qsTea_qsOy",
+   "qsOy"
+  ],
+  "cmap": {
+   "mapping": {
+    "0020": "space",
+    "00B7": "periodcentered",
+    "200C": "uni200C",
+    "E650": "qsPea",
+    "E652": "qsTea",
+    "E679": "qsOy"
+   },
+   "sequences": [],
+   "subtables": [[0, 3, 4, 0, []], [3, 1, 4, 0, []]]
+  },
+  "maxp": {"tableVersion": 20480, "numGlyphs": 11},
+  "post": {
+   "formatType": 3.0,
+   "italicAngle": 0.0,
+   "underlinePosition": -100,
+   "underlineThickness": 50,
+   "isFixedPitch": 0,
+   "minMemType42": 0,
+   "maxMemType42": 0,
+   "minMemType1": 0,
+   "maxMemType1": 0,
+   "glyphOrder": null
+  },
+  "gasp": {"version": 0, "gaspRange": {"65535": 1}},
+  "GSUB": {
+   "Version": 65536,
+   "ScriptList": {
+    "ScriptRecord": [
+     {
+      "ScriptTag": "DFLT",
+      "Script": {"DefaultLangSys": {"ReqFeatureIndex": 65535, "FeatureIndex": [0]}, "LangSysRecord": []}
+     }
+    ]
+   },
+   "FeatureList": {"FeatureRecord": [{"FeatureTag": "calt", "Feature": {"LookupListIndex": [5]}}]},
+   "LookupList": {
+    "Lookup": [
+     {"LookupType": 1, "LookupFlag": 0, "SubTable": [{"mapping": {"qsPea": "qsPea.wide"}}]},
+     {"LookupType": 1, "LookupFlag": 0, "SubTable": [{"mapping": {"qsTea": "qsTea.half"}}]},
+     {"LookupType": 1, "LookupFlag": 0, "SubTable": [{"mapping": {"qsOy": "qsTea_qsOy"}}]},
+     {"LookupType": 1, "LookupFlag": 0, "SubTable": [{"mapping": {"qsTea.half": "qsTea"}}]},
+     {"LookupType": 1, "LookupFlag": 0, "SubTable": [{"mapping": {"qsTea_qsOy": "qsOy"}}]},
+     {
+      "LookupType": 7,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea_qsOy",
+         "BacktrackClassDef": {},
+         "InputClassDef": {"1": "qsTea_qsOy"},
+         "LookAheadClassDef": {
+          "1": "space periodcentered periodcentered.lowered uni200C qsPea qsPea.wide qsTea qsTea.half"
+         },
+         "ChainSubClassSet": [null, {"ChainSubClassRule": [" |  | 1 | 0:6"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsOy",
+         "BacktrackClassDef": {},
+         "InputClassDef": {"1": "qsOy"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsPea",
+          "6": "qsPea.wide",
+          "7": "qsTea",
+          "8": "qsTea.half",
+          "9": "qsTea_qsOy",
+          "10": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            " |  | 4 | 0:6",
+            " |  | 3 | 0:7",
+            " |  | 5 | 0:8",
+            " |  | 6 | 0:9",
+            " |  | 8 | 0:10",
+            " |  | 1 | 0:11",
+            " |  | 9 | 0:12",
+            " |  | 10 | 0:13",
+            " |  | 7 | 0:14",
+            " |  | 2 | 0:15",
+            " |  |  | 0:16"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {},
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsPea",
+          "6": "qsPea.wide",
+          "7": "qsTea",
+          "8": "qsTea.half",
+          "9": "qsTea_qsOy",
+          "10": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            " |  | 4 | 0:6",
+            " |  | 2 | 0:7",
+            " |  | 3 | 0:8",
+            " |  | 9 | 0:9",
+            " |  | 8 | 0:10",
+            " |  | 7 | 0:11",
+            " |  | 10 | 0:12",
+            " |  | 6 | 0:13",
+            " |  | 1 | 0:14",
+            " |  | 5 | 0:15",
+            " |  |  | 0:16"
+           ]
+          },
+          {
+           "ChainSubClassRule": [
+            " |  | 4 | 0:6",
+            " |  | 5 | 0:7",
+            " |  | 10 | 0:8",
+            " |  | 9 | 0:9",
+            " |  | 2 | 0:10",
+            " |  | 1 | 0:11",
+            " |  | 8 | 0:12",
+            " |  | 3 | 0:13",
+            " |  | 6 | 0:14",
+            " |  | 7 | 0:15",
+            " |  |  | 0:16"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsPea",
+         "BacktrackClassDef": {},
+         "InputClassDef": {"1": "qsPea"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsPea",
+          "6": "qsPea.wide",
+          "7": "qsTea",
+          "8": "qsTea.half",
+          "9": "qsTea_qsOy",
+          "10": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            " |  | 4 | 0:6",
+            " |  | 1 | 0:7",
+            " |  | 2 | 0:8",
+            " |  | 7 | 0:9",
+            " |  | 6 | 0:10",
+            " |  | 9 | 0:11",
+            " |  | 8 | 0:12",
+            " |  | 5 | 0:13",
+            " |  | 10 | 0:14",
+            " |  | 3 | 0:15",
+            " |  |  | 0:16"
+           ]
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "LookupType": 7,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea_qsOy",
+         "BacktrackClassDef": {},
+         "InputClassDef": {"1": "qsTea_qsOy"},
+         "LookAheadClassDef": {
+          "1": "space periodcentered periodcentered.lowered uni200C qsPea qsPea.wide qsTea qsTea.half"
+         },
+         "ChainSubClassSet": [null, {"ChainSubClassRule": [" |  | 1 | 0:4"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsPea",
+         "BacktrackClassDef": {"1": "space periodcentered", "2": "qsTea qsTea.half", "3": "qsTea_qsOy qsOy"},
+         "InputClassDef": {"1": "qsPea"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsPea",
+          "6": "qsPea.wide qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "2 |  |  | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            "1 |  | 6 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            "3 |  | 2 | 0:0",
+            "3 |  | 3 | 0:0",
+            "3 |  | 4 | 0:0",
+            "3 |  | 5 | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            "2 |  |  | 0:0"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsPea"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:0"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsPea",
+         "BacktrackClassDef": {"1": "space periodcentered", "2": "qsTea qsTea.half", "3": "qsTea_qsOy qsOy"},
+         "InputClassDef": {"1": "qsPea"},
+         "LookAheadClassDef": {
+          "1": "periodcentered",
+          "2": "periodcentered.lowered",
+          "3": "uni200C qsPea",
+          "4": "qsPea.wide",
+          "5": "qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            "3 |  | 1 | 0:0",
+            "3 |  | 2 | 0:0",
+            "3 |  | 3 | 0:0",
+            "2 |  |  | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 3 | 0:0"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsPea"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:0"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsPea",
+         "BacktrackClassDef": {"1": "space periodcentered", "2": "qsTea qsTea.half", "3": "qsTea_qsOy qsOy"},
+         "InputClassDef": {"1": "qsPea"},
+         "LookAheadClassDef": {
+          "1": "periodcentered periodcentered.lowered",
+          "2": "uni200C qsPea",
+          "3": "qsPea.wide qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": ["3 |  | 1 | 0:0", "3 |  | 2 | 0:0", "2 |  |  | 0:0", "1 |  | 2 | 0:0", "1 |  | 3 | 0:0"]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsOy",
+         "BacktrackClassDef": {"1": "qsTea_qsOy qsOy"},
+         "InputClassDef": {"1": "qsOy"},
+         "LookAheadClassDef": {"1": "periodcentered", "2": "periodcentered.lowered uni200C qsPea", "3": "qsPea.wide"},
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [" |  | 2 | 0:2", " |  | 3 | 0:2", "1 |  | 1 | 0:2", "1 |  | 2 | 0:2"]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsOy"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:2"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsOy",
+         "BacktrackClassDef": {"1": "space periodcentered", "2": "qsTea qsTea.half", "3": "qsTea_qsOy qsOy"},
+         "InputClassDef": {"1": "qsOy"},
+         "LookAheadClassDef": {
+          "1": "periodcentered",
+          "2": "periodcentered.lowered",
+          "3": "uni200C qsPea",
+          "4": "qsPea.wide qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "2 |  |  | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2",
+            "3 |  | 1 | 0:2",
+            "3 |  | 2 | 0:2",
+            "3 |  | 3 | 0:2",
+            "2 |  |  | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsOy"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:2"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsOy",
+         "BacktrackClassDef": {"1": "space periodcentered", "2": "qsTea qsTea.half", "3": "qsTea_qsOy qsOy"},
+         "InputClassDef": {"1": "qsOy"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsPea",
+          "6": "qsPea.wide",
+          "7": "qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            "3 |  | 2 | 0:2",
+            "3 |  | 3 | 0:2",
+            "3 |  | 4 | 0:2",
+            "3 |  | 5 | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            "2 |  |  | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            "1 |  | 6 | 0:2",
+            "1 |  | 7 | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            " |  | 6 | 0:2",
+            "3 |  | 2 | 0:2",
+            "3 |  | 3 | 0:2",
+            "3 |  | 4 | 0:2",
+            "3 |  | 5 | 0:2"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsOy"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:2"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {"1": "space periodcentered periodcentered.lowered", "2": "uni200C qsPea"},
+         "ChainSubClassSet": [null, {"ChainSubClassRule": [" |  | 2 1 | 0:3"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea.half"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:3"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {"1": "space qsOy"},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {"1": "periodcentered.lowered uni200C qsPea qsPea.wide"},
+         "ChainSubClassSet": [null, {"ChainSubClassRule": ["1 |  | 1 | 0:3"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea.half"],
+         "LookAheadCoverage": ["periodcentered periodcentered.lowered uni200C qsPea", "qsPea qsPea.wide qsTea"],
+         "SubstLookupRecord": ["0:3"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {"1": "periodcentered periodcentered.lowered", "2": "qsTea.half qsTea_qsOy"},
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered periodcentered.lowered uni200C",
+          "3": "qsPea qsPea.wide qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [" |  | 2 3 | 0:1", "2 |  | 1 | 0:1", "2 |  | 2 | 0:1", "1 |  |  | 0:1"]
+          },
+          {"ChainSubClassRule": ["2 |  | 1 | 0:3", "2 |  | 2 | 0:3", "1 |  |  | 0:3"]}
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {"1": "space periodcentered periodcentered.lowered", "2": "uni200C qsPea qsPea.wide qsTea"},
+         "ChainSubClassSet": [null, {"ChainSubClassRule": [" |  | 2 1 | 0:3"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {"1": "space qsOy"},
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space periodcentered",
+          "2": "periodcentered.lowered",
+          "3": "uni200C qsPea qsPea.wide"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [" |  | 3 1 | 0:1", " |  | 3 2 | 0:1", "1 |  | 2 | 0:1", "1 |  | 3 | 0:1"]
+          },
+          {"ChainSubClassRule": ["1 |  | 2 | 0:3", "1 |  | 3 | 0:3"]}
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:1"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {"1": "periodcentered periodcentered.lowered", "2": "qsTea.half qsTea_qsOy"},
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered periodcentered.lowered uni200C",
+          "3": "qsPea qsPea.wide qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {"ChainSubClassRule": ["2 |  | 1 | 0:1", "2 |  | 2 | 0:1", "1 |  |  | 0:1"]},
+          {"ChainSubClassRule": [" |  | 2 3 | 0:3"]}
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea.half"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:3"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {"1": "periodcentered periodcentered.lowered", "2": "qsTea.half qsTea_qsOy"},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {"1": "space periodcentered periodcentered.lowered uni200C"},
+         "ChainSubClassSet": [null, {"ChainSubClassRule": ["2 |  | 1 | 0:3", "1 |  |  | 0:3"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {"1": "space qsOy"},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space periodcentered",
+          "2": "periodcentered.lowered",
+          "3": "uni200C qsPea qsPea.wide"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [" |  | 3 1 | 0:3", " |  | 3 2 | 0:3", "1 |  | 2 | 0:3", "1 |  | 3 | 0:3"]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {"1": "periodcentered periodcentered.lowered", "2": "qsTea.half qsTea_qsOy"},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {"1": "space periodcentered periodcentered.lowered uni200C"},
+         "ChainSubClassSet": [null, {"ChainSubClassRule": ["2 |  | 1 | 0:3", "1 |  |  | 0:3"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea.half"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:3"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {"1": "space qsOy"},
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space periodcentered",
+          "2": "periodcentered.lowered",
+          "3": "uni200C qsPea",
+          "4": "qsPea.wide"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            " |  | 3 1 | 0:1",
+            " |  | 3 2 | 0:1",
+            "1 |  | 2 | 0:1",
+            "1 |  | 3 | 0:1",
+            "1 |  | 4 | 0:1"
+           ]
+          },
+          {
+           "ChainSubClassRule": [
+            " |  | 3 1 | 0:3",
+            " |  | 3 2 | 0:3",
+            "1 |  | 2 | 0:3",
+            "1 |  | 3 | 0:3",
+            "1 |  | 4 | 0:3"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea"],
+         "LookAheadCoverage": ["periodcentered periodcentered.lowered uni200C qsPea", "qsPea qsPea.wide qsTea"],
+         "SubstLookupRecord": ["0:1"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea",
+         "BacktrackClassDef": {"1": "qsTea.half qsTea_qsOy"},
+         "InputClassDef": {"1": "qsTea"},
+         "LookAheadClassDef": {"1": "space periodcentered periodcentered.lowered uni200C"},
+         "ChainSubClassSet": [null, {"ChainSubClassRule": ["1 |  | 1 | 0:1"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:1"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea",
+         "BacktrackClassDef": {"1": "periodcentered periodcentered.lowered"},
+         "InputClassDef": {"1": "qsTea"},
+         "LookAheadClassDef": {"1": "space periodcentered periodcentered.lowered", "2": "uni200C qsPea qsPea.wide qsTea"},
+         "ChainSubClassSet": [null, {"ChainSubClassRule": ["1 |  |  | 0:1", " |  | 2 1 | 0:1"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea",
+         "BacktrackClassDef": {"1": "space qsOy"},
+         "InputClassDef": {"1": "qsTea"},
+         "LookAheadClassDef": {"1": "periodcentered.lowered uni200C qsPea qsPea.wide"},
+         "ChainSubClassSet": [null, {"ChainSubClassRule": ["1 |  | 1 | 0:1"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea",
+         "BacktrackClassDef": {"1": "periodcentered periodcentered.lowered", "2": "qsTea.half qsTea_qsOy"},
+         "InputClassDef": {"1": "qsTea"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered periodcentered.lowered uni200C",
+          "3": "qsPea qsPea.wide qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [" |  | 2 3 | 0:1", "2 |  | 1 | 0:1", "2 |  | 2 | 0:1", "1 |  |  | 0:1"]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea.half"],
+         "LookAheadCoverage": ["periodcentered periodcentered.lowered uni200C qsPea", "qsPea qsPea.wide qsTea"],
+         "SubstLookupRecord": ["0:3"]
+        }
+       }
+      ]
+     },
+     {
+      "LookupType": 7,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsOy",
+         "BacktrackClassDef": {"1": "qsTea qsTea.half", "2": "qsTea_qsOy qsOy"},
+         "InputClassDef": {"1": "qsOy"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsPea",
+          "6": "qsPea.wide"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            " |  | 6 | 0:2",
+            "2 |  | 2 | 0:2",
+            "2 |  | 3 | 0:2",
+            "2 |  | 4 | 0:2",
+            "2 |  | 5 | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2",
+            "1 |  |  | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            "2 |  | 2 | 0:2",
+            "2 |  | 3 | 0:2",
+            "2 |  | 4 | 0:2",
+            "2 |  | 5 | 0:2",
+            "1 |  |  | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            "2 |  | 2 | 0:2",
+            "2 |  | 3 | 0:2",
+            "2 |  | 4 | 0:2",
+            "2 |  | 5 | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            "1 |  |  | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            " |  | 6 | 0:2",
+            "2 |  | 2 | 0:2",
+            "2 |  | 3 | 0:2",
+            "2 |  | 4 | 0:2",
+            "2 |  | 5 | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsPea",
+         "BacktrackClassDef": {"1": "qsPea qsPea.wide", "2": "qsTea qsTea.half"},
+         "InputClassDef": {"1": "qsPea"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsTea.half",
+          "6": "qsTea_qsOy qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            "2 |  |  | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 6 | 0:0",
+            "1 |  | 1 | 0:0",
+            "1 |  | 5 | 0:0",
+            "1 |  | 6 | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            "2 |  |  | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 6 | 0:0",
+            "1 |  | 1 | 0:0",
+            "1 |  | 5 | 0:0",
+            "1 |  | 6 | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 3 | 0:0",
+            "2 |  |  | 0:0",
+            "1 |  | 1 | 0:0",
+            "1 |  | 5 | 0:0",
+            "1 |  | 6 | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            "2 |  |  | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 6 | 0:0"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {"1": "space periodcentered periodcentered.lowered", "2": "uni200C qsPea"},
+         "ChainSubClassSet": [null, {"ChainSubClassRule": [" |  | 2 1 | 0:3"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea.half"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:3"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea",
+         "BacktrackClassDef": {"1": "periodcentered periodcentered.lowered", "2": "qsTea.half qsTea_qsOy"},
+         "InputClassDef": {"1": "qsTea"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered periodcentered.lowered uni200C",
+          "3": "qsPea qsPea.wide qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [" |  | 2 3 | 0:1", "2 |  | 1 | 0:1", "2 |  | 2 | 0:1", "1 |  |  | 0:1"]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {
+          "1": "space qsOy",
+          "2": "periodcentered periodcentered.lowered",
+          "3": "qsPea.wide qsTea",
+          "4": "qsTea.half qsTea_qsOy"
+         },
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsPea qsPea.wide",
+          "6": "qsTea",
+          "7": "qsTea_qsOy",
+          "8": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "3 |  | 1 | 0:1",
+            "3 |  | 2 | 0:1",
+            "3 |  | 7 | 0:1",
+            "3 |  | 8 | 0:1",
+            " |  | 2 5 | 0:1",
+            " |  | 2 6 | 0:1",
+            " |  | 3 5 | 0:1",
+            " |  | 3 6 | 0:1",
+            "4 |  | 1 | 0:1",
+            "4 |  | 2 | 0:1",
+            "4 |  | 3 | 0:1",
+            "4 |  | 4 | 0:1",
+            " |  | 1 1 | 0:1",
+            " |  | 1 7 | 0:1",
+            " |  | 1 8 | 0:1",
+            " |  | 2 1 | 0:1",
+            " |  | 2 7 | 0:1",
+            " |  | 2 8 | 0:1",
+            " |  | 3 1 | 0:1",
+            " |  | 3 7 | 0:1",
+            " |  | 3 8 | 0:1",
+            " |  | 8 1 | 0:1",
+            " |  | 8 7 | 0:1",
+            " |  | 8 8 | 0:1",
+            "2 |  |  | 0:1",
+            "3 |  | 1 | 0:1",
+            "3 |  | 2 | 0:1",
+            "3 |  | 7 | 0:1",
+            "3 |  | 8 | 0:1"
+           ]
+          },
+          {"ChainSubClassRule": ["1 |  | 3 | 0:3", "1 |  | 4 | 0:3", "1 |  | 5 | 0:3"]}
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea.half"],
+         "LookAheadCoverage": ["periodcentered periodcentered.lowered uni200C qsPea", "qsPea qsPea.wide qsTea"],
+         "SubstLookupRecord": ["0:3"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea"],
+         "LookAheadCoverage": ["periodcentered periodcentered.lowered uni200C qsPea", "qsPea qsPea.wide qsTea"],
+         "SubstLookupRecord": ["0:1"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {
+          "1": "periodcentered periodcentered.lowered",
+          "2": "qsPea.wide qsTea",
+          "3": "qsTea.half qsTea_qsOy"
+         },
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered uni200C",
+          "4": "qsTea_qsOy",
+          "5": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "3 |  | 1 | 0:1",
+            "3 |  | 2 | 0:1",
+            "3 |  | 3 | 0:1",
+            " |  | 1 1 | 0:1",
+            " |  | 1 4 | 0:1",
+            " |  | 1 5 | 0:1",
+            " |  | 2 1 | 0:1",
+            " |  | 2 4 | 0:1",
+            " |  | 2 5 | 0:1",
+            " |  | 5 1 | 0:1",
+            " |  | 5 4 | 0:1",
+            " |  | 5 5 | 0:1",
+            "1 |  |  | 0:1",
+            "2 |  | 1 | 0:1",
+            "2 |  | 2 | 0:1",
+            "2 |  | 4 | 0:1",
+            "2 |  | 5 | 0:1"
+           ]
+          },
+          {"ChainSubClassRule": ["1 |  |  | 0:3"]}
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {"1": "space periodcentered periodcentered.lowered", "2": "uni200C qsPea qsPea.wide qsTea"},
+         "ChainSubClassSet": [null, {"ChainSubClassRule": [" |  | 2 1 | 0:3"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {"1": "space qsOy"},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {"1": "periodcentered.lowered uni200C qsPea qsPea.wide"},
+         "ChainSubClassSet": [null, {"ChainSubClassRule": ["1 |  | 1 | 0:3"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea.half"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:3"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {"1": "periodcentered periodcentered.lowered", "2": "qsTea.half qsTea_qsOy"},
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered periodcentered.lowered uni200C",
+          "3": "qsPea qsPea.wide qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [" |  | 2 3 | 0:1", "2 |  | 1 | 0:1", "2 |  | 2 | 0:1", "1 |  |  | 0:1"]
+          },
+          {"ChainSubClassRule": ["1 |  |  | 0:3"]}
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {"1": "space qsOy", "2": "periodcentered periodcentered.lowered"},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space periodcentered",
+          "2": "periodcentered.lowered",
+          "3": "uni200C qsPea qsPea.wide"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            " |  | 3 1 | 0:3",
+            " |  | 3 2 | 0:3",
+            "1 |  | 2 | 0:3",
+            "1 |  | 3 | 0:3",
+            "2 |  |  | 0:3"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea.half"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:3"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {"1": "space qsOy"},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space periodcentered",
+          "2": "periodcentered.lowered",
+          "3": "uni200C qsPea",
+          "4": "qsPea.wide"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            " |  | 3 1 | 0:3",
+            " |  | 3 2 | 0:3",
+            "1 |  | 2 | 0:3",
+            "1 |  | 3 | 0:3",
+            "1 |  | 4 | 0:3"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea.half"],
+         "LookAheadCoverage": ["periodcentered periodcentered.lowered uni200C qsPea", "qsPea qsPea.wide qsTea"],
+         "SubstLookupRecord": ["0:3"]
+        }
+       }
+      ]
+     },
+     {
+      "LookupType": 7,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsPea",
+         "BacktrackClassDef": {"1": "qsTea qsTea.half", "2": "qsTea_qsOy qsOy"},
+         "InputClassDef": {"1": "qsPea"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsPea",
+          "6": "qsTea_qsOy qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            "1 |  |  | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 6 | 0:0",
+            "2 |  | 2 | 0:0",
+            "2 |  | 3 | 0:0",
+            "2 |  | 4 | 0:0",
+            "2 |  | 5 | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            "1 |  |  | 0:0",
+            "2 |  | 2 | 0:0",
+            "2 |  | 3 | 0:0",
+            "2 |  | 4 | 0:0",
+            "2 |  | 5 | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 3 | 0:0",
+            "1 |  |  | 0:0",
+            "2 |  | 2 | 0:0",
+            "2 |  | 3 | 0:0",
+            "2 |  | 4 | 0:0",
+            "2 |  | 5 | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            "1 |  |  | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 6 | 0:0"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea",
+         "BacktrackClassDef": {"1": "periodcentered periodcentered.lowered", "2": "qsTea.half qsTea_qsOy"},
+         "InputClassDef": {"1": "qsTea"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered periodcentered.lowered uni200C",
+          "3": "qsPea qsPea.wide qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [" |  | 2 3 | 0:1", "2 |  | 1 | 0:1", "2 |  | 2 | 0:1", "1 |  |  | 0:1"]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {
+          "1": "space qsOy",
+          "2": "periodcentered periodcentered.lowered",
+          "3": "uni200C qsPea",
+          "4": "qsPea.wide qsTea",
+          "5": "qsTea.half qsTea_qsOy"
+         },
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsPea",
+          "6": "qsPea.wide",
+          "7": "qsTea",
+          "8": "qsTea.half",
+          "9": "qsTea_qsOy",
+          "10": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "1 |  | 3 | 0:1",
+            "1 |  | 4 | 0:1",
+            "1 |  | 5 | 0:1",
+            "1 |  | 6 | 0:1",
+            " |  | 2 5 | 0:1",
+            " |  | 2 6 | 0:1",
+            " |  | 2 7 | 0:1",
+            " |  | 3 5 | 0:1",
+            " |  | 3 6 | 0:1",
+            " |  | 3 7 | 0:1",
+            "5 |  | 1 | 0:1",
+            "5 |  | 2 | 0:1",
+            "5 |  | 3 | 0:1",
+            "5 |  | 4 | 0:1",
+            " |  | 1 1 | 0:1",
+            " |  | 1 9 | 0:1",
+            " |  | 1 10 | 0:1",
+            " |  | 2 1 | 0:1",
+            " |  | 2 9 | 0:1",
+            " |  | 2 10 | 0:1",
+            " |  | 3 1 | 0:1",
+            " |  | 3 9 | 0:1",
+            " |  | 3 10 | 0:1",
+            " |  | 10 1 | 0:1",
+            " |  | 10 9 | 0:1",
+            " |  | 10 10 | 0:1",
+            "2 |  |  | 0:1",
+            "1 |  | 3 | 0:1",
+            "1 |  | 4 | 0:1",
+            "1 |  | 5 | 0:1",
+            "1 |  | 6 | 0:1"
+           ]
+          },
+          {
+           "ChainSubClassRule": [
+            "4 |  | 1 | 0:3",
+            "4 |  | 2 | 0:3",
+            "4 |  | 9 | 0:3",
+            "4 |  | 10 | 0:3",
+            " |  | 8 3 | 0:3",
+            " |  | 8 4 | 0:3",
+            " |  | 8 5 | 0:3",
+            " |  | 9 3 | 0:3",
+            " |  | 9 4 | 0:3",
+            " |  | 9 5 | 0:3",
+            " |  | 10 3 | 0:3",
+            " |  | 10 4 | 0:3",
+            " |  | 10 5 | 0:3",
+            "3 |  | 7 | 0:3",
+            "3 |  | 8 | 0:3",
+            "3 |  | 9 | 0:3",
+            "3 |  | 10 | 0:3",
+            " |  | 1 1 | 0:3",
+            " |  | 1 9 | 0:3",
+            " |  | 1 10 | 0:3",
+            " |  | 2 1 | 0:3",
+            " |  | 2 9 | 0:3",
+            " |  | 2 10 | 0:3",
+            " |  | 10 1 | 0:3",
+            " |  | 10 9 | 0:3",
+            " |  | 10 10 | 0:3",
+            "2 |  |  | 0:3",
+            "4 |  | 1 | 0:3",
+            "4 |  | 2 | 0:3",
+            "4 |  | 9 | 0:3",
+            "4 |  | 10 | 0:3",
+            "3 |  | 7 | 0:3",
+            "3 |  | 8 | 0:3",
+            "3 |  | 9 | 0:3",
+            "3 |  | 10 | 0:3",
+            " |  | 1 1 | 0:3",
+            " |  | 1 9 | 0:3",
+            " |  | 1 10 | 0:3",
+            " |  | 10 1 | 0:3",
+            " |  | 10 9 | 0:3",
+            " |  | 10 10 | 0:3",
+            "2 |  |  | 0:3",
+            "4 |  | 1 | 0:3",
+            "4 |  | 2 | 0:3",
+            "4 |  | 9 | 0:3",
+            "4 |  | 10 | 0:3",
+            " |  | 1 3 | 0:3",
+            " |  | 1 4 | 0:3",
+            " |  | 1 5 | 0:3",
+            " |  | 8 3 | 0:3",
+            " |  | 8 4 | 0:3",
+            " |  | 8 5 | 0:3",
+            " |  | 9 3 | 0:3",
+            " |  | 9 4 | 0:3",
+            " |  | 9 5 | 0:3",
+            " |  | 10 3 | 0:3",
+            " |  | 10 4 | 0:3",
+            " |  | 10 5 | 0:3",
+            "3 |  | 7 | 0:3",
+            "3 |  | 8 | 0:3",
+            "3 |  | 9 | 0:3",
+            "3 |  | 10 | 0:3",
+            " |  | 1 1 | 0:3",
+            " |  | 1 9 | 0:3",
+            " |  | 1 10 | 0:3",
+            " |  | 2 1 | 0:3",
+            " |  | 2 9 | 0:3",
+            " |  | 2 10 | 0:3",
+            " |  | 3 1 | 0:3",
+            " |  | 3 9 | 0:3",
+            " |  | 3 10 | 0:3",
+            " |  | 10 1 | 0:3",
+            " |  | 10 9 | 0:3",
+            " |  | 10 10 | 0:3",
+            "2 |  |  | 0:3",
+            "4 |  | 1 | 0:3",
+            "4 |  | 2 | 0:3",
+            "4 |  | 9 | 0:3",
+            "4 |  | 10 | 0:3",
+            " |  | 8 3 | 0:3",
+            " |  | 8 4 | 0:3",
+            " |  | 8 5 | 0:3",
+            " |  | 9 3 | 0:3",
+            " |  | 9 4 | 0:3",
+            " |  | 9 5 | 0:3",
+            " |  | 10 3 | 0:3",
+            " |  | 10 4 | 0:3",
+            " |  | 10 5 | 0:3",
+            "3 |  | 7 | 0:3",
+            "3 |  | 8 | 0:3",
+            "3 |  | 9 | 0:3",
+            "3 |  | 10 | 0:3"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea"],
+         "LookAheadCoverage": ["periodcentered periodcentered.lowered uni200C qsPea", "qsPea qsPea.wide qsTea"],
+         "SubstLookupRecord": ["0:1"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea",
+         "BacktrackClassDef": {
+          "1": "space qsOy",
+          "2": "periodcentered periodcentered.lowered",
+          "3": "qsTea.half qsTea_qsOy"
+         },
+         "InputClassDef": {"1": "qsTea"},
+         "LookAheadClassDef": {
+          "1": "space periodcentered",
+          "2": "periodcentered.lowered uni200C",
+          "3": "qsPea qsPea.wide"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": ["3 |  | 1 | 0:1", "3 |  | 2 | 0:1", "2 |  |  | 0:1", "1 |  | 2 | 0:1", "1 |  | 3 | 0:1"]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea",
+         "BacktrackClassDef": {"1": "periodcentered periodcentered.lowered", "2": "qsTea.half qsTea_qsOy"},
+         "InputClassDef": {"1": "qsTea"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered periodcentered.lowered uni200C",
+          "3": "qsPea qsPea.wide qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [" |  | 2 3 | 0:1", "2 |  | 1 | 0:1", "2 |  | 2 | 0:1", "1 |  |  | 0:1"]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsOy",
+         "BacktrackClassDef": {"1": "qsTea_qsOy qsOy"},
+         "InputClassDef": {"1": "qsOy"},
+         "LookAheadClassDef": {"1": "periodcentered", "2": "periodcentered.lowered uni200C qsPea", "3": "qsPea.wide"},
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [" |  | 2 | 0:2", " |  | 3 | 0:2", "1 |  | 1 | 0:2", "1 |  | 2 | 0:2"]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsOy"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:2"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsOy",
+         "BacktrackClassDef": {"1": "space periodcentered", "2": "qsTea qsTea.half", "3": "qsTea_qsOy qsOy"},
+         "InputClassDef": {"1": "qsOy"},
+         "LookAheadClassDef": {
+          "1": "periodcentered",
+          "2": "periodcentered.lowered",
+          "3": "uni200C",
+          "4": "qsPea",
+          "5": "qsPea.wide qsTea",
+          "6": "qsTea.half"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            " |  | 6 | 0:2",
+            "2 |  |  | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            "3 |  | 1 | 0:2",
+            "3 |  | 2 | 0:2",
+            "3 |  | 3 | 0:2",
+            "3 |  | 4 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            "2 |  |  | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsOy"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:2"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsOy",
+         "BacktrackClassDef": {"1": "space periodcentered", "2": "qsTea qsTea.half", "3": "qsTea_qsOy qsOy"},
+         "InputClassDef": {"1": "qsOy"},
+         "LookAheadClassDef": {
+          "1": "periodcentered",
+          "2": "periodcentered.lowered",
+          "3": "uni200C",
+          "4": "qsPea",
+          "5": "qsPea.wide",
+          "6": "qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "3 |  | 1 | 0:2",
+            "3 |  | 2 | 0:2",
+            "3 |  | 3 | 0:2",
+            "3 |  | 4 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            "2 |  |  | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            "1 |  | 6 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            "3 |  | 1 | 0:2",
+            "3 |  | 2 | 0:2",
+            "3 |  | 3 | 0:2",
+            "3 |  | 4 | 0:2"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsOy"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:2"]
+        }
+       }
+      ]
+     },
+     {
+      "LookupType": 7,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsOy",
+         "BacktrackClassDef": {
+          "1": "space periodcentered",
+          "2": "periodcentered.lowered uni200C",
+          "3": "qsTea qsTea.half"
+         },
+         "InputClassDef": {"1": "qsOy"},
+         "LookAheadClassDef": {
+          "1": "periodcentered.lowered",
+          "2": "uni200C",
+          "3": "qsPea",
+          "4": "qsPea.wide",
+          "5": "qsTea",
+          "6": "qsTea.half",
+          "7": "qsTea_qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            "2 |  | 4 | 0:2",
+            "2 |  | 5 | 0:2",
+            "2 |  | 6 | 0:2",
+            "2 |  | 7 | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            " |  | 6 | 0:2",
+            "3 |  |  | 0:2",
+            "1 |  | 2 | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            "2 |  | 4 | 0:2",
+            "2 |  | 5 | 0:2",
+            "2 |  | 6 | 0:2",
+            "2 |  | 7 | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            "3 |  |  | 0:2",
+            "1 |  | 2 | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            "2 |  | 4 | 0:2",
+            "2 |  | 5 | 0:2",
+            "2 |  | 6 | 0:2",
+            "2 |  | 7 | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            "3 |  |  | 0:2",
+            "1 |  | 2 | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            "2 |  | 4 | 0:2",
+            "2 |  | 5 | 0:2",
+            "2 |  | 6 | 0:2",
+            "2 |  | 7 | 0:2"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {
+          "1": "periodcentered periodcentered.lowered",
+          "2": "uni200C qsPea",
+          "3": "qsPea.wide qsTea"
+         },
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered uni200C qsPea",
+          "4": "qsPea.wide",
+          "5": "qsTea",
+          "6": "qsTea.half",
+          "7": "qsTea_qsOy",
+          "8": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "2 |  | 5 | 0:1",
+            "2 |  | 6 | 0:1",
+            "2 |  | 7 | 0:1",
+            "2 |  | 8 | 0:1",
+            " |  | 4 5 | 0:1",
+            " |  | 4 6 | 0:1",
+            " |  | 4 7 | 0:1",
+            " |  | 5 5 | 0:1",
+            " |  | 5 6 | 0:1",
+            " |  | 5 7 | 0:1",
+            " |  | 6 5 | 0:1",
+            " |  | 6 6 | 0:1",
+            " |  | 6 7 | 0:1",
+            " |  | 7 5 | 0:1",
+            " |  | 7 6 | 0:1",
+            " |  | 7 7 | 0:1",
+            "1 |  |  | 0:1",
+            "3 |  | 1 | 0:1",
+            "3 |  | 2 | 0:1",
+            "3 |  | 7 | 0:1",
+            "3 |  | 8 | 0:1",
+            " |  | 1 3 | 0:1",
+            " |  | 6 3 | 0:1",
+            " |  | 7 3 | 0:1",
+            " |  | 8 3 | 0:1",
+            "2 |  | 5 | 0:1",
+            "2 |  | 6 | 0:1",
+            "2 |  | 7 | 0:1",
+            "2 |  | 8 | 0:1",
+            "1 |  |  | 0:1",
+            "3 |  | 1 | 0:1",
+            "3 |  | 2 | 0:1",
+            "3 |  | 7 | 0:1",
+            "3 |  | 8 | 0:1",
+            " |  | 6 3 | 0:1",
+            " |  | 7 3 | 0:1",
+            " |  | 8 3 | 0:1",
+            "2 |  | 5 | 0:1",
+            "2 |  | 6 | 0:1",
+            "2 |  | 7 | 0:1",
+            "2 |  | 8 | 0:1",
+            "1 |  |  | 0:1",
+            "3 |  | 1 | 0:1",
+            "3 |  | 2 | 0:1",
+            "3 |  | 7 | 0:1",
+            "3 |  | 8 | 0:1",
+            " |  | 6 3 | 0:1",
+            " |  | 7 3 | 0:1",
+            "2 |  | 5 | 0:1",
+            "2 |  | 6 | 0:1",
+            "2 |  | 7 | 0:1",
+            "2 |  | 8 | 0:1",
+            " |  | 4 5 | 0:1",
+            " |  | 4 6 | 0:1",
+            " |  | 4 7 | 0:1",
+            " |  | 5 5 | 0:1",
+            " |  | 5 6 | 0:1",
+            " |  | 5 7 | 0:1",
+            " |  | 6 5 | 0:1",
+            " |  | 6 6 | 0:1",
+            " |  | 6 7 | 0:1",
+            " |  | 7 5 | 0:1",
+            " |  | 7 6 | 0:1",
+            " |  | 7 7 | 0:1",
+            "1 |  |  | 0:1"
+           ]
+          },
+          {
+           "ChainSubClassRule": [
+            "3 |  | 1 | 0:3",
+            "3 |  | 2 | 0:3",
+            "3 |  | 7 | 0:3",
+            "3 |  | 8 | 0:3",
+            " |  | 6 3 | 0:3",
+            " |  | 7 3 | 0:3",
+            " |  | 8 3 | 0:3",
+            "2 |  | 5 | 0:3",
+            "2 |  | 6 | 0:3",
+            "2 |  | 7 | 0:3",
+            "2 |  | 8 | 0:3",
+            "1 |  |  | 0:3",
+            "3 |  | 1 | 0:3",
+            "3 |  | 2 | 0:3",
+            "3 |  | 7 | 0:3",
+            "3 |  | 8 | 0:3",
+            " |  | 6 3 | 0:3",
+            " |  | 7 3 | 0:3",
+            "2 |  | 5 | 0:3",
+            "2 |  | 6 | 0:3",
+            "2 |  | 7 | 0:3",
+            "2 |  | 8 | 0:3",
+            " |  | 4 5 | 0:3",
+            " |  | 4 6 | 0:3",
+            " |  | 4 7 | 0:3",
+            " |  | 5 5 | 0:3",
+            " |  | 5 6 | 0:3",
+            " |  | 5 7 | 0:3",
+            " |  | 6 5 | 0:3",
+            " |  | 6 6 | 0:3",
+            " |  | 6 7 | 0:3",
+            " |  | 7 5 | 0:3",
+            " |  | 7 6 | 0:3",
+            " |  | 7 7 | 0:3",
+            "1 |  |  | 0:3",
+            "3 |  | 1 | 0:3",
+            "3 |  | 2 | 0:3",
+            "3 |  | 7 | 0:3",
+            "3 |  | 8 | 0:3",
+            " |  | 1 3 | 0:3",
+            " |  | 6 3 | 0:3",
+            " |  | 7 3 | 0:3",
+            " |  | 8 3 | 0:3",
+            "2 |  | 5 | 0:3",
+            "2 |  | 6 | 0:3",
+            "2 |  | 7 | 0:3",
+            "2 |  | 8 | 0:3",
+            "1 |  |  | 0:3",
+            "3 |  | 1 | 0:3",
+            "3 |  | 2 | 0:3",
+            "3 |  | 7 | 0:3",
+            "3 |  | 8 | 0:3",
+            " |  | 6 3 | 0:3",
+            " |  | 7 3 | 0:3",
+            " |  | 8 3 | 0:3",
+            "2 |  | 5 | 0:3",
+            "2 |  | 6 | 0:3",
+            "2 |  | 7 | 0:3",
+            "2 |  | 8 | 0:3"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsPea",
+         "BacktrackClassDef": {
+          "1": "space periodcentered",
+          "2": "periodcentered.lowered uni200C",
+          "3": "qsTea qsTea.half"
+         },
+         "InputClassDef": {"1": "qsPea"},
+         "LookAheadClassDef": {
+          "1": "uni200C",
+          "2": "qsPea",
+          "3": "qsPea.wide",
+          "4": "qsTea",
+          "5": "qsTea.half",
+          "6": "qsTea_qsOy",
+          "7": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "2 |  | 3 | 0:0",
+            "2 |  | 4 | 0:0",
+            "2 |  | 5 | 0:0",
+            "2 |  | 6 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            "3 |  |  | 0:0",
+            "1 |  | 1 | 0:0",
+            "1 |  | 2 | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            " |  | 6 | 0:0",
+            "2 |  | 3 | 0:0",
+            "2 |  | 4 | 0:0",
+            "2 |  | 5 | 0:0",
+            "2 |  | 6 | 0:0",
+            "3 |  |  | 0:0",
+            "1 |  | 1 | 0:0",
+            "1 |  | 2 | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            "2 |  | 3 | 0:0",
+            "2 |  | 4 | 0:0",
+            "2 |  | 5 | 0:0",
+            "2 |  | 6 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            "3 |  |  | 0:0",
+            "1 |  | 1 | 0:0",
+            "1 |  | 2 | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            " |  | 6 | 0:0",
+            " |  | 7 | 0:0",
+            "2 |  | 3 | 0:0",
+            "2 |  | 4 | 0:0",
+            "2 |  | 5 | 0:0",
+            "2 |  | 6 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            "3 |  |  | 0:0",
+            "1 |  | 1 | 0:0",
+            "1 |  | 2 | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0"
+           ]
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "LookupType": 7,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsOy",
+         "BacktrackClassDef": {"1": "periodcentered.lowered uni200C", "2": "qsPea qsPea.wide", "3": "qsTea qsTea.half"},
+         "InputClassDef": {"1": "qsOy"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "qsPea",
+          "3": "qsPea.wide",
+          "4": "qsTea",
+          "5": "qsTea.half",
+          "6": "qsTea_qsOy",
+          "7": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "2 |  | 1 | 0:2",
+            "2 |  | 5 | 0:2",
+            "2 |  | 6 | 0:2",
+            "2 |  | 7 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            "1 |  | 6 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            "3 |  |  | 0:2",
+            "2 |  | 1 | 0:2",
+            "2 |  | 5 | 0:2",
+            "2 |  | 6 | 0:2",
+            "2 |  | 7 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            " |  | 6 | 0:2",
+            " |  | 7 | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            "1 |  | 6 | 0:2",
+            "3 |  |  | 0:2",
+            "2 |  | 1 | 0:2",
+            "2 |  | 5 | 0:2",
+            "2 |  | 6 | 0:2",
+            "2 |  | 7 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            " |  | 6 | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            "1 |  | 6 | 0:2",
+            "3 |  |  | 0:2",
+            "2 |  | 1 | 0:2",
+            "2 |  | 5 | 0:2",
+            "2 |  | 6 | 0:2",
+            "2 |  | 7 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            "1 |  | 6 | 0:2"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {
+          "1": "periodcentered periodcentered.lowered",
+          "2": "uni200C qsPea",
+          "3": "qsPea.wide qsTea"
+         },
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered uni200C qsPea",
+          "4": "qsPea.wide",
+          "5": "qsTea",
+          "6": "qsTea.half",
+          "7": "qsTea_qsOy",
+          "8": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "2 |  | 5 | 0:1",
+            "2 |  | 6 | 0:1",
+            "2 |  | 7 | 0:1",
+            "2 |  | 8 | 0:1",
+            " |  | 4 5 | 0:1",
+            " |  | 4 6 | 0:1",
+            " |  | 4 7 | 0:1",
+            " |  | 5 5 | 0:1",
+            " |  | 5 6 | 0:1",
+            " |  | 5 7 | 0:1",
+            " |  | 6 5 | 0:1",
+            " |  | 6 6 | 0:1",
+            " |  | 6 7 | 0:1",
+            " |  | 7 5 | 0:1",
+            " |  | 7 6 | 0:1",
+            " |  | 7 7 | 0:1",
+            "1 |  |  | 0:1",
+            " |  | 1 3 | 0:1",
+            " |  | 6 3 | 0:1",
+            " |  | 7 3 | 0:1",
+            " |  | 8 3 | 0:1",
+            "2 |  | 5 | 0:1",
+            "2 |  | 6 | 0:1",
+            "2 |  | 7 | 0:1",
+            "2 |  | 8 | 0:1",
+            " |  | 4 5 | 0:1",
+            " |  | 4 6 | 0:1",
+            " |  | 4 7 | 0:1",
+            " |  | 5 5 | 0:1",
+            " |  | 5 6 | 0:1",
+            " |  | 5 7 | 0:1",
+            " |  | 6 5 | 0:1",
+            " |  | 6 6 | 0:1",
+            " |  | 6 7 | 0:1",
+            "1 |  |  | 0:1",
+            " |  | 6 3 | 0:1",
+            " |  | 7 3 | 0:1",
+            " |  | 8 3 | 0:1",
+            "2 |  | 5 | 0:1",
+            "2 |  | 6 | 0:1",
+            "2 |  | 7 | 0:1",
+            "2 |  | 8 | 0:1",
+            "1 |  |  | 0:1",
+            " |  | 6 3 | 0:1",
+            " |  | 7 3 | 0:1",
+            "2 |  | 5 | 0:1",
+            "2 |  | 6 | 0:1",
+            "2 |  | 7 | 0:1",
+            "2 |  | 8 | 0:1",
+            " |  | 4 5 | 0:1",
+            " |  | 4 6 | 0:1",
+            " |  | 4 7 | 0:1",
+            " |  | 5 5 | 0:1",
+            " |  | 5 6 | 0:1",
+            " |  | 5 7 | 0:1",
+            " |  | 6 5 | 0:1",
+            " |  | 6 6 | 0:1",
+            " |  | 6 7 | 0:1",
+            " |  | 7 5 | 0:1",
+            " |  | 7 6 | 0:1",
+            " |  | 7 7 | 0:1",
+            "1 |  |  | 0:1"
+           ]
+          },
+          {
+           "ChainSubClassRule": ["3 |  | 1 | 0:3", "3 |  | 2 | 0:3", "3 |  | 7 | 0:3", "3 |  | 8 | 0:3"]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea.half"],
+         "LookAheadCoverage": ["periodcentered periodcentered.lowered uni200C qsPea", "qsPea qsPea.wide qsTea"],
+         "SubstLookupRecord": ["0:3"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {
+          "1": "periodcentered periodcentered.lowered",
+          "2": "qsPea.wide qsTea",
+          "3": "qsTea.half qsTea_qsOy"
+         },
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered uni200C",
+          "4": "qsTea_qsOy",
+          "5": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "3 |  | 1 | 0:3",
+            "3 |  | 2 | 0:3",
+            "3 |  | 3 | 0:3",
+            " |  | 1 1 | 0:3",
+            " |  | 1 4 | 0:3",
+            " |  | 1 5 | 0:3",
+            " |  | 2 1 | 0:3",
+            " |  | 2 4 | 0:3",
+            " |  | 2 5 | 0:3",
+            " |  | 5 1 | 0:3",
+            " |  | 5 4 | 0:3",
+            " |  | 5 5 | 0:3",
+            "1 |  |  | 0:3",
+            "2 |  | 1 | 0:3",
+            "2 |  | 2 | 0:3",
+            "2 |  | 4 | 0:3",
+            "2 |  | 5 | 0:3"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {"1": "periodcentered periodcentered.lowered", "2": "qsTea.half qsTea_qsOy"},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered periodcentered.lowered uni200C",
+          "3": "qsPea qsPea.wide qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [" |  | 2 3 | 0:3", "2 |  | 1 | 0:3", "2 |  | 2 | 0:3", "1 |  |  | 0:3"]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {
+          "1": "periodcentered periodcentered.lowered",
+          "2": "qsPea.wide qsTea",
+          "3": "qsTea.half qsTea_qsOy"
+         },
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsPea qsPea.wide qsTea",
+          "6": "qsTea_qsOy",
+          "7": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "2 |  | 1 | 0:3",
+            "2 |  | 2 | 0:3",
+            "2 |  | 6 | 0:3",
+            "2 |  | 7 | 0:3",
+            " |  | 2 5 | 0:3",
+            " |  | 3 5 | 0:3",
+            "3 |  | 1 | 0:3",
+            "3 |  | 2 | 0:3",
+            "3 |  | 3 | 0:3",
+            "3 |  | 4 | 0:3",
+            " |  | 1 1 | 0:3",
+            " |  | 1 6 | 0:3",
+            " |  | 1 7 | 0:3",
+            " |  | 2 1 | 0:3",
+            " |  | 2 6 | 0:3",
+            " |  | 2 7 | 0:3",
+            " |  | 3 1 | 0:3",
+            " |  | 3 6 | 0:3",
+            " |  | 3 7 | 0:3",
+            " |  | 7 1 | 0:3",
+            " |  | 7 6 | 0:3",
+            " |  | 7 7 | 0:3",
+            "1 |  |  | 0:3",
+            "2 |  | 1 | 0:3",
+            "2 |  | 2 | 0:3",
+            "2 |  | 6 | 0:3",
+            "2 |  | 7 | 0:3"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea.half"],
+         "LookAheadCoverage": ["periodcentered periodcentered.lowered uni200C qsPea", "qsPea qsPea.wide qsTea"],
+         "SubstLookupRecord": ["0:3"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsPea",
+         "BacktrackClassDef": {
+          "1": "space periodcentered",
+          "2": "periodcentered.lowered uni200C",
+          "3": "qsTea qsTea.half"
+         },
+         "InputClassDef": {"1": "qsPea"},
+         "LookAheadClassDef": {
+          "1": "periodcentered.lowered",
+          "2": "uni200C",
+          "3": "qsPea",
+          "4": "qsPea.wide",
+          "5": "qsTea",
+          "6": "qsTea.half",
+          "7": "qsTea_qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "2 |  | 4 | 0:0",
+            "2 |  | 5 | 0:0",
+            "2 |  | 6 | 0:0",
+            "2 |  | 7 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            "3 |  |  | 0:0",
+            "1 |  | 2 | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            "2 |  | 4 | 0:0",
+            "2 |  | 5 | 0:0",
+            "2 |  | 6 | 0:0",
+            "2 |  | 7 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            "3 |  |  | 0:0",
+            "1 |  | 2 | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            "2 |  | 4 | 0:0",
+            "2 |  | 5 | 0:0",
+            "2 |  | 6 | 0:0",
+            "2 |  | 7 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            " |  | 6 | 0:0",
+            "3 |  |  | 0:0",
+            "1 |  | 2 | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            "2 |  | 4 | 0:0",
+            "2 |  | 5 | 0:0",
+            "2 |  | 6 | 0:0",
+            "2 |  | 7 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            "3 |  |  | 0:0",
+            "1 |  | 2 | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0"
+           ]
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "LookupType": 7,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsOy",
+         "BacktrackClassDef": {"1": "qsPea qsPea.wide", "2": "qsTea qsTea.half"},
+         "InputClassDef": {"1": "qsOy"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsTea.half",
+          "6": "qsTea_qsOy qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "1 |  | 1 | 0:2",
+            "1 |  | 5 | 0:2",
+            "1 |  | 6 | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2",
+            "2 |  |  | 0:2",
+            "1 |  | 1 | 0:2",
+            "1 |  | 5 | 0:2",
+            "1 |  | 6 | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            "2 |  |  | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 6 | 0:2",
+            "1 |  | 1 | 0:2",
+            "1 |  | 5 | 0:2",
+            "1 |  | 6 | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            "2 |  |  | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 6 | 0:2",
+            "1 |  | 1 | 0:2",
+            "1 |  | 5 | 0:2",
+            "1 |  | 6 | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {
+          "1": "periodcentered periodcentered.lowered",
+          "2": "uni200C qsPea",
+          "3": "qsPea.wide qsTea",
+          "4": "qsTea.half qsTea_qsOy"
+         },
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsPea",
+          "6": "qsPea.wide",
+          "7": "qsTea",
+          "8": "qsTea.half",
+          "9": "qsTea_qsOy",
+          "10": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "2 |  | 7 | 0:1",
+            "2 |  | 8 | 0:1",
+            "2 |  | 9 | 0:1",
+            "2 |  | 10 | 0:1",
+            " |  | 6 7 | 0:1",
+            " |  | 6 8 | 0:1",
+            " |  | 6 9 | 0:1",
+            " |  | 7 7 | 0:1",
+            " |  | 7 8 | 0:1",
+            " |  | 7 9 | 0:1",
+            " |  | 8 7 | 0:1",
+            " |  | 8 8 | 0:1",
+            " |  | 8 9 | 0:1",
+            " |  | 9 7 | 0:1",
+            " |  | 9 8 | 0:1",
+            " |  | 9 9 | 0:1",
+            "1 |  |  | 0:1",
+            "2 |  | 7 | 0:1",
+            "2 |  | 8 | 0:1",
+            "2 |  | 9 | 0:1",
+            "2 |  | 10 | 0:1",
+            " |  | 6 7 | 0:1",
+            " |  | 6 8 | 0:1",
+            " |  | 6 9 | 0:1",
+            " |  | 7 7 | 0:1",
+            " |  | 7 8 | 0:1",
+            " |  | 7 9 | 0:1",
+            " |  | 8 7 | 0:1",
+            " |  | 8 8 | 0:1",
+            " |  | 8 9 | 0:1",
+            "1 |  |  | 0:1",
+            "2 |  | 7 | 0:1",
+            "2 |  | 8 | 0:1",
+            "2 |  | 9 | 0:1",
+            "2 |  | 10 | 0:1",
+            " |  | 6 7 | 0:1",
+            " |  | 6 8 | 0:1",
+            " |  | 6 9 | 0:1",
+            " |  | 7 7 | 0:1",
+            " |  | 7 8 | 0:1",
+            " |  | 7 9 | 0:1",
+            "1 |  |  | 0:1"
+           ]
+          },
+          {
+           "ChainSubClassRule": [
+            "3 |  | 1 | 0:3",
+            "3 |  | 2 | 0:3",
+            "3 |  | 9 | 0:3",
+            "3 |  | 10 | 0:3",
+            "4 |  | 1 | 0:3",
+            "4 |  | 2 | 0:3",
+            "4 |  | 3 | 0:3",
+            "4 |  | 4 | 0:3",
+            " |  | 1 1 | 0:3",
+            " |  | 1 9 | 0:3",
+            " |  | 1 10 | 0:3",
+            " |  | 2 1 | 0:3",
+            " |  | 2 9 | 0:3",
+            " |  | 2 10 | 0:3",
+            " |  | 10 1 | 0:3",
+            " |  | 10 9 | 0:3",
+            " |  | 10 10 | 0:3",
+            "1 |  |  | 0:3",
+            "3 |  | 1 | 0:3",
+            "3 |  | 2 | 0:3",
+            "3 |  | 9 | 0:3",
+            "3 |  | 10 | 0:3",
+            "4 |  | 1 | 0:3",
+            "4 |  | 2 | 0:3",
+            "4 |  | 3 | 0:3",
+            "4 |  | 4 | 0:3",
+            " |  | 1 1 | 0:3",
+            " |  | 1 9 | 0:3",
+            " |  | 1 10 | 0:3",
+            " |  | 10 1 | 0:3",
+            " |  | 10 9 | 0:3",
+            " |  | 10 10 | 0:3",
+            "1 |  |  | 0:3",
+            "3 |  | 1 | 0:3",
+            "3 |  | 2 | 0:3",
+            "3 |  | 9 | 0:3",
+            "3 |  | 10 | 0:3",
+            " |  | 1 3 | 0:3",
+            " |  | 1 4 | 0:3",
+            " |  | 1 5 | 0:3",
+            " |  | 8 3 | 0:3",
+            " |  | 8 4 | 0:3",
+            " |  | 8 5 | 0:3",
+            " |  | 9 3 | 0:3",
+            " |  | 9 4 | 0:3",
+            " |  | 9 5 | 0:3",
+            " |  | 10 3 | 0:3",
+            " |  | 10 4 | 0:3",
+            " |  | 10 5 | 0:3",
+            "4 |  | 1 | 0:3",
+            "4 |  | 2 | 0:3",
+            "4 |  | 3 | 0:3",
+            "4 |  | 4 | 0:3",
+            " |  | 1 1 | 0:3",
+            " |  | 1 9 | 0:3",
+            " |  | 1 10 | 0:3",
+            " |  | 2 1 | 0:3",
+            " |  | 2 9 | 0:3",
+            " |  | 2 10 | 0:3",
+            " |  | 3 1 | 0:3",
+            " |  | 3 9 | 0:3",
+            " |  | 3 10 | 0:3",
+            " |  | 10 1 | 0:3",
+            " |  | 10 9 | 0:3",
+            " |  | 10 10 | 0:3",
+            "1 |  |  | 0:3",
+            "3 |  | 1 | 0:3",
+            "3 |  | 2 | 0:3",
+            "3 |  | 9 | 0:3",
+            "3 |  | 10 | 0:3"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea",
+         "BacktrackClassDef": {},
+         "InputClassDef": {"1": "qsTea"},
+         "LookAheadClassDef": {"1": "space periodcentered periodcentered.lowered", "2": "uni200C qsPea qsPea.wide qsTea"},
+         "ChainSubClassSet": [null, {"ChainSubClassRule": [" |  | 2 1 | 0:1"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea",
+         "BacktrackClassDef": {"1": "periodcentered periodcentered.lowered", "2": "uni200C qsPea"},
+         "InputClassDef": {"1": "qsTea"},
+         "LookAheadClassDef": {"1": "qsPea.wide", "2": "qsTea qsTea.half qsTea_qsOy", "3": "qsOy"},
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "2 |  | 2 | 0:1",
+            "2 |  | 3 | 0:1",
+            " |  | 1 2 | 0:1",
+            " |  | 2 2 | 0:1",
+            "1 |  |  | 0:1"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsPea",
+         "BacktrackClassDef": {"1": "periodcentered.lowered uni200C", "2": "qsPea qsPea.wide", "3": "qsTea qsTea.half"},
+         "InputClassDef": {"1": "qsPea"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "qsPea.wide",
+          "4": "qsTea",
+          "5": "qsTea.half",
+          "6": "qsTea_qsOy",
+          "7": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            "1 |  | 6 | 0:0",
+            "3 |  |  | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 6 | 0:0",
+            " |  | 7 | 0:0",
+            "2 |  | 1 | 0:0",
+            "2 |  | 5 | 0:0",
+            "2 |  | 6 | 0:0",
+            "2 |  | 7 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            " |  | 6 | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            "1 |  | 6 | 0:0",
+            "3 |  |  | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 6 | 0:0",
+            " |  | 7 | 0:0",
+            "2 |  | 1 | 0:0",
+            "2 |  | 5 | 0:0",
+            "2 |  | 6 | 0:0",
+            "2 |  | 7 | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            "1 |  | 6 | 0:0",
+            "3 |  |  | 0:0",
+            " |  | 6 | 0:0",
+            " |  | 7 | 0:0",
+            "2 |  | 1 | 0:0",
+            "2 |  | 5 | 0:0",
+            "2 |  | 6 | 0:0",
+            "2 |  | 7 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            " |  | 6 | 0:0",
+            " |  | 7 | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            "1 |  | 6 | 0:0",
+            "3 |  |  | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 6 | 0:0",
+            " |  | 7 | 0:0"
+           ]
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "LookupType": 7,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsPea",
+         "BacktrackClassDef": {"1": "periodcentered.lowered uni200C", "2": "qsPea qsPea.wide", "3": "qsTea qsTea.half"},
+         "InputClassDef": {"1": "qsPea"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "qsPea",
+          "3": "qsPea.wide",
+          "4": "qsTea",
+          "5": "qsTea.half",
+          "6": "qsTea_qsOy",
+          "7": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            "1 |  | 6 | 0:0",
+            "3 |  |  | 0:0",
+            "2 |  | 1 | 0:0",
+            "2 |  | 5 | 0:0",
+            "2 |  | 6 | 0:0",
+            "2 |  | 7 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            " |  | 6 | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            "1 |  | 6 | 0:0",
+            "3 |  |  | 0:0",
+            "2 |  | 1 | 0:0",
+            "2 |  | 5 | 0:0",
+            "2 |  | 6 | 0:0",
+            "2 |  | 7 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            "1 |  | 6 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            "3 |  |  | 0:0",
+            "2 |  | 1 | 0:0",
+            "2 |  | 5 | 0:0",
+            "2 |  | 6 | 0:0",
+            "2 |  | 7 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            " |  | 6 | 0:0",
+            " |  | 7 | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            "1 |  | 6 | 0:0",
+            "3 |  |  | 0:0"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsOy",
+         "BacktrackClassDef": {"1": "periodcentered.lowered uni200C", "2": "qsPea qsPea.wide", "3": "qsTea qsTea.half"},
+         "InputClassDef": {"1": "qsOy"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "qsPea.wide",
+          "4": "qsTea",
+          "5": "qsTea.half",
+          "6": "qsTea_qsOy",
+          "7": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "2 |  | 1 | 0:2",
+            "2 |  | 5 | 0:2",
+            "2 |  | 6 | 0:2",
+            "2 |  | 7 | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            "1 |  | 6 | 0:2",
+            "3 |  |  | 0:2",
+            " |  | 6 | 0:2",
+            " |  | 7 | 0:2",
+            "2 |  | 1 | 0:2",
+            "2 |  | 5 | 0:2",
+            "2 |  | 6 | 0:2",
+            "2 |  | 7 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            " |  | 6 | 0:2",
+            " |  | 7 | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            "1 |  | 6 | 0:2",
+            "3 |  |  | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 6 | 0:2",
+            " |  | 7 | 0:2",
+            "2 |  | 1 | 0:2",
+            "2 |  | 5 | 0:2",
+            "2 |  | 6 | 0:2",
+            "2 |  | 7 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            " |  | 6 | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            "1 |  | 6 | 0:2",
+            "3 |  |  | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 6 | 0:2",
+            " |  | 7 | 0:2",
+            "2 |  | 1 | 0:2",
+            "2 |  | 5 | 0:2",
+            "2 |  | 6 | 0:2",
+            "2 |  | 7 | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            "1 |  | 6 | 0:2"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {
+          "1": "periodcentered periodcentered.lowered",
+          "2": "uni200C qsPea",
+          "3": "qsPea.wide qsTea"
+         },
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C qsPea",
+          "5": "qsPea.wide",
+          "6": "qsTea",
+          "7": "qsTea.half",
+          "8": "qsTea_qsOy",
+          "9": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "2 |  | 6 | 0:1",
+            "2 |  | 7 | 0:1",
+            "2 |  | 8 | 0:1",
+            "2 |  | 9 | 0:1",
+            " |  | 1 1 | 0:1",
+            " |  | 1 8 | 0:1",
+            " |  | 1 9 | 0:1",
+            " |  | 9 1 | 0:1",
+            " |  | 9 8 | 0:1",
+            " |  | 9 9 | 0:1",
+            "1 |  |  | 0:1",
+            "3 |  | 1 | 0:1",
+            "3 |  | 2 | 0:1",
+            "3 |  | 8 | 0:1",
+            "3 |  | 9 | 0:1",
+            " |  | 1 3 | 0:1",
+            " |  | 1 4 | 0:1",
+            " |  | 7 3 | 0:1",
+            " |  | 7 4 | 0:1",
+            " |  | 8 3 | 0:1",
+            " |  | 8 4 | 0:1",
+            " |  | 9 3 | 0:1",
+            " |  | 9 4 | 0:1",
+            "2 |  | 6 | 0:1",
+            "2 |  | 7 | 0:1",
+            "2 |  | 8 | 0:1",
+            "2 |  | 9 | 0:1",
+            " |  | 1 1 | 0:1",
+            " |  | 1 8 | 0:1",
+            " |  | 1 9 | 0:1",
+            " |  | 2 1 | 0:1",
+            " |  | 2 8 | 0:1",
+            " |  | 2 9 | 0:1",
+            " |  | 3 1 | 0:1",
+            " |  | 3 8 | 0:1",
+            " |  | 3 9 | 0:1",
+            " |  | 9 1 | 0:1",
+            " |  | 9 8 | 0:1",
+            " |  | 9 9 | 0:1",
+            "1 |  |  | 0:1",
+            "3 |  | 1 | 0:1",
+            "3 |  | 2 | 0:1",
+            "3 |  | 8 | 0:1",
+            "3 |  | 9 | 0:1",
+            " |  | 7 3 | 0:1",
+            " |  | 7 4 | 0:1",
+            " |  | 8 3 | 0:1",
+            " |  | 8 4 | 0:1",
+            " |  | 9 3 | 0:1",
+            " |  | 9 4 | 0:1",
+            "2 |  | 6 | 0:1",
+            "2 |  | 7 | 0:1",
+            "2 |  | 8 | 0:1",
+            "2 |  | 9 | 0:1",
+            " |  | 1 1 | 0:1",
+            " |  | 1 8 | 0:1",
+            " |  | 1 9 | 0:1",
+            " |  | 2 1 | 0:1",
+            " |  | 2 8 | 0:1",
+            " |  | 2 9 | 0:1",
+            " |  | 9 1 | 0:1",
+            " |  | 9 8 | 0:1",
+            " |  | 9 9 | 0:1",
+            "1 |  |  | 0:1",
+            "3 |  | 1 | 0:1",
+            "3 |  | 2 | 0:1",
+            "3 |  | 8 | 0:1",
+            "3 |  | 9 | 0:1",
+            "2 |  | 6 | 0:1",
+            "2 |  | 7 | 0:1",
+            "2 |  | 8 | 0:1",
+            "2 |  | 9 | 0:1",
+            " |  | 1 1 | 0:1",
+            " |  | 1 8 | 0:1",
+            " |  | 1 9 | 0:1",
+            " |  | 9 1 | 0:1",
+            " |  | 9 8 | 0:1",
+            " |  | 9 9 | 0:1",
+            "1 |  |  | 0:1"
+           ]
+          },
+          {
+           "ChainSubClassRule": [
+            " |  | 7 3 | 0:3",
+            " |  | 7 4 | 0:3",
+            " |  | 8 3 | 0:3",
+            " |  | 8 4 | 0:3",
+            " |  | 9 3 | 0:3",
+            " |  | 9 4 | 0:3",
+            "2 |  | 6 | 0:3",
+            "2 |  | 7 | 0:3",
+            "2 |  | 8 | 0:3",
+            "2 |  | 9 | 0:3",
+            "1 |  |  | 0:3",
+            " |  | 7 3 | 0:3",
+            " |  | 7 4 | 0:3",
+            " |  | 8 3 | 0:3",
+            " |  | 8 4 | 0:3",
+            "2 |  | 6 | 0:3",
+            "2 |  | 7 | 0:3",
+            "2 |  | 8 | 0:3",
+            "2 |  | 9 | 0:3",
+            " |  | 5 6 | 0:3",
+            " |  | 5 7 | 0:3",
+            " |  | 5 8 | 0:3",
+            " |  | 6 6 | 0:3",
+            " |  | 6 7 | 0:3",
+            " |  | 6 8 | 0:3",
+            " |  | 7 6 | 0:3",
+            " |  | 7 7 | 0:3",
+            " |  | 7 8 | 0:3",
+            " |  | 8 6 | 0:3",
+            " |  | 8 7 | 0:3",
+            " |  | 8 8 | 0:3",
+            "1 |  |  | 0:3",
+            " |  | 1 3 | 0:3",
+            " |  | 1 4 | 0:3",
+            " |  | 7 3 | 0:3",
+            " |  | 7 4 | 0:3",
+            " |  | 8 3 | 0:3",
+            " |  | 8 4 | 0:3",
+            " |  | 9 3 | 0:3",
+            " |  | 9 4 | 0:3",
+            "2 |  | 6 | 0:3",
+            "2 |  | 7 | 0:3",
+            "2 |  | 8 | 0:3",
+            "2 |  | 9 | 0:3",
+            " |  | 5 6 | 0:3",
+            " |  | 5 7 | 0:3",
+            " |  | 5 8 | 0:3",
+            " |  | 6 6 | 0:3",
+            " |  | 6 7 | 0:3",
+            " |  | 6 8 | 0:3",
+            " |  | 7 6 | 0:3",
+            " |  | 7 7 | 0:3",
+            " |  | 7 8 | 0:3",
+            "1 |  |  | 0:3",
+            " |  | 7 3 | 0:3",
+            " |  | 7 4 | 0:3",
+            " |  | 8 3 | 0:3",
+            " |  | 8 4 | 0:3",
+            " |  | 9 3 | 0:3",
+            " |  | 9 4 | 0:3",
+            "2 |  | 6 | 0:3",
+            "2 |  | 7 | 0:3",
+            "2 |  | 8 | 0:3",
+            "2 |  | 9 | 0:3"
+           ]
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "LookupType": 7,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsOy",
+         "BacktrackClassDef": {"1": "qsPea qsPea.wide", "2": "qsTea qsTea.half"},
+         "InputClassDef": {"1": "qsOy"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "qsTea",
+          "4": "qsTea.half",
+          "5": "qsTea_qsOy qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "1 |  | 1 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            "2 |  |  | 0:2",
+            " |  | 5 | 0:2",
+            "1 |  | 1 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            "2 |  |  | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 5 | 0:2",
+            "1 |  | 1 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2",
+            "2 |  |  | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 5 | 0:2",
+            "1 |  | 1 | 0:2",
+            "1 |  | 4 | 0:2",
+            "1 |  | 5 | 0:2"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {"1": "space qsOy", "2": "periodcentered periodcentered.lowered"},
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "periodcentered.lowered uni200C qsPea",
+          "2": "qsPea.wide",
+          "3": "qsTea qsTea.half qsTea_qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {"ChainSubClassRule": [" |  | 2 3 | 0:1", " |  | 3 3 | 0:1", "2 |  |  | 0:1"]},
+          {"ChainSubClassRule": ["1 |  | 1 | 0:3", "1 |  | 2 | 0:3"]}
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea",
+         "BacktrackClassDef": {"1": "space qsOy"},
+         "InputClassDef": {"1": "qsTea"},
+         "LookAheadClassDef": {
+          "1": "space periodcentered",
+          "2": "periodcentered.lowered",
+          "3": "uni200C qsPea qsPea.wide"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [" |  | 3 1 | 0:1", " |  | 3 2 | 0:1", "1 |  | 2 | 0:1", "1 |  | 3 | 0:1"]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea.half"],
+         "LookAheadCoverage": ["periodcentered periodcentered.lowered uni200C qsPea", "qsPea qsPea.wide qsTea"],
+         "SubstLookupRecord": ["0:3"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {
+          "1": "space qsOy",
+          "2": "periodcentered periodcentered.lowered",
+          "3": "qsTea.half qsTea_qsOy"
+         },
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space periodcentered",
+          "2": "periodcentered.lowered uni200C",
+          "3": "qsPea",
+          "4": "qsPea.wide",
+          "5": "qsTea",
+          "6": "qsTea.half",
+          "7": "qsTea_qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            " |  | 4 5 | 0:1",
+            " |  | 4 6 | 0:1",
+            " |  | 4 7 | 0:1",
+            " |  | 5 5 | 0:1",
+            " |  | 5 6 | 0:1",
+            " |  | 5 7 | 0:1",
+            " |  | 6 5 | 0:1",
+            " |  | 6 6 | 0:1",
+            " |  | 6 7 | 0:1",
+            "2 |  |  | 0:1",
+            "1 |  | 2 | 0:1",
+            "1 |  | 3 | 0:1",
+            "1 |  | 4 | 0:1",
+            " |  | 4 5 | 0:1",
+            " |  | 4 6 | 0:1",
+            " |  | 4 7 | 0:1",
+            " |  | 5 5 | 0:1",
+            " |  | 5 6 | 0:1",
+            " |  | 5 7 | 0:1",
+            "2 |  |  | 0:1"
+           ]
+          },
+          {
+           "ChainSubClassRule": [
+            "3 |  | 1 | 0:3",
+            "3 |  | 2 | 0:3",
+            "2 |  |  | 0:3",
+            "1 |  | 2 | 0:3",
+            "1 |  | 3 | 0:3",
+            "1 |  | 4 | 0:3"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea",
+         "BacktrackClassDef": {},
+         "InputClassDef": {"1": "qsTea"},
+         "LookAheadClassDef": {"1": "space periodcentered periodcentered.lowered", "2": "uni200C qsPea qsPea.wide qsTea"},
+         "ChainSubClassSet": [null, {"ChainSubClassRule": [" |  | 2 1 | 0:1"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {"1": "periodcentered periodcentered.lowered", "2": "qsTea.half qsTea_qsOy"},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered periodcentered.lowered uni200C",
+          "3": "qsPea qsPea.wide qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [" |  | 2 3 | 0:3", "2 |  | 1 | 0:3", "2 |  | 2 | 0:3", "1 |  |  | 0:3"]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {
+          "1": "space qsOy",
+          "2": "periodcentered periodcentered.lowered",
+          "3": "qsTea.half qsTea_qsOy"
+         },
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsPea",
+          "6": "qsPea.wide",
+          "7": "qsTea",
+          "8": "qsTea.half",
+          "9": "qsTea_qsOy",
+          "10": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "1 |  | 3 | 0:1",
+            "1 |  | 4 | 0:1",
+            "1 |  | 5 | 0:1",
+            "1 |  | 6 | 0:1",
+            " |  | 6 7 | 0:1",
+            " |  | 6 8 | 0:1",
+            " |  | 6 9 | 0:1",
+            " |  | 7 7 | 0:1",
+            " |  | 7 8 | 0:1",
+            " |  | 7 9 | 0:1",
+            " |  | 8 7 | 0:1",
+            " |  | 8 8 | 0:1",
+            " |  | 8 9 | 0:1",
+            " |  | 9 7 | 0:1",
+            " |  | 9 8 | 0:1",
+            " |  | 9 9 | 0:1",
+            "2 |  |  | 0:1"
+           ]
+          },
+          {
+           "ChainSubClassRule": [
+            "1 |  | 3 | 0:3",
+            "1 |  | 4 | 0:3",
+            "1 |  | 5 | 0:3",
+            "1 |  | 6 | 0:3",
+            " |  | 2 5 | 0:3",
+            " |  | 2 6 | 0:3",
+            " |  | 2 7 | 0:3",
+            " |  | 3 5 | 0:3",
+            " |  | 3 6 | 0:3",
+            " |  | 3 7 | 0:3",
+            "3 |  | 1 | 0:3",
+            "3 |  | 2 | 0:3",
+            "3 |  | 3 | 0:3",
+            "3 |  | 4 | 0:3",
+            " |  | 1 1 | 0:3",
+            " |  | 1 9 | 0:3",
+            " |  | 1 10 | 0:3",
+            " |  | 2 1 | 0:3",
+            " |  | 2 9 | 0:3",
+            " |  | 2 10 | 0:3",
+            " |  | 3 1 | 0:3",
+            " |  | 3 9 | 0:3",
+            " |  | 3 10 | 0:3",
+            " |  | 10 1 | 0:3",
+            " |  | 10 9 | 0:3",
+            " |  | 10 10 | 0:3",
+            "2 |  |  | 0:3",
+            "1 |  | 3 | 0:3",
+            "1 |  | 4 | 0:3",
+            "1 |  | 5 | 0:3",
+            "1 |  | 6 | 0:3"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea.half"],
+         "LookAheadCoverage": ["periodcentered periodcentered.lowered uni200C qsPea", "qsPea qsPea.wide qsTea"],
+         "SubstLookupRecord": ["0:3"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsPea",
+         "BacktrackClassDef": {"1": "space periodcentered", "2": "qsTea qsTea.half", "3": "qsTea_qsOy qsOy"},
+         "InputClassDef": {"1": "qsPea"},
+         "LookAheadClassDef": {
+          "1": "periodcentered periodcentered.lowered",
+          "2": "uni200C",
+          "3": "qsPea",
+          "4": "qsPea.wide",
+          "5": "qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            "2 |  |  | 0:0",
+            "1 |  | 2 | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            "3 |  | 1 | 0:0",
+            "3 |  | 2 | 0:0",
+            "3 |  | 3 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            "2 |  |  | 0:0"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsPea"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:0"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsPea",
+         "BacktrackClassDef": {"1": "space periodcentered", "2": "qsTea qsTea.half", "3": "qsTea_qsOy qsOy"},
+         "InputClassDef": {"1": "qsPea"},
+         "LookAheadClassDef": {
+          "1": "periodcentered",
+          "2": "periodcentered.lowered",
+          "3": "uni200C",
+          "4": "qsPea",
+          "5": "qsPea.wide",
+          "6": "qsTea",
+          "7": "qsTea.half"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            "1 |  | 6 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            "3 |  | 1 | 0:0",
+            "3 |  | 2 | 0:0",
+            "3 |  | 3 | 0:0",
+            "3 |  | 4 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            " |  | 6 | 0:0",
+            " |  | 7 | 0:0",
+            "2 |  |  | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            "1 |  | 6 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsPea"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:0"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsPea",
+         "BacktrackClassDef": {"1": "space periodcentered", "2": "qsTea qsTea.half", "3": "qsTea_qsOy qsOy"},
+         "InputClassDef": {"1": "qsPea"},
+         "LookAheadClassDef": {
+          "1": "periodcentered periodcentered.lowered",
+          "2": "uni200C",
+          "3": "qsPea",
+          "4": "qsPea.wide qsTea"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "3 |  | 1 | 0:0",
+            "3 |  | 2 | 0:0",
+            "3 |  | 3 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            "2 |  |  | 0:0",
+            "1 |  | 2 | 0:0",
+            "1 |  | 3 | 0:0",
+            "1 |  | 4 | 0:0"
+           ]
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "LookupType": 7,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsPea",
+         "BacktrackClassDef": {"1": "qsPea qsPea.wide", "2": "qsTea qsTea.half"},
+         "InputClassDef": {"1": "qsPea"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "qsTea",
+          "4": "qsTea.half",
+          "5": "qsTea_qsOy qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "2 |  |  | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 5 | 0:0",
+            "1 |  | 1 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            "2 |  |  | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 5 | 0:0",
+            "1 |  | 1 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            "2 |  |  | 0:0",
+            " |  | 5 | 0:0",
+            "1 |  | 1 | 0:0",
+            "1 |  | 4 | 0:0",
+            "1 |  | 5 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            "2 |  |  | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 5 | 0:0"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsOy",
+         "BacktrackClassDef": {
+          "1": "space periodcentered",
+          "2": "periodcentered.lowered uni200C",
+          "3": "qsTea qsTea.half"
+         },
+         "InputClassDef": {"1": "qsOy"},
+         "LookAheadClassDef": {
+          "1": "uni200C",
+          "2": "qsPea",
+          "3": "qsPea.wide",
+          "4": "qsTea",
+          "5": "qsTea.half",
+          "6": "qsTea_qsOy",
+          "7": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            "2 |  | 3 | 0:2",
+            "2 |  | 4 | 0:2",
+            "2 |  | 5 | 0:2",
+            "2 |  | 6 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            "3 |  |  | 0:2",
+            "1 |  | 1 | 0:2",
+            "1 |  | 2 | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            " |  | 6 | 0:2",
+            " |  | 7 | 0:2",
+            "2 |  | 3 | 0:2",
+            "2 |  | 4 | 0:2",
+            "2 |  | 5 | 0:2",
+            "2 |  | 6 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            "3 |  |  | 0:2",
+            "1 |  | 1 | 0:2",
+            "1 |  | 2 | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            " |  | 6 | 0:2",
+            "2 |  | 3 | 0:2",
+            "2 |  | 4 | 0:2",
+            "2 |  | 5 | 0:2",
+            "2 |  | 6 | 0:2",
+            "3 |  |  | 0:2",
+            "1 |  | 1 | 0:2",
+            "1 |  | 2 | 0:2",
+            "1 |  | 3 | 0:2",
+            "1 |  | 4 | 0:2",
+            " |  | 4 | 0:2",
+            " |  | 5 | 0:2",
+            "2 |  | 3 | 0:2",
+            "2 |  | 4 | 0:2",
+            "2 |  | 5 | 0:2",
+            "2 |  | 6 | 0:2"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {
+          "1": "space qsOy",
+          "2": "periodcentered periodcentered.lowered",
+          "3": "qsPea.wide qsTea",
+          "4": "qsTea.half qsTea_qsOy"
+         },
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsPea",
+          "6": "qsPea.wide",
+          "7": "qsTea",
+          "8": "qsTea.half",
+          "9": "qsTea_qsOy",
+          "10": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "4 |  | 1 | 0:1",
+            "4 |  | 2 | 0:1",
+            "4 |  | 3 | 0:1",
+            "4 |  | 4 | 0:1",
+            " |  | 1 1 | 0:1",
+            " |  | 1 9 | 0:1",
+            " |  | 1 10 | 0:1",
+            " |  | 10 1 | 0:1",
+            " |  | 10 9 | 0:1",
+            " |  | 10 10 | 0:1",
+            "2 |  |  | 0:1",
+            "3 |  | 1 | 0:1",
+            "3 |  | 2 | 0:1",
+            "3 |  | 9 | 0:1",
+            "3 |  | 10 | 0:1",
+            " |  | 1 3 | 0:1",
+            " |  | 1 4 | 0:1",
+            " |  | 1 5 | 0:1",
+            " |  | 8 3 | 0:1",
+            " |  | 8 4 | 0:1",
+            " |  | 8 5 | 0:1",
+            " |  | 9 3 | 0:1",
+            " |  | 9 4 | 0:1",
+            " |  | 9 5 | 0:1",
+            " |  | 10 3 | 0:1",
+            " |  | 10 4 | 0:1",
+            " |  | 10 5 | 0:1",
+            "4 |  | 1 | 0:1",
+            "4 |  | 2 | 0:1",
+            "4 |  | 3 | 0:1",
+            "4 |  | 4 | 0:1",
+            " |  | 1 1 | 0:1",
+            " |  | 1 9 | 0:1",
+            " |  | 1 10 | 0:1",
+            " |  | 2 1 | 0:1",
+            " |  | 2 9 | 0:1",
+            " |  | 2 10 | 0:1",
+            " |  | 3 1 | 0:1",
+            " |  | 3 9 | 0:1",
+            " |  | 3 10 | 0:1",
+            " |  | 10 1 | 0:1",
+            " |  | 10 9 | 0:1",
+            " |  | 10 10 | 0:1",
+            "2 |  |  | 0:1",
+            "3 |  | 1 | 0:1",
+            "3 |  | 2 | 0:1",
+            "3 |  | 9 | 0:1",
+            "3 |  | 10 | 0:1",
+            "4 |  | 1 | 0:1",
+            "4 |  | 2 | 0:1",
+            "4 |  | 3 | 0:1",
+            "4 |  | 4 | 0:1",
+            " |  | 1 1 | 0:1",
+            " |  | 1 9 | 0:1",
+            " |  | 1 10 | 0:1",
+            " |  | 2 1 | 0:1",
+            " |  | 2 9 | 0:1",
+            " |  | 2 10 | 0:1",
+            " |  | 10 1 | 0:1",
+            " |  | 10 9 | 0:1",
+            " |  | 10 10 | 0:1",
+            "2 |  |  | 0:1",
+            "3 |  | 1 | 0:1",
+            "3 |  | 2 | 0:1",
+            "3 |  | 9 | 0:1",
+            "3 |  | 10 | 0:1",
+            "4 |  | 1 | 0:1",
+            "4 |  | 2 | 0:1",
+            "4 |  | 3 | 0:1",
+            "4 |  | 4 | 0:1",
+            " |  | 1 1 | 0:1",
+            " |  | 1 9 | 0:1",
+            " |  | 1 10 | 0:1",
+            " |  | 10 1 | 0:1",
+            " |  | 10 9 | 0:1",
+            " |  | 10 10 | 0:1",
+            "2 |  |  | 0:1"
+           ]
+          },
+          {
+           "ChainSubClassRule": [
+            "1 |  | 3 | 0:3",
+            "1 |  | 4 | 0:3",
+            "1 |  | 5 | 0:3",
+            "1 |  | 6 | 0:3",
+            " |  | 6 7 | 0:3",
+            " |  | 6 8 | 0:3",
+            " |  | 6 9 | 0:3",
+            " |  | 7 7 | 0:3",
+            " |  | 7 8 | 0:3",
+            " |  | 7 9 | 0:3",
+            "2 |  |  | 0:3"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {"1": "space periodcentered periodcentered.lowered", "2": "uni200C qsPea qsPea.wide qsTea"},
+         "ChainSubClassSet": [null, {"ChainSubClassRule": [" |  | 2 1 | 0:3"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {"1": "space qsOy", "2": "periodcentered periodcentered.lowered"},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "periodcentered.lowered uni200C qsPea",
+          "2": "qsPea.wide",
+          "3": "qsTea qsTea.half qsTea_qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "1 |  | 1 | 0:3",
+            "1 |  | 2 | 0:3",
+            " |  | 2 3 | 0:3",
+            " |  | 3 3 | 0:3",
+            "2 |  |  | 0:3"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {"1": "space qsOy"},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space periodcentered",
+          "2": "periodcentered.lowered",
+          "3": "uni200C qsPea qsPea.wide"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [" |  | 3 1 | 0:3", " |  | 3 2 | 0:3", "1 |  | 2 | 0:3", "1 |  | 3 | 0:3"]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea.half",
+         "BacktrackClassDef": {"1": "space qsOy", "2": "periodcentered periodcentered.lowered"},
+         "InputClassDef": {"1": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "periodcentered.lowered uni200C qsPea",
+          "2": "qsPea.wide",
+          "3": "qsTea qsTea.half",
+          "4": "qsTea_qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            " |  | 2 3 | 0:3",
+            " |  | 2 4 | 0:3",
+            " |  | 3 3 | 0:3",
+            " |  | 3 4 | 0:3",
+            "2 |  |  | 0:3",
+            "1 |  | 1 | 0:3",
+            "1 |  | 2 | 0:3"
+           ]
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "LookupType": 7,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsOy",
+         "BacktrackClassDef": {"1": "qsTea qsTea.half", "2": "qsTea_qsOy qsOy"},
+         "InputClassDef": {"1": "qsOy"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsPea",
+          "6": "qsTea_qsOy qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "2 |  | 2 | 0:2",
+            "2 |  | 3 | 0:2",
+            "2 |  | 4 | 0:2",
+            "2 |  | 5 | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2",
+            "1 |  |  | 0:2",
+            "2 |  | 2 | 0:2",
+            "2 |  | 3 | 0:2",
+            "2 |  | 4 | 0:2",
+            "2 |  | 5 | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            "1 |  |  | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 6 | 0:2",
+            "2 |  | 2 | 0:2",
+            "2 |  | 3 | 0:2",
+            "2 |  | 4 | 0:2",
+            "2 |  | 5 | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2",
+            " |  | 4 | 0:2",
+            "1 |  |  | 0:2",
+            "2 |  | 2 | 0:2",
+            "2 |  | 3 | 0:2",
+            "2 |  | 4 | 0:2",
+            "2 |  | 5 | 0:2",
+            " |  | 1 | 0:2",
+            " |  | 2 | 0:2",
+            " |  | 3 | 0:2"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsPea",
+         "BacktrackClassDef": {"1": "qsTea qsTea.half", "2": "qsTea_qsOy qsOy"},
+         "InputClassDef": {"1": "qsPea"},
+         "LookAheadClassDef": {
+          "1": "space",
+          "2": "periodcentered",
+          "3": "periodcentered.lowered",
+          "4": "uni200C",
+          "5": "qsPea",
+          "6": "qsPea.wide"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "1 |  |  | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            "2 |  | 2 | 0:0",
+            "2 |  | 3 | 0:0",
+            "2 |  | 4 | 0:0",
+            "2 |  | 5 | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            "1 |  |  | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            " |  | 6 | 0:0",
+            "2 |  | 2 | 0:0",
+            "2 |  | 3 | 0:0",
+            "2 |  | 4 | 0:0",
+            "2 |  | 5 | 0:0",
+            " |  | 1 | 0:0",
+            " |  | 2 | 0:0",
+            " |  | 3 | 0:0",
+            "1 |  |  | 0:0",
+            " |  | 3 | 0:0",
+            " |  | 4 | 0:0",
+            " |  | 5 | 0:0",
+            "2 |  | 2 | 0:0",
+            "2 |  | 3 | 0:0",
+            "2 |  | 4 | 0:0",
+            "2 |  | 5 | 0:0",
+            "1 |  |  | 0:0"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {"1": "space qsOy", "2": "periodcentered periodcentered.lowered", "3": "uni200C qsPea"},
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space periodcentered",
+          "2": "periodcentered.lowered",
+          "3": "uni200C qsPea qsPea.wide",
+          "4": "qsTea qsTea.half qsTea_qsOy qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "2 |  |  | 0:1",
+            " |  | 3 1 | 0:1",
+            " |  | 3 2 | 0:1",
+            "1 |  | 2 | 0:1",
+            "1 |  | 3 | 0:1"
+           ]
+          },
+          {"ChainSubClassRule": ["3 |  | 4 | 0:3"]}
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:1"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {"1": "space qsOy", "2": "periodcentered periodcentered.lowered"},
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "space periodcentered",
+          "2": "periodcentered.lowered",
+          "3": "uni200C qsPea",
+          "4": "qsPea.wide",
+          "5": "qsTea",
+          "6": "qsTea.half qsTea_qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": [
+            "2 |  |  | 0:1",
+            " |  | 3 1 | 0:1",
+            " |  | 3 2 | 0:1",
+            "1 |  | 2 | 0:1",
+            "1 |  | 3 | 0:1",
+            "1 |  | 4 | 0:1"
+           ]
+          },
+          {
+           "ChainSubClassRule": [
+            " |  | 4 5 | 0:3",
+            " |  | 4 6 | 0:3",
+            " |  | 5 5 | 0:3",
+            " |  | 5 6 | 0:3",
+            "2 |  |  | 0:3"
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea"],
+         "LookAheadCoverage": ["periodcentered periodcentered.lowered uni200C qsPea", "qsPea qsPea.wide qsTea"],
+         "SubstLookupRecord": ["0:1"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 3,
+         "BacktrackCoverage": [],
+         "InputCoverage": ["qsTea"],
+         "LookAheadCoverage": ["uni200C qsPea", "qsPea qsOy"],
+         "SubstLookupRecord": ["0:1"]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {"1": "periodcentered periodcentered.lowered"},
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {"1": "space periodcentered periodcentered.lowered", "2": "uni200C qsPea qsPea.wide qsTea"},
+         "ChainSubClassSet": [
+          null,
+          {"ChainSubClassRule": ["1 |  |  | 0:1", " |  | 2 1 | 0:1"]},
+          {"ChainSubClassRule": [" |  | 2 1 | 0:3"]}
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {"1": "space qsOy", "2": "periodcentered periodcentered.lowered", "3": "uni200C qsPea"},
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {
+          "1": "periodcentered.lowered uni200C qsPea",
+          "2": "qsPea.wide",
+          "3": "qsTea qsTea.half",
+          "4": "qsTea_qsOy",
+          "5": "qsOy"
+         },
+         "ChainSubClassSet": [
+          null,
+          {"ChainSubClassRule": ["1 |  | 1 | 0:1", "1 |  | 2 | 0:1", "2 |  |  | 0:1"]},
+          {
+           "ChainSubClassRule": [
+            "3 |  | 3 | 0:3",
+            "3 |  | 4 | 0:3",
+            "3 |  | 5 | 0:3",
+            " |  | 2 3 | 0:3",
+            " |  | 2 4 | 0:3",
+            " |  | 3 3 | 0:3",
+            " |  | 3 4 | 0:3",
+            " |  | 4 3 | 0:3",
+            " |  | 4 4 | 0:3",
+            "2 |  |  | 0:3",
+            "3 |  | 3 | 0:3",
+            "3 |  | 4 | 0:3",
+            "3 |  | 5 | 0:3",
+            " |  | 2 3 | 0:3",
+            " |  | 2 4 | 0:3",
+            " |  | 3 3 | 0:3",
+            " |  | 3 4 | 0:3",
+            "2 |  |  | 0:3",
+            "3 |  | 3 | 0:3",
+            "3 |  | 4 | 0:3",
+            "3 |  | 5 | 0:3"
+           ]
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "LookupType": 7,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsOy",
+         "BacktrackClassDef": {"1": "qsTea qsTea.half"},
+         "InputClassDef": {"1": "qsOy"},
+         "LookAheadClassDef": {},
+         "ChainSubClassSet": [null, {"ChainSubClassRule": ["1 |  |  | 0:2", "1 |  |  | 0:2", "1 |  |  | 0:2"]}]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsTea qsTea.half",
+         "BacktrackClassDef": {"1": "periodcentered periodcentered.lowered"},
+         "InputClassDef": {"1": "qsTea", "2": "qsTea.half"},
+         "LookAheadClassDef": {},
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": ["1 |  |  | 0:1", "1 |  |  | 0:1", "1 |  |  | 0:1", "1 |  |  | 0:1"]
+          },
+          {"ChainSubClassRule": ["1 |  |  | 0:3", "1 |  |  | 0:3", "1 |  |  | 0:3"]}
+         ]
+        }
+       },
+       {
+        "Format": 1,
+        "ExtensionLookupType": 6,
+        "ExtSubTable": {
+         "Format": 2,
+         "Coverage": "qsPea",
+         "BacktrackClassDef": {"1": "qsTea qsTea.half"},
+         "InputClassDef": {"1": "qsPea"},
+         "LookAheadClassDef": {},
+         "ChainSubClassSet": [
+          null,
+          {
+           "ChainSubClassRule": ["1 |  |  | 0:0", "1 |  |  | 0:0", "1 |  |  | 0:0", "1 |  |  | 0:0"]
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "Regular": {
+  "glyphs": {
+   ".notdef": {
+    "advance": 350,
+    "lsb": 50,
+    "width": 350,
+    "contours": [[[50, 0], [250, 0], [250, 250], [50, 250]]]
+   },
+   "space": {"advance": 350, "lsb": 0, "width": 350, "contours": []},
+   "periodcentered": {
+    "advance": 150,
+    "lsb": 50,
+    "width": 150,
+    "contours": [[[50, 150], [100, 150], [100, 200], [50, 200]]]
+   },
+   "periodcentered.lowered": {
+    "advance": 150,
+    "lsb": 50,
+    "width": 150,
+    "contours": [[[50, 100], [100, 100], [100, 150], [50, 150]]]
+   },
+   "uni200C": {"advance": 0, "lsb": 0, "width": 0, "contours": []},
+   "qsPea": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [[[150, 0], [200, 0], [200, 150], [100, 150], [100, 300], [50, 300], [50, 100], [150, 100]]]
+   },
+   "qsPea.wide": {"advance": 200, "lsb": 0, "width": 200, "contours": []},
+   "qsTea": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [[[100, 0], [150, 0], [150, 250], [200, 250], [200, 300], [50, 300], [50, 250], [100, 250]]]
+   },
+   "qsTea.half": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [[[100, 0], [150, 0], [150, 300], [50, 300], [50, 250], [100, 250]]]
+   },
+   "qsTea_qsOy": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [
+     [[100, 0], [150, 0], [150, 50], [250, 50], [250, 300], [50, 300], [50, 250], [100, 250]],
+     [[150, 100], [150, 250], [200, 250], [200, 100]]
+    ]
+   },
+   "qsOy": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [
+     [[150, -150], [200, -150], [200, 300], [50, 300], [50, 100], [150, 100]],
+     [[100, 150], [100, 250], [150, 250], [150, 150]]
+    ]
+   }
+  },
+  "names": [
+   [1, 0, 0, 1, "AbbotsMortonSpaceportSenior Sans Senior"],
+   [1, 0, 0, 2, "Regular"],
+   [1, 0, 0, 3, "FontBuilder:AbbotsMortonSpaceportSenior Sans Senior.Regular"],
+   [1, 0, 0, 4, "AbbotsMortonSpaceportSenior Sans Senior Regular"],
+   [1, 0, 0, 5, "Version 1.000"],
+   [1, 0, 0, 6, "AbbotsMortonSpaceportSeniorSansSenior-Regular"],
+   [3, 1, 1033, 1, "AbbotsMortonSpaceportSenior Sans Senior"],
+   [3, 1, 1033, 2, "Regular"],
+   [3, 1, 1033, 3, "FontBuilder:AbbotsMortonSpaceportSenior Sans Senior.Regular"],
+   [3, 1, 1033, 4, "AbbotsMortonSpaceportSenior Sans Senior Regular"],
+   [3, 1, 1033, 5, "Version 1.000"],
+   [3, 1, 1033, 6, "AbbotsMortonSpaceportSeniorSansSenior-Regular"]
+  ],
+  "head": {
+   "tableVersion": 1.0,
+   "fontRevision": 1.0,
+   "magicNumber": 1594834165,
+   "flags": 3,
+   "unitsPerEm": 550,
+   "created": 2082840000,
+   "modified": 2082840000,
+   "xMin": 50,
+   "yMin": -150,
+   "xMax": 250,
+   "yMax": 300,
+   "macStyle": 0,
+   "lowestRecPPEM": 3,
+   "fontDirectionHint": 2,
+   "indexToLocFormat": 0,
+   "glyphDataFormat": 0
+  },
+  "hhea": {
+   "tableVersion": 65536,
+   "ascent": 550,
+   "descent": -150,
+   "lineGap": 0,
+   "advanceWidthMax": 350,
+   "minLeftSideBearing": 50,
+   "minRightSideBearing": 0,
+   "xMaxExtent": 250,
+   "caretSlopeRise": 1,
+   "caretSlopeRun": 0,
+   "caretOffset": 0,
+   "reserved0": 0,
+   "reserved1": 0,
+   "reserved2": 0,
+   "reserved3": 0,
+   "metricDataFormat": 0,
+   "numberOfHMetrics": 11
+  },
+  "OS/2": {
+   "version": 4,
+   "xAvgCharWidth": 225,
+   "usWeightClass": 400,
+   "usWidthClass": 5,
+   "fsType": 0,
+   "ySubscriptXSize": 0,
+   "ySubscriptYSize": 0,
+   "ySubscriptXOffset": 0,
+   "ySubscriptYOffset": 0,
+   "ySuperscriptXSize": 0,
+   "ySuperscriptYSize": 0,
+   "ySuperscriptXOffset": 0,
+   "ySuperscriptYOffset": 0,
+   "yStrikeoutSize": 50,
+   "yStrikeoutPosition": 200,
+   "sFamilyClass": 0,
+   "panose": {
+    "bFamilyType": 0,
+    "bSerifStyle": 0,
+    "bWeight": 0,
+    "bProportion": 0,
+    "bContrast": 0,
+    "bStrokeVariation": 0,
+    "bArmStyle": 0,
+    "bLetterForm": 0,
+    "bMidline": 0,
+    "bXHeight": 0
+   },
+   "ulUnicodeRange1": 2147483651,
+   "ulUnicodeRange2": 268435456,
+   "ulUnicodeRange3": 0,
+   "ulUnicodeRange4": 0,
+   "achVendID": "????",
+   "fsSelection": 192,
+   "usFirstCharIndex": 32,
+   "usLastCharIndex": 59001,
+   "sTypoAscender": 550,
+   "sTypoDescender": -150,
+   "sTypoLineGap": 0,
+   "usWinAscent": 550,
+   "usWinDescent": 150,
+   "ulCodePageRange1": 0,
+   "ulCodePageRange2": 0,
+   "sxHeight": 300,
+   "sCapHeight": 400,
+   "usDefaultChar": 0,
+   "usBreakChar": 32,
+   "usMaxContext": 3
+  },
+  "CFF": {
+   "names": ["AbbotsMortonSpaceportSeniorSansSenior-Regular"],
+   "top": {
+    "FullName": "AbbotsMortonSpaceportSenior Sans Senior Regular",
+    "FamilyName": "AbbotsMortonSpaceportSenior Sans Senior",
+    "FontMatrix": [0.0018181818, 0, 0, 0.0018181818, 0, 0],
+    "FontBBox": [50, -150, 250, 300]
+   },
+   "private": {}
+  }
+ },
+ "Bold": {
+  "glyphs": {
+   ".notdef": {
+    "advance": 350,
+    "lsb": 50,
+    "width": 350,
+    "contours": [[[50, 0], [275, 0], [275, 250], [50, 250]]]
+   },
+   "space": {"advance": 350, "lsb": 0, "width": 350, "contours": []},
+   "periodcentered": {
+    "advance": 150,
+    "lsb": 50,
+    "width": 150,
+    "contours": [[[50, 150], [125, 150], [125, 200], [50, 200]]]
+   },
+   "periodcentered.lowered": {
+    "advance": 150,
+    "lsb": 50,
+    "width": 150,
+    "contours": [[[50, 100], [125, 100], [125, 150], [50, 150]]]
+   },
+   "uni200C": {"advance": 0, "lsb": 0, "width": 0, "contours": []},
+   "qsPea": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [[[150, 0], [225, 0], [225, 150], [125, 150], [125, 300], [50, 300], [50, 100], [150, 100]]]
+   },
+   "qsPea.wide": {"advance": 200, "lsb": 0, "width": 200, "contours": []},
+   "qsTea": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [[[100, 0], [175, 0], [175, 250], [225, 250], [225, 300], [50, 300], [50, 250], [100, 250]]]
+   },
+   "qsTea.half": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [[[100, 0], [175, 0], [175, 300], [50, 300], [50, 250], [100, 250]]]
+   },
+   "qsTea_qsOy": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [
+     [[100, 0], [175, 0], [175, 50], [275, 50], [275, 300], [50, 300], [50, 250], [100, 250]],
+     [[175, 100], [175, 250], [200, 250], [200, 100]]
+    ]
+   },
+   "qsOy": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [
+     [[150, -150], [225, -150], [225, 300], [50, 300], [50, 100], [150, 100]],
+     [[125, 150], [125, 250], [150, 250], [150, 150]]
+    ]
+   }
+  },
+  "names": [
+   [1, 0, 0, 1, "AbbotsMortonSpaceportSenior Sans Senior"],
+   [1, 0, 0, 2, "Bold"],
+   [1, 0, 0, 3, "FontBuilder:AbbotsMortonSpaceportSenior Sans Senior.Bold"],
+   [1, 0, 0, 4, "AbbotsMortonSpaceportSenior Sans Senior Bold"],
+   [1, 0, 0, 5, "Version 1.000"],
+   [1, 0, 0, 6, "AbbotsMortonSpaceportSeniorSansSenior-Bold"],
+   [3, 1, 1033, 1, "AbbotsMortonSpaceportSenior Sans Senior"],
+   [3, 1, 1033, 2, "Bold"],
+   [3, 1, 1033, 3, "FontBuilder:AbbotsMortonSpaceportSenior Sans Senior.Bold"],
+   [3, 1, 1033, 4, "AbbotsMortonSpaceportSenior Sans Senior Bold"],
+   [3, 1, 1033, 5, "Version 1.000"],
+   [3, 1, 1033, 6, "AbbotsMortonSpaceportSeniorSansSenior-Bold"]
+  ],
+  "head": {
+   "tableVersion": 1.0,
+   "fontRevision": 1.0,
+   "magicNumber": 1594834165,
+   "flags": 3,
+   "unitsPerEm": 550,
+   "created": 2082840000,
+   "modified": 2082840000,
+   "xMin": 50,
+   "yMin": -150,
+   "xMax": 275,
+   "yMax": 300,
+   "macStyle": 1,
+   "lowestRecPPEM": 3,
+   "fontDirectionHint": 2,
+   "indexToLocFormat": 0,
+   "glyphDataFormat": 0
+  },
+  "hhea": {
+   "tableVersion": 65536,
+   "ascent": 550,
+   "descent": -150,
+   "lineGap": 0,
+   "advanceWidthMax": 350,
+   "minLeftSideBearing": 50,
+   "minRightSideBearing": -25,
+   "xMaxExtent": 275,
+   "caretSlopeRise": 1,
+   "caretSlopeRun": 0,
+   "caretOffset": 0,
+   "reserved0": 0,
+   "reserved1": 0,
+   "reserved2": 0,
+   "reserved3": 0,
+   "metricDataFormat": 0,
+   "numberOfHMetrics": 11
+  },
+  "OS/2": {
+   "version": 4,
+   "xAvgCharWidth": 225,
+   "usWeightClass": 400,
+   "usWidthClass": 5,
+   "fsType": 0,
+   "ySubscriptXSize": 0,
+   "ySubscriptYSize": 0,
+   "ySubscriptXOffset": 0,
+   "ySubscriptYOffset": 0,
+   "ySuperscriptXSize": 0,
+   "ySuperscriptYSize": 0,
+   "ySuperscriptXOffset": 0,
+   "ySuperscriptYOffset": 0,
+   "yStrikeoutSize": 50,
+   "yStrikeoutPosition": 200,
+   "sFamilyClass": 0,
+   "panose": {
+    "bFamilyType": 0,
+    "bSerifStyle": 0,
+    "bWeight": 0,
+    "bProportion": 0,
+    "bContrast": 0,
+    "bStrokeVariation": 0,
+    "bArmStyle": 0,
+    "bLetterForm": 0,
+    "bMidline": 0,
+    "bXHeight": 0
+   },
+   "ulUnicodeRange1": 2147483651,
+   "ulUnicodeRange2": 268435456,
+   "ulUnicodeRange3": 0,
+   "ulUnicodeRange4": 0,
+   "achVendID": "????",
+   "fsSelection": 160,
+   "usFirstCharIndex": 32,
+   "usLastCharIndex": 59001,
+   "sTypoAscender": 550,
+   "sTypoDescender": -150,
+   "sTypoLineGap": 0,
+   "usWinAscent": 550,
+   "usWinDescent": 150,
+   "ulCodePageRange1": 0,
+   "ulCodePageRange2": 0,
+   "sxHeight": 300,
+   "sCapHeight": 400,
+   "usDefaultChar": 0,
+   "usBreakChar": 32,
+   "usMaxContext": 3
+  },
+  "CFF": {
+   "names": ["AbbotsMortonSpaceportSeniorSansSenior-Bold"],
+   "top": {
+    "FullName": "AbbotsMortonSpaceportSenior Sans Senior Bold",
+    "FamilyName": "AbbotsMortonSpaceportSenior Sans Senior",
+    "FontMatrix": [0.0018181818, 0, 0, 0.0018181818, 0, 0],
+    "FontBBox": [50, -150, 275, 300]
+   },
+   "private": {}
+  }
+ }
+}

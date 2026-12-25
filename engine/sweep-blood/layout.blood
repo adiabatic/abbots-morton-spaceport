@@ -1,0 +1,157 @@
+// What the pin checker reads of a font's tables: the glyph order of a CFF font ([`glyph_order`]), the feature tags of its GSUB or GPOS table ([`feature_tags`]), the lookups a feature references ([`feature_lookups`]), and the junctions its GPOS `curs` feature defines ([`JunctionClassifier`]).
+//
+// [`JunctionClassifier`] follows the `curs` feature to its lookups and records, for each, the glyphs with an exit anchor and those with an entry anchor. It refuses a font unless `curs` has exactly four lookups, each a cursive one (inside an extension lookup or not) whose anchors all lie at one Y, a whole number of pixels, that no other lookup has. Two glyphs join at each height whose lookup holds the left one's exit and the right one's entry, and break where there is none. Which neighbors are a junction is the caller's to say: two glyphs of one cluster are the inside of a ligature.
+namespace ams_sweep
+
+/// Font units per pixel, which an anchor's Y is a whole multiple of.
+pub const PIXEL_SIZE: i64 = 50
+
+/// How many `curs` lookups a font has.
+priv const CURSIVE_HEIGHTS: u64 = 4
+
+priv fn feature_records(f: FontFile, table: LayoutTable) -> TableSpan fails { SweepError } {
+    let read = try {
+        let layout = f.layout(table)?
+        f.feature_list(layout)?
+    }
+    match read {
+        .Ok(list) => list,
+        .Err(fault) => { fail sweep_failure("the font's ${table.tag()} table: ${fault.message}") },
+    }
+}
+
+/// The feature tags of a layout table, one for each feature record, in the table's order.
+pub fn feature_tags(f: FontFile, table: LayoutTable) -> Vec<str> fails { SweepError } {
+    let list = feature_records(f, table)?
+    let out: Vec<str> = []
+    for at in 0..f.feature_count(list) { out.push(tag_text(f.feature_tag(list, at))) }
+    out
+}
+
+/// The lookup indices the feature records with a tag reference, ascending, each once.
+pub fn feature_lookups(f: FontFile, table: LayoutTable, tag: str) -> Vec<u64> fails { SweepError } {
+    let list = feature_records(f, table)?
+    let wanted = tag_number(tag)
+    let out: Vec<u64> = []
+    for at in 0..f.feature_count(list) {
+        if f.feature_tag(list, at) != wanted { continue }
+        f.push_feature_lookups(list, at, mut out) catch { FontFault { message } => fail sweep_failure("the ${table.tag()} feature $tag: $message") }
+    }
+    out.sort()
+    out.dedup()
+    out
+}
+
+/// The name of each glyph of a CFF font, by glyph id, as fontTools' `TTFont.getGlyphOrder` reads it.
+pub fn glyph_order(f: FontFile) -> Vec<str> fails { SweepError } {
+    let table = f.cff() catch { FontFault { message } => fail sweep_failure("the font's CFF table, the only glyph order this reader reads: $message") }
+    let .Some(ids) = f.glyph_string_ids(table) else { fail sweep_failure("the font's CFF table has no charset this reader reads") }
+    let out: Vec<str> = Vec.with_capacity(ids.len())
+    for glyph in 0..ids.len() {
+        let .Some(name) = f.cff_string(table, ids[glyph]) else { fail sweep_failure("the font's CFF charset names no glyph $glyph") }
+        out.push(name)
+    }
+    out
+}
+
+/// The heights at which each glyph of a font enters and exits a join.
+pub struct JunctionClassifier {
+    /// The four heights, in pixels, ascending.
+    pub heights: Vec<i64>,
+    /// By glyph id: bit `i` for an exit at `heights[i]`, and bit `i + 4` for an entry there. The list ends at the last glyph with either.
+    priv reach: Vec<u8>,
+}
+
+/// One `curs` lookup's height and glyphs.
+priv struct CursiveLookup {
+    height: i64,
+    entries: Vec<u64>,
+    exits: Vec<u64>,
+}
+
+/// Reads one `curs` lookup's anchors.
+priv fn read_cursive_lookup(f: FontFile, lookups: LookupList, index: u64) -> CursiveLookup fails { SweepError, FontFault } {
+    let lookup = f.position_lookup(lookups, index)?
+    let subtables = f.position_subtables(lookup)?
+    if subtables.kind != CURSIVE_LOOKUP {
+        let kind = if subtables.kind == 0 { "an extension lookup with no subtables" } else { "LookupType ${subtables.kind}" }
+        fail sweep_failure("'curs' lookup $index is $kind, expected 3 (cursive)")
+    }
+    let entries: Vec<u64> = []
+    let exits: Vec<u64> = []
+    let ys: Vec<i64> = []
+    let glyphs: Vec<u64> = []
+    for at in 0..subtables.count {
+        let subtable = f.cursive_subtable(subtables, at)?
+        if subtable.format != 1 { fail sweep_failure("'curs' lookup $index has a format 2 subtable, which this reader does not read") }
+        f.cursive_glyphs(subtable, mut glyphs)?
+        for record in 0..glyphs.len() {
+            if f.cursive_anchor(subtable, record, .Entry)? is .Some(anchor) {
+                ys.push(anchor.y)
+                entries.push(glyphs[record])
+            }
+            if f.cursive_anchor(subtable, record, .Exit)? is .Some(anchor) {
+                ys.push(anchor.y)
+                exits.push(glyphs[record])
+            }
+        }
+    }
+    ys.sort()
+    ys.dedup()
+    if ys.len() != 1 { fail sweep_failure("'curs' lookup $index anchors are not uniform in Y: ${std.text.show(ys)}") }
+    if ys[0] % PIXEL_SIZE != 0 { fail sweep_failure("'curs' lookup $index anchor Y ${ys[0]} is not a whole pixel") }
+    CursiveLookup { height: ys[0] / PIXEL_SIZE, entries, exits }
+}
+
+/// Reads the junctions a font's `curs` feature defines.
+pub fn JunctionClassifier.of(f: FontFile) -> JunctionClassifier fails { SweepError } {
+    let indices = feature_lookups(f, .Gpos, "curs")?
+    if indices.is_empty() { fail sweep_failure("font has no GPOS 'curs' feature") }
+    let gpos = f.layout(.Gpos) catch { FontFault { message } => fail sweep_failure("the font's GPOS table: $message") }
+    let lookups = f.position_lookups(gpos) catch { FontFault { message } => fail sweep_failure("the GPOS lookup list: $message") }
+    let found: Vec<CursiveLookup> = []
+    for index in indices {
+        let read = read_cursive_lookup(f, lookups, index) catch {
+            FontFault { message } => fail sweep_failure("'curs' lookup $index: $message"),
+            SweepError { message } => fail sweep_failure(message),
+        }
+        for other in found { if other.height == read.height { fail sweep_failure("two 'curs' lookups share height ${read.height}") } }
+        found.push(read)
+    }
+    if found.len() != CURSIVE_HEIGHTS { fail sweep_failure("expected exactly four 'curs' lookups, found ${found.len()}") }
+    found.sort_by() { a, b => a.height.cmp(b.height) }
+    let out = JunctionClassifier { heights: [], reach: [] }
+    for at in 0..found.len() {
+        out.heights.push(found[at].height)
+        for glyph in found[at].exits { out.mark(glyph, at) }
+        for glyph in found[at].entries { out.mark(glyph, at + CURSIVE_HEIGHTS) }
+    }
+    out
+}
+
+priv fn JunctionClassifier.mark(mut c: JunctionClassifier, glyph: u64, bit: u64) {
+    c.reach.resize_u8(std.num.max(c.reach.len(), glyph + 1), 0)
+    c.reach[glyph] = c.reach[glyph] | (1 << bit.to_u8())
+}
+
+/// The heights two adjacent glyphs join at: bit `i` for `heights[i]`, and 0 for a break.
+@inline
+pub fn JunctionClassifier.joins(c: JunctionClassifier, left: u64, right: u64) -> u8 {
+    if left >= c.reach.len() || right >= c.reach.len() { return 0 }
+    c.reach[left] & 15 & (c.reach[right] >> 4)
+}
+
+/// The junction [`JunctionClassifier.joins`] gave as text: `y0+y5`, or `break`.
+pub fn JunctionClassifier.join_text(c: JunctionClassifier, joins: u8) -> str {
+    if joins == 0 { return "break" }
+    let out: str = ""
+    for at in 0..c.heights.len() {
+        if (joins >> at.to_u8()) & 1 == 0 { continue }
+        if !out.is_empty() { out.push("+") }
+        out.push("y${c.heights[at]}")
+    }
+    out
+}
+
+/// The junction between two adjacent glyphs as text.
+pub fn JunctionClassifier.classify(c: JunctionClassifier, left: u64, right: u64) -> str { c.join_text(c.joins(left, right)) }

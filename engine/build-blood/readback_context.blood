@@ -1,0 +1,271 @@
+// What every check of read-back reads and writes: the glyph names and the order messages give them in, the glyph sets the checks compare, and the divergences found so far; and the readers of the JSON values that read-back is handed.
+namespace ams_build
+
+pub const READ_PIXEL: i64 = 50
+
+pub const ZWNJ_GLYPH: str = "uni200C"
+
+/// The glyphs that stand between words, in the order the report names them.
+pub const READ_BOUNDARY_GLYPHS: [str; 2] = ["uni200C", "space"]
+
+/// The limit of a message that lists every glyph.
+pub const EVERY_NAME: u64 = 0xFFFF_FFFF
+
+/// The glyph sets read-back compares, each in ascending order with no glyph twice, so that two sets are equal exactly when their ids are, and a set may be searched by halving. The id 0 is the set of no glyph.
+pub struct ReadSets {
+    priv pool: ams_kernel.ListPool<u32>,
+}
+
+pub fn ReadSets.new() -> ReadSets { ReadSets { pool: ams_kernel.ListPool.new() } }
+
+/// How many sets there are, the empty one among them.
+pub fn ReadSets.len(s: ReadSets) -> u64 { s.pool.len() }
+
+/// The glyphs of a set, in ascending order.
+@inline
+pub fn ReadSets.get(s: ReadSets, set: u32) -> [u32] from { s } { s.pool.get(set) }
+
+/// The set of some glyphs, which may come in any order and more than once: a coverage may list its glyphs out of order.
+pub fn ReadSets.set_of(mut s: ReadSets, glyphs: [u32]) -> u32 {
+    for at in 1..glyphs.len() { if glyphs[at - 1] >= glyphs[at] { return s.pool.intern(ordered(glyphs)) } }
+    s.pool.intern(glyphs)
+}
+
+pub struct ReadCtx {
+    pub glyphs: OtfGlyphs,
+    pub ranks: Vec<u32>,
+    pub sets: ReadSets,
+    /// Every glyph of the font's glyph order.
+    pub all: u32,
+    /// `uni200C`, which has a place among the glyphs whether or not the font holds it.
+    pub zwnj: u32,
+    pub divergences: Vec<str>,
+}
+
+pub fn ReadCtx.new(move glyphs: OtfGlyphs, move sets: ReadSets) -> ReadCtx {
+    let zwnj = glyphs.intern(ZWNJ_GLYPH)
+    let ranks = glyphs.ranks()
+    let every: Vec<u32> = Vec.with_capacity(glyphs.order)
+    for glyph in 0..glyphs.order { every.push(list_place(glyph)) }
+    let all = sets.set_of(every)
+    ReadCtx { glyphs, ranks, sets, all, zwnj, divergences: [] }
+}
+
+pub fn ReadCtx.diverge(mut ctx: ReadCtx, move message: str) { ctx.divergences.push(message) }
+
+@inline
+pub fn ReadCtx.name(ctx: ReadCtx, glyph: u32) -> view str from { ctx } { ctx.glyphs.name(glyph) }
+
+/// Whether the font holds a glyph.
+@inline
+pub fn ReadCtx.holds(ctx: ReadCtx, glyph: u32) -> bool { glyph.to_u64() < ctx.glyphs.order }
+
+/// Glyphs in the order of their names, each once.
+pub fn ReadCtx.sorted(ctx: ReadCtx, glyphs: [u32]) -> Vec<u32> {
+    let found = glyphs.to_vec()
+    found.sort_by() { a, b => ctx.ranks[a].cmp(ctx.ranks[b]) }
+    found.dedup()
+    found
+}
+
+/// `repr` of the names of the first `limit` glyphs, in the order given.
+pub fn ReadCtx.names(ctx: ReadCtx, glyphs: [u32], limit: u64) -> str {
+    let out = "["
+    for at in 0..std.num.min(glyphs.len(), limit) {
+        if at > 0 { out.push(", ") }
+        out.push(repr_text(ctx.name(glyphs[at])))
+    }
+    out.push("]")
+    out
+}
+
+/// `repr(sorted(glyphs)[:limit])`.
+pub fn ReadCtx.sorted_names(ctx: ReadCtx, glyphs: [u32], limit: u64) -> str { ctx.names(ctx.sorted(glyphs), limit) }
+
+/// The names of glyphs with a space between two.
+pub fn ReadCtx.joined(ctx: ReadCtx, glyphs: [u32]) -> str {
+    let out = ""
+    for at in 0..glyphs.len() {
+        if at > 0 { out.push(" ") }
+        out.push(ctx.name(glyphs[at]))
+    }
+    out
+}
+
+/// Each slot's names in order in braces, the slots in brackets.
+pub fn ReadCtx.slots_text(ctx: ReadCtx, slots: [u32]) -> str {
+    let out = "["
+    for at in 0..slots.len() {
+        if at > 0 { out.push(", ") }
+        out.push("{")
+        out.push(ctx.joined(ctx.sorted(ctx.sets.get(slots[at]))))
+        out.push("}")
+    }
+    out.push("]")
+    out
+}
+
+pub fn ReadCtx.singleton(mut ctx: ReadCtx, glyph: u32) -> u32 { ctx.sets.set_of([glyph]) }
+
+@inline
+pub fn ReadCtx.set_len(ctx: ReadCtx, set: u32) -> u64 { ctx.sets.get(set).len() }
+
+@inline
+pub fn ReadCtx.set_holds(ctx: ReadCtx, set: u32, glyph: u32) -> bool { run_holds(ctx.sets.get(set), glyph) }
+
+/// Whether every glyph of `part` is in `whole`.
+pub fn ReadCtx.set_within(ctx: ReadCtx, part: u32, whole: u32) -> bool {
+    if part == whole { return true }
+    let held = ctx.sets.get(whole)
+    for glyph in ctx.sets.get(part) { if !run_holds(held, glyph) { return false } }
+    true
+}
+
+pub fn ReadCtx.sets_meet(ctx: ReadCtx, one: u32, other: u32) -> bool {
+    let a = ctx.sets.get(one)
+    let b = ctx.sets.get(other)
+    if a.len() > b.len() {
+        for glyph in b { if run_holds(a, glyph) { return true } }
+    } else {
+        for glyph in a { if run_holds(b, glyph) { return true } }
+    }
+    false
+}
+
+pub fn push_items<T: std.Copy + std.Storable>(mut to: Vec<T>, from: [T]) { for item in from { to.push(item.clone()) } }
+
+/// The glyphs in ascending order, each once.
+pub fn ordered(glyphs: [u32]) -> Vec<u32> {
+    let found = glyphs.to_vec()
+    found.sort()
+    found.dedup()
+    found
+}
+
+/// Whether a run in ascending order holds a glyph.
+pub fn run_holds(run: [u32], glyph: u32) -> bool {
+    let at = run_place(run, glyph)
+    at < run.len() && run[at] == glyph
+}
+
+/// The place of a glyph in an ascending run, or of the first glyph past it.
+pub fn run_place(run: [u32], glyph: u32) -> u64 {
+    let low: u64 = 0
+    let high = run.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if run[middle] < glyph { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+/// The glyphs two ascending runs both hold.
+pub fn run_shared(one: [u32], other: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let a: u64 = 0
+    let b: u64 = 0
+    while a < one.len() && b < other.len() {
+        if one[a] == other[b] {
+            out.push(one[a])
+            a += 1
+            b += 1
+        } else if one[a] < other[b] {
+            a += 1
+        } else {
+            b += 1
+        }
+    }
+    out
+}
+
+/// The glyphs of an ascending run that another lacks.
+pub fn run_without(one: [u32], other: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for glyph in one { if !run_holds(other, glyph) { out.push(glyph) } }
+    out
+}
+
+/// An integer's digits with a comma between thousands.
+pub fn with_thousands(digits: str) -> str {
+    let out: str = ""
+    let start: u64 = if digits.starts_with("-") { 1 } else { 0 }
+    out.push(digits[0..start])
+    for at in start..digits.len() {
+        if at > start && (digits.len() - at) % 3 == 0 { out.push(",") }
+        out.push(digits[at..at + 1])
+    }
+    out
+}
+
+pub fn thousands(value: i64) -> str { with_thousands("$value") }
+
+/// `repr` of a list of integers.
+pub fn repr_ints(values: [i64]) -> str {
+    let out = "["
+    for at in 0..values.len() {
+        if at > 0 { out.push(", ") }
+        out.push("${values[at]}")
+    }
+    out.push("]")
+    out
+}
+
+pub fn repr_indices(values: [u16]) -> str {
+    let wide: Vec<i64> = []
+    for value in values { wide.push(value.to_i64()) }
+    repr_ints(wide)
+}
+
+/// `repr` of a rule's records as pairs of a sequence index and a lookup index.
+pub fn repr_records(records: [OtfRecord]) -> str {
+    let pairs: Vec<(i64, i64)> = []
+    for record in records { pairs.push((record.sequence.to_i64(), record.lookup.to_i64())) }
+    repr_pairs(pairs)
+}
+
+/// A number that is written as an integer of 64 bits.
+pub fn held_integer(doc: ams_kernel.Json, node: u32, what: str) -> i64 fails { BuildError } {
+    if doc.kind(node) == .Number {
+        let read: Option<i64> = try std.num.parse_i64(doc.text(node))
+        if read is .Some(number) { return number }
+    }
+    fail build_failure("$what is ${ams_sweep.shape_of(doc, node)}, not an integer within 64 bits")
+}
+
+/// Whether a text holds a character past U+00FF.
+pub fn is_past_latin(name: str) -> bool {
+    // A character past U+00FF starts with a byte of 0xC4 or more in UTF-8.
+    for at in 0..name.len() { if name.byte(at) >= 0xC4 { return true } }
+    false
+}
+
+/// The glyph a plan or a request names. No rune file spells a name with a character past U+00FF, and `repr` of one would need Python's Unicode database.
+pub fn named_glyph(name: str, what: str, mut glyphs: OtfGlyphs) -> u32 fails { BuildError } {
+    if is_past_latin(name) { fail build_failure("$what ${ams_kernel.debug_str(name)} holds a character past U+00FF, which no rune file spells") }
+    glyphs.intern(name)
+}
+
+pub fn held_glyph(doc: ams_kernel.Json, node: u32, what: str, mut glyphs: OtfGlyphs) -> u32 fails { BuildError } {
+    if doc.kind(node) == .String && !is_past_latin(doc.text(node)) { return glyphs.intern(doc.text(node)) }
+    named_glyph(request_text(doc, node, what)?, what, mut glyphs)?
+}
+
+/// Adds the glyphs of a list to `out`. A message names a glyph by its place in `what`.
+pub fn push_held_glyphs(doc: ams_kernel.Json, node: u32, what: str, mut glyphs: OtfGlyphs, mut out: Vec<u32>) fails { BuildError } {
+    check_items(doc, node, what)?
+    for at in 0..doc.len(node) {
+        let item = doc.item(node, at)
+        // The place is spelled only for a name that is refused.
+        let fits = doc.kind(item) == .String && !is_past_latin(doc.text(item))
+        out.push(held_glyph(doc, item, if fits { what } else { "$what[$at]" }, mut glyphs)?)
+    }
+}
+
+/// Refuses a path the system cannot take.
+pub fn check_read_path(path: str) fails { BuildError } { if path.contains("\0") { fail build_failure("$path: file name contained an unexpected NUL byte") } }
+
+/// Reads a text file.
+pub fn read_text_at(path: str) -> str needs { std.sys.Fs } fails { BuildError } {
+    check_read_path(path)?
+    ams_kernel.read_file(path) catch { ams_kernel.RunError { message, .. } => fail build_failure(message) }
+}

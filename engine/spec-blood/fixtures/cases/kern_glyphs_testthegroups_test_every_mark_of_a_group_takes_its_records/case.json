@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern_glyphs.py::TestTheGroups::test_every_mark_of_a_group_takes_its_records",
+ "omissions": false
+}

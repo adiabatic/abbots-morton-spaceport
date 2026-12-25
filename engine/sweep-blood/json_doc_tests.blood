@@ -1,0 +1,112 @@
+// The held JSON document: what the reader takes and refuses, how a document is built, and how its values compare.
+namespace ams_sweep
+
+priv fn doc_of(text: str) -> JsonDoc fails { SweepError } { parse_py(std.bytes.of_str(text), .Refuse)? }
+
+/// What the reader says of a document it refuses.
+priv fn doc_refusal(bytes: [u8], dups: Dups) -> str {
+    let tried = try parse_py(bytes.to_vec(), dups)
+    match tried {
+        .Ok(doc) => "read as ${doc.dumps(COMPACT)}",
+        .Err(error) => error.message.clone(),
+    }
+}
+
+test "a document reads in its own order, its escapes decoded" {
+    let doc = doc_of("{\"b\": 1, \"a\\u00b7\\n\": [true, null, \"x\\ud83d\\ude00/\\/\"], \"c\": {\"z\": 0.5, \"y\": -2}}")?
+    assert doc.dumps(dumps_form(false, .None)) == "{\"b\": 1, \"a·\\n\": [true, null, \"x\u{1F600}//\"], \"c\": {\"z\": 0.5, \"y\": -2}}"
+    let .Some(list) = doc.get(0, "a·\n") else { assert false; return }
+    assert doc.len(list) == 3 && doc.kind(doc.first(list)) == .True && doc.is(doc.after(list) - 1, "x\u{1F600}//")
+    let .Some(inner) = doc.get(0, "c") else { assert false; return }
+    assert doc.as_int(doc.get(inner, "y") ?? 0) == .Some(-2) && doc.get(inner, "b").is_none() && doc.get(list, "b").is_none() && doc.after(0) == doc.after(inner)
+}
+
+test "a repeated key is refused, or keeps its first place and takes its last value" {
+    let text = b"{\"a\": [1, {\"k\": 2}], \"b\": {\"c\": [3]}, \"a\": {\"d\": [4, 5]}, \"e\": 6, \"b\": 7}"
+    assert parse_py(text.to_vec(), .LastWins)?.dumps(COMPACT) == "{\"a\":{\"d\":[4,5]},\"b\":7,\"e\":6}"
+    assert doc_refusal(text, .Refuse) == "a mapping holds the key \"a\" twice at line 1 column 56"
+    // Past the keys that are compared one by one.
+    let many = "{"
+    for at in 0..60 { many.push("\"k$at\":$at,") }
+    many.push("\"k50\":\"last\",\"k3\":\"last\"}")
+    let doc = parse_py(std.bytes.of_str(many), .LastWins)?
+    assert doc.len(0) == 60 && doc.is(doc.get(0, "k50") ?? 0, "last") && doc.is(doc.get(0, "k3") ?? 0, "last") && doc.as_int(doc.get(0, "k59") ?? 0) == .Some(59)
+}
+
+test "what no writer writes is refused where it stands" {
+    for (text, message) in [
+        ("NaN", "expected value at line 1 column 1"),
+        ("[1,\n Infinity]", "expected value at line 2 column 2"),
+        ("\"\\ud800\"", "unexpected end of hex escape at line 1 column 8"),
+        ("{} x", "trailing characters at line 1 column 4"),
+        ("[1,]", "trailing comma at line 1 column 4"),
+        ("{\"a\" 1}", "expected `:` at line 1 column 6"),
+        ("01", "invalid number at line 1 column 2"),
+        ("[\"a\\nb\", nul]", "expected ident at line 1 column 13"),
+        ("[\"a\\nb\"", "EOF while parsing a list at line 1 column 7"),
+    ] { assert doc_refusal(text, .LastWins) == message }
+    assert doc_refusal([0xEF, 0xBB, 0xBF, '{', '}'], .Refuse) == "expected value at line 1 column 1"
+    assert doc_refusal(['"', 'a', 0xFF, 'b', '"'], .Refuse) == "invalid unicode code point at line 1 column 3"
+    let deep = ""
+    for _ in 0..128 { deep.push("[") }
+    assert doc_refusal(deep, .Refuse) == "recursion limit exceeded at line 1 column 128" && doc_refusal(deep[0..127], .Refuse) == "EOF while parsing a list at line 1 column 127"
+}
+
+test "a built document reads and writes as a read one, and a value is copied or replaced in it" {
+    let doc = JsonDoc.new()
+    let _ = doc.begin_map()
+    doc.key("list")
+    let list = doc.begin_list()
+    let _ = doc.add_int(-3)
+    let _ = doc.add_opt_text(.None)
+    let _ = doc.add_bool(false)
+    doc.end_list()
+    doc.key("digest")
+    let digest = doc.add_null()
+    doc.key("cost")
+    let _ = doc.add_tenths(125)
+    doc.key("names")
+    let _ = doc.add_texts(["a", "é"])
+    doc.end_map()
+    doc.set_text(digest, "ab")
+    assert doc.dumps(COMPACT) == "{\"list\":[-3,null,false],\"digest\":\"ab\",\"cost\":12.5,\"names\":[\"a\",\"\\u00e9\"]}" && doc.len(0) == 4
+    let other = JsonDoc.new()
+    let _ = other.begin_list()
+    let _ = other.add_value(doc, list)
+    let copy = other.add_value(doc, 0)
+    other.end_list()
+    assert other.len(0) == 2 && other.dumps_value(copy, COMPACT) == doc.dumps(COMPACT) && other.after(copy) == other.after(0)
+}
+
+test "values compare and count as false as in Python" {
+    let doc = doc_of("[1, 1.0, true, \"1\", null, \"\", {\"a\": 1, \"b\": [null]}, {\"b\": [null], \"a\": 1.0}, {}, -0.0, 9007199254740993, 9007199254740992.0, 9007199254740992, 9223372036854775807, 9223372036854775808.0, 1.5]")?
+    let at: Vec<u32> = []
+    let next = doc.first(0)
+    while next < doc.after(0) {
+        at.push(next)
+        next = doc.after(next)
+    }
+    let alike: [(u64, u64); 5] = [(0, 1), (0, 2), (1, 2), (6, 7), (11, 12)]
+    for (one, other) in alike { assert py_eq(doc, at[one], doc, at[other]) && py_eq(doc, at[other], doc, at[one]) }
+    let unlike: [(u64, u64); 7] = [(0, 3), (4, 5), (6, 8), (10, 11), (13, 14), (0, 15), (4, 9)]
+    for (one, other) in unlike { assert !py_eq(doc, at[one], doc, at[other]) && !py_eq(doc, at[other], doc, at[one]) }
+    for one in 0..at.len() { assert doc.falsy(at[one]) == (one == 4 || one == 5 || one == 8 || one == 9) }
+    assert doc.py_str(at[2]) == "True" && doc.py_str(at[3]) == "1" && doc.py_str(at[4]) == "None" && doc.py_str(at[7]) == "{\"b\": [null], \"a\": 1.0}"
+}
+
+test "an integer past 64 bits is refused, or stands as no integer where any is taken" {
+    let text = std.bytes.of_str("[9223372036854775807, 9223372036854775808]")
+    for dups in [Dups.Refuse, Dups.LastWins] { assert doc_refusal(text, dups) == "the integer 9223372036854775808 is past what this reader holds at line 1 column 41" }
+    let doc = parse_py(text.clone(), .LastWinsAnyInteger)?
+    assert doc.as_int(doc.first(0)) == .Some(std.i64.MAX) && doc.as_int(doc.after(doc.first(0))).is_none()
+}
+
+test "a zero with a sign is an integer to a reader of Python's numbers, and no count to one of counts" {
+    let text = std.bytes.of_str("[-0, 0, -1]")
+    for (dups, zero) in [(Dups.Refuse, true), (Dups.LastWins, true), (Dups.LastWinsAnyInteger, false)] {
+        let doc = parse_py(text.clone(), dups)?
+        let signed = doc.first(0)
+        let plain = doc.after(signed)
+        assert (doc.as_int(signed) == .Some(0)) == zero && doc.as_int(plain) == .Some(0) && doc.as_int(doc.after(plain)) == .Some(-1)
+    }
+}

@@ -1188,6 +1188,7 @@ CONFTEST_EDGES = {
         "engine/tools/closure_record.py",
         "engine/tools/cycle_paths.py",
         "engine/tools/cycle_timings.py",
+        "engine/tools/programs.py",
     },
 }
 

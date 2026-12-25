@@ -1,0 +1,55 @@
+// Texts as the command line and its files write them: code points in hexadecimal.
+namespace ams_sweep
+
+/// Whether a number is a Unicode scalar value.
+pub fn is_scalar(c: u64) -> bool { c <= 0x10FFFF && !(c >= 0xD800 && c <= 0xDFFF) }
+
+/// A code point in hexadecimal digits of either case, with a plus sign before them or none, or None where a word is no such thing.
+pub fn parse_hex_point(word: str) -> Option<u32> {
+    let start: u64 = if word.starts_with("+") { 1 } else { 0 }
+    if word.len() == start { return .None }
+    let out: u64 = 0
+    for at in start..word.len() {
+        let b = word.byte(at)
+        let digit: u64 = if b >= '0' && b <= '9' { (b - '0').to_u64() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u64() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u64() + 10 } else { return .None }
+        out = out * 16 + digit
+        if out > 0x10FFFF { return .None }
+    }
+    if is_scalar(out) { .Some(out.to_u32()) } else { .None }
+}
+
+/// Reads a line of code points separated by spaces into `out`, in place of what it held.
+pub fn read_codepoints(line: str, mut out: Vec<u32>) fails { SweepError } {
+    out.clear()
+    for word in line.split(" ") {
+        if word.is_empty() { continue }
+        let .Some(point) = parse_hex_point(word) else { fail sweep_failure("${ams_kernel.debug_str(word)} is not a code point in hexadecimal") }
+        out.push(point)
+    }
+}
+
+/// Where the line that starts at `start` ends: the end of its text, before a `\n` or `\r\n`, and the start of the line after it. A text that ends in a line's end has no empty line after it.
+pub fn line_end(text: str, start: u64) -> (u64, u64) {
+    let end = text.find_from("\n", start) catch { std.NotFound {} => { return (text.len(), text.len()) } }
+    (if end > start && text.byte(end - 1) == '\r' { end - 1 } else { end }, end + 1)
+}
+
+/// The lines of a text, each without its end.
+pub fn lines_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    while start < text.len() {
+        let (end, next) = line_end(text, start)
+        out.push(text[start..end].clone())
+        start = next
+    }
+    out
+}
+
+test "a line of code points" {
+    let out: Vec<u32> = [7]
+    read_codepoints(" E650  200c +20", mut out)?
+    assert out == [0xE650, 0x200C, 0x20]
+    for word in ["", "+", "g", "D800", "110000", "-1", "100000000000000000000"] { assert parse_hex_point(word).is_none() }
+    assert lines_of("a\r\n\nb") == ["a", "", "b"] && lines_of("a\n") == ["a"] && lines_of("").is_empty()
+}

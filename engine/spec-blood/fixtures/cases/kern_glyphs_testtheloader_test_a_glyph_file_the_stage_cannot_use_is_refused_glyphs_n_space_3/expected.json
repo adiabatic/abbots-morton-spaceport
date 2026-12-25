@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "punctuation.yaml:5 at glyphs.space.kern: 'space' carries a `kern:` list, but the registry's kern_glyphs does not list it",
+  "issues": [
+   {
+    "file": "punctuation.yaml",
+    "path": "glyphs.space.kern",
+    "line": 5,
+    "message": "'space' carries a `kern:` list, but the registry's kern_glyphs does not list it"
+   }
+  ]
+ }
+}

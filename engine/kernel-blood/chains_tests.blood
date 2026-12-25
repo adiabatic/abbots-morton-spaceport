@@ -1,0 +1,209 @@
+// The row chains against a plain breadth-first search from row to row.
+namespace ams_kernel
+
+/// The labels of a row as the search below reads them: the input, the left, the four right slots and the outcome.
+priv fn seven_labels(g: Grain, row: u32) -> Vec<u16> {
+    let out = g.key(row).list()
+    out.push(g.outcome(row))
+    out
+}
+
+/// Whether one row can stand right after another in a text: it is the letter after it with the other's outcome on its left, and the slots both rows carry hold the same.
+priv fn follows(g: Grain, row: Vec<u16>, next: Vec<u16>) -> bool {
+    if g.order.is_boundary(row[2]) || next[0] != row[2] || next[1] != row[6] || next[2] != row[3] { return false }
+    for slot in 4u64..6 {
+        if row[slot] == g.order.na || next[slot - 1] == g.order.na { return true }
+        if row[slot] != next[slot - 1] { return false }
+    }
+    true
+}
+
+/// How far each row is from a row with a boundary on its left, by a breadth-first search over the rows that stand under some combination of `under`.
+priv fn plain_lengths(g: Grain, stands: [u32], under: u32) -> Vec<u32> {
+    let keys: Vec<Vec<u16>> = []
+    let lengths: Vec<u32> = []
+    let queue: Vec<u64> = []
+    // The rows by the three labels a row before them fixes.
+    let after: Map<u64, Vec<u64>> = Map.new()
+    for row in 0..g.len().to_u32() {
+        let key = seven_labels(g, row)
+        let held = under
+        for slot in [0u64, 2, 3, 4, 5] { held &= stands[key[slot].to_u64()] }
+        let starts = held != 0 && g.order.is_boundary(key[1])
+        lengths.push(if starts { 0 } else { UNREACHED })
+        if starts { queue.push(row.to_u64()) }
+        if held != 0 {
+            let head = key[0].to_u64() | (key[1].to_u64() << 16) | (key[2].to_u64() << 32)
+            let group = after.lookup(head) ?? []
+            group.push(row.to_u64())
+            after.insert(head, group)
+        }
+        keys.push(move key)
+    }
+    let taken: u64 = 0
+    while taken < queue.len() {
+        let row = queue[taken]
+        taken += 1
+        for next in after.lookup(keys[row][2].to_u64() | (keys[row][6].to_u64() << 16) | (keys[row][3].to_u64() << 32)) ?? [] {
+            if lengths[next] != UNREACHED || !follows(g, keys[row], keys[next]) { continue }
+            lengths[next] = lengths[row] + 1
+            queue.push(next)
+        }
+    }
+    lengths
+}
+
+/// Checks that a chain runs from a boundary to its row, each row following the one before.
+priv fn check_chain(g: Grain, chain: Vec<u32>, row: u32) {
+    assert chain[chain.len() - 1] == row && g.order.is_boundary(g.key(chain[0]).left)
+    for at in 1..chain.len() { assert follows(g, seven_labels(g, chain[at - 1]), seven_labels(g, chain[at])) }
+}
+
+/// Checks every row's chain against the plain search, and gives the number of rows no chain reaches.
+priv fn check_chains(g: Grain) -> u64 {
+    let chains = Chains.over(g) catch { SettleError { .. } => { assert false } }
+    let everywhere = Vec.filled(g.product.labels.len(), 1u32)
+    let lengths = plain_lengths(g, everywhere, 1)
+    let missed: u64 = 0
+    let stretch: u64 = 0
+    for row in 0..g.len().to_u32() {
+        let wanted = lengths[row.to_u64()]
+        stretch = chains.stretch_from(stretch, row)
+        assert chains.length(row) == wanted && chains.length_at(stretch) == wanted
+        let chain = chains.chain(row)
+        if wanted == UNREACHED {
+            assert chain.is_empty() && chains.every_chain(row).is_empty()
+            missed += 1
+            continue
+        }
+        assert chain.len().to_u32() == wanted + 1 && chains.every_chain(row) == [chain.clone()]
+        check_chain(g, chain, row)
+    }
+    missed
+}
+
+test "every row's chain is as short as a search over all rows finds, in every mode set" {
+    let index = mini_index()
+    for modes in mode_sets() { assert check_chains(Grain.of(enumerated(index, modes))) == 0 }
+}
+
+test "every row's chain is as short as a search over all rows finds, where deep slots split the rows" {
+    for item in deep_dumps() { assert check_chains(Grain.of(enumerated(index_of_dump(item.1), TABLE_MODES))) == 0 }
+}
+
+test "the first row in the queue is the parent, whichever slot the rows after it are open at" {
+    // The three starts name one, two and three slots of the rows that follow them, and the row that is first reached asks for its own followers again.
+    let rows: Vec<HandRow> = []
+    for labels in [
+        ["S3", "#EDGE", "A", "A", "#NA", "#NA", "O"], ["S3", "uni200C", "A", "A", "#NA", "#NA", "O"], ["S4", "#EDGE", "A", "A", "C", "#NA", "O"],
+        ["S5", "#EDGE", "A", "A", "C", "D", "O"], ["A", "O", "A", "#NA", "#NA", "#NA", "X0"], ["A", "O", "A", "A", "#NA", "#NA", "O"],
+        ["A", "O", "A", "C", "#NA", "#NA", "X1"], ["A", "O", "A", "C", "D", "#NA", "X2"], ["U", "never", "space", "#NA", "#NA", "#NA", "unreached"],
+    ] { rows.push(hand_row(labels)) }
+    let g = Grain.of(product_of(mini_index(), rows))
+    assert check_chains(g) == 1
+    let chains = Chains.over(g)?
+    let first = row_named(g, "S3 #EDGE A A #NA #NA")
+    for next in ["A O A #NA #NA #NA", "A O A A #NA #NA", "A O A C #NA #NA", "A O A C D #NA"] {
+        let row = row_named(g, next)
+        assert chains.chain(row) == [first, row]
+    }
+}
+
+test "a row is reached only through rows that carry its letters as far as both go" {
+    // The start names C and then D, so of the rows after it only those with C, and past that D or nothing, follow.
+    let rows: Vec<HandRow> = []
+    for labels in [
+        ["S", "#EDGE", "A", "A", "C", "D", "O"], ["A", "O", "A", "B", "#NA", "#NA", "X"], ["A", "O", "A", "C", "B", "#NA", "X"], ["A", "O", "A", "C", "D", "#NA", "X"],
+        ["A", "O", "A", "C", "D", "B", "X"], ["A", "O", "B", "C", "D", "#NA", "X"], ["A", "P", "A", "C", "D", "#NA", "X"],
+    ] { rows.push(hand_row(labels)) }
+    let g = Grain.of(product_of(mini_index(), rows))
+    assert check_chains(g) == 4
+    let chains = Chains.over(g)?
+    assert chains.length(row_named(g, "A O A C D #NA")) == 1 && chains.length(row_named(g, "A O A C D B")) == 1
+}
+
+test "a row no text ends before has no followers past a boundary" {
+    let rows: Vec<HandRow> = [hand_row(["A", "#EDGE", "space", "#NA", "#NA", "#NA", "O"]), hand_row(["space", "O", "#NA", "#NA", "#NA", "#NA", "X"])]
+    let g = Grain.of(product_of(mini_index(), rows))
+    assert check_chains(g) == 1
+}
+
+/// A text of one letter after another, each row of it reached only from the one before.
+priv fn long_line(count: u64) -> Grain {
+    let rows: Vec<HandRow> = []
+    for at in 0..count {
+        let left = if at == 0 { EDGE_LABEL } else { "O$at" }
+        let next = at + 1
+        rows.push(hand_row(["L$at", left, "L$next", "L${at + 2}", "#NA", "#NA", "O$next"]))
+    }
+    Grain.of(product_of(mini_index(), rows))
+}
+
+test "a chain as long as a stretch's byte holds is kept, and a longer one is refused" {
+    let g = long_line(255)
+    let chains = Chains.over(g)?
+    let last = row_named(g, "L254 O254 L255 L256 #NA #NA")
+    assert chains.length(last) == 254 && chains.chain(last).len() == 255
+    assert refused(try Chains.over(long_line(256))).contains("dist 255")
+}
+
+test "rows that lie together with one length and one parent are one stretch" {
+    let runs: Vec<Reached> = [
+        Reached { start: 1, end: 3, parent: UNREACHED, under: 0, visit: 0, dist: 0 }, Reached { start: 3, end: 5, parent: 1, under: 0, visit: 0, dist: 1 },
+        Reached { start: 5, end: 6, parent: 1, under: 0, visit: 0, dist: 1 }, Reached { start: 6, end: 7, parent: 2, under: 0, visit: 0, dist: 1 },
+    ]
+    let chains = stretches(runs, 9)
+    assert chains.starts == [0, 1, 3, 6, 7]
+    let lengths: Vec<u32> = []
+    for row in 0u32..9 { lengths.push(chains.length(row)) }
+    assert lengths == [UNREACHED, 0, 0, 1, 1, 1, 1, UNREACHED, UNREACHED]
+    // A walk from any stretch to a later row finds the stretch a search does.
+    for from in 0u32..9 { for row in from..9 { assert chains.stretch_from(chains.stretch(from), row) == chains.stretch(row) } }
+}
+
+test "one search finds the chains under each combination of the sets" {
+    let every = busy_every_set()
+    let g = Grain.of(enumerated_sets(every))
+    let combinations = LetterCombinations.new(every)
+    let stands = combinations.of_labels(every, g.product.labels)
+    let chains = Chains.over_each(g, stands)?
+    // Some combination reaches a row later than another does.
+    assert !chains.later.is_empty()
+    let shortest = Vec.filled(g.len(), UNREACHED)
+    let reached = Vec.filled(g.len(), 0u32)
+    let found: u64 = 0
+    let missed: u64 = 0
+    for bit in 0u32..32 {
+        if ((combinations.every() >> bit) & 1) == 0 { continue }
+        let lengths = plain_lengths(g, stands, 1u32 << bit)
+        for row in 0..lengths.len() {
+            if lengths[row] == UNREACHED {
+                missed += 1
+                continue
+            }
+            found += 1
+            reached[row] |= 1u32 << bit
+            if lengths[row] < shortest[row] { shortest[row] = lengths[row] }
+        }
+    }
+    assert found > 0 && missed > 0
+    for row in 0..g.len().to_u32() {
+        assert chains.length(row) == shortest[row.to_u64()] && chains.reached_under(row) == reached[row.to_u64()]
+        let every_chain = chains.every_chain(row)
+        // Every chain stands under some of the combinations that reach the row, and all of those have one.
+        let covered: u32 = 0
+        for chain in every_chain {
+            check_chain(g, chain, row)
+            let under = combinations.every()
+            for at in chain {
+                let key = g.key(at)
+                for label in [key.input, key.right1, key.right2, key.right3, key.right4] { under &= stands[label.to_u64()] }
+            }
+            assert under != 0
+            covered |= under
+        }
+        assert (reached[row.to_u64()] & ~covered) == 0
+        let first = chains.chain(row)
+        assert if first.is_empty() { shortest[row.to_u64()] == UNREACHED && every_chain.is_empty() } else { first.len().to_u32() == shortest[row.to_u64()] + 1 }
+    }
+}

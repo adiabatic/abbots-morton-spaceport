@@ -1,0 +1,16 @@
+glyphs:
+  space.prop: {advance_width: 4}
+  a.prop: {bitmap: [" ## ", "#  #", "####", "#  #"], top_mark_y: 5, top_mark_x: -1, bottom_mark_y: -1}
+  aacute.prop: {base: a, top: acute, bottom: cedilla}
+  f.prop: {bitmap: [" #", "##", " #"], kerning: [all-before-j]}
+  i.prop: {bitmap: ["#", " ", "#", "#"], top_mark_y: 6, top_mark_x: 1}
+  dotlessi.prop: {bitmap: ["#", "#"], top_mark_y: 3, top_mark_x: -1}
+  j.prop: {bitmap: [" #", "  ", " #", "##"], y_offset: -1, top_mark_y: 6}
+  dotlessj.prop: {bitmap: [" #", "##"], y_offset: -1, top_mark_y: 3}
+  acute.prop: {bitmap: &ACUTE [" #", "# "], y_offset: 5}
+  cedilla.prop: {bitmap: &CEDILLA ["## ", " ##"], y_offset: -2}
+  uni0301.prop: {bitmap: *ACUTE, is_mark: true, advance_width: 0, y_offset: 5, base_y_adjust: {a: -1, i: 1}, mark_base_x_adjust: {i: 0.5}}
+  uni0302.prop: {bitmap: [" # ", "# #"], is_mark: true, advance_width: 0, y_offset: 5}
+  uni0327.prop: {bitmap: *CEDILLA, is_mark: true, advance_width: 0, y_offset: -2}
+  u1F600.prop: {bitmap: ["# #", "   ", "###"], advance_width: 7}
+  period.prop: {bitmap: ["#"]}

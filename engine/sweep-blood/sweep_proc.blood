@@ -1,0 +1,258 @@
+// The process calls of the sweep's driver: a unit's start, its end waited for and read before it is reaped, its kill, the lifeline the units hang on, and what the progress report shows of the machine.
+//
+// A process keeps its pid until it is reaped, so [`kill_unit`], [`peak_footprint`] and [`footprint_now`] are safe on any unit the driver has not reaped, and on no other. A driver forgets a pid in the same step as it reaps it.
+//
+// Only one thread at a time may start a process or make a pipe here: a descriptor is there for a moment before it is marked to close in a new program, and a process started in that moment would hold it.
+namespace ams_sweep
+
+/// The units' lifeline: a pipe whose read end every unit inherits under its own number, and whose write end this process alone holds. However this process ends, the write end closes with it, and each unit stops.
+pub struct UnitLifeline {
+    priv read: i32,
+    priv write: i32,
+}
+
+/// Makes a pipe whose ends both close in a program this process starts.
+pub fn make_pipe() -> (i32, i32) needs { Posix } fails { std.os.Errno } {
+    let ends: [i32; 2] = [-1, -1]
+    let _ = Posix.pipe(mut ends)?
+    for fd in ends {
+        let marked = try Posix.fcntl(fd, std.os.F_SETFD, 1)
+        if marked is .Err(error) {
+            close_ends(ends[0], ends[1])
+            fail error
+        }
+    }
+    (ends[0], ends[1])
+}
+
+priv fn close_ends(read: i32, write: i32) needs { Posix } {
+    if read >= 0 { let _ = Posix.close(read) }
+    if write >= 0 { let _ = Posix.close(write) }
+}
+
+/// The least number the read end takes on Linux, where the threads of this process open descriptors of their own as they start, so that the units of every run are told the same one.
+priv const LIFELINE_NUMBER: i32 = 64
+
+pub fn UnitLifeline.open() -> UnitLifeline needs { Posix } fails { SweepError } {
+    let made = try {
+        let ends = make_pipe()?
+        if std.os.linux() {
+            // `F_DUPFD`, which gives a descriptor that stays open in a new program.
+            let moved: Option<i32> = try Posix.fcntl(ends.0, 0, LIFELINE_NUMBER)
+            if moved is .Some(fd) {
+                let _ = Posix.close(ends.0)
+                ends.0 = fd
+            }
+        }
+        let _ = Posix.fcntl(ends.0, std.os.F_SETFD, 0)?
+        ends
+    }
+    match made {
+        .Ok(ends) => UnitLifeline { read: ends.0, write: ends.1 },
+        .Err(error) => fail sweep_failure("the units' lifeline: ${errno_text(error)}"),
+    }
+}
+
+/// The path a unit is given for its `--lifeline`.
+pub fn UnitLifeline.path(line: UnitLifeline) -> str { "/dev/fd/${line.read}" }
+
+/// Lets go of both ends, which stops every unit that still runs.
+pub fn UnitLifeline.close(move line: UnitLifeline) needs { Posix } {
+    close_ends(line.read, line.write)
+}
+
+/// A started process and this process's ends of its pipes. Whoever starts it closes the descriptors and reaps the pid.
+@derive(Copy)
+pub struct UnitProcess {
+    pub pid: i32,
+    /// Where its standard input is written, or -1 when that is empty from the start.
+    pub stdin: i32,
+    pub stdout: i32,
+    pub stderr: i32,
+}
+
+/// The address of this process's environment, which a unit gets as it stands.
+pub fn environment() -> u64 needs { Posix } {
+    let place: u64 = if std.os.linux() { Posix.find_symbol(0, c"environ") } else { Posix.environment_place() }
+    if place == 0 { return 0 }
+    let held: [u64; 1] = [0]
+    let _ = Posix.read_word(mut held, place, 8)
+    held[0]
+}
+
+/// Starts a program on pipes that are made already. Its signals are neither held back nor, for SIGPIPE, ignored.
+priv fn start_on(program: str, arguments: [str], stdin: i32, stdout: i32, stderr: i32) -> i32 needs { Posix } fails { std.os.Errno } {
+    provide { std.mem.Arena } {
+        // The arguments as C reads them: the texts one after another, each ended by a NUL, and the address of each. The arena keeps the texts where they are until the call is over.
+        let size = program.len() + 1
+        for argument in arguments { size += argument.len() + 1 }
+        let texts: [u8] = std.slice.new<u8>(size, 0)
+        let base = Posix.address_of(mut texts, 0, 0)
+        let places: [u64] = std.slice.new<u64>(arguments.len() + 2, 0)
+        let at: u64 = 0
+        for index in 0..arguments.len() + 1 {
+            let text = std.bytes.of_str(if index == 0 { program } else { arguments[index - 1] })
+            places[index] = base + at
+            for byte in text {
+                texts[at] = byte
+                at += 1
+            }
+            at += 1
+        }
+        let actions: [u64; 16] = [0; 16]
+        let attributes: [u64; 48] = [0; 48]
+        let none: [u64; 16] = [0; 16]
+        let pipe_signal: [u64; 16] = [0; 16]
+        pipe_signal[0] = 1u64 << (std.os.SIGPIPE - 1).to_u64()
+        let status = Posix.actions_init(mut actions)
+        if status == 0 { status = if stdin < 0 { Posix.actions_open(mut actions, 0, c"/dev/null", std.os.O_RDONLY, 0) } else { Posix.actions_dup(mut actions, stdin, 0) } }
+        if status == 0 { status = Posix.actions_dup(mut actions, stdout, 1) }
+        if status == 0 { status = Posix.actions_dup(mut actions, stderr, 2) }
+        if status == 0 { status = Posix.attributes_init(mut attributes) }
+        if status == 0 { status = Posix.attributes_mask(mut attributes, none) }
+        if status == 0 { status = Posix.attributes_default(mut attributes, pipe_signal) }
+        if status == 0 { status = Posix.attributes_flags(mut attributes, std.sys.SPAWN_SETSIGMASK | std.sys.SPAWN_SETSIGDEF) }
+        let pid: [i32; 1] = [0]
+        if status == 0 { status = Posix.spawn(mut pid, places[0], actions, attributes, places, environment()) }
+        let _ = Posix.actions_destroy(mut actions)
+        let _ = Posix.attributes_destroy(mut attributes)
+        if status != 0 { fail std.os.Errno { code: status } }
+        pid[0]
+    }
+}
+
+/// Starts a program with pipes for its standard output and error, and for its standard input when `fed`. A program named without a slash is looked for along the search path.
+pub fn start_unit(program: str, arguments: [str], fed: bool) -> UnitProcess needs { Posix } fails { SweepError } {
+    let input: (i32, i32) = (-1, -1)
+    let output: (i32, i32) = (-1, -1)
+    let errors: (i32, i32) = (-1, -1)
+    let started = try {
+        if fed { input = make_pipe()? }
+        output = make_pipe()?
+        errors = make_pipe()?
+        start_on(program, arguments, input.0, output.1, errors.1)?
+    }
+    close_ends(input.0, output.1)
+    close_ends(-1, errors.1)
+    match started {
+        .Ok(pid) => UnitProcess { pid, stdin: input.1, stdout: output.0, stderr: errors.0 },
+        .Err(error) => {
+            close_ends(output.0, input.1)
+            close_ends(errors.0, -1)
+            fail sweep_failure("$program: ${errno_text(error)}")
+        },
+    }
+}
+
+/// Gives SIGCHLD its usual effect. On Linux a process started with it ignored has its children reaped by the system as they end, so no unit's end could be read. The driver does this before it starts any unit.
+pub fn default_child_signal() needs { Posix } { let _ = Posix.signal(std.os.SIGCHLD, std.os.SIG_DFL) }
+
+/// Kills a unit that is not yet reaped. One that has ended already is no error.
+pub fn kill_unit(pid: i32) needs { Posix } { if pid > 0 { let _ = Posix.kill(pid, 9) } }
+
+/// Whether a unit has ended, waiting for that when `waits`, and leaving it to be reaped. Its peak can be read then, and its pid is not used again.
+priv fn ended_unreaped(pid: i32, waits: bool) -> bool needs { Posix } fails { SweepError } {
+    loop {
+        // `siginfo_t`, whose pid stays 0 where nothing has ended.
+        let told: [u32; 32] = [0; 32]
+        // P_PID, and WEXITED with WNOWAIT.
+        let tried = try Posix.waitid(1, pid.to_u32(), mut told, 4 | std.sys.WNOWAIT | (if waits { 0 } else { std.sys.WNOHANG }))
+        match tried {
+            .Ok(_) => { return waits || (if std.os.linux() { told[4] } else { told[3] }) != 0 },
+            .Err(error) => { if error.code != std.os.EINTR { fail sweep_failure("waiting for process $pid: ${errno_text(error)}") } },
+        }
+    }
+}
+
+/// Waits for a unit to end, without reaping it.
+pub fn wait_exit(pid: i32) needs { Posix } fails { SweepError } { let _ = ended_unreaped(pid, true)? }
+
+/// Whether a unit has ended, asked without waiting and without reaping it.
+pub fn has_exited(pid: i32) -> bool needs { Posix } fails { SweepError } { ended_unreaped(pid, false)? }
+
+/// How a reaped unit ended.
+@derive(Copy, Eq)
+pub struct Reaped {
+    /// Its exit status, or the negative number of the signal that ended it.
+    pub returncode: i32,
+    /// The most it held resident, in bytes.
+    pub resident: u64,
+}
+
+/// Reaps a unit without waiting, or answers None when it has not ended.
+pub fn reap(pid: i32) -> Option<Reaped> needs { Posix } fails { SweepError } {
+    loop {
+        let status: [i32; 1] = [0]
+        let usage: [i64; 18] = [0; 18]
+        let tried = try Posix.wait4(pid, mut status, std.sys.WNOHANG, mut usage)
+        match tried {
+            .Ok(got) => {
+                if got == 0 { return .None }
+                let signal = status[0] & 0x7F
+                let returncode = if signal != 0 && signal != 0x7F { 0 - signal } else { (status[0] >> 8) & 0xFF }
+                return .Some(Reaped { returncode, resident: resident_bytes(usage) })
+            },
+            .Err(error) => { if error.code != std.os.EINTR { fail sweep_failure("reaping process $pid: ${errno_text(error)}") } },
+        }
+    }
+}
+
+/// The most a unit that is not yet reaped has cost the machine in its life, in bytes. None on Linux, which tells nothing of a process that has ended.
+pub fn peak_footprint(pid: i32) -> Option<u64> needs { Posix } { process_word(pid, PEAK_FOOTPRINT_WORD) }
+
+/// What a running unit costs the machine now, in bytes. None once it has begun to end.
+pub fn footprint_now(pid: i32) -> Option<u64> needs { Posix, std.sys.Fs } {
+    if std.os.linux() {
+        let told: Option<str> = try std.sys.Fs.read_text("/proc/$pid/status")
+        let .Some(status) = told else { return .None }
+        let .Some(resident) = field_kib(status, "VmRSS") else { return .None }
+        .Some((resident + (field_kib(status, "VmSwap") ?? 0)) * 1024)
+    } else {
+        let now = process_word(pid, FOOTPRINT_WORD) ?? 0
+        if now == 0 { .None } else { .Some(now) }
+    }
+}
+
+/// The swap the machine has in use, in bytes, or None where the system does not tell.
+pub fn swap_used() -> Option<u64> needs { Posix, std.sys.Fs } {
+    if std.os.linux() {
+        let told: Option<str> = try std.sys.Fs.read_text("/proc/meminfo")
+        let .Some(memory) = told else { return .None }
+        let .Some(total) = field_kib(memory, "SwapTotal") else { return .None }
+        let .Some(free) = field_kib(memory, "SwapFree") else { return .None }
+        .Some(if free < total { (total - free) * 1024 } else { 0 })
+    } else {
+        // `struct xsw_usage`: the total, what is free and what is used, and two numbers that share the last word.
+        let usage: [u64; 4] = [0; 4]
+        let size: [u64; 1] = [32]
+        if Posix.sysctl(c"vm.swapusage", mut usage, mut size, 0, 0) == 0 { .Some(usage[2]) } else { .None }
+    }
+}
+
+/// A field in KiB of one of Linux's `/proc` files.
+priv fn field_kib(text: str, name: str) -> Option<u64> {
+    for line in text.lines() {
+        if !line.starts_with(name) { continue }
+        let rest = line[name.len()..line.len()].clone()
+        if !rest.starts_with(":") || !rest.ends_with("kB") { continue }
+        let digits = rest[1..rest.len() - 2].trim()
+        let read: Option<u64> = try std.num.parse_u64(digits)
+        if read is .Some(count) { return .Some(count) }
+    }
+    .None
+}
+
+priv const DAY_NAMES: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+/// The weekday, the hour and the minute of a time on the local clock: `Tue 09:05`. The time is in seconds since 1970, and a part of a second is dropped.
+pub fn day_and_time(epoch: f64) -> str needs { Posix } {
+    let seconds: [i64; 1] = [epoch.floor().to_i64()]
+    // `struct tm`: the second, the minute and the hour first, the weekday seventh, and room for the zone at the end.
+    let parts: [i32; 16] = [0; 16]
+    Posix.tzset()
+    if Posix.localtime(seconds, mut parts) == 0 { return "??? ??:??" }
+    let day = if parts[6] >= 0 && parts[6] < 7 { DAY_NAMES[parts[6].to_u64()] } else { "???" }
+    "$day ${two_digits(parts[2])}:${two_digits(parts[1])}"
+}
+
+priv fn two_digits(number: i32) -> str { if number >= 0 && number < 10 { "0$number" } else { "$number" } }

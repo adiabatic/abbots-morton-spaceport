@@ -1,0 +1,72 @@
+// A command of the program in a process of its own, for the tests of what only a process shows: its exit status, its streams and its environment. As the tests of whole builds do, a test starts the tests' binary again for itself, with the command line in its environment, and [`be_the_command`] at the test's beginning is then the command.
+namespace ams_build
+
+/// Holds the command's words, a line each.
+priv const COMMAND_VARIABLE: str = "AMS_BUILD_TEST_COMMAND"
+
+/// Runs a command line in place of the test, in a process that a test started for it.
+priv fn be_the_command() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+    let .Some(words) = std.sys.Env.var(COMMAND_VARIABLE) else { return }
+    std.sys.Process.ignore_sigpipe()
+    let rest: Vec<str> = if words == "" { [] } else { words.split("\n") }
+    ams_sweep.Posix.exit_now(run(rest).to_i32())
+}
+
+/// Starts the command `words` with nothing left of the last one's notes, after the shell has run `before`, which may set the variables that a build's caller sets. Its streams go to the files `said` and `errors` of the bench, or where `before` puts them.
+pub fn WholeBench.start_command(bench: WholeBench, words: [str], before: str, inherited: [i32]) -> i32 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+    for name in names_held(bench.root) { if name == "pids" || name == "started" || name.starts_with("ready.") { std.sys.Fs.remove("${bench.root}/$name")? } }
+    let script = "exec >\"$$1/said\" 2>\"$$1/errors\"\nunset AMS_CYCLE_RUN AMS_OUTPUT_COUNTS\n$before\nexec env \"$COMMAND_VARIABLE=$$4\" \"$$2\" \"$$3\""
+    let started = start_kernel("/bin/sh", ["-c", script, "sh", bench.root.clone(), ams_sweep.own_program()?, std.sys.Env.arg(0) ?? "", std.text.join(words.to_vec(), "\n")], -1, inherited, false, -1)?
+    close_file(started.stdout)
+    close_file(started.stderr)
+    started.pid
+}
+
+/// Runs the command `words` to its end, and holds that every kernel ended with it.
+pub fn WholeBench.command_after(bench: WholeBench, words: [str], before: str) -> WholeEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+    let end = bench.ended(bench.start_command(words, before, [])?)
+    for pid in bench.kernels() { whole_until { => !process_there(pid) } }
+    end
+}
+
+pub fn WholeBench.command(bench: WholeBench, words: [str]) -> WholeEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } { bench.command_after(words, "")? }
+
+/// The names of the kernels that started, sorted.
+pub fn WholeBench.begun_kernels(bench: WholeBench) -> str needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    for name in bench.read("started").split("\n") { if name != "" { names.push(name.clone()) } }
+    names.sort()
+    std.text.join(names, " ")
+}
+
+/// The message of a command that failed: it exits 1 and answers nothing.
+pub fn WholeEnd.failure(end: WholeEnd) -> str {
+    assert end.status == 1 && end.answer == ""
+    end.errors[end.errors.find("ams-build: ") ?? 0..].trim().clone()
+}
+
+/// The value of a member of an answer, as compact JSON.
+pub fn WholeEnd.member(end: WholeEnd, key: str) -> str {
+    let read = try { ams_kernel.parse_json(end.answer)? }
+    let .Ok(doc) = move read else { return "no answer: ${end.errors}" }
+    value_at(doc, doc.root, key)
+}
+
+/// The section `name` of a run's request, whose next section is `next`.
+priv fn run_section_text(request: str, name: str, next: str) -> str {
+    let mark = "\"$name\":{\"format\""
+    let start = (request.find(mark) ?? 0) + name.len() + 3
+    let end = request.find_from(",\"$next\":{", start) ?? 0
+    assert request.contains(mark) && end > start
+    request[start..end].clone()
+}
+
+/// A line without its times and its memory.
+priv fn masked_line(line: str) -> str {
+    let kept: Vec<str> = []
+    for word in line.split(" ") {
+        let timed = word.ends_with("s") && word.byte(0) >= '0' && word.byte(0) <= '9'
+        if !timed && !word.starts_with("rss_gb=") { kept.push(word.clone()) }
+    }
+    std.text.join(kept, " ")
+}

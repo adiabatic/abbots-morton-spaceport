@@ -1,0 +1,138 @@
+// A JSON writer whose text is Python's `json.dumps(value, separators=(",", ":"))`: compact, ASCII, with every character outside space to tilde escaped as `\uXXXX` in lowercase hex (a surrogate pair past U+FFFF), and `\"`, `\\`, `\n`, `\r`, `\t`, `\b` and `\f` in their short forms. Objects keep the order the caller writes them in.
+namespace ams_spec
+
+/// Appends `text` as a JSON string.
+pub fn push_json_str(mut out: str, text: str) {
+    out.push("\"")
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let b = text.byte(at)
+        if b >= ' ' && b <= '~' && b != '"' && b != '\\' {
+            at += 1
+            continue
+        }
+        if from < at { out.push(text[from..at]) }
+        if b < 128 {
+            at += 1
+            match b {
+                '"' => out.push("\\\""),
+                '\\' => out.push("\\\\"),
+                '\n' => out.push("\\n"),
+                '\r' => out.push("\\r"),
+                '\t' => out.push("\\t"),
+                8 => out.push("\\b"),
+                12 => out.push("\\f"),
+                _ => push_json_unit(mut out, b.to_u32()),
+            }
+        } else {
+            let decoded = std.text.decode_char(text, at)
+            let c: u32 = decoded.c
+            at += decoded.len
+            if c < 0x10000 {
+                push_json_unit(mut out, c)
+            } else {
+                push_json_unit(mut out, 0xD800 + ((c - 0x10000) >> 10))
+                push_json_unit(mut out, 0xDC00 + ((c - 0x10000) & 0x3FF))
+            }
+        }
+        from = at
+    }
+    if from < at { out.push(text[from..at]) }
+    out.push("\"")
+}
+
+priv fn push_json_unit(mut out: str, unit: u32) {
+    out.push("\\u")
+    push_hex(mut out, unit, 4)
+}
+
+/// A float as Python's `json` module writes it: its `repr`, and `NaN`, `Infinity` and `-Infinity`.
+pub fn float_json(value: f64) -> str {
+    if value.is_nan() { return "NaN" }
+    if value.is_infinite() { return if value > 0.0 { "Infinity" } else { "-Infinity" } }
+    float_repr(value)
+}
+
+/// A writer for one compact JSON document, which places the commas.
+pub struct Writer {
+    pub out: str,
+    /// Whether the next value is the first of its array or the one a key was just written for.
+    priv first: bool = true,
+}
+
+pub fn Writer.new() -> Writer { Writer { out: "" } }
+
+priv fn Writer.separate(mut w: Writer) {
+    if !w.first { w.out.push(",") }
+    w.first = false
+}
+
+pub fn Writer.begin_object(mut w: Writer) {
+    w.separate()
+    w.out.push("{")
+    w.first = true
+}
+
+pub fn Writer.end_object(mut w: Writer) {
+    w.out.push("}")
+    w.first = false
+}
+
+pub fn Writer.begin_array(mut w: Writer) {
+    w.separate()
+    w.out.push("[")
+    w.first = true
+}
+
+pub fn Writer.end_array(mut w: Writer) {
+    w.out.push("]")
+    w.first = false
+}
+
+/// Writes an object key; the value written next belongs to it.
+pub fn Writer.key(mut w: Writer, key: str) {
+    w.separate()
+    push_json_str(mut w.out, key)
+    w.out.push(":")
+    w.first = true
+}
+
+pub fn Writer.str(mut w: Writer, text: str) {
+    w.separate()
+    push_json_str(mut w.out, text)
+}
+
+pub fn Writer.int(mut w: Writer, value: i64) {
+    w.separate()
+    w.out.push_i64(value)
+}
+
+pub fn Writer.opt_int(mut w: Writer, value: Option<i64>) {
+    match value {
+        .Some(n) => w.int(n),
+        .None => w.null(),
+    }
+}
+
+pub fn Writer.bool(mut w: Writer, value: bool) {
+    w.separate()
+    w.out.push(if value { "true" } else { "false" })
+}
+
+pub fn Writer.null(mut w: Writer) {
+    w.separate()
+    w.out.push("null")
+}
+
+/// Writes text that is already one JSON value.
+pub fn Writer.raw(mut w: Writer, json: str) {
+    w.separate()
+    w.out.push(json)
+}
+
+pub fn Writer.str_array(mut w: Writer, items: [str]) {
+    w.begin_array()
+    for item in items { w.str(item) }
+    w.end_array()
+}

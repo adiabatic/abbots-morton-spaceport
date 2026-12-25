@@ -1,0 +1,28 @@
+{
+  "advances": {
+    ".notdef": 350,
+    "uni00B8": 150,
+    "periodcentered": 200,
+    "space": 350,
+    "uni200C": 0
+  },
+  "cmap": [
+    [
+      32,
+      "space"
+    ],
+    [
+      183,
+      "periodcentered"
+    ],
+    [
+      184,
+      "uni00B8"
+    ],
+    [
+      8204,
+      "uni200C"
+    ]
+  ],
+  "glyph_classes": {}
+}

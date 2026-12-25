@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_exit_yield_inherits_its_right_chain_and_mode",
+ "omissions": false
+}

@@ -1,0 +1,278 @@
+// Gzip as a stream, for the windows parts and the head files: a writer that packs one member into a file as its bytes arrive, and a reader that unpacks one member as it is asked for, so that a part of gigabytes passes through either in a buffer's worth of memory.
+//
+// The writer's header is the one Python's `gzip.GzipFile` writes at level 1 with no time. A member that is named holds the last component of the name as Latin-1 without a trailing `.gz`, and a name that Latin-1 cannot spell names nothing. The deflate stream is miniz_oxide's at level 2, the lowest at which it packs a payload into no more bytes than zlib does at level 1.
+//
+// The reader takes any header RFC 1952 allows. At the end of the deflate stream it holds the trailer to the bytes it handed on, and it refuses anything after the member. A reader that stops early checks no trailer. A head file is read whole instead ([`unpack_member`]).
+namespace ams_build
+
+/// The effort of miniz_oxide's level 2 as [`ams_sweep.DeflateStream.new`] takes it. Its matches are taken as soon as they are found.
+priv const PART_EFFORT: u64 = 6
+/// The packed bytes a writer holds before it writes them, and what a reader reads and unpacks at a time.
+priv const GZIP_PIECE: u64 = 65_536
+/// How many unpacked bytes a reader hands on at once, unless it is made to hand on more.
+priv const GZIP_HANDED: u64 = 8192
+
+/// The name a member's header carries for a file's name, empty for one it does not name.
+priv fn gzip_header_name(name: str) -> Vec<u8> {
+    let start = name.len()
+    while start > 0 && name.byte(start - 1) != '/' { start -= 1 }
+    let latin: Vec<u8> = []
+    for c in name[start..].chars() {
+        if c > 0xFF { return [] }
+        latin.push(c.to_u8())
+    }
+    let size = latin.len()
+    if size >= 3 && latin[size - 3] == '.' && latin[size - 2] == 'g' && latin[size - 1] == 'z' { latin.truncate(size - 3) }
+    latin
+}
+
+/// One gzip member on its way into a file. It counts and hashes the packed bytes as it writes them, so that a part's size and SHA-256 are known without reading it back. It neither opens nor closes the file.
+pub struct GzipWriter {
+    priv fd: i32,
+    /// The one stream, until the member is finished. It holds a quarter of a megabyte, so it stands on the heap: every move of it by value would leave that much more of its thread's stack in use.
+    priv deflate: Vec<ams_sweep.DeflateStream>,
+    priv crc: u32,
+    /// How many bytes went in.
+    priv length: u64,
+    priv hash: std.crypto.Sha256,
+    /// How many packed bytes are written.
+    pub size: u64,
+}
+
+/// Starts a member in the open file `fd`: writes its header, which names `name`, or nothing where that is empty.
+pub fn GzipWriter.start(fd: i32, name: str) -> GzipWriter needs { ams_sweep.Posix } fails { std.os.Errno } {
+    let named = gzip_header_name(name)
+    let header: Vec<u8> = [0x1F, 0x8B, 8, if named.is_empty() { 0 } else { 8 }, 0, 0, 0, 0, 4, 0xFF]
+    if !named.is_empty() {
+        header.append_copy(named)
+        header.push(0)
+    }
+    let deflate: Vec<ams_sweep.DeflateStream> = Vec.with_capacity(1)
+    deflate.push(ams_sweep.DeflateStream.new(PART_EFFORT, true))
+    let writer = GzipWriter { fd, deflate, crc: 0, length: 0, hash: std.crypto.Sha256.new(), size: 0 }
+    writer.put(header)?
+    writer
+}
+
+/// Writes packed bytes to the file.
+priv fn GzipWriter.put(mut w: GzipWriter, bytes: [u8]) needs { ams_sweep.Posix } fails { std.os.Errno } {
+    ams_sweep.write_whole(w.fd, bytes)?
+    w.hash.update(bytes)
+    w.size += bytes.len()
+}
+
+/// Writes the packed bytes that the stream holds.
+priv fn GzipWriter.drain(mut w: GzipWriter) needs { ams_sweep.Posix } fails { std.os.Errno } {
+    let packed = w.deflate[0].packed()
+    ams_sweep.write_whole(w.fd, packed)?
+    w.hash.update(packed)
+    w.size += packed.len()
+    w.deflate[0].clear_packed()
+}
+
+/// Packs bytes into the member.
+pub fn GzipWriter.write(mut w: GzipWriter, bytes: [u8]) needs { ams_sweep.Posix } fails { std.os.Errno } {
+    w.crc = ams_sweep.crc32_update(w.crc, bytes)
+    w.length += bytes.len()
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + GZIP_PIECE, bytes.len())
+        w.deflate[0].run(bytes[at..end], false)
+        at = end
+        if w.deflate[0].packed().len() >= GZIP_PIECE { w.drain()? }
+    }
+}
+
+/// Ends the member with its trailer, and answers the SHA-256 of all that was written. The writer takes nothing more.
+pub fn GzipWriter.finish(mut w: GzipWriter) -> str needs { ams_sweep.Posix } fails { std.os.Errno } {
+    w.deflate[0].run([], true)
+    w.drain()?
+    // A finished part waits for the build to commit it, and needs its stream no more.
+    w.deflate = []
+    let trailer: Vec<u8> = []
+    trailer.push_u32_le(w.crc)
+    trailer.push_u32_le((w.length & 0xFFFF_FFFF).to_u32())
+    w.put(trailer)?
+    ams_sweep.hex_of(w.hash.finish())
+}
+
+priv const PART_CUT_IN_HEADER: str = "the gzip member ends inside its header"
+priv const PART_CUT_IN_TRAILER: str = "the gzip member ends before its trailer"
+
+/// One gzip member of an open file, unpacked as it is asked for. [`GzipPartReader.fill`] says whether there are bytes to take, [`GzipPartReader.held`] shows them, and [`GzipPartReader.consume`] takes some. It reads the file from its start, wherever the file stands, and does not close it.
+pub struct GzipPartReader {
+    priv fd: i32,
+    priv packed: Vec<u8>,
+    priv at: u64,
+    /// Where in the file the next piece is.
+    priv place: u64,
+    /// Whether the file has ended, and whether the member's header is read and its trailer checked.
+    priv file_ended: bool,
+    priv opened: bool,
+    priv ended: bool,
+    /// The one inflater, on the heap for the size of its tables, or none in a reader that reads nothing.
+    priv inflater: Vec<ams_sweep.Inflater>,
+    priv window: Vec<u8>,
+    /// The bytes that are handed on and not taken, in the window, and where the unpacked ones end.
+    priv start: u64,
+    priv given: u64,
+    priv end: u64,
+    /// The most bytes handed on at once.
+    priv piece: u64,
+    /// Whether the deflate stream has ended.
+    priv last: bool,
+    priv crc: u32,
+    priv length: u64,
+}
+
+/// A reader of the file whose descriptor is `fd`, or for -1 one that takes the place of a reader and reads nothing.
+pub fn GzipPartReader.new(fd: i32) -> GzipPartReader { GzipPartReader.handing(fd, GZIP_HANDED) }
+
+/// [`GzipPartReader.new`] with another most number of bytes that [`GzipPartReader.held`] shows at once, for a caller that takes a whole file. What is damaged in the member costs the bytes that would have been handed on with it, so this decides how many come before the refusal.
+pub fn GzipPartReader.handing(fd: i32, piece: u64) -> GzipPartReader {
+    GzipPartReader {
+        fd, packed: [], at: 0, place: 0, file_ended: false, opened: false, ended: false, inflater: if fd < 0 { [] } else { [ams_sweep.Inflater.new()] },
+        window: Vec.zeroed_u8(if fd < 0 { 0 } else { ams_sweep.HISTORY + std.num.max(piece, ams_sweep.HISTORY) }), start: ams_sweep.HISTORY, given: ams_sweep.HISTORY, end: ams_sweep.HISTORY, piece, last: false, crc: 0, length: 0,
+    }
+}
+
+/// Reads one more piece of the file after the packed bytes that are left.
+priv fn GzipPartReader.read_more(mut r: GzipPartReader) needs { ams_sweep.Posix } fails { BuildError } {
+    let left = r.packed.len() - r.at
+    if r.at > 0 {
+        r.packed.copy_within(0, r.at, left)
+        r.at = 0
+    }
+    r.packed.resize_u8(left + GZIP_PIECE, 0)
+    let count = read_file_at(r.fd, mut r.packed, left, r.place) catch { std.os.Errno { code } => fail build_failure(ams_sweep.errno_text(std.os.Errno { code })) }
+    r.packed.truncate(left + count)
+    r.place += count
+    if count == 0 { r.file_ended = true }
+}
+
+/// Reads what a file holds from `place` on into `bytes[from..]`, an interrupted call again, and answers how many bytes came.
+priv fn read_file_at(fd: i32, mut bytes: Vec<u8>, from: u64, place: u64) -> u64 needs { ams_sweep.Posix } fails { std.os.Errno } {
+    let size = bytes.len()
+    loop {
+        let tried = try ams_sweep.Posix.pread(fd, mut bytes.items.slice_mut(from, size), place.to_i64())
+        match tried {
+            .Ok(count) => { return count.to_u64() },
+            .Err(error) => { if error.code != std.os.EINTR { fail error } },
+        }
+    }
+}
+
+/// The next packed byte. `cut` is the refusal of a file that ends before it.
+priv fn GzipPartReader.packed_byte(mut r: GzipPartReader, cut: str) -> u8 needs { ams_sweep.Posix } fails { BuildError } {
+    if r.at == r.packed.len() && !r.file_ended { r.read_more()? }
+    if r.at == r.packed.len() { fail build_failure(cut) }
+    r.at += 1
+    r.packed[r.at - 1]
+}
+
+priv fn GzipPartReader.read_header(mut r: GzipPartReader) needs { ams_sweep.Posix } fails { BuildError } {
+    r.read_more()?
+    if r.packed.is_empty() { fail build_failure("an empty file is not gzip") }
+    let fixed: [u8; 10] = [0; 10]
+    for at in 0..10 { fixed[at] = r.packed_byte(PART_CUT_IN_HEADER)? }
+    if fixed[0] != 0x1F || fixed[1] != 0x8B { fail build_failure("not gzip: the magic bytes are not 1f 8b") }
+    if fixed[2] != 8 { fail build_failure("the gzip member's compression method is not deflate") }
+    let flags = fixed[3]
+    if flags & 0x04 != 0 {
+        let low = r.packed_byte(PART_CUT_IN_HEADER)?.to_u64()
+        let extra = low | (r.packed_byte(PART_CUT_IN_HEADER)?.to_u64() << 8)
+        for _ in 0..extra { let _ = r.packed_byte(PART_CUT_IN_HEADER)? }
+    }
+    // The name and then the comment, each ended by a zero byte.
+    for field in [0x08u8, 0x10u8] {
+        if flags & field != 0 { while r.packed_byte(PART_CUT_IN_HEADER)? != 0 {} }
+    }
+    if flags & 0x02 != 0 { for _ in 0..2 { let _ = r.packed_byte(PART_CUT_IN_HEADER)? } }
+    r.opened = true
+}
+
+/// Holds the trailer to the bytes handed on, and refuses anything after it.
+priv fn GzipPartReader.read_trailer(mut r: GzipPartReader) needs { ams_sweep.Posix } fails { BuildError } {
+    let words: [u32; 2] = [0; 2]
+    for at in 0..8 {
+        let byte = r.packed_byte(PART_CUT_IN_TRAILER)?.to_u32()
+        words[at / 4] = words[at / 4] | (byte << ((at % 4) * 8).to_u32())
+    }
+    if words[0] != r.crc { fail build_failure("the gzip member's CRC-32 is not its trailer's") }
+    if words[1] != (r.length & 0xFFFF_FFFF).to_u32() { fail build_failure("the gzip member's length is not its trailer's") }
+    if r.at == r.packed.len() && !r.file_ended { r.read_more()? }
+    if r.at < r.packed.len() { fail build_failure("bytes follow the gzip member, where the writer writes one member and nothing after it") }
+    r.ended = true
+}
+
+/// Hands on the next of the unpacked bytes, and answers whether there are any. The last of them wait for the trailer.
+priv fn GzipPartReader.hand_on(mut r: GzipPartReader) -> bool needs { ams_sweep.Posix } fails { BuildError } {
+    let to = std.num.min(r.end, r.given + r.piece)
+    if r.last && to == r.end { r.read_trailer()? }
+    r.start = r.given
+    r.given = to
+    r.start < r.given
+}
+
+/// Hands on more once nothing is held, and answers whether anything is.
+///
+/// The window is the history and as many bytes again, or one piece where that is more, and what a damaged stream has unpacked since the window was last full or the input last ran out is not handed on. A reader whose piece is longer than the history unpacks each piece at once, so its first piece already meets a damaged trailer of a member no longer than that.
+pub fn GzipPartReader.fill(mut r: GzipPartReader) -> bool needs { ams_sweep.Posix } fails { BuildError } {
+    if r.start < r.given { return true }
+    if r.ended { return false }
+    if !r.opened { r.read_header()? }
+    while r.given == r.end && !r.last {
+        if r.end == r.window.len() || (r.piece > ams_sweep.HISTORY && r.end > ams_sweep.HISTORY) {
+            r.window.copy_within(0, r.end - ams_sweep.HISTORY, ams_sweep.HISTORY)
+            r.end = ams_sweep.HISTORY
+            r.given = r.end
+            r.start = r.end
+        }
+        if r.at == r.packed.len() && !r.file_ended { r.read_more()? }
+        let from = r.end
+        let ended = r.inflater[0].run(r.packed, mut r.at, mut r.window, mut r.end, 0, !r.file_ended)
+        r.crc = ams_sweep.crc32_update(r.crc, r.window.view_range(from, r.end))
+        r.length += r.end - from
+        match ended {
+            .Done => { r.last = true },
+            .Full => {},
+            .NeedsInput => { if r.end == from { r.read_more()? } },
+            .Truncated => { if r.end == from { fail build_failure("the gzip member's deflate stream is truncated") } },
+            _ => fail build_failure("the gzip member's deflate stream does not inflate (Data)"),
+        }
+    }
+    r.hand_on()?
+}
+
+/// The bytes handed on that are not taken yet.
+pub fn GzipPartReader.held(r: GzipPartReader) -> [u8] from { r } { r.window.view_range(r.start, r.given) }
+
+/// Takes the first `count` of the bytes that are held.
+pub fn GzipPartReader.consume(mut r: GzipPartReader, count: u64) {
+    assert count <= r.given - r.start
+    r.start += count
+}
+
+/// Takes `count` bytes, or what there is before the end.
+pub fn GzipPartReader.read_exactly(mut r: GzipPartReader, count: u64) -> Vec<u8> needs { ams_sweep.Posix } fails { BuildError } {
+    let taken: Vec<u8> = []
+    while taken.len() < count && r.fill()? {
+        taken.push(r.window[r.start])
+        r.start += 1
+    }
+    taken
+}
+
+/// Takes the bytes through the next newline, `limit` bytes, or the end, whichever comes first.
+pub fn GzipPartReader.read_line(mut r: GzipPartReader, limit: u64) -> Vec<u8> needs { ams_sweep.Posix } fails { BuildError } {
+    let line = std.bytes.Bytes.new()
+    while line.len() < limit && r.fill()? {
+        let most = std.num.min(r.given, r.start + (limit - line.len()))
+        let found = std.bytes.find_byte(r.window, r.start, most, '\n')
+        let end = std.num.min(found + 1, most)
+        line.push_bytes(r.window.view_range(r.start, end))
+        r.start = end
+        if found < most { break }
+    }
+    std.bytes.Bytes.into_vec(move line)
+}

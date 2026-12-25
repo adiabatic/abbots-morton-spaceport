@@ -1,0 +1,742 @@
+// The kern inventory's document: the runes, glyphs, sides, facing pairs, joined groups, texts and rune pairs of a request, as one line of compact JSON.
+//
+// **The keys**, in the order the document has them. An entry names another entry by its place in that entry's list.
+//
+// - `format`, `stamp` (`tables` and `manual`, from the request) and `ink_x`, the blank pixels left of a glyph's drawing.
+// - `configs`: the configurations without `every-set`, and then each combination of the stylistic sets that a text settles under.
+// - `runes`: each one's `name`, its `label` in letter-name notation and its `letters` as code points. A kern glyph has as its label the character it is typed with, or its glyph name where that has a `.` or the character is in the Private Use Area ([`glyph_label`]); that character's code point as its letters; and `glyph` true.
+// - `glyphs`: each one's `name`, its `rune`, its `rows` from top to bottom, the glyph-space `y` of the bottom row, and `adv`, the compiled advance in pixels.
+// - `sides`: each one's `facing`, its `name`, its `rune`, the `stance`, `state` and `bitmap` that name it, whether it is `mixed`, and the glyphs of its `cells`.
+// - `pairs`, the facing pairs: the sides `lead` and `follow`; `configs`, those that reach the pair, with the combination its text settles under; `reach`, some of `word` for a break inside a word, `zwnj` for one across a ZWNJ and `ss10` for the overlay; `members`, how many pairs of cells it has; `member`, the two glyphs its text shows, or those of its first pair of cells when it has no text; `witness` and `at`, the text and the gap in it, or null; and, only when a side is mixed, `drawings`, one member for each distinct pair of facing edges.
+// - `joined`, the groups of join rows of two stances at one height: `lead`, `lead_stance`, `follow`, `follow_stance`, `height`, and then `configs`, `members`, `member`, `witness` and `at` as a facing pair has them.
+// - `texts`: `cp`, the code points; `config`; `glyphs`; `x`, each glyph's pen position in pixels; for each gap between two glyphs, `gaps` with its facing pair, or -1 at a join, and `joins` with its joined group, or null at a break; `zwnj`, the gaps that hold a ZWNJ; `manual`, whether the text is the Manual's; and `notation`, the text in letter-name notation.
+// - `rune_pairs`: the runes `lead` and `follow`; their facing `pairs`; `rep`, the facing pair that represents them, and `rep_member`, the two glyphs the letters settle to alone where they break, or else that pair's `member`, both null when there is no facing pair; their `joined` groups; and `manual`, the Manual's texts the two runes meet in.
+//
+// The runes are the spec's by order key and then name, and after them the kern glyphs in the request's order. The glyphs are the request's cells by glyph name, ties keeping the cells' order. The sides are the leading ones and then the following ones, each by order key and then name. The facing pairs keep the resolution's order, and the rune pairs come by their two runes' places.
+//
+// The parts are worked out in this order, and the first that fails is what the command reports: the facing pairs, the joined groups, the texts, the rune pairs, the runes, the glyphs, the sides.
+//
+// The document is one line of compact JSON with characters past ASCII as themselves, as Python's `json.dumps(document, ensure_ascii=False, separators=(",", ":"))` writes it, and a newline.
+namespace ams_kernel
+
+pub const INVENTORY_FORMAT: str = "ams-kern-inventory/1"
+
+/// Where everything the document lists stands in it, by the numbers the ladder gives it.
+priv struct DocumentPlaces {
+    /// Each listed rune or kern glyph, by its name, whether it is a glyph, and the code point that types a glyph.
+    runes: Vec<(str, bool, u32)>,
+    /// One more than each rune's place, by its symbol in the cell space.
+    rune_at: Vec<u32>,
+    /// The request's cells in the glyphs' order, and each one's place.
+    glyphs: Vec<u32>,
+    glyph_at: Vec<u32>,
+    /// The sides in the document's order, and each one's place.
+    sides: Vec<u32>,
+    side_at: Vec<u32>,
+    configs: ListedConfigs,
+}
+
+/// The document's `configs`: the configurations but the table `every-set`, and then each combination of sets a text settles under.
+priv struct ListedConfigs {
+    names: Vec<str>,
+    /// The place of each of the ladder's configurations and combinations, or None for one the document leaves out.
+    places: Vec<Option<u32>>,
+    configs: u64,
+}
+
+priv fn ListedConfigs.new(l: LadderInputs, w: Witnesses) -> ListedConfigs {
+    let configs = l.collection.configs.len()
+    let settled = Vec.filled(configs + w.combinations.len(), false)
+    for config in w.texts.configs { settled[config] = true }
+    let out = ListedConfigs { names: [], places: [], configs }
+    for at in 0..settled.len() {
+        let name: str = if at < configs { l.collection.configs[at].clone() } else { w.combinations[at - configs].clone() }
+        if !(if at < configs { name != EVERY_SET } else { settled[at] }) {
+            out.places.push(.None)
+            continue
+        }
+        out.places.push(.Some(out.names.len().to_u32()))
+        out.names.push(name)
+    }
+    out
+}
+
+/// Writes what a pair or a group lists as its configurations: those of `configs` the document lists, and the combination its witness settles under when it settles under one.
+priv fn ListedConfigs.push_reached(n: ListedConfigs, mut out: str, configs: [u32], w: Witnesses, witness: Option<Witness>) {
+    let first: bool = true
+    out.push("[")
+    for config in configs { if n.places[config] is .Some(place) { push_item(mut out, mut first, place.to_u64()) } }
+    if witness is .Some(found) {
+        let config = w.texts.configs[found.text]
+        if config.to_u64() >= n.configs { if n.places[config] is .Some(place) { push_item(mut out, mut first, place.to_u64()) } }
+    }
+    out.push("]")
+}
+
+priv fn push_item(mut out: str, mut first: bool, value: u64) {
+    if !first { out.push(",") }
+    first = false
+    out.push_u64(value)
+}
+
+priv fn push_cell_pair(mut out: str, pair: (u32, u32)) {
+    out.push("[")
+    out.push_u64(pair.0.to_u64())
+    out.push(",")
+    out.push_u64(pair.1.to_u64())
+    out.push("]")
+}
+
+priv fn push_places(mut out: str, places: [u32]) {
+    let first: bool = true
+    out.push("[")
+    for place in places { push_item(mut out, mut first, place.to_u64()) }
+    out.push("]")
+}
+
+priv fn push_opt_place(mut out: str, place: Option<u32>) { if place is .Some(at) { out.push_u64(at.to_u64()) } else { out.push("null") } }
+
+priv fn push_raw_name(mut out: str, pool: Interner, name: Option<Sym>) {
+    if name is .Some(held) { push_json_raw_str(mut out, pool.resolve(held)) } else { out.push("null") }
+}
+
+/// A rune's name in letter-name notation: ·No, ·-ing, ·J’ai, and ·Day+Utter for a ligature.
+pub fn rune_label(rune: str) -> str {
+    let out: str = "·"
+    let from: u64 = 0
+    while true {
+        let to = rune.find_from("_", from) catch { std.NotFound {} => rune.len() }
+        if from > 0 { out.push("+") }
+        match rune[from..to] {
+            "qsIng" => out.push("-ing"),
+            "qsJai" => out.push("J’ai"),
+            _ => out.push(if rune[from..to].starts_with("qs") { rune[from + 2..to] } else { rune[from..to] }),
+        }
+        if to == rune.len() { return out }
+        from = to + 1
+    }
+    out
+}
+
+/// A kern glyph's label: the character it is typed with, or its glyph name for a character of the Private Use Area and for a glyph that is one form of its character.
+pub fn glyph_label(name: str, point: u32) -> str fails { InventoryFault } {
+    if name.contains(".") || (point >= 0xE000 && point <= 0xF8FF) { return name.clone() }
+    if point > 0x10_FFFF || (point >= 0xD800 && point <= 0xDFFF) {
+        let digits = text_name([point])
+        fail faulty_inventory("0x$digits is no character, so $name has no label")
+    }
+    let out: str = ""
+    out.push_scalar(point)
+    out
+}
+
+/// The connector `data-expect` writes for a join at a height, or the height between tildes for one it has none for.
+priv fn join_connector(height: str) -> str {
+    match height {
+        "baseline" => "~b~",
+        "x-height" => "~x~",
+        "y6" => "~6~",
+        "top" => "~t~",
+        _ => "~$height~",
+    }
+}
+
+/// The glyph record of a cell, which only the request's cells have.
+priv fn drawn_record(c: Collection, cells: CellSpace, cell: u32) -> view GlyphRecord from { c } fails { InventoryFault } {
+    if cell >= cells.known { fail faulty_inventory("no glyph record is the cell ${cells.labels[cell]}") }
+    c.request.record(cell.to_u64())
+}
+
+/// Each slot's pen position in pixels. A join puts the next glyph at the left glyph's exit anchor less the right one's entry anchor, a break at the left glyph's advance, and a ZWNJ advances nothing. Two letters that do not agree on whether they join, a join with no anchor, and a boundary other than a ZWNJ before the last slot are refused.
+@overflow(wrap)
+pub fn place_glyphs(c: Collection, cells: CellSpace, slots: [KernSlot], mut out: Vec<i64>) fails { InventoryFault } {
+    let pool: Interner = c.request.symbols
+    out.clear()
+    let pen: i64 = 0
+    for i in 0..slots.len() {
+        out.push(pen)
+        if i + 1 == slots.len() { break }
+        let .Some(cell) = slots[i].as_cell() else {
+            let label = cells.names.resolve(slots[i].label())
+            if label != ZWNJ_LABEL { fail refused_inventory("the inventory places letters and ZWNJs, not $label") }
+            continue
+        }
+        let record = drawn_record(c, cells, cell)?
+        let joined = cells.exit_live(cell)
+        if slots[i + 1].as_cell() is .Some(next) {
+            if joined != cells.entry_live(next) {
+                let after = drawn_record(c, cells, next)?
+                fail refused_inventory("${pool.resolve(record.name)} | ${pool.resolve(after.name)}: a pair joins exactly when its left cell has a live exit and its right cell a live entry")
+            }
+            if joined {
+                let after = drawn_record(c, cells, next)?
+                if record.exit is .Some(exit) {
+                    if after.entry is .Some(entry) {
+                        pen += exit.0 - entry.0
+                        continue
+                    }
+                }
+                fail refused_inventory("${pool.resolve(record.name)} | ${pool.resolve(after.name)}: a join with no anchor to place it by")
+            }
+        }
+        pen += advance(pool, record)
+    }
+}
+
+/// A cell in letter-name notation: its rune's label, with its stance's `alt` or `half` trait after it. A kern glyph is written as its name.
+pub fn cell_notation(index: Index, cells: CellSpace, cell: u32) -> str fails { InventoryFault } {
+    let rune = cells.names.resolve(cells.rune(cell))
+    if cells.faces[cell].glyph() { return rune.to_owned() }
+    let stance = cells.names.resolve(cells.faces[cell].stance)
+    if index.sym_of(rune) is .Some(name) {
+        if index.rune(name) is .Some(found) {
+            for i in 0..found.stances.len() {
+                if index.resolve(found.stances[i].0) != stance { continue }
+                let out = rune_label(rune)
+                for wanted in ["alt", "half"] {
+                    let has: bool = false
+                    for one in found.stances[i].1.traits { if index.resolve(one) == wanted { has = true } }
+                    if has {
+                        out.push(".")
+                        out.push(wanted)
+                    }
+                }
+                return out
+            }
+        }
+    }
+    fail faulty_inventory("$rune has no stance $stance")
+}
+
+/// Writes a text in letter-name notation, the cells of `slots` with a connector at each join, `|` at each break, and `| ◊ZWNJ |` across a ZWNJ. `known` keeps the notation of each cell already written, by the cell, empty for the others.
+pub fn push_notation(index: Index, cells: CellSpace, slots: [KernSlot], gaps: [LetterGap], mut known: Vec<str>, mut out: str) fails { InventoryFault } {
+    let first: bool = true
+    let gap: u64 = 0
+    for slot in slots {
+        let .Some(cell) = slot.as_cell() else { continue }
+        if !first {
+            let LetterGap { left, across, .. } = gaps[gap]
+            gap += 1
+            if across {
+                out.push(" | ◊ZWNJ | ")
+            } else if cells.faces[left].exit is .Some(height) {
+                out.push(" ")
+                out.push(join_connector(cells.names.resolve(height)))
+                out.push(" ")
+            } else {
+                out.push(" | ")
+            }
+        }
+        first = false
+        while known.len() <= cell.to_u64() { known.push("") }
+        if known[cell].is_empty() { known[cell] = cell_notation(index, cells, cell)? }
+        out.push(known[cell])
+    }
+}
+
+/// The distinct drawings at the junctions of some cell pairs: the first pair for each two facing edges, in order.
+pub struct JunctionDrawings {
+    priv edges: ListPool<u64>,
+    /// One more than the id of each cell's edge on the leading side and the following one, zero for one not read.
+    priv leading: Vec<u32>,
+    priv following: Vec<u32>,
+}
+
+pub fn JunctionDrawings.new(cells: CellSpace) -> JunctionDrawings {
+    JunctionDrawings { edges: ListPool.new(), leading: Vec.filled(cells.known.to_u64(), 0), following: Vec.filled(cells.known.to_u64(), 0) }
+}
+
+priv fn JunctionDrawings.edge(mut d: JunctionDrawings, c: Collection, cells: CellSpace, facing: Facing, cell: u32) -> u32 fails { InventoryFault } {
+    let record = drawn_record(c, cells, cell)?
+    let known = if facing == .Leading { d.leading[cell] } else { d.following[cell] }
+    if known != 0 { return known }
+    let words: Vec<u64> = []
+    push_edge(c.request.symbols, record, facing, mut words)
+    let id = d.edges.intern(words) + 1
+    if facing == .Leading { d.leading[cell] = id } else { d.following[cell] = id }
+    id
+}
+
+pub fn JunctionDrawings.distinct(mut d: JunctionDrawings, c: Collection, cells: CellSpace, members: [(u32, u32)]) -> Vec<(u32, u32)> fails { InventoryFault } {
+    let seen = WordMap.new<u32>(0)
+    let out: Vec<(u32, u32)> = []
+    for (left, right) in members {
+        let lead = d.edge(c, cells, .Leading, left)?
+        let follow = d.edge(c, cells, .Following, right)?
+        let key = (lead.to_u64() << 32) | follow.to_u64()
+        if seen.get(key).is_some() { continue }
+        seen.put(key, 0)
+        out.push((left, right))
+    }
+    out
+}
+
+priv fn DocumentPlaces.new(l: LadderInputs, cells: CellSpace, w: Witnesses) -> DocumentPlaces {
+    let c: view Collection = l.collection
+    let request: view KernRequest = c.request
+    let names: Interner = cells.names
+
+    let runes: Vec<(str, bool, u32)> = []
+    let keyed: Vec<(Vec<i64>, str)> = []
+    for i in 0..l.index.spec.root.runes.len() {
+        let name = l.index.resolve(l.index.spec.root.runes[i].0)
+        keyed.push((spec_rune_key(l.index, request, l.index.spec.root.runes[i].0), name.to_owned()))
+    }
+    keyed.sort_by() { a, b => compare_pair_keys(a.0, b.0).then(a.1.cmp(b.1)) }
+    for i in 0..keyed.len() { runes.push((keyed[i].1.clone(), false, 0)) }
+    for glyph in request.glyphs { runes.push((request.text(glyph.key).to_owned(), true, 0)) }
+    let rune_at = Vec.filled(names.len() + 1, 0u32)
+    for i in 0..runes.len() { if names.find(runes[i].0) is .Some(name) { rune_at[name.id] = i.to_u32() + 1 } }
+    // A rune that shares its name with a kern glyph is written as the glyph.
+    for i in 0..runes.len() {
+        for (name, point) in request.inventory[0].marks {
+            if request.text(name) != runes[i].0 { continue }
+            runes[i].1 = true
+            runes[i].2 = point
+        }
+    }
+
+    let glyphs: Vec<u32> = []
+    for cell in 0..cells.known { glyphs.push(cell) }
+    glyphs.sort_by() { a, b => request.text(request.record(a.to_u64()).name).cmp(request.text(request.record(b.to_u64()).name)) }
+    let glyph_at = Vec.filled(glyphs.len(), 0u32)
+    for i in 0..glyphs.len() { glyph_at[glyphs[i]] = i.to_u32() }
+
+    // The sides are numbered as the resolution first names them, which decides between two that compare equal.
+    let sides: Vec<u32> = []
+    let side_keys: Vec<(bool, Vec<i64>, str)> = []
+    for i in 0..l.resolution.sides.sides.len() {
+        let side: view KernSide = l.resolution.sides.sides[i]
+        sides.push(i.to_u32())
+        side_keys.push((side.facing != .Leading, rune_order_key(l.index, request, side.rune), side.name(request.symbols)))
+    }
+    sides.sort_by() { a, b =>
+        let one: view (bool, Vec<i64>, str) = side_keys[a]
+        let two: view (bool, Vec<i64>, str) = side_keys[b]
+        one.0.cmp(two.0).then(compare_pair_keys(one.1, two.1)).then(one.2.cmp(two.2))
+    }
+    let side_at = Vec.filled(sides.len(), 0u32)
+    for i in 0..sides.len() { side_at[sides[i]] = i.to_u32() }
+    DocumentPlaces { runes, rune_at, glyphs, glyph_at, sides, side_at, configs: ListedConfigs.new(l, w) }
+}
+
+/// A spec rune's order key. The request may not name the rune.
+priv fn spec_rune_key(index: Index, request: KernRequest, rune: Sym) -> Vec<i64> {
+    let text = index.resolve(rune)
+    if request.symbols.find(text) is .Some(name) { return rune_order_key(index, request, name) }
+    named_order_key(index, text)
+}
+
+priv fn DocumentPlaces.rune(p: DocumentPlaces, cells: CellSpace, rune: Sym) -> u32 fails { InventoryFault } {
+    let at: u32 = if rune.id.to_u64() < p.rune_at.len() { p.rune_at[rune.id] } else { 0 }
+    if at == 0 { fail faulty_inventory("${cells.names.resolve(rune)} is no rune of the inventory") }
+    at - 1
+}
+
+priv fn DocumentPlaces.glyph(p: DocumentPlaces, cells: CellSpace, cell: u32) -> u32 fails { InventoryFault } {
+    if cell >= cells.known { fail faulty_inventory("the cell ${cells.labels[cell]} has no glyph in the inventory") }
+    p.glyph_at[cell]
+}
+
+/// Two cells' glyphs.
+priv fn DocumentPlaces.glyph_pair(p: DocumentPlaces, cells: CellSpace, pair: (u32, u32)) -> (u32, u32) fails { InventoryFault } {
+    let left = p.glyph(cells, pair.0)?
+    let right = p.glyph(cells, pair.1)?
+    (left, right)
+}
+
+/// The two glyphs a facing pair or joined group shows: those at its witness's gap, or those of its first member.
+priv fn shown_member(p: DocumentPlaces, cells: CellSpace, w: Witnesses, witness: Option<Witness>, first: (u32, u32)) -> (u32, u32) fails { InventoryFault } {
+    let .Some(found) = witness else { return p.glyph_pair(cells, first)? }
+    let gaps: Vec<LetterGap> = []
+    read_gaps(cells, w.texts.slots(found.text.to_u64()), mut gaps)?
+    p.glyph_pair(cells, (gaps[found.gap].left, gaps[found.gap].right))?
+}
+
+priv fn push_witness(mut out: str, member: (u32, u32), witness: Option<Witness>) {
+    out.push(",\"member\":")
+    push_cell_pair(mut out, member)
+    if witness is .Some(found) {
+        out.push(",\"witness\":")
+        out.push_u64(found.text.to_u64())
+        out.push(",\"at\":")
+        out.push_u64(found.gap.to_u64())
+    } else {
+        out.push(",\"witness\":null,\"at\":null")
+    }
+}
+
+priv fn close_entry(mut out: str) { out.push("}") }
+
+/// Writes the facing pairs, and reads into `shown` the two glyphs each shows.
+priv fn push_pairs(l: LadderInputs, cells: CellSpace, w: Witnesses, p: DocumentPlaces, mut shown: Vec<(u32, u32)>, mut out: str) fails { InventoryFault } {
+    let c: view Collection = l.collection
+    let sides: view Vec<KernSide> = l.resolution.sides.sides
+    let drawings = JunctionDrawings.new(cells)
+    let members: Vec<(u32, u32)> = []
+    for i in 0..l.resolution.pairs.len() {
+        let pair = l.resolution.pairs[i]
+        let positions = l.resolution.members.of(pair.members.to_u64())
+        let member = shown_member(p, cells, w, w.pairs[i], l.breaks.pairs[positions[0]])?
+        shown.push(member)
+        out.push(if i > 0 { ",{\"lead\":" } else { "{\"lead\":" })
+        out.push_u64(p.side_at[pair.leading].to_u64())
+        out.push(",\"follow\":")
+        out.push_u64(p.side_at[pair.following].to_u64())
+        out.push(",\"configs\":")
+        p.configs.push_reached(mut out, l.resolution.lists.get(pair.configs), w, w.pairs[i])
+        out.push(",\"reach\":[")
+        let first: bool = true
+        for reach in [Reach.Word, Reach.Zwnj, Reach.Overlay] {
+            if !w.reach(i, reach) { continue }
+            if !first { out.push(",") }
+            first = false
+            out.push(match reach {
+                .Word => "\"word\"",
+                .Zwnj => "\"zwnj\"",
+                .Overlay => "\"ss10\"",
+            })
+        }
+        out.push("],\"members\":")
+        out.push_u64(positions.len())
+        push_witness(mut out, member, w.pairs[i])
+        if sides[pair.leading].mixed || sides[pair.following].mixed {
+            members.clear()
+            for position in positions { members.push(l.breaks.pairs[position]) }
+            let drawn = drawings.distinct(c, cells, members)?
+            out.push(",\"drawings\":[")
+            for at in 0..drawn.len() {
+                if at > 0 { out.push(",") }
+                push_cell_pair(mut out, p.glyph_pair(cells, drawn[at])?)
+            }
+            out.push("]")
+        }
+        close_entry(mut out)
+    }
+}
+
+priv fn push_joined(cells: CellSpace, w: Witnesses, p: DocumentPlaces, mut out: str) fails { InventoryFault } {
+    for i in 0..w.joined.len() {
+        let group: view JoinedGroup = w.joined[i]
+        let member = shown_member(p, cells, w, w.groups[i], group.members[0])?
+        out.push(if i > 0 { ",{\"lead\":" } else { "{\"lead\":" })
+        out.push_u64(p.rune(cells, group.lead)?.to_u64())
+        out.push(",\"lead_stance\":")
+        push_json_raw_str(mut out, cells.names.resolve(group.lead_stance))
+        out.push(",\"follow\":")
+        out.push_u64(p.rune(cells, group.follow)?.to_u64())
+        out.push(",\"follow_stance\":")
+        push_json_raw_str(mut out, cells.names.resolve(group.follow_stance))
+        out.push(",\"height\":")
+        push_json_raw_str(mut out, cells.names.resolve(group.height))
+        out.push(",\"configs\":")
+        p.configs.push_reached(mut out, group.configs, w, w.groups[i])
+        out.push(",\"members\":")
+        out.push_u64(group.members.len())
+        push_witness(mut out, member, w.groups[i])
+        close_entry(mut out)
+    }
+}
+
+priv fn push_witness_texts(l: LadderInputs, cells: CellSpace, w: Witnesses, p: DocumentPlaces, mut out: str) fails { InventoryFault } {
+    let positions: Vec<i64> = []
+    let gaps: Vec<LetterGap> = []
+    let known: Vec<str> = []
+    // One entry for each gap: the facing pair, or -1 at a join, and the joined group at a join.
+    let held: Vec<(i64, Option<u32>)> = []
+    let glyphs: Vec<u32> = []
+    let notation: str = ""
+    for i in 0..w.texts.len() {
+        let slots = w.texts.slots(i)
+        place_glyphs(l.collection, cells, slots, mut positions)?
+        read_gaps(cells, slots, mut gaps)?
+        held.clear()
+        for gap in gaps {
+            if cells.exit_live(gap.left) {
+                let .Some(at) = w.joins.find(gap.left, gap.right) else { fail unheld_gap(cells, gap) }
+                held.push((-1, .Some(w.group_of[at])))
+            } else {
+                let .Some(at) = l.breaks.find(gap.left, gap.right) else { fail unheld_gap(cells, gap) }
+                held.push((w.pair_of[at].to_i64(), .None))
+            }
+        }
+        glyphs.clear()
+        for slot in slots { if slot.as_cell() is .Some(cell) { glyphs.push(p.glyph(cells, cell)?) } }
+        notation.clear()
+        push_notation(l.index, cells, slots, gaps, mut known, mut notation)?
+        out.push(if i > 0 { ",{\"cp\":" } else { "{\"cp\":" })
+        push_places(mut out, w.texts.points(i))
+        out.push(",\"config\":")
+        // No text settles under the table for every combination of sets, the one configuration with no place.
+        out.push_u64((p.configs.places[w.texts.configs[i]] ?? 0).to_u64())
+        out.push(",\"glyphs\":")
+        push_places(mut out, glyphs)
+        out.push(",\"x\":[")
+        let first: bool = true
+        for at in 0..slots.len() {
+            if slots[at].as_cell().is_none() { continue }
+            if !first { out.push(",") }
+            first = false
+            out.push_i64(positions[at])
+        }
+        out.push("],\"gaps\":[")
+        for at in 0..held.len() {
+            if at > 0 { out.push(",") }
+            out.push_i64(held[at].0)
+        }
+        out.push("],\"joins\":[")
+        for at in 0..held.len() {
+            if at > 0 { out.push(",") }
+            push_opt_place(mut out, held[at].1)
+        }
+        out.push("],\"zwnj\":[")
+        first = true
+        for at in 0..gaps.len() { if gaps[at].across { push_item(mut out, mut first, at) } }
+        out.push(if w.texts.sources[i] == .Manual { "],\"manual\":true" } else { "],\"manual\":false" })
+        out.push(",\"notation\":")
+        push_json_raw_str(mut out, notation)
+        close_entry(mut out)
+    }
+}
+
+priv fn unheld_gap(cells: CellSpace, gap: LetterGap) -> InventoryFault {
+    faulty_inventory("${cells.labels[gap.left]} | ${cells.labels[gap.right]} is in no facing pair or joined group")
+}
+
+/// One rune pair: its facing pairs, the one that represents it with the glyphs that shows, its joined groups, and the Manual's texts the two runes meet in.
+priv struct RunePair {
+    pairs: Vec<u32>,
+    representative: Option<(u32, (u32, u32))>,
+    joined: Vec<u32>,
+    manual: Vec<u32>,
+}
+
+/// The rune pairs met so far, each by its two runes' places.
+priv struct RunePairs {
+    at: WordMap<u32>,
+    keys: Vec<(u64, u32)>,
+    entries: Vec<RunePair>,
+}
+
+/// The entry of two runes, a new one for a pair not met before.
+priv fn RunePairs.entry(mut r: RunePairs, lead: u32, follow: u32) -> u64 {
+    let key = ((lead.to_u64() << 32) | follow.to_u64()) + 1
+    if r.at.get(key) is .Some(known) { return known.to_u64() }
+    let at = r.entries.len()
+    r.at.put(key, at.to_u32())
+    r.keys.push((key, at.to_u32()))
+    r.entries.push(RunePair { pairs: [], representative: .None, joined: [], manual: [] })
+    at
+}
+
+priv fn push_rune_pairs(l: LadderInputs, cells: CellSpace, w: Witnesses, p: DocumentPlaces, shown: [(u32, u32)], mut out: str) fails { InventoryFault } {
+    let sides: view Vec<KernSide> = l.resolution.sides.sides
+    let r = RunePairs { at: WordMap.new(0), keys: [], entries: [] }
+    for i in 0..l.resolution.pairs.len() {
+        let lead = p.rune(cells, sides[l.resolution.pairs[i].leading].rune)?
+        let follow = p.rune(cells, sides[l.resolution.pairs[i].following].rune)?
+        let at = r.entry(lead, follow)
+        r.entries[at].pairs.push(i.to_u32())
+    }
+    for i in 0..w.joined.len() {
+        let lead = p.rune(cells, w.joined[i].lead)?
+        let follow = p.rune(cells, w.joined[i].follow)?
+        let at = r.entry(lead, follow)
+        r.entries[at].joined.push(i.to_u32())
+    }
+    for found in w.representatives {
+        let lead = p.rune(cells, found.lead)?
+        let follow = p.rune(cells, found.follow)?
+        let member = p.glyph_pair(cells, found.cells)?
+        let at = r.entry(lead, follow)
+        r.entries[at].representative = .Some((found.pair, member))
+    }
+    for entry in mut r.entries {
+        if entry.representative.is_some() || entry.pairs.is_empty() { continue }
+        let best = entry.pairs[0]
+        let most: u64 = 0
+        for pair in entry.pairs {
+            let count = l.resolution.members.of(l.resolution.pairs[pair].members.to_u64()).len()
+            if count <= most { continue }
+            best = pair
+            most = count
+        }
+        entry.representative = .Some((best, shown[best]))
+    }
+    let gaps: Vec<LetterGap> = []
+    for i in 0..w.texts.len() {
+        if w.texts.sources[i] != .Manual { continue }
+        read_gaps(cells, w.texts.slots(i), mut gaps)?
+        for gap in gaps {
+            let lead = p.rune(cells, cells.rune(gap.left))?
+            let follow = p.rune(cells, cells.rune(gap.right))?
+            let .Some(at) = r.at.get(((lead.to_u64() << 32) | follow.to_u64()) + 1) else { continue }
+            let count = r.entries[at].manual.len()
+            // The texts come in order, so one already listed is the last.
+            if count == 0 || r.entries[at].manual[count - 1] != i.to_u32() { r.entries[at].manual.push(i.to_u32()) }
+        }
+    }
+    r.keys.sort_by() { a, b => a.0.cmp(b.0) }
+    for i in 0..r.keys.len() {
+        let (key, at) = r.keys[i]
+        let entry: view RunePair = r.entries[at]
+        out.push(if i > 0 { ",{\"lead\":" } else { "{\"lead\":" })
+        out.push_u64((key - 1) >> 32)
+        out.push(",\"follow\":")
+        out.push_u64((key - 1) & 0xFFFF_FFFF)
+        out.push(",\"pairs\":")
+        push_places(mut out, entry.pairs)
+        if entry.representative is .Some(found) {
+            out.push(",\"rep\":")
+            out.push_u64(found.0.to_u64())
+            out.push(",\"rep_member\":")
+            push_cell_pair(mut out, found.1)
+        } else {
+            out.push(",\"rep\":null,\"rep_member\":null")
+        }
+        out.push(",\"joined\":")
+        push_places(mut out, entry.joined)
+        out.push(",\"manual\":")
+        push_places(mut out, entry.manual)
+        close_entry(mut out)
+    }
+}
+
+priv fn push_runes(l: LadderInputs, p: DocumentPlaces, mut out: str) fails { InventoryFault } {
+    let points: Vec<u32> = []
+    for i in 0..p.runes.len() {
+        let rune: view (str, bool, u32) = p.runes[i]
+        out.push(if i > 0 { ",{\"name\":" } else { "{\"name\":" })
+        push_json_raw_str(mut out, rune.0)
+        out.push(",\"label\":")
+        points.clear()
+        if rune.1 {
+            points.push(rune.2)
+            push_json_raw_str(mut out, glyph_label(rune.0, rune.2)?)
+        } else {
+            push_json_raw_str(mut out, rune_label(rune.0))
+            push_rune_points(l.index, rune.0, mut points)?
+        }
+        out.push(",\"letters\":")
+        push_places(mut out, points)
+        if rune.1 { out.push(",\"glyph\":true") }
+        close_entry(mut out)
+    }
+}
+
+priv fn push_glyphs(l: LadderInputs, cells: CellSpace, p: DocumentPlaces, mut out: str) fails { InventoryFault } {
+    let request: view KernRequest = l.collection.request
+    for i in 0..p.glyphs.len() {
+        let record = request.record(p.glyphs[i].to_u64())
+        out.push(if i > 0 { ",{\"name\":" } else { "{\"name\":" })
+        push_json_raw_str(mut out, request.text(record.name))
+        out.push(",\"rune\":")
+        out.push_u64(p.rune(cells, cells.rune(p.glyphs[i]))?.to_u64())
+        out.push(",\"rows\":[")
+        for at in 0..record.bitmap.len() {
+            if at > 0 { out.push(",") }
+            push_json_raw_str(mut out, request.text(record.bitmap[at]))
+        }
+        out.push("],\"y\":")
+        out.push_i64(record.y_offset)
+        out.push(",\"adv\":")
+        out.push_i64(advance(request.symbols, record))
+        close_entry(mut out)
+    }
+}
+
+priv fn push_sides(l: LadderInputs, cells: CellSpace, p: DocumentPlaces, mut out: str) fails { InventoryFault } {
+    let pool: Interner = l.collection.request.symbols
+    let held: view Sides = l.resolution.sides
+    let cells_of: Vec<Vec<u32>> = Vec.filled(held.sides.len(), [])
+    for (cell, side) in held.leading { cells_of[side].push(p.glyph(cells, cell)?) }
+    for (cell, side) in held.following { cells_of[side].push(p.glyph(cells, cell)?) }
+    for i in 0..p.sides.len() {
+        let at = p.sides[i]
+        let side: view KernSide = held.sides[at]
+        out.push(if i > 0 { ",{\"facing\":\"" } else { "{\"facing\":\"" })
+        out.push(side.facing.word())
+        out.push("\",\"name\":")
+        push_json_raw_str(mut out, side.name(pool))
+        out.push(",\"rune\":")
+        out.push_u64(p.rune(cells, side.rune)?.to_u64())
+        out.push(",\"stance\":")
+        push_raw_name(mut out, pool, side.stance)
+        out.push(",\"state\":")
+        push_raw_name(mut out, pool, side.state)
+        out.push(",\"bitmap\":")
+        push_raw_name(mut out, pool, side.bitmap)
+        out.push(if side.mixed { ",\"mixed\":true,\"cells\":" } else { ",\"mixed\":false,\"cells\":" })
+        cells_of[at].sort()
+        push_places(mut out, cells_of[at])
+        close_entry(mut out)
+    }
+}
+
+/// Appends the document, with the newline its file ends with.
+pub fn push_inventory(l: LadderInputs, cells: CellSpace, w: Witnesses, mut out: str) fails { InventoryFault } {
+    let inventory: view InventoryInput = l.collection.request.inventory[0]
+    let p = DocumentPlaces.new(l, cells, w)
+    let shown: Vec<(u32, u32)> = []
+    // The parts the document ends with come first here, so each waits in its own text.
+    let pairs: str = ""
+    push_pairs(l, cells, w, p, mut shown, mut pairs)?
+    let joined: str = ""
+    push_joined(cells, w, p, mut joined)?
+    let texts: str = ""
+    push_witness_texts(l, cells, w, p, mut texts)?
+    let rune_pairs: str = ""
+    push_rune_pairs(l, cells, w, p, shown, mut rune_pairs)?
+    out.push("{\"format\":")
+    push_json_raw_str(mut out, INVENTORY_FORMAT)
+    out.push(",\"stamp\":{\"tables\":")
+    push_json_raw_str(mut out, inventory.stamp_tables)
+    out.push(",\"manual\":")
+    push_json_raw_str(mut out, inventory.stamp_manual)
+    close_entry(mut out)
+    out.push(",\"ink_x\":")
+    out.push_i64(INK_X_OFFSET)
+    out.push(",\"configs\":[")
+    for i in 0..p.configs.names.len() {
+        if i > 0 { out.push(",") }
+        push_json_raw_str(mut out, p.configs.names[i])
+    }
+    out.push("],\"runes\":[")
+    push_runes(l, p, mut out)?
+    out.push("],\"glyphs\":[")
+    push_glyphs(l, cells, p, mut out)?
+    out.push("],\"sides\":[")
+    push_sides(l, cells, p, mut out)?
+    out.push("],\"pairs\":[")
+    out.push(pairs)
+    out.push("],\"joined\":[")
+    out.push(joined)
+    out.push("],\"texts\":[")
+    out.push(texts)
+    out.push("],\"rune_pairs\":[")
+    out.push(rune_pairs)
+    out.push("]")
+    close_entry(mut out)
+    out.push("\n")
+}
+
+/// The line before the document: how many texts and facing pairs there are, how many texts the ladder settled, and how many facing pairs each step witnessed.
+pub fn inventory_summary(w: Witnesses) -> str {
+    let out: str = "{\"texts\":"
+    out.push_u64(w.texts.len())
+    out.push(",\"pairs\":")
+    out.push_u64(w.pairs.len())
+    out.push(",\"settled\":")
+    out.push_u64(w.settled)
+    out.push(",\"sources\":{")
+    let sources = w.source_counts()
+    for i in 0..sources.len() {
+        out.push(if i > 0 { ",\"" } else { "\"" })
+        out.push(sources[i].0)
+        out.push("\":")
+        out.push_u64(sources[i].1)
+    }
+    close_entry(mut out)
+    close_entry(mut out)
+    out
+}

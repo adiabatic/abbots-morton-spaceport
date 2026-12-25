@@ -1,0 +1,29 @@
+rune: qsDay_qsIt
+ductus:
+  sole: 'A vertical stroke.
+
+    '
+stances:
+  sole:
+    motion: sole
+    bitmap:
+    - '###'
+    - '###'
+    - '###'
+    - '###'
+    - '###'
+    - '###'
+    surface:
+      entries:
+        baseline:
+          x: 0
+      exits:
+        baseline:
+          x: 3
+          unjoined: safe
+    outgoing:
+      exceptions:
+        surface.entries.baseline: An incoming row.
+sequence:
+- qsDay
+- qsIt

@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:9 at stances.sole.outgoing: outgoing is only valid on a ligature stance",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.outgoing",
+    "line": 9,
+    "message": "outgoing is only valid on a ligature stance"
+   }
+  ]
+ }
+}

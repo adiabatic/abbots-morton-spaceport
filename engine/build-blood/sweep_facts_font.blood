@@ -1,0 +1,404 @@
+// The font's part of the sweep facts: its glyph order, each glyph's advance, and an outline class that two glyphs share exactly when they draw the same moves, lines and closes in the same order.
+//
+// Every font this reads is one the font compile wrote. What is found of its CFF table's frame, its charstrings and its metrics that the compile does not write is refused, in one line that names it, and nothing else of the font is read or checked. The reader is the facts' own: read-back's (`cff.blood`) holds the same fonts to the same frame, and the two share only the package that reads a table directory, an INDEX and a DICT, so a fault of one is not a fault of both.
+namespace ams_build
+
+/// The most operands the Type 2 stack holds.
+priv const FACTS_STACK: u64 = 48
+
+/// The font's part of the facts, by glyph id.
+@derive(Eq)
+pub struct FontFacts {
+    pub glyphs: Vec<str>,
+    pub advances: Vec<u16>,
+    /// Each glyph's outline class. The classes count from 0 in the order of the first glyph of each.
+    pub outlines: Vec<u32>,
+}
+
+/// Reads the facts of a font's bytes.
+pub fn read_font_facts(move data: Vec<u8>) -> FontFacts fails { BuildError } {
+    let file = ams_sweep.FontFile.open(move data) catch { ams_sweep.FontFault { message } => fail build_failure("it is not an OpenType font: $message") }
+    if file.find_table("CFF2").is_some() { fail build_failure("it holds a CFF2 table, which the font compile does not write") }
+    let .Some(cff) = file.find_table("CFF ") else { fail build_failure("it has no CFF table, which every font the compile writes holds") }
+    let (glyphs, outlines) = read_facts_cff(file.data, cff)?
+    let advances = facts_advances(file, glyphs.len())?
+    FontFacts { glyphs, advances, outlines }
+}
+
+/// What the frame leads to: the CharStrings INDEX and, for a font that is not CID-keyed, the String INDEX.
+priv struct FactsFrame {
+    charstrings: ams_sweep.CffIndex,
+    strings: Option<ams_sweep.CffIndex>,
+}
+
+/// Reads a CFF table's glyph order and its glyphs' outline classes.
+pub fn read_facts_cff(data: [u8], cff: ams_sweep.TableSpan) -> (Vec<str>, Vec<u32>) fails { BuildError } {
+    if cff.start == cff.end { fail build_failure("its CFF table is empty") }
+    let major = data[cff.start]
+    if major != 1 { fail build_failure("its CFF table is of major version $major, where the font compile writes CFF 1") }
+    if cff.end - cff.start < 4 { fail build_failure("its CFF table does not read: An offset was out of bounds") }
+    let table = ams_sweep.cff_table(data, cff) catch { ams_sweep.FontFault { message } => fail build_failure("its CFF table does not read: $message") }
+    if table.names.count != 1 { fail build_failure("its CFF table holds ${table.names.count} names, where the font compile writes one") }
+    if table.top_dicts.count != 1 { fail build_failure("its CFF table holds ${table.top_dicts.count} top DICTs, where the font compile writes one") }
+    let .Some(dict) = table.top_dicts.object(data, 0) else { fail build_failure("its CFF top DICT lies past the table") }
+    let top = facts_top_dict(data[dict.start..dict.end])?
+    let size = cff.end - cff.start
+    if top.private_size != 0 { fail build_failure("its CFF Private DICT is not empty, where the font compile writes it empty") }
+    if top.private_offset != size { fail build_failure("its CFF Private DICT lies at ${top.private_offset}, where the font compile writes it at the table's end, $size") }
+    if top.charset <= 2 { fail build_failure("its CFF table names its glyphs by a predefined charset, which the font compile does not write") }
+    let frame = facts_frame(data, table, dict)?
+    if table.global_subrs.count != 0 { fail build_failure("its CFF Global Subr INDEX is not empty, where the font compile writes it empty") }
+    let ids = facts_string_ids(data[cff.start..cff.end], top.charset, frame.charstrings.count)?
+    let glyphs = facts_glyph_order(data, frame.strings, ids)?
+    let pool: ams_kernel.ListPool<u64> = ams_kernel.ListPool.new()
+    // Each pooled drawing's class, and past the last class for a drawing that no glyph has yet.
+    let class_of: Vec<u32> = []
+    let next: u32 = 0
+    let outlines: Vec<u32> = Vec.with_capacity(glyphs.len())
+    let calls: Vec<u64> = []
+    for glyph in 0..glyphs.len() {
+        let .Some(span) = frame.charstrings.object(data, glyph) else { fail build_failure("the charstring of ${glyphs[glyph]} lies past its INDEX") }
+        calls.clear()
+        facts_draw(data[span.start..span.end], mut calls) catch { BuildError { message } => fail build_failure("the charstring of ${glyphs[glyph]} $message") }
+        let id = pool.intern(calls).to_u64()
+        while class_of.len() <= id { class_of.push(std.u32.MAX) }
+        if class_of[id] == std.u32.MAX {
+            class_of[id] = next
+            next += 1
+        }
+        outlines.push(class_of[id])
+    }
+    (glyphs, outlines)
+}
+
+/// Finds the CharStrings INDEX as read-fonts does, in a pass of its own over the top DICT that skips an entry it cannot read. The frame's own reading of the DICT ([`facts_top_dict`]) skips over a real number whole, which read-fonts leaves at a digit no number has, so the two can part inside one.
+priv fn facts_frame(data: [u8], table: ams_sweep.CffTable, dict: ams_sweep.TableSpan) -> FactsFrame fails { BuildError } {
+    let missing = "its CFF table does not read: ${ams_sweep.cff_missing().message}"
+    let malformed = "its CFF table does not read: ${ams_sweep.cff_malformed().message}"
+    let charstrings: Option<ams_sweep.CffIndex> = .None
+    let keyed = false
+    let fonts = false
+    let walk = ams_sweep.DictWalk.new(dict)
+    while true {
+        let op: u64 = match walk.next(data) {
+            .End => { break },
+            .Fault(_fault) => { continue },
+            .Entry(found) => found,
+        }
+        if op == ams_sweep.DICT_CHARSTRINGS {
+            charstrings = (try ams_sweep.cff_index_at(data, table.span, ams_sweep.operand_offset(walk.value))).ok()
+        } else if op == ams_sweep.DICT_PRIVATE {
+            // A range whose end passes 2^64 is an entry that does not read.
+            let range = try ams_sweep.private_range(walk.value, walk.other)
+            if range is .Ok(found) { let _ = ams_sweep.cff_part(table.span, found.0, found.1) catch { ams_sweep.FontFault { .. } => fail build_failure(malformed) } }
+        } else if op == ams_sweep.DICT_ROS {
+            keyed = true
+        } else if op == ams_sweep.DICT_FD_ARRAY {
+            fonts = (try ams_sweep.cff_index_at(data, table.span, ams_sweep.operand_offset(walk.value))).ok().is_some()
+        }
+    }
+    let .Some(found) = charstrings else { fail build_failure(missing) }
+    if keyed && !fonts { fail build_failure(missing) }
+    let strings: Option<ams_sweep.CffIndex> = if fonts { .None } else { .Some(table.strings) }
+    FactsFrame { charstrings: found, strings }
+}
+
+/// What the top DICT gives beside the CharStrings INDEX.
+priv struct FactsTop {
+    charset: u64,
+    private_size: u64,
+    private_offset: u64,
+}
+
+priv fn facts_cut_operand() -> BuildError { build_failure("its CFF top DICT holds an operand cut short") }
+
+/// Reads the operand of the top DICT that starts with a byte, `at` being the place after it. None for a real number, whose value is never needed.
+priv fn facts_operand(dict: [u8], mut at: u64, first: u8) -> Option<i64> fails { BuildError } {
+    let b0 = first.to_i64()
+    if b0 == 30 {
+        // The digits, two a byte, end at the first that is 15.
+        loop {
+            if at >= dict.len() { fail facts_cut_operand() }
+            let packed = dict[at]
+            at += 1
+            if packed >> 4 == 15 || packed & 15 == 15 { return .None }
+        }
+    }
+    if b0 >= 32 && b0 <= 246 { return .Some(b0 - 139) }
+    let size: u64 = if b0 == 28 { 2 } else if b0 == 29 { 4 } else { 1 }
+    let place = at
+    if place + size > dict.len() { fail facts_cut_operand() }
+    at += size
+    if b0 == 28 { return .Some(std.bytes.load_i16_be(dict, place).to_i64()) }
+    if b0 == 29 { return .Some(std.bytes.load_i32_be(dict, place).to_i64()) }
+    let b1 = dict[place].to_i64()
+    .Some(if b0 <= 250 { (b0 - 247) * 256 + b1 + 108 } else { -(b0 - 251) * 256 - b1 - 108 })
+}
+
+/// An operator the compile writes in the top DICT, with its count of operands.
+priv fn facts_operator(first: u8, second: u8) -> Option<(str, u64)> {
+    match first {
+        2 => .Some(("FullName", 1)),
+        3 => .Some(("FamilyName", 1)),
+        5 => .Some(("FontBBox", 4)),
+        12 => if second == 7 { .Some(("FontMatrix", 6)) } else { .None },
+        15 => .Some(("charset", 1)),
+        17 => .Some(("CharStrings", 1)),
+        18 => .Some(("Private", 2)),
+        _ => .None,
+    }
+}
+
+priv fn facts_offset(name: str, operand: Option<i64>) -> u64 fails { BuildError } {
+    let .Some(value) = operand else { fail build_failure("its CFF top DICT gives $name a real number, where the font compile writes an integer") }
+    if value < 0 { fail build_failure("its CFF top DICT gives $name the offset $value") }
+    value.to_u64()
+}
+
+/// Reads the top DICT the compile writes: each of its operators at most once with its own count of operands, and nothing else.
+priv fn facts_top_dict(dict: [u8]) -> FactsTop fails { BuildError } {
+    let operands: Vec<Option<i64>> = []
+    let seen: Vec<str> = []
+    let charset: Option<u64> = .None
+    let charstrings = false
+    let private: Option<(u64, u64)> = .None
+    let at: u64 = 0
+    while at < dict.len() {
+        let b0 = dict[at]
+        at += 1
+        if b0 == 28 || b0 == 29 || b0 == 30 || (b0 >= 32 && b0 <= 254) {
+            operands.push(facts_operand(dict, mut at, b0)?)
+            continue
+        }
+        let second: u8 = 0
+        if b0 == 12 {
+            if at >= dict.len() { fail facts_cut_operand() }
+            second = dict[at]
+            at += 1
+        }
+        let .Some((name, wanted)) = facts_operator(b0, second) else {
+            let shown = if b0 == 12 { "12 $second" } else { "$b0" }
+            fail build_failure("its CFF top DICT holds the operator $shown, which the font compile does not write")
+        }
+        if seen.contains(name) { fail build_failure("its CFF top DICT gives $name twice") }
+        seen.push(name.clone())
+        if operands.len() != wanted { fail build_failure("its CFF top DICT gives $name ${operands.len()} operands, where the font compile writes $wanted") }
+        if b0 == 15 {
+            charset = .Some(facts_offset(name, operands[0])?)
+        } else if b0 == 17 {
+            let _ = facts_offset(name, operands[0])?
+            charstrings = true
+        } else if b0 == 18 {
+            let size = facts_offset(name, operands[0])?
+            private = .Some((size, facts_offset(name, operands[1])?))
+        }
+        operands.clear()
+    }
+    if !operands.is_empty() { fail build_failure("its CFF top DICT ends with operands no operator takes") }
+    if !charstrings { fail build_failure("its CFF top DICT names no CharStrings INDEX, which the font compile writes") }
+    let .Some(held) = charset else { fail build_failure("its CFF top DICT names no charset, which the font compile writes") }
+    let .Some(range) = private else { fail build_failure("its CFF top DICT names no Private DICT, which the font compile writes") }
+    FactsTop { charset: held, private_size: range.0, private_offset: range.1 }
+}
+
+/// A big-endian 16-bit number of the charset.
+priv fn facts_charset_word(cff: [u8], at: u64) -> u32 fails { BuildError } {
+    if at + 2 > cff.len() { fail build_failure("its CFF charset lies past the table") }
+    std.bytes.load_u16_be(cff, at).to_u32()
+}
+
+/// The string id of each glyph, `.notdef`'s first. `cff` is the CFF table's bytes.
+priv fn facts_string_ids(cff: [u8], offset: u64, count: u64) -> Vec<u32> fails { BuildError } {
+    if count == 0 { fail build_failure("its CFF CharStrings INDEX holds no glyph, where the font compile writes .notdef first") }
+    if offset >= cff.len() { fail build_failure("its CFF charset lies past the table") }
+    let format = cff[offset]
+    if format > 2 { fail build_failure("its CFF charset is of format $format, which the CFF format does not define") }
+    let ids: Vec<u32> = Vec.with_capacity(count)
+    ids.push(0)
+    let at = offset + 1
+    while ids.len() < count {
+        let first = facts_charset_word(cff, at)?
+        at += 2
+        // How many ids follow the first one in its run.
+        let left: u32 = 0
+        if format == 1 {
+            if at >= cff.len() { fail build_failure("its CFF charset lies past the table") }
+            left = cff[at].to_u32()
+            at += 1
+        } else if format == 2 {
+            left = facts_charset_word(cff, at)?
+            at += 2
+        }
+        if ids.len() + left.to_u64() + 1 > count { fail build_failure("its CFF charset's runs name more glyphs than its $count charstrings") }
+        if first + left > 0xFFFF { fail build_failure("its CFF charset runs past the last string id") }
+        for id in first..first + left + 1 { ids.push(id) }
+    }
+    ids
+}
+
+/// Each glyph's name: a string of printable ASCII that no earlier glyph has.
+priv fn facts_glyph_order(data: [u8], strings: Option<ams_sweep.CffIndex>, ids: [u32]) -> Vec<str> fails { BuildError } {
+    let names: Vec<str> = Vec.with_capacity(ids.len())
+    let seen: Set<str> = Set.new()
+    for glyph in 0..ids.len() {
+        let id = ids[glyph].to_u64()
+        let name: str = ""
+        if id < ams_sweep.CFF_STRINGS.len() {
+            name = ams_sweep.CFF_STRINGS[id].clone()
+        } else {
+            let span: Option<ams_sweep.TableSpan> = .None
+            if strings is .Some(index) { span = index.object(data, id - ams_sweep.CFF_STRINGS.len()) }
+            let .Some(held) = span else { fail build_failure("its CFF charset names no string for glyph $glyph") }
+            let printable = held.start < held.end
+            for at in held.start..held.end { if data[at] < 0x21 || data[at] > 0x7E { printable = false } }
+            if !printable { fail build_failure("its CFF charset names glyph $glyph ${ams_kernel.debug_str(std.text.from_utf8_lossy(data[held.start..held.end]))}, which is not a glyph name of printable ASCII") }
+            name = std.text.from_utf8_lossy(data[held.start..held.end])
+        }
+        if seen.contains(name) { fail build_failure("its CFF charset names the glyph $name twice") }
+        seen.insert(name.clone())
+        names.push(name)
+    }
+    names
+}
+
+priv fn facts_table(file: ams_sweep.FontFile, tag: str) -> ams_sweep.TableSpan fails { BuildError } {
+    let .Some(span) = file.find_table(tag) else { fail build_failure("it has no $tag table, which the font compile writes") }
+    span
+}
+
+/// The number of `size` bytes, 2 or 4, at an offset of a table.
+priv fn facts_word(file: ams_sweep.FontFile, tag: str, offset: u64, size: u64) -> u64 fails { BuildError } {
+    let span = facts_table(file, tag)?
+    if span.start + offset + size > span.end { fail build_failure("its $tag table is too short to read") }
+    if size == 2 { ams_sweep.be16(file.data, span.start + offset) } else { ams_sweep.be32(file.data, span.start + offset) }
+}
+
+/// Each glyph's advance. A glyph past the long metrics has the last one's, and what `hmtx` holds past the glyphs' metrics is not read.
+priv fn facts_advances(file: ams_sweep.FontFile, glyphs: u64) -> Vec<u16> fails { BuildError } {
+    let version = facts_word(file, "maxp", 0, 4)?
+    if version != 0x5000 {
+        let digits: str = ""
+        digits.push_hex_u64(version, 8)
+        fail build_failure("its maxp is of version 0x${std.text.ascii_upper_str(digits)}, where the font compile writes 0x00005000, a CFF font's")
+    }
+    let count = facts_word(file, "maxp", 4, 2)?
+    if count != glyphs { fail build_failure("its maxp counts $count glyphs where its CFF charset names $glyphs") }
+    let metrics = facts_word(file, "hhea", 34, 2)?
+    if metrics == 0 || metrics > count { fail build_failure("its hhea counts $metrics long metrics for its $count glyphs") }
+    let span = facts_table(file, "hmtx")?
+    let size = span.end - span.start
+    if size < 4 * metrics + 2 * (count - metrics) { fail build_failure("its hmtx is $size bytes, short of the metrics of its $count glyphs") }
+    let out: Vec<u16> = Vec.with_capacity(count)
+    for glyph in 0..count { out.push(std.bytes.load_u16_be(file.data, span.start + 4 * std.num.min(glyph, metrics - 1))) }
+    out
+}
+
+/// The refusal of an operator the compile does not write.
+priv fn facts_refused_operator(first: u8, second: u8) -> BuildError {
+    let name = match first {
+        1 => "hstem",
+        3 => "vstem",
+        5 => "rlineto",
+        8 => "rrcurveto",
+        10 => "callsubr",
+        11 => "return",
+        12 => "12 $second",
+        18 => "hstemhm",
+        19 => "hintmask",
+        20 => "cntrmask",
+        23 => "vstemhm",
+        24 => "rcurveline",
+        25 => "rlinecurve",
+        26 => "vvcurveto",
+        27 => "hhcurveto",
+        29 => "callgsubr",
+        30 => "vhcurveto",
+        31 => "hvcurveto",
+        _ => "$first",
+    }
+    build_failure("holds the operator $name, which the font compile does not write")
+}
+
+priv const DRAW_MOVE: u64 = 1
+priv const DRAW_LINE: u64 = 2
+priv const DRAW_CLOSE: u64 = 3
+
+priv fn push_call(mut calls: Vec<u64>, call: u64, x: i64, y: i64) {
+    calls.push(call)
+    calls.push(x.cast_unsigned())
+    calls.push(y.cast_unsigned())
+}
+
+/// Writes a charstring's drawing after what `calls` holds: 1 and a point for a move, 2 and a point for a line, and 3 for a close, which is what fontTools' pens are called with. A point is its two coordinates, each the 64 bits of a signed number. The first operator carries the glyph's width, which draws nothing. A message is a phrase that follows "the charstring of" and the glyph.
+pub fn facts_draw(charstring: [u8], mut calls: Vec<u64>) fails { BuildError } {
+    // An operand has at most 16 bits and a charstring fewer than 2^32 bytes, so no sum of operands leaves 64 bits.
+    let stack: Vec<i64> = []
+    let x: i64 = 0
+    let y: i64 = 0
+    let open = false
+    let first = true
+    let at: u64 = 0
+    while at < charstring.len() {
+        let b0 = charstring[at]
+        at += 1
+        if b0 == 28 || b0 >= 32 {
+            if b0 == 255 { fail build_failure("holds a fixed-point operand, which the font compile does not write") }
+            let code = b0.to_i64()
+            let value = code - 139
+            if b0 == 28 {
+                if at + 2 > charstring.len() { fail build_failure("holds an operand cut short") }
+                value = std.bytes.load_i16_be(charstring, at).to_i64()
+                at += 2
+            } else if b0 >= 247 {
+                if at >= charstring.len() { fail build_failure("holds an operand cut short") }
+                let next = charstring[at].to_i64()
+                value = if b0 <= 250 { (code - 247) * 256 + next + 108 } else { -(code - 251) * 256 - next - 108 }
+                at += 1
+            }
+            if stack.len() == FACTS_STACK { fail build_failure("holds more than the $FACTS_STACK operands the Type 2 stack holds") }
+            stack.push(value)
+            continue
+        }
+        let (name, own): (str, u64) = match b0 {
+            21 => ("rmoveto", 2),
+            22 => ("hmoveto", 1),
+            4 => ("vmoveto", 1),
+            14 => ("endchar", 0),
+            6 => ("hlineto", 0),
+            7 => ("vlineto", 0),
+            _ => { fail facts_refused_operator(b0, if at < charstring.len() { charstring[at] } else { 0 }) },
+        }
+        let line = b0 == 6 || b0 == 7
+        // Where the operator's own operands start: past the width of the first one.
+        let from: u64 = if first { 1 } else { 0 }
+        if first {
+            if line { fail build_failure("starts with $name, a line before any move, where the font compile starts every glyph with a move or endchar") }
+            if stack.len() != own + 1 { fail build_failure("holds a first operator, $name, of ${stack.len()} operands, where the font compile writes the width and its $own") }
+            first = false
+        } else if !line && stack.len() != own {
+            fail build_failure("holds $name with ${stack.len()} operands, where the font compile writes $own")
+        }
+        if line {
+            if stack.is_empty() { fail build_failure("holds $name with no operand, which the font compile does not write") }
+            let across = b0 == 6
+            for by in stack {
+                if across { x += by } else { y += by }
+                push_call(mut calls, DRAW_LINE, x, y)
+                across = !across
+            }
+            stack.clear()
+            continue
+        }
+        if open { calls.push(DRAW_CLOSE) }
+        if b0 == 14 {
+            if at < charstring.len() { fail build_failure("holds bytes after its endchar") }
+            return
+        }
+        if b0 != 4 { x += stack[from] }
+        if b0 != 22 { y += stack[stack.len() - 1] }
+        push_call(mut calls, DRAW_MOVE, x, y)
+        open = true
+        stack.clear()
+    }
+    fail build_failure("ends without endchar, which the font compile writes at the end of every glyph")
+}

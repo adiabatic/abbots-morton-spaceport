@@ -1,0 +1,103 @@
+// The readers of a JSON request's fields that the glyph chain's request and the ones that hold it share. Each names the field it refuses, by the path `what`, and says what it found there.
+namespace ams_build
+
+/// Reads a request's text. A key that one object holds twice is refused.
+pub fn parse_request_json(text: str, format: str) -> ams_kernel.Json fails { BuildError } {
+    let doc = ams_kernel.parse_unique_json(text) catch { ams_kernel.JsonError { message } => fail build_failure("not an $format request: $message") }
+    settle_numbers(mut doc)
+    doc
+}
+
+/// Rewrites a document's numbers as serde_json holds them where it keeps their digits: `-0` is `0`, and an exponent follows an `e` and a sign.
+pub fn settle_numbers(mut doc: ams_kernel.Json) {
+    for node in 0..doc.count().to_u32() {
+        if doc.kind(node) != .Number { continue }
+        let text = doc.text(node).to_owned()
+        if text == "-0" {
+            doc.set_text(node, "0")
+            continue
+        }
+        let mark = std.num.min(std.bytes.find_byte(text, 0, text.len(), 'e'), std.bytes.find_byte(text, 0, text.len(), 'E'))
+        if mark == text.len() { continue }
+        let signed = text.byte(mark + 1) == '+' || text.byte(mark + 1) == '-'
+        doc.set_text(node, "${text[0..mark]}e${if signed { "" } else { "+" }}${text[mark + 1..]}")
+    }
+}
+
+/// Whether a number's text is an integer that 64 bits hold, signed or not.
+pub fn is_plain_integer(text: str) -> bool {
+    let from: u64 = if text.starts_with("-") { 1 } else { 0 }
+    for at in from..text.len() { if text.byte(at) < '0' || text.byte(at) > '9' { return false } }
+    if text.len() < 19 { return true }
+    if from == 1 { (try std.num.parse_i64(text)).ok().is_some() } else { (try std.num.parse_u64(text)).ok().is_some() }
+}
+
+/// Refuses an object of another format. `node` is the document's own value.
+pub fn check_request_format(doc: ams_kernel.Json, node: u32, format: str) fails { BuildError } {
+    if doc.field(node, "format") is .Some(held) {
+        if ams_sweep.is_the_text(doc, held, format) { return }
+        fail build_failure("not an $format request: its format is ${ams_sweep.json_value_text_of_build(doc, held)}")
+    }
+    fail build_failure("not an $format request: its format is absent")
+}
+
+/// Checks that a value is an object with exactly these fields.
+pub fn check_fields(doc: ams_kernel.Json, node: u32, what: str, fields: [str]) fails { BuildError } {
+    check_mapping(doc, node, what)?
+    let held: Vec<str> = []
+    for at in 0..doc.len(node) { held.push(doc.key(node, at).to_owned()) }
+    check_field_names(move held, what, fields)?
+}
+
+/// Checks that these are the names of an object's fields.
+priv fn check_field_names(move held: Vec<str>, what: str, fields: [str]) fails { BuildError } {
+    held.sort()
+    let wanted = sorted_texts(fields)
+    if held != wanted { fail build_failure("$what holds the fields ${ams_kernel.debug_strs(held)}, where it holds exactly ${ams_kernel.debug_strs(wanted)}") }
+}
+
+priv fn sorted_texts(items: [str]) -> Vec<str> {
+    let out = items.to_vec()
+    out.sort()
+    out
+}
+
+/// The value of a field that the object is known to have.
+pub fn request_field(doc: ams_kernel.Json, node: u32, name: str) -> u32 { ams_sweep.field_of(doc, node, name) }
+
+pub fn check_mapping(doc: ams_kernel.Json, node: u32, what: str) fails { BuildError } { if doc.kind(node) != .Object { fail build_failure("$what is ${ams_sweep.shape_of(doc, node)}, not an object") } }
+
+pub fn check_items(doc: ams_kernel.Json, node: u32, what: str) fails { BuildError } { if doc.kind(node) != .Array { fail build_failure("$what is ${ams_sweep.shape_of(doc, node)}, not a list") } }
+
+pub fn request_text(doc: ams_kernel.Json, node: u32, what: str) -> str fails { BuildError } {
+    if doc.kind(node) != .String { fail build_failure("$what is ${ams_sweep.shape_of(doc, node)}, not a string") }
+    doc.text(node).to_owned()
+}
+
+/// A string that is not empty.
+pub fn request_name(doc: ams_kernel.Json, node: u32, what: str) -> str fails { BuildError } {
+    let found = request_text(doc, node, what)?
+    if found.is_empty() { fail build_failure("$what is empty") }
+    found
+}
+
+/// A string that is not empty, or None for null.
+pub fn request_opt_name(doc: ams_kernel.Json, node: u32, what: str) -> Option<str> fails { BuildError } {
+    if doc.kind(node) == .Null { return .None }
+    .Some(request_name(doc, node, what)?)
+}
+
+pub fn request_integer(doc: ams_kernel.Json, node: u32, what: str) -> i64 fails { BuildError } {
+    if doc.kind(node) != .Number { fail build_failure("$what is ${ams_sweep.shape_of(doc, node)}, not an integer") }
+    let text = doc.text(node)
+    let value = (try std.num.parse_i64(text)).ok()
+    if is_plain_integer(text) && value is .Some(held) { return held }
+    fail build_failure("$what is $text, not an integer within 64 bits")
+}
+
+pub fn request_texts(doc: ams_kernel.Json, node: u32, what: str) -> Vec<str> fails { BuildError } {
+    check_items(doc, node, what)?
+    let out: Vec<str> = Vec.with_capacity(doc.len(node))
+    for at in 0..doc.len(node) { out.push(request_text(doc, doc.item(node, at), "$what[$at]")?) }
+    out
+}

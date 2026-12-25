@@ -1,0 +1,95 @@
+// How the goldens of this package are written again. `uv run python -m engine.tools.goldens` runs the tests tagged `golden`, or those of a group by their other tag, `golden-<group>`, with `AMS_LEAVE_GOLDENS` naming an empty folder. Such a test leaves there what it would hold to its golden, and the tool puts what is left in place once every test has passed, and deletes what else is in a folder of goldens. Without the variable no test leaves anything, and each one reads its golden. A test that compares with a golden asks `leave_golden`, `leave_members` or `leave_edits` first, and carries the tags if it is the one that writes it.
+//
+// Whether a case passes or is refused is written by hand, and a test that writes goldens holds its cases to it (`hold_verdict`) before it leaves anything. So is it that every case is run: a group of cases that no test names would be passed over in silence (`run_by_none`).
+namespace ams_build
+
+/// The variable that names the folder.
+priv const LEFT_VARIABLE: str = "AMS_LEAVE_GOLDENS"
+
+priv fn leaves_goldens() -> bool needs { std.sys.Env } { std.sys.Env.var(LEFT_VARIABLE).is_some() }
+
+/// Leaves one JSON object under a name made of `key`, and answers whether goldens are asked for. Two tests may leave the same thing, but not two things for one place.
+priv fn leave_item(key: str, item: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let .Some(folder) = std.sys.Env.var(LEFT_VARIABLE) else { return false }
+    let path = "$folder/${ams_kernel.sha256_hex(std.bytes.of_str(key))}.json"
+    let held: Option<str> = try std.sys.Fs.read_text(path)
+    if held is .Some(text) {
+        assert text == item
+        return true
+    }
+    let left = try put_text(path, item)
+    assert left.is_ok()
+    true
+}
+
+/// Leaves the whole text of the golden at `path` in this package's folder.
+priv fn leave_golden(path: str, made: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if !leaves_goldens() { return false }
+    leave_item(path, "{\"file\":${ams_kernel.json_str("build-blood/$path")},\"text\":${ams_kernel.json_str(made)}}")
+}
+
+/// Leaves the golden at `path`, which is kept as JSON with this many spaces to a level, from the same value in any form.
+priv fn leave_golden_json(path: str, made: str, indent: u64) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if !leaves_goldens() { return false }
+    let pretty = try std.json.format_pretty_with(made, std.json.PrettyOptions { indent })
+    let .Ok(text) = move pretty else { assert false }
+    leave_golden(path, "$text\n")
+}
+
+/// Where a case's answer stands in a file that holds inputs too: `at` leads to the object, a list's item by its number.
+priv fn answer_place(file: str, at: [str]) -> str {
+    let steps: Vec<str> = []
+    for step in at { steps.push(ams_kernel.json_str(step)) }
+    "\"file\":${ams_kernel.json_str("build-blood/$file")},\"at\":[${std.text.join(steps, ",")}]"
+}
+
+/// Leaves members of a case's object, each with its value as JSON, or with nothing where the object has no such member.
+priv fn leave_members(file: str, at: [str], members: [(str, Option<str>)]) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if !leaves_goldens() { return false }
+    let place = answer_place(file, at)
+    let set: Vec<str> = []
+    let without: Vec<str> = []
+    for (name, value) in members { if value is .Some(held) { set.push("${ams_kernel.json_str(name)}:$held") } else { without.push(ams_kernel.json_str(name)) } }
+    leave_item("$place members", "{$place,\"set\":{${std.text.join(set, ",")}},\"without\":[${std.text.join(without, ",")}]}")
+}
+
+/// Leaves a text that a case's member `name` holds as edits of the golden `base`. The member is absent where the two are the same.
+priv fn leave_edits(file: str, at: [str], name: str, base: str, made: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if !leaves_goldens() { return false }
+    let place = answer_place(file, at)
+    leave_item("$place $name", "{$place,\"edits\":${ams_kernel.json_str(name)},\"base\":${ams_kernel.json_str("build-blood/$base")},\"text\":${ams_kernel.json_str(made)}}")
+}
+
+/// Stops a test whose case comes to another verdict than the one that `place` gives it by hand, so that no golden is written of it.
+priv fn hold_verdict(case: str, verdict: str, written: str, place: str) needs { std.test.Asserts } {
+    if verdict != written { std.test.fail_msg("$case: it is `$verdict`, and $place says `$written`. No command writes a verdict: change it there by hand if the new one is meant.") }
+}
+
+/// The names of these that no test of the package's source `file` runs. A test runs one by a call that starts with `call` and the name.
+priv fn run_by_none(names: [str], file: str, call: str) -> str needs { std.sys.Fs } {
+    let source = whole_text(file)
+    let out: Vec<str> = []
+    for name in names { if !source.contains("$call${ams_kernel.json_str(name)}") { out.push("no test runs `$name`") } }
+    std.text.join(out, "\n")
+}
+
+/// The keys of a JSON object, or of a file of cases the names of its groups.
+priv fn keys_of(doc: ams_kernel.Json, node: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    for at in 0..doc.len(node) { out.push(doc.key(node, at).to_owned()) }
+    out
+}
+
+priv fn push_files(folder: str, under: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list("$folder/$under")? { if entry.kind == .Dir { push_files(folder, "$under${entry.name}/", mut out)? } else { out.push("$under${entry.name}") } }
+}
+
+/// What tells the files of a folder of goldens from those that its cases have, a line for each.
+priv fn goldens_apart(folder: str, wanted: Vec<str>) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let held: Vec<str> = []
+    push_files(package_file(folder), "", mut held)?
+    let out: Vec<str> = []
+    for name in held { if !wanted.contains(name) { out.push("$folder/$name is no case's golden, and `uv run python -m engine.tools.goldens` deletes it") } }
+    for name in wanted { if !held.contains(name) { out.push("$folder/$name is missing") } }
+    std.text.join(out, "\n")
+}

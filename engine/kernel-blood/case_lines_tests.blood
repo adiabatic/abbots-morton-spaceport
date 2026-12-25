@@ -1,0 +1,30 @@
+// Case lines the replay refuses: ones with too few fields or too many, and ones whose names the spec or a window's slots do not have. A refusal ends the batch, so none of them is answered as a case.
+namespace ams_kernel
+
+/// ·Pea after the edge and before ·Tea, with nothing known past it.
+priv const WHOLE_CASE: str = "edge\t\t\t\t\t\t\t\tqsPea\tqsTea\tedge\tunknown\tunknown"
+
+/// The message one case line is refused with.
+priv fn case_refusal(line: str) -> str {
+    let index = mini_index()
+    let engine = Engine.new(index, [], PLAIN_MODES)
+    let tried = try replay_cases(mut engine, Cx { index }, "$line\n")
+    let .Some(error) = tried.err() else { assert false }
+    error.message.clone()
+}
+
+test "a field count other than thirteen is refused" {
+    assert case_refusal("edge\t\t\t\t\t\t\t\tqsPea\tqsTea\tedge\tunknown").contains("a case is 13 tab-separated fields, and this line has 12")
+    assert case_refusal("$WHOLE_CASE\textra").contains("a case is 13 tab-separated fields, and this line has 14")
+    assert case_refusal("edge").contains("a case is 13 tab-separated fields, and this line has 1")
+}
+
+test "a name the spec never mentions is a hard error and not a case result" {
+    assert case_refusal(WHOLE_CASE.replace("qsPea", "qsZoo")).contains("the input rune names qsZoo, which this spec never mentions")
+    assert case_refusal(WHOLE_CASE.replace("qsTea", "qsZoo")).contains("a right slot names qsZoo, which this spec never mentions")
+}
+
+test "a slot spelled letter and a half spelled left are refused" {
+    assert case_refusal(WHOLE_CASE.replace("qsTea", "letter")).contains("not the kind `letter`")
+    assert case_refusal("edge\t\thalf\t\t\t\t\t0\tqsPea\tqsTea\tedge\tunknown\tunknown").contains("a left with no rune carries no record, and this one spells one")
+}

@@ -1,0 +1,41 @@
+namespace ams_sweep
+
+test "the last batch may be short, and a batch may be larger than any count of units" {
+    let found: Vec<u64> = []
+    for (units, size) in [(0u64, 300u64), (300, 300), (301, 300), (5, 1), (5, std.u64.MAX), (0, std.u64.MAX)] { found.push(batch_count(units, size)) }
+    assert found == [0, 1, 2, 5, 1, 0]
+}
+
+/// How a corpus of one unit with no text, whose kind is `kind`, ends in the folder `at`: with its count of units, or with why it is refused.
+priv fn one_unit_corpus(at: str, kind: str) -> str needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix } fails { SweepError, std.sys.IoError, std.os.Errno } {
+    make_directories("$at/new")?
+    make_directories("$at/out")?
+    std.sys.Fs.write_atomic("$at/new/f.otf", font_bytes(metric_tables(550)))?
+    let request = parse_corpus_request(request_json(at, []))?
+    let digest = file_sha256(request.after_font)?
+    let inputs = CorpusInputs { before_font: request.after_font.clone(), before_digest: digest.clone(), after_digest: digest, tables: .None, sweep: .None, snapshot: .None, workers: 1 }
+    let writer = test_writer()?
+    let found = CorpusFinds.new()
+    found.units.push(test_unit(mut writer.book, .Join, test_join(mut writer.book, "qsTea.full qsPea.full - x-height:0"), ["default"], [], kind))
+    let life = Lifeline.unwatched()
+    defer life.close()
+    let written = try write_corpus(request, life, inputs, found, .Some(move writer))
+    match move written {
+        .Ok(answer) => "${answer.int_under(0, "units") ?? 0}",
+        .Err(error) => error.message.clone(),
+    }
+}
+
+test "a corpus that breaks the contract, or whose manifest cannot be written, is refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-contract")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let refused = one_unit_corpus("$at/broken", "moved")?
+        assert refused.starts_with("contract check failed:\n") && refused.contains("kinds must be a nonempty list")
+        assert !leads_somewhere("$at/broken/out/manifest.json")
+        assert one_unit_corpus("$at/sound", "added")? == "1" && leads_somewhere("$at/sound/out/manifest.json")
+        make_directories("$at/blocked/out/manifest.json")?
+        assert one_unit_corpus("$at/blocked", "added")?.contains("manifest.json")
+    }
+}

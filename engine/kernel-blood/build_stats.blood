@@ -1,0 +1,47 @@
+// The `[c]` lines of a table build that is asked for its caches' sizes (`--cache-stats`): what each table's enumeration, its memos and the rows it keeps for the fold hold, and what the process holds at the moments between them. `engine/tools/memory_series.py` reads them.
+//
+// A line says what this program has. No line stands for a table that it does not keep: every configuration is enumerated by itself, so there is no snapshot of one configuration's memo for another, no store of its verdicts and no pool of settled records apart from the engine's.
+namespace ams_kernel
+
+/// Whether an engine keeps the memo of this name at all; one it does not keep has no line.
+priv fn is_kept(name: str) -> bool { !["closure_cache", "exit_sources_cache", "pairing_sets"].to_vec().contains(name) }
+
+/// The lines of an engine's memos under a configuration's name.
+pub fn Engine.build_lines(e: Engine, config: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    for size in e.cache_stats() { if is_kept(size.name) { lines.push(cache_line(config, size.name, size.len, size.capacity)) } }
+    lines.push("[c] $config memo_clears prospect=${e.prospect_clears} candidates=${e.candidate_clears} trace=${e.trace_evictions}")
+    // The engine of a build spells out no elimination, and takes no window from another configuration's memo.
+    lines.push("[c] $config elimination_text bytes=0")
+    lines.push("[c] $config shared_memo_hits count=0")
+    lines
+}
+
+/// Adds the line of the process's resident size at some moment, or none when the system does not tell it.
+pub fn push_resident(mut lines: Vec<str>, config: str, moment: str, kb: u64) { if kb != 0 { lines.push("[c] $config $moment kb=$kb") } }
+
+/// The line of the rows that a table keeps between its enumeration and its finish: the bytes they take with the tables that find them, how many class rows and label rows there are, and in how many stretches their chains lie.
+pub fn parked_line(config: str, grain: Grain, chains: Chains) -> str {
+    let p: view Product = grain.product
+    let bytes = p.rows.cap() * std.mem.size_of<Row>() + p.bases.cap() * std.mem.size_of<Base>() + grain.index_bytes() + chains.bytes()
+    "[c] $config parked bytes=$bytes class_rows=${p.rows.len()} fold_rows=${grain.len()} stretches=${chains.starts.len()}"
+}
+
+/// The bytes that the process has allocated, by macOS's `/usr/bin/heap`, which stops the process while it counts. None where there is no such tool or it does not tell.
+pub fn heap_bytes() -> Option<u64> needs { std.sys.Process } {
+    let command = std.sys.command("/usr/bin/heap")
+    command.args = ["-q", "${std.os.current_pid()}"]
+    let .Some(output) = (try std.sys.Process.run(command)).ok() else { return .None }
+    heap_total(output.stdout)
+}
+
+/// The bytes that the tool's line `All zones: <n> nodes (<bytes> bytes)` gives.
+pub fn heap_total(told: str) -> Option<u64> {
+    for line in told.lines() {
+        let text = line.trim()
+        if !text.starts_with("All zones: ") || !text.ends_with(" bytes)") { continue }
+        let .Some(open) = (try text.find("(")).ok() else { continue }
+        return parse_count(text[open + 1..text.len() - " bytes)".len()])
+    }
+    .None
+}

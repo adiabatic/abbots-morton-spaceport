@@ -1,0 +1,438 @@
+// Tests of what the engine keeps: that a memo answers as the evaluation it stands for, with everything that evaluation fired and read, that a bounded one forgets windows and moves none, and that recording a ranking changes no settlement.
+namespace ams_kernel
+
+/// An engine that keeps its settlements, and with each what its evaluation fired and read.
+priv fn memo_engine(index: Index, sets: [str], change: Modes) -> Engine {
+    let e = plain_engine(index, sets)
+    e.modes = change
+    e.modes.trace_memo = true
+    e.traces = TraceTable.new(change.trace_buckets)
+    e
+}
+
+priv fn journaling() -> Modes {
+    let modes = PLAIN_MODES
+    modes.journal = true
+    modes
+}
+
+/// The pointers some effects fired, in their order.
+priv fn delta_texts(e: Engine, index: Index, effects: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    for pointer in e.delta_of(effects) { out.push(index.pointer_text(pointer)) }
+    out
+}
+
+/// The letters some effects read, in the order of their codes.
+priv fn runes_read(e: Engine, index: Index, effects: u32) -> Vec<str> {
+    let held = e.read_sets.get((e.effects[effects.to_u64()] & 0xFFFF_FFFF).to_u32())
+    if held.is_empty() { return [] }
+    let runes = Mask { lo: held[0], hi: held[1] }
+    let out: Vec<str> = []
+    for at in 0..index.names.rune_syms.len().to_u32() { if runes.has(at + LETTER_BASE + 1) { out.push(index.rune_text(at + LETTER_BASE + 1).to_owned()) } }
+    out
+}
+
+/// A settlement written out with its notes and decision, or the message of the window's error.
+priv fn settlement_text(e: Engine, index: Index, tried: Result<Trace, SettleError>) -> str {
+    match tried {
+        .Ok(trace) => {
+            let out = ""
+            push_settled(mut out, index, settled_of(e.settled_words(trace.settled())))
+            "$out ${std.text.join(note_texts(e, index, trace), "; ")} ${trace.prospect()} ${trace.joint_tiebreak()} ${trace.stage().text()}"
+        },
+        .Err(error) => error.message.clone(),
+    }
+}
+
+/// ·Pea has one stance in which every capability check fires, each with a pointer: an entry row scoped from ·Tea, a pairing unlock, an exit row scoped toward ·Tea and an exit unlock. Its one plain pairing joins at the baseline on both sides. ·Tea enters at either height and does not exit.
+priv fn firing_index() -> Index {
+    let toward_tea = ("scope", "[${family_json(["qsTea"])}]")
+    let entry = row_json("baseline", [toward_tea.clone(), file_place("qsPea", "stances.half.entries.baseline")])
+    let exit = row_json("baseline", [toward_tea.clone(), file_place("qsPea", "stances.half.exits.baseline")])
+    let pairing = placed_unlock("null", "null", "null", "qsPea", "stances.half.unlocks[0]").replace("\"pairing\":null", r#""pairing":{"entry":"baseline","exit":"x-height"}"#)
+    let high = placed_unlock("null", "\"x-height\"", "null", "qsPea", "stances.half.unlocks[1]")
+    let faces: Vec<(str, str)> = [("pairings", r#"{"never":[],"only":[{"entry":"baseline","exit":"baseline"}]}"#), ("unlocks", "[$pairing,$high]")]
+    spec_of([ruled("qsPea", [faced("half", [entry], [exit], faces)], []), acceptor("qsTea", ["baseline", "x-height"])])
+}
+
+/// The window every check of ·Pea fires in: ·Tea before it, joined at the baseline, and ·Tea after it.
+priv fn firing_window(index: Index) -> (Left, Token, Slots) {
+    (letter_left(index, "qsTea", "plain", "baseline"), letter_named(index, "qsPea"), Slots.pair(letter_named(index, "qsTea"), EDGE))
+}
+
+/// The entry's scope, the pairing unlock, the exit's scope and the exit unlock, in the order the enumeration asks them.
+priv fn firing_order() -> Vec<str> {
+    ["qsPea.yaml:stances.half.entries.baseline", "qsPea.yaml:stances.half.unlocks[0]", "qsPea.yaml:stances.half.exits.baseline", "qsPea.yaml:stances.half.unlocks[1]"]
+}
+
+/// The first evaluation of an enumeration fires its unlock, and the entry holds that. An evaluation around a hit fires it again without enumerating.
+test "a memoized enumeration hands its delta to the evaluation that hits it" {
+    let index = offers_index()
+    let cx = Cx { index }
+    let left = letter_left(index, "qsPea", "half", "baseline")
+    let may = letter_named(index, "qsMay")
+    let unlock = ["qsMay.yaml:stances.alt.unlocks[0]"]
+    let e = memo_engine(index, ["ss03"], journaling())
+    let first = e.cells(cx, left, may, EDGE, EDGE)?
+    assert e.cells.len() == 1
+    assert delta_texts(e, index, first.effects) == unlock
+    assert fired_texts(e, index) == unlock
+    let again = e.cells(cx, left, may, EDGE, EDGE)?
+    assert again == first
+    assert e.cells.len() == 1
+    let around = e.trace(cx, left, may, Slots.pair(EDGE, EDGE))?
+    assert delta_texts(e, index, around.effects()) == unlock
+}
+
+test "the journaled delta keeps the order the enumeration fired in" {
+    let index = firing_index()
+    let window = firing_window(index)
+    let e = memo_engine(index, ["ss03"], journaling())
+    let found = e.cells(Cx { index }, window.0, window.1, window.2.at(0), EDGE)?
+    let offer = offered(mut e, index, window.0, "qsPea", window.2.at(0))
+    assert offer.cells == ["half baseline>baseline 0 0", "half baseline>x-height 0 1"]
+    assert offer.gone == ["pairings: qsPea.half: pairing (baseline, none) not allowed"]
+    assert delta_texts(e, index, found.effects) == firing_order()
+}
+
+/// Settling a window asks for its cells, and settles the letter after for what the join past this one is worth. What those evaluations fired, each of them more than once, stands in the window's own delta once, at its first place.
+test "a window's delta holds what the evaluations inside it fired once each in first-fired order" {
+    let index = firing_index()
+    let window = firing_window(index)
+    let e = memo_engine(index, ["ss03"], journaling())
+    let trace = e.trace(Cx { index }, window.0, window.1, Slots.new(window.2.at(0), window.1, window.2.at(0), EDGE))?
+    assert delta_texts(e, index, trace.effects()) == firing_order()
+    assert e.log.is_empty()
+    assert e.captures.is_empty()
+}
+
+/// The set of fired records is emptied before the second engine settles the window the first one settles alone.
+test "a warm engine fires exactly what a cold one fires" {
+    let index = offers_index()
+    let cx = Cx { index }
+    let left = letter_left(index, "qsPea", "half", "baseline")
+    let may = letter_named(index, "qsMay")
+    let cold = memo_engine(index, ["ss03"], journaling())
+    cold.cells(cx, left, may, EDGE, EDGE)?
+    let warm = memo_engine(index, ["ss03"], journaling())
+    warm.cells(cx, edge_left(), letter_named(index, "qsPea"), letter_named(index, "qsTea"), EDGE)?
+    for at in 0..warm.fired.len() { warm.fired[at] = 0 }
+    warm.cells(cx, left, may, EDGE, EDGE)?
+    assert warm.all_fired() == cold.all_fired()
+    assert !cold.all_fired().is_empty()
+}
+
+/// A boundary settles into itself and never reaches the memo.
+test "a trace is absent from the memo until a window has been traced" {
+    let index = offers_index()
+    let cx = Cx { index }
+    let e = memo_engine(index, [], journaling())
+    let key = trace_key(edge_left(), letter_named(index, "qsPea"), Slots.pair(EDGE, EDGE))
+    assert e.traces.get(key).is_none()
+    e.trace(cx, edge_left(), SPACE, Slots.pair(EDGE, EDGE))?
+    assert e.traces.len() == 0
+    let trace = e.trace(cx, edge_left(), letter_named(index, "qsPea"), Slots.pair(EDGE, EDGE))?
+    assert e.traces.get(key) == .Some(trace.bits)
+    let plain = plain_engine(index, [])
+    plain.trace(cx, edge_left(), letter_named(index, "qsPea"), Slots.pair(EDGE, EDGE))?
+    assert plain.traces.len() == 0
+}
+
+test "a packed entry reads back every prospect joint flag and stage" {
+    let stages: [DecidedStage; 7] = [.Boundary, .OnlyCandidate, .AbsolutePrefer, .JoinCount, .YieldingPrefer, .Order, .Tiebreak]
+    for prospect in [0u32, 1] {
+        for joint in [false, true] {
+            for stage in stages {
+                let trace = Trace.new(3, 5, prospect, joint, stage, 7)
+                assert trace.settled() == 3
+                assert trace.notes() == 5
+                assert trace.prospect() == prospect
+                assert trace.joint_tiebreak() == joint
+                assert trace.stage() == stage
+                assert trace.effects() == 7
+            }
+        }
+    }
+}
+
+/// Over a few values of every field of a window, no two windows share a key.
+test "distinct memo keys stay apart over every combination of field values" {
+    let lefts: Vec<Left> = []
+    for code in [EDGE.bits, SPACE.bits, 6, 127] {
+        for stance in [0u32, 1, 127] {
+            for junction in [0u32, 1, 15] {
+                for extension in [-1i32, 0, 1] { lefts.push(left_of_cell(packed_cell(code, stance, 0, junction), junction, extension)) }
+            }
+        }
+    }
+    let tokens = [EDGE, SPACE, UNKNOWN, Token { bits: 6 }, Token { bits: 122 }]
+    let keys: Set<u64> = Set.new()
+    let windows: Set<(Left, u32, Slots)> = Set.new()
+    for left in lefts {
+        for token in [Token { bits: 6 }, Token { bits: 122 }] {
+            for right1 in tokens {
+                for right2 in tokens {
+                    for right3 in tokens {
+                        for right4 in [EDGE, UNKNOWN] {
+                            let slots = Slots.new(right1, right2, right3, right4)
+                            keys.insert(trace_key(left, token, slots))
+                            windows.insert((left, token.bits, slots))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert keys.len() == windows.len()
+}
+
+/// The reads are at least the letter's own rune and the next one's, and none the window does not name.
+test "a trace journals the runes it read and a hit replays them" {
+    let index = firing_index()
+    let cx = Cx { index }
+    let window = firing_window(index)
+    let e = memo_engine(index, ["ss03"], journaling())
+    let trace = e.trace(cx, window.0, window.1, window.2)?
+    assert runes_read(e, index, trace.effects()) == ["qsPea", "qsTea"]
+    // The longer window settles ·Tea before ·Pea and ·Tea, whose own evaluation the second engine already holds.
+    let longer = Slots.new(letter_named(index, "qsTea"), window.1, letter_named(index, "qsTea"), EDGE)
+    let cold = e.trace(cx, window.0, window.1, longer)?
+    let warm = memo_engine(index, ["ss03"], journaling())
+    for cell in e.list(e.cells(cx, window.0, window.1, longer.at(0), longer.at(1))?.list) { warm.probe(cx, cell, longer)? }
+    let hit = warm.trace(cx, window.0, window.1, longer)?
+    assert runes_read(warm, index, hit.effects()) == runes_read(e, index, cold.effects())
+    assert delta_texts(warm, index, hit.effects()) == delta_texts(e, index, cold.effects())
+}
+
+/// Without a journal an engine settles a window, misses and hits alike, to what a journaling engine settles it to, and marks the same records as fired. It holds no list of what was fired or read but the empty one.
+test "an engine that journals nothing fires the same set and closes the empty delta" {
+    let index = firing_index()
+    let cx = Cx { index }
+    let window = firing_window(index)
+    let keeping = memo_engine(index, ["ss03"], journaling())
+    let silent = memo_engine(index, ["ss03"], PLAIN_MODES)
+    let missed = keeping.trace(cx, window.0, window.1, window.2)?
+    assert keeping.trace(cx, window.0, window.1, window.2)? == missed
+    let without = silent.trace(cx, window.0, window.1, window.2)?
+    assert silent.trace(cx, window.0, window.1, window.2)? == without
+    assert settlement_text(silent, index, .Ok(without)) == settlement_text(keeping, index, .Ok(missed))
+    assert fired_texts(silent, index) == fired_texts(keeping, index)
+    assert !delta_texts(keeping, index, missed.effects()).is_empty()
+    assert !runes_read(keeping, index, missed.effects()).is_empty()
+    assert without.effects() == 0
+    assert delta_texts(silent, index, 0).is_empty()
+    assert silent.deltas.len() == 1
+    assert silent.read_sets.len() == 1
+}
+
+/// Two windows with the same lists share one id in each pool.
+test "windows with the same lists share one id in each pool" {
+    let index = firing_index()
+    let cx = Cx { index }
+    let window = firing_window(index)
+    let e = memo_engine(index, ["ss03"], journaling())
+    let narrow = e.cells(cx, window.0, window.1, window.2.at(0), EDGE)?
+    let lists = e.lists.len()
+    let gone = e.eliminations.len()
+    let wide = e.cells(cx, window.0, window.1, window.2.at(0), UNKNOWN)?
+    assert e.cells.len() >= 2
+    assert !e.eliminated(narrow.eliminated).is_empty()
+    assert wide.list == narrow.list
+    assert wide.eliminated == narrow.eliminated
+    assert e.lists.len() == lists
+    assert e.eliminations.len() == gone
+}
+
+test "a journal-less engine interns only the empty delta" {
+    let index = firing_index()
+    let window = firing_window(index)
+    let e = plain_engine(index, ["ss03"])
+    let found = e.cells(Cx { index }, window.0, window.1, window.2.at(0), EDGE)?
+    assert found.effects == 0
+    assert e.cells.len() > 1
+    assert e.deltas.len() == 1
+    assert e.effects == [0]
+    e.release_memos()
+    assert e.cells.len() == 0
+    assert fired_texts(e, index).len() == 4
+}
+
+/// The lists a settlement works in go back to be used again, so there are as many after one window as after ten.
+test "a trace leaves the spare candidate lists as many as it found" {
+    let index = firing_index()
+    let cx = Cx { index }
+    let window = firing_window(index)
+    for explains in [false, true] {
+        let e = plain_engine(index, ["ss03"])
+        let spares: u64 = 0
+        for at in 0..10 {
+            if explains { e.explain(cx, window.0, window.1, window.2)? } else { e.trace(cx, window.0, window.1, window.2)? }
+            if at == 1 { spares = e.spare.len() }
+            if at > 1 { assert e.spare.len() == spares }
+        }
+    }
+}
+
+/// Windows after boundaries and settled letters, with two and four slots, and letters and boundaries on the right. A ranking is recorded for each when it is asked for, whether the memo holds the window or not, and no window settles otherwise for it.
+test "the ranking moves no settled window" {
+    let index = firing_index()
+    let cx = Cx { index }
+    let pea = letter_named(index, "qsPea")
+    let tea = letter_named(index, "qsTea")
+    let after_tea = letter_left(index, "qsTea", "plain", "baseline")
+    let after_pea = letter_left(index, "qsPea", "half", "baseline")
+    let windows: Vec<(Left, Token, Slots)> = [
+        (after_tea, pea, Slots.pair(tea, EDGE)), (after_tea, pea, Slots.new(tea, pea, tea, EDGE)), (after_tea, pea, Slots.pair(tea, SPACE)),
+        (after_pea, tea, Slots.pair(pea, EDGE)), (letter_left(index, "qsPea", "half", "x-height"), tea, Slots.new(SPACE, UNKNOWN, UNKNOWN, UNKNOWN)),
+        (after_pea, tea, Slots.pair(EDGE, UNKNOWN)), (edge_left(), tea, Slots.pair(pea, tea)), (Left.boundary(.Space), tea, Slots.new(pea, tea, pea, EDGE)),
+        (Left.boundary(.Zwnj), tea, Slots.pair(EDGE, UNKNOWN)),
+    ]
+    let without = memo_engine(index, ["ss03"], journaling())
+    let with = memo_engine(index, ["ss03"], journaling())
+    for _ in 0..2 {
+        for window in windows {
+            let bare = without.trace(cx, window.0, window.1, window.2)?
+            with.ranking = Ranking { ranked: [], eliminated: 0, runner_up: NO_CANDIDATE }
+            let explained = with.explain(cx, window.0, window.1, window.2)?
+            assert settlement_text(with, index, .Ok(explained)) == settlement_text(without, index, .Ok(bare))
+            assert !with.ranking.ranked.is_empty()
+            assert without.ranking.ranked.is_empty()
+        }
+    }
+    assert with.all_fired() == without.all_fired()
+}
+
+/// Every letter of the small spec after the edge, a space and each left the edge's windows settle to, before every pair of letters and boundaries, with a letter, a boundary or nothing known third, and the edge fourth.
+priv fn many_windows(index: Index) -> Vec<(Left, Token, Slots)> {
+    let letters: Vec<Token> = []
+    for name in ["qsPea", "qsTea", "qsMay", "qsIt"] { letters.push(letter_named(index, name)) }
+    let rights = letters.clone()
+    rights.push(EDGE)
+    rights.push(SPACE)
+    let thirds = rights.clone()
+    thirds.push(UNKNOWN)
+    let lefts: Vec<Left> = [edge_left(), Left.boundary(.Space)]
+    let scout = plain_engine(index, ["ss03"])
+    for token in letters {
+        for right1 in rights {
+            let tried = try scout.trace(Cx { index }, edge_left(), token, Slots.pair(right1, EDGE))
+            if tried is .Ok(trace) {
+                let left = Left.of(settled_of(scout.settled_words(trace.settled())))
+                if !lefts.contains(left) { lefts.push(left) }
+            }
+        }
+    }
+    assert lefts.len() > 2
+    let out: Vec<(Left, Token, Slots)> = []
+    for left in lefts {
+        for token in letters { for right1 in rights { for right2 in rights { for right3 in thirds { out.push((left, token, Slots.new(right1, right2, right3, EDGE))) } } } }
+    }
+    out
+}
+
+/// Whether two engines settle a window alike, and say alike what its evaluation fired and read.
+priv fn settle_alike(mut a: Engine, mut b: Engine, index: Index, window: (Left, Token, Slots)) -> bool {
+    let cx = Cx { index }
+    let ours = try a.trace(cx, window.0, window.1, window.2)
+    let theirs = try b.trace(cx, window.0, window.1, window.2)
+    if ours is .Ok(one) && theirs is .Ok(other) {
+        if a.delta_of(one.effects()) != b.delta_of(other.effects()) || runes_read(a, index, one.effects()) != runes_read(b, index, other.effects()) { return false }
+    }
+    settlement_text(a, index, ours) == settlement_text(b, index, theirs)
+}
+
+/// An engine whose two memos hold seven entries each settles as one that keeps everything, though it clears them on the way. Simulating the follower, the prospect memo holds only the windows whose follower did not settle, so whether it fills is a fact of the spec.
+test "a memo ceiling clears the prospect and candidate memos and moves no window" {
+    let index = mini_index()
+    let windows = many_windows(index)
+    for simulated in [true, false] {
+        let modes = journaling()
+        modes.simulated = simulated
+        let unbounded = memo_engine(index, ["ss03"], modes)
+        modes.prospect_entries = 7
+        modes.candidate_entries = 7
+        let capped = memo_engine(index, ["ss03"], modes)
+        for window in windows {
+            assert settle_alike(mut capped, mut unbounded, index, window)
+            assert capped.cells.len() <= 7
+            assert capped.prospects.len() <= 7
+        }
+        assert capped.all_fired() == unbounded.all_fired()
+        assert capped.candidate_clears > 0
+        if !simulated { assert capped.prospect_clears > 0 }
+        assert unbounded.candidate_clears == 0
+        assert unbounded.prospect_clears == 0
+    }
+}
+
+/// Of the windows asked, a bounded memo leaves out the ones with something in both deep slots, and keeps every one with nothing known past its first slot, however often it makes room.
+test "a trace ceiling forgets windows and moves none" {
+    let index = mini_index()
+    let deep = many_windows(index)
+    let windows: Vec<(Left, Token, Slots)> = []
+    let seen: Set<u64> = Set.new()
+    for window in deep {
+        let first = Slots.new(window.2.at(0), UNKNOWN, UNKNOWN, UNKNOWN)
+        if seen.insert(trace_key(window.0, window.1, first)) { windows.push((window.0, window.1, first)) }
+    }
+    for window in deep { windows.push(window) }
+    let modes = journaling()
+    let unbounded = memo_engine(index, ["ss03"], modes)
+    modes.trace_buckets = 1024
+    modes.skip_concrete_deep = true
+    let capped = memo_engine(index, ["ss03"], modes)
+    for window in windows { assert settle_alike(mut capped, mut unbounded, index, window) }
+    assert capped.all_fired() == unbounded.all_fired()
+    assert unbounded.trace_evictions == 0
+    assert capped.trace_evictions > 0
+    assert capped.traces.capacity() <= 16 * 56
+    let pinned: u64 = 0
+    let concrete: u64 = 0
+    for window in windows {
+        let key = trace_key(window.0, window.1, window.2)
+        if unbounded.traces.get(key).is_none() { continue }
+        if window.2.at(0) != UNKNOWN && window.2.at(1) == UNKNOWN {
+            pinned += 1
+            assert capped.traces.get(key).is_some()
+        }
+        if window.2.at(2) != EDGE && window.2.at(2) != UNKNOWN && window.2.at(3) != UNKNOWN {
+            concrete += 1
+            assert capped.traces.get(key).is_none()
+        }
+    }
+    assert pinned > 0 && concrete > 0
+}
+
+/// ·Pea after ·Tea fires its absolute prefer, which narrows its cells, and then does not settle, because two more of its prefers want a stance each. The evaluation it was settled in is given up, and what that one fired and read goes to ·Tea's window, which asked.
+test "an aborted evaluation leaves its firings to the enclosing one" {
+    let prefers = [pointed("prefer", "qsPea", 0, [("mode", "\"absolute\""), sided("cell", "exit", "none")]), pointed("prefer", "qsPea", 1, [("stance", "\"stroke\"")]), pointed("prefer", "qsPea", 2, [("stance", "\"flourish\"")])]
+    let stances = [shape("stroke", ["baseline"], [], []), shape("flourish", ["baseline"], [], []), shape("loop", ["baseline"], ["baseline"], [])]
+    let index = spec_of([
+        ruled("qsPea", stances, [("prefer", list_of(prefers))]), ruled("qsTea", [shape("hook", [], ["baseline"], [])], []),
+        ruled("qsMay", [shape("base", ["baseline"], [], [])], []),
+    ])
+    let e = memo_engine(index, [], journaling())
+    let trace = e.trace(Cx { index }, edge_left(), letter_named(index, "qsTea"), ending_after(index, ["qsPea", "qsMay"]))?
+    assert e.fallbacks == 2
+    assert delta_texts(e, index, trace.effects()) == ["qsPea.yaml:policy.prefer[0]"]
+    assert runes_read(e, index, trace.effects()) == ["qsPea", "qsTea", "qsMay"]
+}
+
+/// The stats count the lists of notes and of fired records that some window left. ·Pea alone fires and notes the refusal of one of its stances, which its cells and its settlement both meet, and ·Tea alone does neither, so each empty list counts once ·Tea has settled.
+test "the stats count an empty list only once a window has left one" {
+    let refusals = list_of([pointed("refuse", "qsPea", 0, [("stance", "\"half\""), ("when", when_json([("left", condition_json([("is_token", "\"edge\"")]))]))])])
+    let index = spec_of([ruled("qsPea", [stance_json("half", [], []), stance_json("full", [], [])], [("refuse", refusals)]), ruled("qsTea", [stance_json("half", [], [])], [])])
+    let e = memo_engine(index, [], journaling())
+    let notes: Vec<u64> = []
+    let deltas: Vec<u64> = []
+    for name in ["qsPea", "qsTea", "qsPea"] {
+        e.trace(Cx { index }, edge_left(), letter_named(index, name), Slots.pair(EDGE, EDGE))?
+        for size in e.cache_stats() {
+            if size.name == "trace_notes" { notes.push(size.len) }
+            if size.name == "deltas" { deltas.push(size.len) }
+        }
+    }
+    assert notes == [1, 2, 2]
+    assert deltas == [1, 2, 2]
+}

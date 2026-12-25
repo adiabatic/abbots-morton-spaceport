@@ -1,0 +1,89 @@
+// The tests of what read-back reads of a font's directory, its character map and its tables of fields. A font holds the few tables a test gives it, each as its 16-bit words.
+namespace ams_build
+
+/// A font file of these tables, in the order given.
+priv fn otf_file(tables: [(str, Vec<u16>)]) -> Vec<u8> {
+    let head: Vec<u16> = [0x4F54, 0x544F, tables.len().to_u16(), 0, 0, 0]
+    let body: Vec<u16> = []
+    let start = 12 + 16 * tables.len()
+    for (tag, words) in tables {
+        for word in otf_tag_words(tag) { head.push(word) }
+        for word in [0u64, 0, 0, start + 2 * body.len(), 0, 2 * words.len()] { head.push(word.to_u16()) }
+        for word in words { body.push(word) }
+    }
+    otf_words(otf_joined([head, body]))
+}
+
+priv fn otf_opened(tables: [(str, Vec<u16>)]) -> ams_sweep.FontFile fails { ams_sweep.FontFault } { ams_sweep.FontFile.open(otf_file(tables))? }
+
+/// What the refusal of a font's directory says with the 32-bit number at a place in it changed, or that it reads.
+priv fn otf_directory_told(at: u64, number: u64) -> str {
+    let bytes = otf_file([("CFF ", [0, 0]), ("head", [0, 0])])
+    for i in 0..4 { bytes[at + i] = ((number >> (24 - 8 * i)) & 0xFF).to_u8() }
+    let _font = open_font(bytes) catch { BuildError { message } => { return message.clone() } }
+    "it reads"
+}
+
+test "a directory that no font compile writes is refused" {
+    // The record of `head` at 28 holds its tag, its checksum, its offset and its length.
+    let cases: [(u64, u64, str); 6] = [
+        (28, 0x68656164, "it reads"),
+        (0, 0x10000, "it is not a CFF-flavored OpenType font (its sfnt version is not OTTO), the only kind the font compile writes"),
+        (28, 0x43464620, "its table directory's tags are not in ascending order, as the font compile writes them"),
+        (28, 0x6B65726E, "its table directory holds a kern table, which the font compiles do not write"),
+        (36, 40, "its head table starts inside the table directory"),
+        (40, 5, "its head table lies past the end of the file"),
+    ]
+    for (at, number, told) in cases { assert otf_directory_told(at, number) == told }
+}
+
+/// A character map's format-4 subtable that maps U+0041 to this glyph.
+priv fn otf_narrow(glyph: u16) -> Vec<u16> { [4, 32, 0, 4, 0, 0, 0, 0x41, 0xFFFF, 0, 0x41, 0xFFFF, 0xFFBF + glyph, 1, 0, 0] }
+
+/// The format-12 one, which maps U+0042 and U+0043 to glyph 1 as well.
+priv fn otf_wide(glyph: u16) -> Vec<u16> { [12, 0, 0, 52, 0, 0, 0, 3, 0, 0x41, 0, 0x41, 0, glyph, 0, 0x42, 0, 0x42, 0, 1, 0, 0x43, 0, 0x43, 0, 1] }
+
+/// The glyphs that a character map of these subtables maps to, in order and each once, or its refusal. A subtable stands behind its platform and its encoding, and another table lies behind the map.
+priv fn otf_cmap_told(subtables: [(u16, u16, Vec<u16>)]) -> str fails { ams_sweep.FontFault } {
+    let head: Vec<u16> = [0, subtables.len().to_u16()]
+    let body: Vec<u16> = []
+    for (platform, encoding, words) in subtables {
+        for word in [platform, encoding, 0, 4 + 8 * subtables.len().to_u16() + 2 * body.len().to_u16()] { head.push(word) }
+        for word in words { body.push(word) }
+    }
+    let font = otf_opened([("cmap", otf_joined([head, body])), ("head", [0, 0])])?
+    let read = otf_cmap(font, 4) catch { BuildError { message } => { return message.clone() } }
+    shown_glyphs(read.best)
+}
+
+test "a character map reads whole, and one whose subtables disagree or run past it is refused" {
+    let narrow = otf_narrow(2)
+    let wide = otf_wide(2)
+    assert otf_cmap_told([(0, 3, narrow.clone()), (3, 1, narrow.clone())])? == "2 "
+    assert otf_cmap_told([(0, 4, wide.clone()), (3, 10, wide.clone())])? == "1 2 "
+    assert otf_cmap_told([(0, 3, narrow.clone()), (3, 1, otf_narrow(1))])? == "its cmap's BMP subtables map characters differently"
+    assert otf_cmap_told([(0, 4, wide), (3, 10, otf_wide(3))])? == "its cmap's full subtables map characters differently"
+    narrow[1] = 34
+    assert otf_cmap_told([(3, 1, narrow)])? == "a cmap subtable runs past the end of its cmap"
+}
+
+test "an OS/2 that ends before its usMaxContext is refused" {
+    let words: Vec<u16> = Vec.filled(47, 4)
+    let cut = otf_opened([("OS/2", words.clone()), ("head", [0, 0])])?
+    let refused = try otf_max_context(cut)
+    assert refused is .Err(error) && error.message == "its OS/2 table holds no usMaxContext"
+    words.push(7)
+    let whole = otf_opened([("OS/2", words)])?
+    assert otf_max_context(whole)? == 7
+}
+
+test "a table that ends before a field, a bearing or a name record is refused" {
+    let cases: [(str, u64, str); 4] = [("head", 26, "its head table does not read: An offset was out of bounds"), ("name", 2, "its name table does not read: An offset was out of bounds"), ("name", 8, "its name table is short of its records"), ("hmtx", 1, "its hmtx holds no left side bearing for glyph 1")]
+    for (tag, count, told) in cases {
+        // What lies behind the table is no part of it.
+        let font = otf_opened([(tag.clone(), Vec.filled(count, 1)), ("post", Vec.filled(16, 0))])?
+        let refused = try OtfTables.read(font, 2)
+        assert refused is .Err(error) && error.message == told
+    }
+    assert utf16_text([0, 65, 0xD8, 0x3D, 0xDE, 5]) == "A\u{1F605}"
+}

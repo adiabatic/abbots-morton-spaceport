@@ -1,0 +1,61 @@
+// The arguments and the requests of `check-texts`, and its answer over a small font.
+namespace ams_sweep
+
+test "a check names its font and its requests" {
+    assert plan_texts(["Senior.otf", "-", "--glyph-facts=facts.json", "--glyphs-only"]) == .Some(TextPlan { font: "Senior.otf", requests: "-", glyph_facts: .Some("facts.json"), glyphs_only: true })
+    assert plan_texts(["Senior.otf"]).is_none()
+    for stray in ["extra", "--glyph-facts=", "--junior=J.otf"] { assert plan_texts(["Senior.otf", "-", stray.clone()]).is_none() }
+    assert plan_texts(["Senior.otf", "-", "--glyph-facts=a", "--glyph-facts=b"]).is_none() && plan_texts(["Senior.otf", "-", "--glyphs-only", "--glyphs-only"]).is_none()
+}
+
+test "a request has exactly its four keys, each once and of its own kind" {
+    assert read_request(r#"{"text": "a\"b", "features": ["ss03"], "kern": true, "expects": ["·Pea: \\"]}"#)? == TextRequest { text: "a\"b", features: ["ss03"], kern: true, expects: ["·Pea: \\"] }
+    assert read_request(r#"{"text": "a", "features": [], "kern": false, "expects": []}"#)?.features.is_empty()
+    for line in [
+        r#"{"text": "ab", "features": [], "kern": true}"#,
+        r#"{"text": "ab", "features": [], "kern": true, "expects": [], "more": 1}"#,
+        r#"{"text": "ab", "features": "ss03", "kern": true, "expects": []}"#,
+        r#"{"text": "ab", "features": [], "kern": 0, "expects": []}"#,
+        r#"{"text": 1, "features": [], "kern": true, "expects": []}"#,
+        r#"{"text": "ab", "features": [], "kern": true, "expects": [], "text": "cd"}"#,
+        r#"["ab"]"#,
+        "ab",
+    ] {
+        let read = try read_request(line)
+        assert refusal_of(read) == "is not an object of exactly text, features, kern and expects, each once"
+    }
+}
+
+test "a request that asks for nothing or for two things at once is refused" {
+    let empty = try read_request(r#"{"text": "", "features": [], "kern": true, "expects": []}"#)
+    assert refusal_of(empty) == "has an empty text"
+    let twice = try read_request(r#"{"text": "a", "features": ["ss03", "ss05", "ss03"], "kern": true, "expects": []}"#)
+    assert refusal_of(twice) == "names the feature ss03 twice, at 0 and 2"
+    let both = try read_request(r#"{"text": "a", "features": ["kern"], "kern": false, "expects": []}"#)
+    assert refusal_of(both) == "turns kern on among its features and off with its kern key"
+    let candidates = try read_request(r#"{"text": "a", "features": [], "kern": false, "expects": ["·Pea"]}"#)
+    assert refusal_of(candidates) == "turns kern off and gives candidates, whose check shapes with kern on"
+}
+
+test "the answer names each text's glyphs, and the first candidate that holds" {
+    provide { std.sys.Host, Harfbuzz } {
+        let dir = std.r#test.TempDir.with_prefix("ams-texts")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let plan = TextPlan { font: write_pin_font(dir.path())?, requests: "-", glyph_facts: .None, glyphs_only: false }
+        let answer = check_texts(plan, "{\"text\": \"\u{e650}\u{e652}\", \"features\": [], \"kern\": true, \"expects\": [\"·Pea | ·Tea\", \"·Pea ~x~ ·Tea\"]}\n")?
+        let doc = ams_kernel.parse_json(answer)?
+        let .Some(texts) = doc.field(doc.root, "texts") else {
+            assert false
+            return
+        }
+        assert doc.len(texts) == 1
+        assert doc.field(doc.item(texts, 0), "match") is .Some(matched) && doc.text(matched) == "1"
+        let .Some(glyphs) = doc.field(doc.root, "glyphs") else {
+            assert false
+            return
+        }
+        assert doc.field(glyphs, "qsPea.half.ex-y5").is_some() && doc.field(glyphs, "qsTea.full.en-y5").is_some()
+        let broken = try check_texts(plan, "{}\n")
+        assert refusal_of(broken).contains("is not an object of exactly text, features, kern and expects, each once")
+    }
+}

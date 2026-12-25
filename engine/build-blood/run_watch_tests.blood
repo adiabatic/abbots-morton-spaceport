@@ -1,0 +1,295 @@
+// The tests of a run's stages, its children and its streams, and of what ends the process where nothing returns to the run: a test of that starts the tests' binary again for itself, with what it does in its environment.
+namespace ams_build
+
+/// The variable that makes a test's own process the run that is abandoned, with the stop it has recorded, or 0, and the folder it works in.
+priv const ABANDONS_VARIABLE: str = "AMS_BUILD_TEST_ABANDONS"
+
+/// Starts a shell command as a child of the watch.
+priv fn start_watched(watch: RunWatch, script: str, listener: i32) -> i32 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    watch.may_start()?
+    let started = start_kernel("/bin/sh", ["-c", script.clone()], -1, [], false, -1) catch { std.os.Errno { code } => fail run_failure("$code") }
+    close_file(started.stdout)
+    close_file(started.stderr)
+    watch.child_started(started.pid, listener)
+    started.pid
+}
+
+/// Waits for the live child and answers how it ended.
+priv fn ended_with(watch: RunWatch, pid: i32) -> i32 needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
+    ams_sweep.wait_exit(pid) catch { ams_sweep.SweepError { message } => fail build_failure(message) }
+    let (reaped, _) = watch.reap_child()?
+    reaped.returncode
+}
+
+priv fn waiting_bytes(fd: i32) -> str needs { ams_sweep.Posix } {
+    never_block(fd) ?? ()
+    let told: [u8; 16] = [0; 16]
+    let count = ams_sweep.Posix.read(fd, mut told) ?? 0
+    std.text.from_utf8_lossy(told[0..count.to_u64()])
+}
+
+test "a stop counts until the last commit is decided" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let watch = RunWatch.new()
+        defer watch.release()
+        assert watch.stop(std.os.SIGINT) == .Idle
+        let refused = try watch.begin()
+        assert refused is .Err(why) && why == .Stopped { signal: std.os.SIGINT }
+        for last in [false, true] { assert (try watch.proceed(last)) is .Err(.Stopped { signal }) && signal == std.os.SIGINT }
+        assert watch.stop(std.os.SIGTERM) == .Running
+        let other = RunWatch.new()
+        defer other.release()
+        other.begin()?
+        other.proceed(false)?
+        other.proceed(true)?
+        assert other.stop(std.os.SIGTERM) == .Decided
+        other.check()?
+        assert other.verdict(run_failure("lost")) == ("lost", 1) && other.verdict(.GivenUp) == ("the run gave itself up", 1) && other.verdict(.Stopped { signal: std.os.SIGINT }) == ("stopped by SIGINT", 130)
+        // One that comes too late reaches no branch.
+        let decided = RunWatch.new()
+        defer decided.release()
+        let branch = decided.branch()
+        defer branch.release()
+        decided.proceed(true)?
+        assert decided.stop(std.os.SIGINT) == .Decided
+        branch.check()?
+    }
+}
+
+test "a stop reaches the branches, their children and their listeners" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let watch = RunWatch.new()
+        defer watch.release()
+        watch.begin()?
+        let branch = watch.branch()
+        defer branch.release()
+        let pipe = open_pipe()?
+        let pid = start_watched(branch, "sleep 30", pipe.1)?
+        let _ = watch.stop(std.os.SIGHUP)
+        assert ended_with(branch, pid)? == -9 && !branch.has_child()
+        assert waiting_bytes(pipe.0) == "s" && branch.verdict(run_failure("lost")) == ("stopped by SIGHUP", 129)
+        let late = watch.branch()
+        defer late.release()
+        let refused = try late.may_start()
+        assert refused is .Err(why) && why == .Stopped { signal: std.os.SIGHUP }
+        let below = late.branch()
+        defer below.release()
+        assert below.verdict(run_failure("lost")) == ("stopped by SIGHUP", 129)
+        // A second stop changes nothing.
+        let _ = watch.stop(std.os.SIGINT)
+        assert watch.verdict(.GivenUp).1 == 129
+        close_file(pipe.0)
+        close_file(pipe.1)
+    }
+}
+
+test "a branch that is given up ends alone" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let watch = RunWatch.new()
+        defer watch.release()
+        watch.begin()?
+        let branch = watch.branch()
+        defer branch.release()
+        let below = branch.branch()
+        defer below.release()
+        let beside = watch.branch()
+        defer beside.release()
+        let pid = start_watched(branch, "sleep 30", -1)?
+        let under = start_watched(below, "sleep 30", -1)?
+        let goes_on = start_watched(beside, "sleep 30", -1)?
+        branch.end()
+        assert ended_with(branch, pid)? == -9 && ended_with(below, under)? == -9
+        let after = branch.branch()
+        defer after.release()
+        assert gives_up(branch) && gives_up(below) && gives_up(after)
+        assert live_children(watch) == [goes_on]
+        watch.check()?
+        beside.may_start()?
+        assert branch.verdict(run_failure("lost")) == ("lost", 1) && branch.verdict(.GivenUp).1 == 1
+        // A child whose start was under way as its part was given up is killed as it joins, and its listener told.
+        let other = watch.branch()
+        defer other.release()
+        other.may_start()?
+        let pipe = open_pipe()?
+        let started = start_kernel("/bin/sh", ["-c", "sleep 30"], -1, [], false, -1)?
+        other.end()
+        other.child_started(started.pid, pipe.1)
+        assert ended_with(other, started.pid)? == -9 && waiting_bytes(pipe.0) == "s"
+        for fd in [pipe.0, pipe.1, started.stdout, started.stderr] { close_file(fd) }
+        // A stop after all of it is the one the run ends by.
+        let _ = watch.stop(std.os.SIGTERM)
+        assert branch.verdict(.GivenUp).1 == 143 && ended_with(beside, goes_on)? == -9
+    }
+}
+
+/// Whether a branch that was given up says so wherever it is asked.
+priv fn gives_up(branch: RunWatch) -> bool {
+    for refused in [try branch.check(), try branch.proceed(false), try branch.may_start()] { if !(refused is .Err(.GivenUp)) { return false } }
+    true
+}
+
+/// The children that a signal may still go to.
+priv fn live_children(watch: RunWatch) -> Vec<i32> { watch.shared.with_mutex { mut state => state.pids.clone() } }
+
+test "a stop that comes while a child is being started kills it as it joins, unless it is too late" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        for late in [false, true] {
+            let watch = RunWatch.new()
+            defer watch.release()
+            let slow = watch.branch()
+            defer slow.release()
+            let beside = watch.branch()
+            defer beside.release()
+            let other = start_watched(beside, "sleep 30", -1)?
+            if late { slow.proceed(true)? } else { watch.begin()? }
+            slow.may_start()?
+            let pipe = open_pipe()?
+            let started = start_kernel("/bin/sh", ["-c", "exec sleep ${if late { "0.2" } else { "30" }}"], -1, [], false, -1)?
+            // The stop waits for no start, and the child of another branch ends by it at once.
+            assert watch.stop(std.os.SIGINT) == (if late { .Idle } else { .Running }) && ended_with(beside, other)? == -9
+            slow.child_started(started.pid, pipe.1)
+            assert ended_with(slow, started.pid)? == (if late { 0 } else { -9 }) && waiting_bytes(pipe.0) == (if late { "" } else { "s" }) && live_children(watch).is_empty()
+            assert (try watch.proceed(true)) is .Err(.Stopped { signal: 2 }) && (try slow.may_start()).is_ok() == late
+            for fd in [pipe.0, pipe.1, started.stdout, started.stderr] { close_file(fd) }
+        }
+        // One that joins an abandoned run is killed too, and no other starts.
+        let watch = RunWatch.new()
+        defer watch.release()
+        let started = start_kernel("/bin/sh", ["-c", "exec sleep 30"], -1, [], false, -1)?
+        watch.shared.with_mutex { mut state => state.abandoned = true }
+        watch.child_started(started.pid, -1)
+        assert ended_with(watch, started.pid)? == -9
+        assert (try watch.may_start()) is .Err(why) && watch.verdict(why) == ("the run is abandoned", 1)
+        for fd in [started.stdout, started.stderr] { close_file(fd) }
+    }
+}
+
+test "the live children are the ones a signal may go to" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let watch = RunWatch.new()
+        defer watch.release()
+        let first = watch.branch()
+        defer first.release()
+        let second = watch.branch()
+        defer second.release()
+        let ended = start_watched(first, "exit 0", -1)?
+        ams_sweep.wait_exit(ended) catch { ams_sweep.SweepError { message } => fail build_failure(message) }
+        assert live_children(watch) == [ended] && first.reap_child()?.0.returncode == 0 && live_children(watch).is_empty()
+        // Reaped behind the watch's back, as nothing in the driver does: the pid may be another process's by then.
+        let gone = start_watched(second, "exit 0", -1)?
+        let reaped = try {
+            ams_sweep.wait_exit(gone)?
+            ams_sweep.reap(gone)?
+        }
+        assert reaped is .Ok(.Some(_)) && live_children(watch) == [gone]
+        assert (try second.reap_child()).is_err() && live_children(watch).is_empty() && !second.has_child()
+        // One that has not exited after all still is one.
+        let stays = start_watched(first, "sleep 30", -1)?
+        assert (try first.reap_child()) is .Err(error) && error.message == "process $stays was seen to exit and is still running"
+        assert first.has_child() && live_children(watch) == [stays]
+        first.kill_child()
+        assert ended_with(first, stays)? == -9
+    }
+}
+
+/// Abandons a run in place of the test, in a process that the test started for it: its branches have two children and one that is being started, and a file is to be deleted at its end. With `twice` as the third word another part of the run abandons it at the same time, and with `held` the deletion is another part's that never ends.
+priv fn be_the_abandoned() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, RunFailure } {
+    let .Some(asked) = std.sys.Env.var(ABANDONS_VARIABLE) else { return }
+    let words = asked.split(" ")
+    let watch = RunWatch.new()
+    defer watch.release()
+    let first = watch.branch()
+    defer first.release()
+    let second = watch.branch()
+    defer second.release()
+    let pids = "${start_watched(first, "exec sleep 60", -1)?} ${start_watched(second, "exec sleep 60", -1)?}"
+    put_text("${words[1]}/pids", pids)?
+    // The file goes last, after many that are not there, so that an end which does not wait for the deletion leaves it.
+    let paths: Vec<str> = []
+    for at in 0..2_000 { paths.push("${words[1]}/gone.$at") }
+    paths.push("${words[1]}/summary")
+    watch.parting(paths)
+    // As a stop is that no branch has been told of.
+    if words[0] != "0" { watch.shared.with_mutex { mut state => state.stopped = 15 } }
+    // The run waits for no start. The child that is being started reads its input to the end, as the kernel does, and that comes with the process's own end.
+    let input = open_pipe()?
+    let starting = start_kernel("/bin/sh", ["-c", "exec cat"], input.0, [], false, -1)?
+    put_text("${words[1]}/pids", "$pids ${starting.pid}")?
+    scope {
+        let beside = fork { if words[2] == "twice" { watch.abandon("a thread of the run does not end") } }
+        if words[2] == "held" { watch.shared.with_mutex { mut state => state.parted = .Running } }
+        watch.abandon("a thread of the run does not end")
+        std.tasks.Task.join_ok(move beside)
+    }
+}
+
+test "an abandoned run kills every child, deletes the files of its parting and ends as told" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_abandoned()?
+        for (stop, how, status, message) in [(0i32, "alone", 1i32, "a thread of the run does not end"), (15, "alone", 143, "stopped by SIGTERM"), (0, "twice", 1, "a thread of the run does not end"), (0, "held", 1, "a thread of the run does not end")] {
+            let dir = std.r#test.TempDir.with_prefix("ams-abandon")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            put_text("${dir.path()}/summary", "an earlier build's")?
+            let words = "$stop ${dir.path()} $how"
+            let began = std.sys.Clock.now()
+            let told = shell_says("exec env $ABANDONS_VARIABLE='$words' '${ams_sweep.own_program()?}' '${std.sys.Env.arg(0) ?? ""}'", -1, [], false)?
+            assert told.2 == status && told.1 == "ams-build: $message\n" && std.sys.Clock.now() - began < 20_000_000_000
+            assert names_held(dir.path()) == (if how == "held" { ["pids", "summary$ASIDE_SUFFIX"] } else { ["pids"] })
+            let pids = std.sys.Fs.read_text("${dir.path()}/pids")?.split(" ")
+            assert pids.len() == 3
+            for at in 0..3 {
+                let pid = (std.num.parse_i64(pids[at]) ?? 0).to_i32()
+                whole_until { => !process_there(pid) }
+            }
+        }
+    }
+}
+
+test "a reaped child is forgotten" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let watch = RunWatch.new()
+        defer watch.release()
+        let pid = start_watched(watch, "exit 7", -1)?
+        assert watch.has_child() && ended_with(watch, pid)? == 7 && !watch.has_child()
+        watch.kill_child()
+        let again = try watch.reap_child()
+        assert again is .Err(error) && error.message == "there is no child to reap"
+    }
+}
+
+test "a stream has its limit, however ready it is" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let pipe = open_pipe()?
+        let long = "x".repeat(100_000)
+        let refused = try write_bounded(pipe.1, std.bytes.of_str(long), 30_000_000)
+        assert refused is .Err(error) && error.message == "the reader did not take it all within 0.03 seconds"
+        let started = std.sys.Clock.now()
+        let endless = try read_input("the request", "/dev/zero", 30_000_000)
+        assert endless is .Err(error) && error.message == "/dev/zero: the request did not end within 0.03 seconds"
+        assert std.sys.Clock.now() - started < 5_000_000_000
+        // One whose reader takes the bytes as they come, but not all of them in time.
+        let taken = open_pipe()?
+        let many = std.bytes.of_str("x".repeat(1 << 25))
+        scope {
+            let reader = fork {
+                let source = PipeSource.new(taken.0, -1)
+                let count: u64 = 0
+                while (try source.fill()).ok() == .Some(true) {
+                    let piece = source.held().len()
+                    count += piece
+                    source.consume(piece)
+                }
+                source.close()
+                count
+            }
+            let slow = try write_bounded(taken.1, many, 10_000_000)
+            close_file(taken.1)
+            assert slow is .Err(error) && error.message == "the reader did not take it all within 0.01 seconds"
+            assert std.tasks.Task.join_ok(move reader) < many.len()
+        }
+        let silent = try read_input("the request", "/dev/fd/${open_pipe()?.0}", 1_000_000)
+        assert silent is .Err(error) && error.message.ends_with("the request did not end within 0.001 seconds")
+        close_file(pipe.0)
+        close_file(pipe.1)
+    }
+}

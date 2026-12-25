@@ -1,0 +1,677 @@
+// The schema check: Draft 2020-12 validation over the closed keyword vocabulary of the JSON Schema files under `engine/schema/`, with strict integers (a boolean or a float is never an `integer`) and every error adapted to the YAML key path and message the loader reports.
+//
+// Errors come in this order: each schema's keywords in the order the file writes them, a mapping's properties in the schema's order and its extra keys in the document's.
+//
+// The contract check that runs before any document: the closed vocabulary (the arms of `keyword_of`, where a keyword the check reads past is `Keyword.Ignored`), the five types, `$id` and `$schema` at the root only, Draft 2020-12 as the dialect, and root-local `$ref`s that name a schema. `Schema.meta_problem` checks the shapes of the keywords in the vocabulary where the Draft 2020-12 meta-schema would refuse them. In a `pattern`, `$` matches only at the end of the text, never before a last newline.
+namespace ams_spec
+
+/// What a schema's key asks.
+@derive(Copy, Eq)
+priv enum Keyword {
+    Unknown
+    Ignored
+    Type
+    Enum
+    Const
+    Pattern
+    Minimum
+    Items
+    MinItems
+    MaxItems
+    MinProperties
+    Properties
+    PatternProperties
+    AdditionalProperties
+    Required
+    PropertyNames
+    AllOf
+    AnyOf
+    OneOf
+    Not
+    If
+    Then
+    Reference
+    Defs
+}
+
+priv fn keyword_of(name: str) -> Keyword {
+    match name {
+        "type" => .Type,
+        "enum" => .Enum,
+        "const" => .Const,
+        "pattern" => .Pattern,
+        "minimum" => .Minimum,
+        "items" => .Items,
+        "minItems" => .MinItems,
+        "maxItems" => .MaxItems,
+        "minProperties" => .MinProperties,
+        "properties" => .Properties,
+        "patternProperties" => .PatternProperties,
+        "additionalProperties" => .AdditionalProperties,
+        "required" => .Required,
+        "propertyNames" => .PropertyNames,
+        "allOf" => .AllOf,
+        "anyOf" => .AnyOf,
+        "oneOf" => .OneOf,
+        "not" => .Not,
+        "if" => .If,
+        "then" => .Then,
+        "$$ref" => .Reference,
+        "$$defs" => .Defs,
+        "$$schema" | "$$id" | "title" | "description" => .Ignored,
+        _ => .Unknown,
+    }
+}
+
+priv const DRAFT_2020_12: str = "https://json-schema.org/draft/2020-12/schema"
+
+/// One schema file, checked against the contract and ready to validate documents. A schema of it is a value of its tree.
+pub struct Schema {
+    priv name: str
+    priv s: Tree
+    priv root: Ref
+    /// What each value of the tree asks as a schema's key, by its place there.
+    priv keywords: Vec<Keyword>
+    /// The schema each `$ref`'s text names.
+    priv targets: Map<Ref, Ref>
+    /// Each schema's patterns, by the place of the text that writes it.
+    priv patterns: Map<Ref, regex.Matcher>
+}
+
+/// One step into a document: a mapping's key, or an item's position when `key` is `ABSENT`.
+@derive(Copy)
+priv struct SchemaStep {
+    key: Ref
+    at: u64
+}
+
+/// A keyword of a schema that a value fails: the way to the value, the value, and the schema; `schema` is `ABSENT` for a schema that is `false`.
+priv struct Failure {
+    steps: Vec<SchemaStep>
+    keyword: Keyword
+    limit: Ref
+    instance: Ref
+    schema: Ref
+}
+
+/// Where a visit puts its failures: only that there was one, for a probe.
+priv struct Sink {
+    probe: bool
+    failed: bool = false
+    failures: Vec<Failure> = []
+}
+
+/// Reads, parses and contract-checks one schema file, refusing with an `OSError` for a missing file and a `ValueError` for a contract violation.
+pub fn Schema.load(path: str, name: str) -> Schema needs { std.sys.Fs } fails { PyErr } {
+    Schema.parse(read_text(path)?, name)?
+}
+
+pub fn Schema.parse(text: str, name: str) -> Schema fails { PyErr } {
+    let doc = ams_kernel.parse_json(text) catch {
+        ams_kernel.JsonError { message } => fail PyErr { kind: "JSONDecodeError", message: "$name: $message" },
+    }
+    let s = Tree.new()
+    let root = s.from_json(doc, doc.root) catch { UnheldNumber {} => fail PyErr { kind: "JSONDecodeError", message: "$name: number out of range" } }
+    let schema = Schema { name: name.clone(), s, root, keywords: [], targets: [], patterns: [] }
+    schema.check_contract()?
+    schema
+}
+
+/// A JSON number no float holds.
+priv struct UnheldNumber {}
+
+/// A JSON value in the tree.
+priv fn Tree.from_json(mut t: Tree, doc: ams_kernel.Json, node: u32) -> Ref fails { UnheldNumber } {
+    let refs: Vec<Ref> = []
+    match doc.kind(node) {
+        .Null => t.none(),
+        .False => t.bool(false),
+        .True => t.bool(true),
+        .String => t.str(doc.text(node).to_owned()),
+        .Number => {
+            let digits: view str = doc.text(node)
+            if (try std.num.parse_i64(digits)).ok() is .Some(int) { return t.int(int) }
+            let float = (try std.num.parse_f64(digits)).ok() ?? std.f64.INFINITY
+            if float == std.f64.INFINITY || float == -std.f64.INFINITY { fail UnheldNumber {} }
+            t.float(float)
+        }
+        .Array => {
+            for at in 0..doc.len(node) { refs.push(t.from_json(doc, doc.item(node, at))?) }
+            t.list(refs)
+        }
+        .Object => {
+            for at in 0..doc.len(node) {
+                refs.push(t.str(doc.key(node, at).to_owned()))
+                refs.push(t.from_json(doc, doc.value(node, at))?)
+            }
+            t.dict(refs)
+        }
+    }
+}
+
+priv fn Schema.contract_error(schema: Schema, message: str) -> PyErr {
+    PyErr { kind: "ValueError", message: "${schema.name}: $message" }
+}
+
+priv fn Schema.check_contract(mut schema: Schema) fails { PyErr } {
+    for i in 0..schema.s.size() {
+        let v = Ref { id: i.to_u32() }
+        schema.keywords.push(if schema.s.is_str(v) { keyword_of(schema.s.text(v)) } else { .Unknown })
+    }
+    let schemas: Set<Ref> = []
+    let references: Vec<Ref> = []
+    let patterns: Vec<Ref> = []
+    schema.walk_contract(schema.root, true, mut schemas, mut references, mut patterns)?
+    if schema.meta_problem(schema.root) is .Some(problem) {
+        fail schema.contract_error("invalid JSON Schema: $problem")
+    }
+    for reference in references {
+        let shown = schema.s.repr(reference)
+        if schema.s.text(reference) != "#" && !schema.s.text(reference).starts_with("#/") {
+            fail schema.contract_error("only root-local JSON Pointer $$refs are supported: $shown")
+        }
+        let target = schema.root
+        for token in pointer_tokens(schema.s.text(reference)) {
+            let next = schema.s.get(target, token)
+            if schema.s.is_list(target) && !token.is_empty() && all_digits(token, 0, 10) {
+                let index = std.num.parse_u64(token) ?? std.u64.MAX
+                if index < schema.s.len(target) { next = schema.s.items(target)[index] }
+            }
+            if next == ABSENT { fail schema.contract_error("dangling $$ref $shown") }
+            target = next
+        }
+        if !schemas.contains(target) { fail schema.contract_error("$$ref $shown does not name a schema") }
+        schema.targets.insert(reference, target)
+    }
+    for pattern in patterns {
+        let shown = schema.s.repr(pattern)
+        let compiled = regex.Matcher.compile(schema.s.text(pattern), regex.CompileOptions {}) catch {
+            regex.Refused { from, to, why } => fail schema.contract_error("unsupported pattern $shown: ${pattern_fault(schema.s.text(pattern), from, to, why)}"),
+        }
+        schema.patterns.insert(pattern, compiled)
+    }
+}
+
+/// What is wrong with a pattern: the pattern, a line of carets under the part from one byte to another, and why.
+priv fn pattern_fault(pattern: str, from: u64, to: u64, why: str) -> str {
+    let out = "regex parse error:\n    $pattern\n    "
+    let at: u64 = 0
+    let marked = false
+    for _ in pattern.chars() {
+        let next = at + 1
+        while !pattern.is_char_boundary(next) { next += 1 }
+        if at >= to { break }
+        out.push(if next > from { "^" } else { " " })
+        if next > from { marked = true }
+        at = next
+    }
+    if !marked { out.push("^") }
+    out.push("\nerror: $why")
+    out
+}
+
+/// Notes each schema at or under one, each `$ref` and each pattern, and refuses what the contract does not allow.
+priv fn Schema.walk_contract(schema: Schema, v: Ref, top: bool, mut schemas: Set<Ref>, mut references: Vec<Ref>, mut patterns: Vec<Ref>) fails { PyErr } {
+    let s: view Tree = schema.s
+    if s.kind(v) == .Bool { schemas.insert(v) }
+    if !s.is_dict(v) { return }
+    schemas.insert(v)
+    for entry in s.fields(v) {
+        let name: view str = s.text(entry.key)
+        let value = entry.value
+        let keyword = schema.keywords[entry.key.id.to_u64()]
+        if keyword == .Unknown { fail schema.contract_error("unsupported JSON Schema keyword ${str_repr(name)}") }
+        if keyword == .Type {
+            let known = s.text(value) is "object" | "array" | "string" | "integer" | "boolean"
+            if !known { fail schema.contract_error("unsupported type ${s.repr(value)}") }
+        }
+        if !top && (name == "$$id" || name == "$$schema") {
+            fail schema.contract_error("$name is supported only at the schema root")
+        }
+        if name == "$$schema" && s.text(value) != DRAFT_2020_12 {
+            fail schema.contract_error("$$schema must name JSON Schema Draft 2020-12")
+        }
+        match keyword {
+            .Pattern => if s.is_str(value) { patterns.push(value) },
+            .Reference => if s.is_str(value) { references.push(value) },
+            .Defs | .Properties | .PatternProperties => {
+                for child in s.fields(value) {
+                    if keyword == .PatternProperties { patterns.push(child.key) }
+                    schema.walk_contract(child.value, false, mut schemas, mut references, mut patterns)?
+                }
+            }
+            .AllOf | .AnyOf | .OneOf => {
+                for child in s.items(value) {
+                    schema.walk_contract(child, false, mut schemas, mut references, mut patterns)?
+                }
+            }
+            .Items | .AdditionalProperties | .PropertyNames | .Not | .If | .Then => {
+                schema.walk_contract(value, false, mut schemas, mut references, mut patterns)?
+            }
+            _ => (),
+        }
+    }
+}
+
+/// The tokens of a `#` or `#/…` pointer.
+priv fn pointer_tokens(reference: str) -> Vec<str> {
+    let written: view str = reference[1..]
+    let fragment = percent_decode(written.to_owned())
+    let tokens: Vec<str> = []
+    if fragment.is_empty() { return tokens }
+    for token in fragment.split("/") { tokens.push(token.replace("~1", "/").replace("~0", "~")) }
+    tokens.drop_front(1)
+    tokens
+}
+
+priv fn hex_digit(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10) }
+    .None
+}
+
+priv fn percent_decode(move text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < text.len() {
+        if text.byte(at) == '%' && at + 2 < text.len() {
+            if hex_digit(text.byte(at + 1)) is .Some(high) && hex_digit(text.byte(at + 2)) is .Some(low) {
+                out.push_byte(high * 16 + low)
+                at += 3
+                continue
+            }
+        }
+        out.push_byte(text.byte(at))
+        at += 1
+    }
+    out.to_str() ?? text
+}
+
+/// The first shape under a schema that the Draft 2020-12 meta-schema would refuse.
+priv fn Schema.meta_problem(schema: Schema, v: Ref) -> Option<str> {
+    let s: view Tree = schema.s
+    if s.kind(v) == .Bool { return .None }
+    if !s.is_dict(v) { return .Some("${s.repr(v)} is not of type 'object', 'boolean'") }
+    for entry in s.fields(v) {
+        let value = entry.value
+        let kind = s.kind(value)
+        match schema.keywords[entry.key.id.to_u64()] {
+            .Pattern | .Reference => if kind != .Str { return wrong_type(s, value, "string") },
+            .Enum => if kind != .List { return wrong_type(s, value, "array") },
+            .Minimum => if kind != .Int && kind != .Float { return wrong_type(s, value, "number") },
+            .Required => {
+                if kind != .List { return wrong_type(s, value, "array") }
+                for item in s.items(value) {
+                    if !s.is_str(item) { return wrong_type(s, item, "string") }
+                }
+            }
+            .MinItems | .MaxItems | .MinProperties => {
+                let whole = kind == .Int || kind == .Float && s.as_float(value) == std.f64.trunc(s.as_float(value))
+                if !whole { return wrong_type(s, value, "integer") }
+                if s.number(value) < 0.0 { return .Some("${s.repr(value)} is less than the minimum of 0") }
+            }
+            .Properties | .PatternProperties | .Defs => {
+                if kind != .Dict { return wrong_type(s, value, "object") }
+                for child in s.fields(value) {
+                    if schema.meta_problem(child.value) is .Some(problem) { return .Some(problem.clone()) }
+                }
+            }
+            .AllOf | .AnyOf | .OneOf => {
+                if kind != .List { return wrong_type(s, value, "array") }
+                if s.len(value) == 0 { return .Some("[] should be non-empty") }
+                for child in s.items(value) {
+                    if schema.meta_problem(child) is .Some(problem) { return .Some(problem.clone()) }
+                }
+            }
+            .Items | .AdditionalProperties | .PropertyNames | .Not | .If | .Then => {
+                if schema.meta_problem(value) is .Some(problem) { return .Some(problem.clone()) }
+            }
+            _ => (),
+        }
+    }
+    .None
+}
+
+priv fn wrong_type(s: Tree, v: Ref, name: str) -> Option<str> { .Some("${s.repr(v)} is not of type '$name'") }
+
+/// The schema that is the whole file.
+pub fn Schema.whole(schema: Schema) -> Ref { schema.root }
+
+/// One of the schema's `$defs`, a `ValueError` for a name it lacks.
+pub fn Schema.definition(schema: Schema, name: str) -> Ref fails { PyErr } {
+    let found = schema.s.get2(schema.root, "$$defs", name)
+    if found == ABSENT { fail schema.contract_error("unknown schema definition ${str_repr(name)}") }
+    found
+}
+
+priv fn is_type(kind: Kind, name: str) -> bool {
+    match name {
+        "object" => kind == .Dict,
+        "array" => kind == .List,
+        "string" => kind == .Str,
+        "integer" => kind == .Int,
+        "boolean" => kind == .Bool,
+        _ => false,
+    }
+}
+
+/// JSON Schema's equality between a document's value and a schema's: strings only equal strings, a boolean only a boolean, sequences and mappings item by item, and numbers by value.
+priv fn json_equal(t: Tree, a: Ref, s: Tree, b: Ref) -> bool {
+    let one = t.kind(a)
+    let two = s.kind(b)
+    match one {
+        .Absent | .None => two == .None,
+        .Str => two == .Str && t.text(a) == s.text(b),
+        .Bool => two == .Bool && t.as_int(a) == s.as_int(b),
+        .Int | .Float => {
+            if one == .Int && two == .Int { return t.as_int(a) == s.as_int(b) }
+            (two == .Int || two == .Float) && t.number(a) == s.number(b)
+        }
+        .List => {
+            if two != .List || t.len(a) != s.len(b) { return false }
+            for i in 0..t.len(a) {
+                if !json_equal(t, t.items(a)[i], s, s.items(b)[i]) { return false }
+            }
+            true
+        }
+        .Dict => {
+            if two != .Dict || t.len(a) != s.len(b) { return false }
+            for entry in s.fields(b) {
+                let held = t.get(a, s.text(entry.key))
+                if held == ABSENT || !json_equal(t, held, s, entry.value) { return false }
+            }
+            true
+        }
+    }
+}
+
+/// The path of a value, and with `last` of one of its keys.
+priv fn path_text(t: Tree, steps: [SchemaStep]) -> str {
+    let path: str = ""
+    for step in steps {
+        if step.key == ABSENT { path.push("[${step.at}]") } else { path = join_key(path, t.text(step.key)) }
+    }
+    path
+}
+
+/// The key path and message for every key that is not a string, or, when every key is, for every error of a document under a schema, without repeats.
+pub fn Schema.check(schema: Schema, entry: Ref, t: Tree, value: Ref) -> Vec<PathError> {
+    let errors: Vec<PathError> = []
+    check_keys(t, value, "", mut errors)
+    if errors.len() > 0 { return errors }
+    let sink = Sink { probe: false }
+    let steps: Vec<SchemaStep> = []
+    schema.visit(entry, t, value, mut steps, mut sink)
+    if sink.failures.is_empty() { return errors }
+    let seen: Set<(str, str)> = []
+    for failure in sink.failures {
+        for error in schema.diagnostics(failure, t, value) {
+            if seen.insert((error.path.clone(), error.message.clone())) { errors.push(error.clone()) }
+        }
+    }
+    errors
+}
+
+priv fn Schema.is_valid(schema: Schema, v: Ref, t: Tree, instance: Ref) -> bool {
+    let sink = Sink { probe: true }
+    let steps: Vec<SchemaStep> = []
+    schema.visit(v, t, instance, mut steps, mut sink)
+    !sink.failed
+}
+
+/// Whether a mapping's key is none of a schema's `properties` and matches none of its `patternProperties`.
+priv fn Schema.is_extra(schema: Schema, map: Ref, name: str) -> bool {
+    if schema.s.get2(map, "properties", name) != ABSENT { return false }
+    for pattern in schema.s.fields(schema.s.get(map, "patternProperties")) {
+        if schema.matches(pattern.key, name) { return false }
+    }
+    true
+}
+
+priv fn Schema.matches(schema: Schema, pattern: Ref, text: str) -> bool {
+    schema.patterns.get_view(pattern) is .Some(matcher) && regex.is_match(matcher, text)
+}
+
+priv fn Schema.matched_alternatives(schema: Schema, alternatives: Ref, t: Tree, instance: Ref) -> u64 {
+    let matched: u64 = 0
+    for alternative in schema.s.items(alternatives) {
+        if schema.is_valid(alternative, t, instance) { matched += 1 }
+    }
+    matched
+}
+
+/// Puts each failure of a value under a schema in the sink. A probe stops at its first.
+priv fn Schema.visit(schema: Schema, map: Ref, t: Tree, instance: Ref, mut steps: Vec<SchemaStep>, mut sink: Sink) {
+    let s: view Tree = schema.s
+    let kind = t.kind(instance)
+    if s.kind(map) == .Bool && s.as_int(map) == 0 {
+        sink.failed = true
+        if !sink.probe {
+            sink.failures.push(Failure { steps: steps.clone(), keyword: .Unknown, limit: ABSENT, instance, schema: ABSENT })
+        }
+    }
+    if !s.is_dict(map) { return }
+    for i in 0..s.len(map) {
+        if sink.probe && sink.failed { return }
+        let entry = s.entry(map, i)
+        let limit = entry.value
+        let keyword = schema.keywords[entry.key.id.to_u64()]
+        let failures: u64 = 0
+        match keyword {
+            .Reference => {
+                if schema.targets.lookup(limit) is .Some(target) { schema.visit(target, t, instance, mut steps, mut sink) }
+            }
+            .Type => if !is_type(kind, s.text(limit)) { failures = 1 },
+            .Enum => {
+                failures = 1
+                for item in s.items(limit) {
+                    if json_equal(t, instance, s, item) {
+                        failures = 0
+                        break
+                    }
+                }
+            }
+            .Const => if !json_equal(t, instance, s, limit) { failures = 1 },
+            .Pattern => if kind == .Str && !schema.matches(limit, t.text(instance)) { failures = 1 },
+            .Minimum => if t.below(instance, s, limit) { failures = 1 },
+            .MinItems => if kind == .List && t.len(instance).to_f64() < s.number(limit) { failures = 1 },
+            .MaxItems => if kind == .List && t.len(instance).to_f64() > s.number(limit) { failures = 1 },
+            .MinProperties => if kind == .Dict && t.len(instance).to_f64() < s.number(limit) { failures = 1 },
+            .Required => {
+                if kind == .Dict {
+                    for name in s.items(limit) {
+                        if s.is_str(name) && !t.has(instance, s.text(name)) { failures += 1 }
+                    }
+                }
+            }
+            .Properties => {
+                if kind == .Dict {
+                    for j in 0..s.len(limit) {
+                        let property = s.entry(limit, j)
+                        let held = t.member(instance, s.text(property.key))
+                        if held.value != ABSENT {
+                            steps.push(SchemaStep { key: held.key, at: 0 })
+                            schema.visit(property.value, t, held.value, mut steps, mut sink)
+                            steps.truncate(steps.len() - 1)
+                        }
+                    }
+                }
+            }
+            .PatternProperties => {
+                if kind == .Dict {
+                    for pattern in s.fields(limit) {
+                        for held in t.fields(instance) {
+                            if schema.matches(pattern.key, t.text(held.key)) {
+                                steps.push(SchemaStep { key: held.key, at: 0 })
+                                schema.visit(pattern.value, t, held.value, mut steps, mut sink)
+                                steps.truncate(steps.len() - 1)
+                            }
+                        }
+                    }
+                }
+            }
+            .AdditionalProperties => {
+                let asks = s.is_dict(limit)
+                let refuses = s.kind(limit) == .Bool && s.as_int(limit) == 0
+                if kind == .Dict && (asks || refuses) {
+                    for held in t.fields(instance) {
+                        if !schema.is_extra(map, t.text(held.key)) { continue }
+                        if refuses {
+                            failures = 1
+                            break
+                        }
+                        steps.push(SchemaStep { key: held.key, at: 0 })
+                        schema.visit(limit, t, held.value, mut steps, mut sink)
+                        steps.truncate(steps.len() - 1)
+                    }
+                }
+            }
+            .PropertyNames => {
+                if kind == .Dict {
+                    for j in 0..t.len(instance) { schema.visit(limit, t, t.entry(instance, j).key, mut steps, mut sink) }
+                }
+            }
+            .Items => {
+                if kind == .List {
+                    if s.kind(limit) == .Bool && s.as_int(limit) == 0 {
+                        if t.len(instance) > 0 { failures = 1 }
+                    } else {
+                        let items = t.items(instance)
+                        for j in 0..items.len() {
+                            steps.push(SchemaStep { key: ABSENT, at: j })
+                            schema.visit(limit, t, items[j], mut steps, mut sink)
+                            steps.truncate(steps.len() - 1)
+                        }
+                    }
+                }
+            }
+            .AllOf => {
+                for part in s.items(limit) { schema.visit(part, t, instance, mut steps, mut sink) }
+            }
+            .AnyOf => {
+                failures = 1
+                for alternative in s.items(limit) {
+                    if schema.is_valid(alternative, t, instance) {
+                        failures = 0
+                        break
+                    }
+                }
+            }
+            .OneOf => if schema.matched_alternatives(limit, t, instance) != 1 { failures = 1 },
+            .Not => if schema.is_valid(limit, t, instance) { failures = 1 },
+            .If => {
+                let then = s.get(map, "then")
+                if then != ABSENT && schema.is_valid(limit, t, instance) {
+                    schema.visit(then, t, instance, mut steps, mut sink)
+                }
+            }
+            _ => (),
+        }
+        if failures > 0 { sink.failed = true }
+        if !sink.probe {
+            for _ in 0..failures {
+                sink.failures.push(Failure { steps: steps.clone(), keyword, limit, instance, schema: map })
+            }
+        }
+    }
+}
+
+/// The key paths and messages one failure adapts to.
+priv fn Schema.diagnostics(schema: Schema, failure: Failure, t: Tree, document: Ref) -> Vec<PathError> {
+    let s: view Tree = schema.s
+    let instance = failure.instance
+    let limit = failure.limit
+    let holder = document
+    for step in failure.steps {
+        holder = if step.key == ABSENT { t.items(holder)[step.at] } else { t.get(holder, t.text(step.key)) }
+    }
+    let path = path_text(t, failure.steps)
+    // A failure of a mapping's key is at the key.
+    if t.is_dict(holder) && t.is_str(instance) && t.has(holder, t.text(instance)) {
+        path = join_key(path, t.text(instance))
+    }
+    let kind = t.kind(instance)
+    let errors: Vec<PathError> = []
+    match failure.keyword {
+        .Required => {
+            for name in s.items(limit) {
+                if s.is_str(name) && !t.has(instance, s.text(name)) {
+                    errors.push(PathError {
+                        path: join_key(path, s.text(name)),
+                        message: "missing required key ${s.repr(name)}",
+                    })
+                }
+            }
+            return errors
+        }
+        .AdditionalProperties => {
+            let known = NameSet.new()
+            for key in ["properties", "patternProperties"] {
+                for entry in s.fields(s.get(failure.schema, key)) { known.insert(s.text(entry.key).to_owned()) }
+            }
+            let shown = str_list_repr(known.all())
+            for held in t.fields(instance) {
+                if schema.is_extra(failure.schema, t.text(held.key)) {
+                    errors.push(PathError {
+                        path: join_key(path, t.text(held.key)),
+                        message: "unknown key ${t.repr(held.key)} (closed vocabulary; expected one of $shown)",
+                    })
+                }
+            }
+            return errors
+        }
+        _ => (),
+    }
+    let given = t.repr(instance)
+    let asked = s.repr(limit)
+    let message = match failure.keyword {
+        .Unknown => "False schema does not allow $given",
+        .Type => "expected ${s.py_str(limit)}, got ${type_name(kind)} ($given)",
+        .Const => "must be $asked, got $given",
+        .Enum => "must be one of $asked, got $given",
+        .Pattern => "$given does not match required pattern $asked",
+        .Minimum => "must be >= $asked, got $given",
+        .MinItems => "must have at least $asked items",
+        .MaxItems => "must have at most $asked items",
+        .MinProperties => "must have at least $asked keys",
+        .AnyOf => "does not satisfy any permitted alternative",
+        .OneOf => {
+            let matched = schema.matched_alternatives(limit, t, instance)
+            "must satisfy exactly one of ${s.len(limit)} alternatives, matched $matched"
+        }
+        .Not => "matches a forbidden form",
+        .Items => {
+            let rest = if t.len(instance) == 1 { t.repr(t.items(instance)[0]) } else { given.clone() }
+            "Expected at most 0 items but found ${t.len(instance)} extra: $rest"
+        }
+        _ => "",
+    }
+    errors.push(PathError { path, message })
+    errors
+}
+
+/// The keys-must-be-strings check that runs before a schema: a key path and message for every key that is not a string, at any depth.
+priv fn check_keys(t: Tree, v: Ref, path: str, mut errors: Vec<PathError>) {
+    match t.kind(v) {
+        .Dict => {
+            for i in 0..t.len(v) {
+                let entry = t.entry(v, i)
+                let kind = t.kind(entry.value)
+                if t.is_str(entry.key) && kind != .Dict && kind != .List { continue }
+                let key_path = join_key(path, t.py_str(entry.key))
+                if !t.is_str(entry.key) {
+                    errors.push(PathError { path: key_path.clone(), message: "${KEY_TYPE_ERROR}, got ${t.repr(entry.key)}" })
+                }
+                check_keys(t, entry.value, key_path, mut errors)
+            }
+        }
+        .List => {
+            for i in 0..t.len(v) {
+                let kind = t.kind(t.items(v)[i])
+                if kind == .Dict || kind == .List { check_keys(t, t.items(v)[i], "$path[$i]", mut errors) }
+            }
+        }
+        _ => (),
+    }
+}

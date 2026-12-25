@@ -1,0 +1,53 @@
+// The tests of the `GDEF` block: the tables each text compiles to, or what refuses it, as the Rust program answers.
+namespace ams_build
+
+test "a `GlyphClassDef` gives its glyphs the classes of its four places, and one that names no glyph leaves the shown classes in force" {
+    assert layout_bytes_said("table GDEF { GlyphClassDef [a b], [p], [m], [c]; } GDEF;") == "GDEF 00010000000c00000000000000020004000200030001000400040004000e000e0003001100110002 0"
+    assert layout_bytes_said("table GDEF { GlyphClassDef , , , ; } GDEF; feature ss01 { sub a by b; } ss01;") == "GSUB 00010000000a001e002c000144464c540008000400000000ffff000100000001737330310008000000010000000100040001000000010008000100060001000100010002 1"
+    assert layout_bytes_said("table GDEF { GlyphClassDef , , , ; } GDEF;\nmarkClass m <anchor 10 300> @top;\nfeature mark { pos base a <anchor 1 2> mark @top; } mark;") == "GDEF 00010000000c00000000000000020002000200020001000e000e0003 GPOS 00010000000a001e002c000144464c540008000400000000ffff0001000000016d61726b00080000000100000001000400040000000100080001000c002200010012001e00010001000e0001000000060001000a012c00010004000100010002 0"
+    assert layout_bytes_said("@B = [a b];\ntable GDEF { GlyphClassDef @B, , , ; GlyphClassDef [c], [d], , ; } GDEF;") == "GDEF 00010000000c0000000000000001000200040001000100010002 0"
+    assert layout_bytes_said("table GDEF {  } GDEF; feature ss01 { sub a by b; } ss01;") == "GSUB 00010000000a001e002c000144464c540008000400000000ffff000100000001737330310008000000010000000100040001000000010008000100060001000100010002 1"
+}
+
+test "the classes of a block take the place of those the mark classes and the mark lookups show" {
+    assert layout_bytes_said("markClass m <anchor 10 300> @top;\nfeature mark { pos base a <anchor 1 2> mark @top; } mark;") == "GDEF 00010000000c00000000000000020002000200020001000e000e0003 GPOS 00010000000a001e002c000144464c540008000400000000ffff0001000000016d61726b00080000000100000001000400040000000100080001000c002200010012001e00010001000e0001000000060001000a012c00010004000100010002 0"
+    assert layout_bytes_said("table GDEF { GlyphClassDef , , [n], ; } GDEF;\nmarkClass m <anchor 10 300> @top;\nfeature mark { pos base a <anchor 1 2> mark @top; } mark;") == "GDEF 00010000000c0000000000000001000f00010003 GPOS 00010000000a001e002c000144464c540008000400000000ffff0001000000016d61726b00080000000100000001000400040000000100080001000c002200010012001e00010001000e0001000000060001000a012c00010004000100010002 0"
+    assert layout_bytes_said("markClass m <anchor 10 300> @top;\nfeature mark { pos base a <anchor 1 2> mark @top; } mark;\ntable GDEF { GlyphClassDef [b], , , ; } GDEF;\nfeature liga { lookupflag UseMarkFilteringSet @top; sub f i by p; } liga;") == "GDEF 00010002000e00000000000000160001000300010001000100010000000800010001000e GSUB 00010000000a001e002c000144464c540008000400000000ffff0001000000016c696761000800000001000000010004000400100001000a0000000100080001000e0001000100070001000400110002000a GPOS 00010000000a001e002c000144464c540008000400000000ffff0001000000016d61726b00080000000100000001000400040000000100080001000c002200010012001e00010001000e0001000000060001000a012c00010004000100010002 2"
+}
+
+test "of two blocks the last one counts" {
+    assert layout_bytes_said("table GDEF { GlyphClassDef [a], , , ; Attach a 1; } GDEF;\ntable GDEF { GlyphClassDef , [a], , ; } GDEF;") == "GDEF 00010000000c0000000000000001000200010002 0"
+    assert layout_bytes_said("table GDEF { GlyphClassDef [a], , , ; } GDEF;\ntable GDEF {  } GDEF; feature ss01 { sub a by b; } ss01;") == "GSUB 00010000000a001e002c000144464c540008000400000000ffff000100000001737330310008000000010000000100040001000000010008000100060001000100010002 1"
+}
+
+test "a glyph of two classes is refused, and a glyph twice in one class is not" {
+    assert layout_bytes_said("table GDEF { GlyphClassDef [a b], , [c b], ; } GDEF;") == "the feature text does not compile: line 1, column 37, at `[c b]` (`table GDEF { GlyphClassDef [a b], , [c b], ; } GDEF;`): class includes glyph 'b', already in class Base"
+    assert layout_bytes_said("table GDEF { GlyphClassDef , [b], , ; GlyphClassDef , , , [b]; } GDEF;") == "the feature text does not compile: line 1, column 59, at `[b]` (`table GDEF { GlyphClassDef , [b], , ; GlyphClassDef , , , [b]; } GDEF;`): class includes glyph 'b', already in class Ligature"
+    assert layout_bytes_said("table GDEF { GlyphClassDef [a b a], , , ; GlyphClassDef [b], , , ; } GDEF;") == "GDEF 00010000000c00000000000000020001000200030001 0"
+}
+
+test "attachment points go in ascending order, each once" {
+    assert layout_bytes_said("table GDEF { Attach [b a] 3 1 3; Attach a 2; } GDEF;") == "GDEF 000100000000000c00000000000800020010001800010002000200030003000100020003000200010003 0"
+}
+
+test "a ligature has the carets of the first statement that names it, in ascending order" {
+    assert layout_bytes_said("table GDEF { LigatureCaretByPos p 300 -20 100; LigatureCaretByIndex [p o] 4 2; } GDEF;") == "GDEF 0001000000000000000c0000000800020010001e000100020010001100020006000a000200020002000400030008000c00100001ffec000100640001012c 0"
+    assert layout_bytes_said("table GDEF { LigatureCaretByDev p <device 11 1>; } GDEF; feature ss01 { sub a by b; } ss01;") == "GSUB 00010000000a001e002c000144464c540008000400000000ffff000100000001737330310008000000010000000100040001000000010008000100060001000100010002 1"
+}
+
+test "a block that does not read or names what is not there is told at its place" {
+    assert layout_bytes_said("table GDEF { GlyphClassDef [a], , ; } GDEF;") == "the feature text does not parse: line 1, column 35, at `;` (`table GDEF { GlyphClassDef [a], , ; } GDEF;`): Expected , found ;"
+    assert layout_bytes_said("table GDEF { GlyphClassDef a, , , ; } GDEF;") == "the feature text does not parse: line 1, column 28, at `a` (`table GDEF { GlyphClassDef a, , , ; } GDEF;`): Expected , found ID (the first of 3 errors)"
+    assert layout_bytes_said("table GDEF { rubbish; } GDEF;") == "the feature text does not parse: line 1, column 14, at `rubbish` (`table GDEF { rubbish; } GDEF;`): Expected Attach, GlyphClassDef, LigatureCaretByDev, LigatureCaretByIndex, LigatureCaretByPos found ID"
+    assert layout_bytes_said("table GDEF { Attach a; } GDEF;") == "the feature text does not parse: line 1, column 22, at `;` (`table GDEF { Attach a; } GDEF;`): Expected NUM found ;"
+    assert layout_bytes_said("table GDEF { GlyphClassDef @none, , , ; } GDEF;") == "the feature text does not validate: line 1, column 28, at `@none` (`table GDEF { GlyphClassDef @none, , , ; } GDEF;`): undefined glyph class"
+    assert layout_bytes_said("table GDEF { GlyphClassDef [nosuch], , , ; } GDEF;") == "the feature text does not validate: line 1, column 29, at `nosuch` (`table GDEF { GlyphClassDef [nosuch], , , ; } GDEF;`): glyph not in font"
+    assert layout_bytes_said("table GDEF { Attach nosuch 1; } GDEF;") == "the feature text does not validate: line 1, column 21, at `nosuch` (`table GDEF { Attach nosuch 1; } GDEF;`): glyph not in font"
+    assert layout_bytes_said("table GDEF { Attach a -1; } GDEF;") == "the feature text does not validate: line 1, column 23, at `-1` (`table GDEF { Attach a -1; } GDEF;`): contourpoint indexes must be non-negative"
+    assert layout_bytes_said("table GDEF { LigatureCaretByIndex p -1; } GDEF;") == "the feature text does not validate: line 1, column 37, at `-1` (`table GDEF { LigatureCaretByIndex p -1; } GDEF;`): contourpoint index must be non-negative"
+    assert layout_bytes_said("table GDEF { GlyphClassDef [a], , , ; } GSUB;") == "the feature text does not parse: line 1, column 41, at `GSUB` (`table GDEF { GlyphClassDef [a], , , ; } GSUB;`): expected tag 'GDEF'"
+}
+
+test "a `vmtx` block is refused" {
+    assert layout_bytes_said("table vmtx { VertAdvanceY a 5; } vmtx;").contains("the feature compiler does not take a `table vmtx` block")
+}

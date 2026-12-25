@@ -1,0 +1,409 @@
+// The settlement of a kern inventory's texts: every cell the inventory meets, a batch of texts with what each settles to, and the two settlers, the kernel's walks and the answers of a canned document.
+//
+// A settler knows letters and boundaries alone. A punctuation mark splits what settlement reads as a run edge does, so `settle_marked` cuts each text at its marks, settles the pieces, and puts each mark's cell between them. The namer dot stays in its piece, because settlement reads it, and its boundary then becomes the cell of the glyph the font draws there: the lowered dot before a letter of a rune in `SHORTS_CLASS`, the plain dot elsewhere.
+namespace ams_kernel
+
+/// The code point of a ZWNJ.
+pub const ZWNJ_POINT: u32 = 0x200C
+
+priv const LABEL_BIT: u32 = 0x8000_0000
+
+/// One place of a settled text: a cell, by its index in a [`CellSpace`], or a boundary, by its label's symbol there.
+@derive(Copy, Eq)
+pub struct KernSlot { priv bits: u32 }
+
+@inline
+pub fn KernSlot.cell(cell: u32) -> KernSlot { KernSlot { bits: cell } }
+pub fn KernSlot.boundary(label: Sym) -> KernSlot { KernSlot { bits: LABEL_BIT | label.id } }
+
+/// The slot's cell, or None for a boundary.
+@inline
+pub fn KernSlot.as_cell(slot: KernSlot) -> Option<u32> { if (slot.bits & LABEL_BIT) == 0 { .Some(slot.bits) } else { .None } }
+
+/// The symbol of a boundary's label.
+pub fn KernSlot.label(slot: KernSlot) -> Sym { Sym { id: slot.bits & ~LABEL_BIT } }
+
+/// Every cell an inventory meets, by index: the request's, then each one a settlement gave that the request lacks, in the order first met.
+pub struct CellSpace {
+    /// The request's symbols, with more after them. A symbol of the request keeps its number here.
+    pub names: Interner,
+    pub faces: Vec<KernFace>,
+    pub labels: Vec<str>,
+    /// How many of the cells are the request's, the ones with a glyph record.
+    pub known: u32,
+    /// Each cell's words ([`KernCell.push_words`]), and the cell's index by the id of its list.
+    priv lists: ListPool<u32>,
+    priv index_of: Vec<u32>,
+}
+
+/// The cells of a request. A kern glyph takes the place of a listed cell that spells the glyph's own.
+pub fn CellSpace.new(request: KernRequest, cells: KernCells) -> CellSpace {
+    let s = CellSpace { names: request.symbols.clone(), faces: cells.faces.clone(), labels: cells.labels.clone(), known: cells.faces.len().to_u32(), lists: ListPool.new(), index_of: [0] }
+    let words: Vec<u32> = []
+    for i in 0..cells.faces.len() {
+        words.clear()
+        if i < request.cells.len() {
+            request.cells[i].cell.push_words(mut words)
+        } else {
+            words.push(cells.faces[i].rune.id)
+            words.push(KERN_GLYPH_STANCE.id)
+            words.push(NO_NAME.id)
+            words.push(NO_NAME.id)
+        }
+        let id = s.lists.intern(words).to_u64()
+        if id < s.index_of.len() { s.index_of[id] = i.to_u32() } else { s.index_of.push(i.to_u32()) }
+    }
+    s
+}
+
+/// The index of a cell whose names are symbols of `names`, the next one when no cell met so far is equal to it. Fails on a height the registry does not declare, which no label can spell.
+pub fn CellSpace.intern(mut s: CellSpace, index: Index, cell: KernCell) -> u32 fails { KernFault } {
+    let words: Vec<u32> = []
+    cell.push_words(mut words)
+    let id = s.lists.intern(words).to_u64()
+    if id < s.index_of.len() { return s.index_of[id] }
+    let label = kern_cell_label(index, s.names, cell)?
+    let at = s.faces.len().to_u32()
+    s.index_of.push(at)
+    s.faces.push(KernFace { rune: cell.rune, stance: cell.stance, entry: cell.entry, exit: cell.exit, bound: .None })
+    s.labels.push(label)
+    at
+}
+
+/// The index of a cell the engine settled a letter to.
+priv fn CellSpace.intern_settled(mut s: CellSpace, index: Index, settled: Settled) -> u32 fails { KernFault } {
+    let adjustments: Vec<Sym> = []
+    for bits in settled.adjustments { adjustments.push(s.names.intern((Adjustment { bits }).text(index))) }
+    let rune = s.names.intern(cell_rune(index, settled.code()))
+    let stance = s.names.intern(cell_stance(index, settled))
+    let entry: Option<Sym> = if settled.entry() == 0 { .None } else { .Some(s.names.intern(index.height_text(settled.entry()))) }
+    let exit: Option<Sym> = if settled.exit() == 0 { .None } else { .Some(s.names.intern(index.height_text(settled.exit()))) }
+    s.intern(index, KernCell { rune, stance, entry, exit, adjustments })?
+}
+
+pub fn CellSpace.exit_live(s: CellSpace, cell: u32) -> bool { s.faces[cell].exit.is_some() }
+pub fn CellSpace.entry_live(s: CellSpace, cell: u32) -> bool { s.faces[cell].entry.is_some() }
+pub fn CellSpace.rune(s: CellSpace, cell: u32) -> Sym { s.faces[cell].rune }
+
+/// A batch of distinct texts, each a list of code points. They stand in the order added until [`KernTexts.sort`] puts them in the order of their code points.
+pub struct KernTexts {
+    priv lists: ListPool<u32>,
+    /// The id of each text in `lists`, where the empty text is always zero.
+    priv order: Vec<u32>,
+    priv has_empty: bool,
+}
+
+pub fn KernTexts.new() -> KernTexts { KernTexts { lists: ListPool.new(), order: [], has_empty: false } }
+
+/// Adds a text unless the batch holds it, and returns the id [`KernTexts.places`] knows it by.
+pub fn KernTexts.add(mut t: KernTexts, points: [u32]) -> u32 {
+    let held = t.lists.len()
+    let id = t.lists.intern(points)
+    if id.to_u64() >= held || (id == 0 && !t.has_empty) { t.order.push(id) }
+    if id == 0 { t.has_empty = true }
+    id
+}
+
+@inline
+pub fn KernTexts.len(t: KernTexts) -> u64 { t.order.len() }
+
+@inline
+pub fn KernTexts.of(t: KernTexts, at: u64) -> [u32] from { t } { t.lists.get(t.order[at]) }
+
+/// Sorts the texts by their code points, a text that starts another first.
+pub fn KernTexts.sort(mut t: KernTexts) {
+    // The first two code points decide most comparisons.
+    let keyed: Vec<(u64, u32)> = Vec.with_capacity(t.order.len())
+    for id in t.order {
+        let points = t.lists.get(id)
+        let first: u64 = if points.len() > 0 { points[0].to_u64() } else { 0 }
+        let second: u64 = if points.len() > 1 { points[1].to_u64() } else { 0 }
+        keyed.push(((first << 32) | second, id))
+    }
+    keyed.sort_by() { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { compare_points(t.lists.get(a.1), t.lists.get(b.1)) } }
+    for i in 0..keyed.len() { t.order[i] = keyed[i].1 }
+}
+
+priv fn compare_points(a: [u32], b: [u32]) -> std.Ordering {
+    for i in 0..std.num.min(a.len(), b.len()) { if a[i] != b[i] { return a[i].cmp(b[i]) } }
+    a.len().cmp(b.len())
+}
+
+/// Each text's place in the batch, by the id it was added under.
+pub fn KernTexts.places(t: KernTexts) -> Vec<u32> {
+    let out = Vec.filled(t.lists.len(), 0u32)
+    for i in 0..t.order.len() { out[t.order[i]] = i.to_u32() }
+    out
+}
+
+/// What the texts of a batch settled to, in their order: the slots of each, or a refusal, which has none.
+pub struct KernAnswers {
+    priv slots: Vec<KernSlot>,
+    priv ends: Vec<u32>,
+    priv refusals: Vec<bool>,
+}
+
+pub fn KernAnswers.new() -> KernAnswers { KernAnswers { slots: [], ends: [], refusals: [] } }
+pub fn KernAnswers.refused(a: KernAnswers, at: u64) -> bool { a.refusals[at] }
+
+@inline
+pub fn KernAnswers.of(a: KernAnswers, at: u64) -> [KernSlot] from { a } {
+    let start: u64 = if at == 0 { 0 } else { a.ends[at - 1].to_u64() }
+    a.slots[start..a.ends[at].to_u64()]
+}
+
+/// Adds a slot to the answer in hand, which [`KernAnswers.close`] ends.
+pub fn KernAnswers.push(mut a: KernAnswers, slot: KernSlot) { a.slots.push(slot) }
+
+/// Ends the answer in hand. A refusal drops its slots.
+pub fn KernAnswers.close(mut a: KernAnswers, refused: bool) {
+    if refused { a.slots.truncate(if a.ends.is_empty() { 0 } else { a.ends[a.ends.len() - 1].to_u64() }) }
+    a.ends.push(a.slots.len().to_u32())
+    a.refusals.push(refused)
+}
+
+/// What settles a batch of texts under one configuration, adding an answer for each text in its order. A failure ends the run.
+pub trait Settle {
+    fn settle(mut settler: Self, index: Index, mut cells: CellSpace, texts: KernTexts, config: str, mut out: KernAnswers) fails { KernFault };
+}
+
+/// One configuration's walk, made when a batch first settles under it.
+priv struct ConfigWalk {
+    token: str,
+    features: Vec<Sym>,
+    /// What a batch under a configuration whose features could not be read fails with, empty for one that could.
+    fault: str,
+    /// The walk, or none before the first batch.
+    walk: Vec<Walk>,
+    /// One more than the cell index of each settled record, by the walk's id for it, zero for one no text has reached.
+    cells: Vec<u32>,
+}
+
+/// Settles texts through the kernel, one walk a configuration, kept for the run so that a window two batches share is settled once. After each batch the walk's engine drops its memos, which few later windows would read, and the walk keeps its own.
+pub struct WalkSettle {
+    modes: Modes,
+    priv configs: Vec<ConfigWalk>,
+    /// Empty before the first batch.
+    priv tokenizer: Vec<Tokenizer>,
+}
+
+pub fn WalkSettle.new(modes: Modes) -> WalkSettle { WalkSettle { modes, configs: [], tokenizer: [] } }
+
+/// Names a configuration texts may settle under, with its features, or with the message a batch under it fails with.
+pub fn WalkSettle.name(mut s: WalkSettle, token: str, features: Vec<Sym>, fault: str) {
+    s.configs.push(ConfigWalk { token: token.clone(), features: features.clone(), fault: fault.clone(), walk: [], cells: [] })
+}
+
+/// The `[c]` lines of every walk made, in the order their configurations were named.
+pub fn WalkSettle.cache_stats(s: WalkSettle) -> Vec<str> needs { std.sys.Process } {
+    let out: Vec<str> = []
+    for i in 0..s.configs.len() {
+        if s.configs[i].walk.is_empty() { continue }
+        for line in s.configs[i].walk[0].cache_stats(s.configs[i].token) { out.push(line.clone()) }
+    }
+    out
+}
+
+impl Settle for WalkSettle {
+    /// A text with a code point no text can hold, or with a window the engine refuses, is refused. A formation question the late-formation guard cannot answer is a failure.
+    fn settle(mut s: WalkSettle, index: Index, mut cells: CellSpace, texts: KernTexts, config: str, mut out: KernAnswers) fails { KernFault } {
+        if s.tokenizer.is_empty() { s.tokenizer.push(Tokenizer.new(index) catch { WalkError { message } => fail KernFault { message } }) }
+        let at: u64 = 0
+        while at < s.configs.len() && s.configs[at].token != config { at += 1 }
+        if at == s.configs.len() { fail KernFault { message: "no table settles under $config" } }
+        if !s.configs[at].fault.is_empty() { fail KernFault { message: s.configs[at].fault.clone() } }
+        if s.configs[at].walk.is_empty() { s.configs[at].walk.push(Walk.new(index, s.configs[at].features, s.modes)) }
+        // Taken out for the batch, so that the walk and the cells it has met are borrowed apart. A failure ends the run, so nothing puts them back then.
+        let walk = s.configs[at].walk.pop() catch { std.NotFound {} => { assert false } }
+        let met = std.mem.take(mut s.configs[at].cells)
+        let raw: Vec<Token> = []
+        let formed: Vec<Token> = []
+        for text in 0..texts.len() {
+            if !s.tokenizer[0].read(texts.of(text), mut raw) {
+                out.close(true)
+                continue
+            }
+            walk.form(index, raw, mut formed) catch {
+                WalkError { message } => fail KernFault { message: "under $config, the text ${text_name(texts.of(text))}: $message" },
+            }
+            if (try walk.settle_formed(index, raw, formed)).is_err() {
+                out.close(true)
+                continue
+            }
+            for place in 0..formed.len() {
+                let id = walk.stream[place]
+                if id == 0 {
+                    out.push(KernSlot.boundary(cells.names.intern(slot_text(index, formed[place].code()))))
+                    continue
+                }
+                while met.len() <= id.to_u64() { met.push(0) }
+                if met[id] == 0 { met[id] = cells.intern_settled(index, walk.settled(id))? + 1 }
+                out.push(KernSlot.cell(met[id] - 1))
+            }
+            out.close(false)
+        }
+        walk.release_engine()
+        s.configs[at].walk.push(move walk)
+        s.configs[at].cells = move met
+    }
+}
+
+/// Settles texts from a canned-answer document: the answer a text has under its configuration, or else the one it has under every configuration, or else what the document says of a text it does not list.
+pub struct CannedSettle {
+    priv unlisted: Unlisted,
+    /// Each answered text after its configuration's symbol, `NO_NAME` for every configuration, and its answer's place by the list's id.
+    priv keys: ListPool<u32>,
+    priv answers: KernAnswers,
+    /// How many answers the document lists.
+    priv listed: u64,
+}
+
+/// The settler of a document whose names are symbols of the request. Fails on a cell with a height the registry does not declare.
+pub fn CannedSettle.new(index: Index, document: SettleAnswers, mut cells: CellSpace) -> CannedSettle fails { KernFault } {
+    let s = CannedSettle { unlisted: document.unlisted, keys: ListPool.new(), answers: KernAnswers.new(), listed: document.answers.len() }
+    let words: Vec<u32> = []
+    for answer in document.answers {
+        words.clear()
+        words.push((answer.config ?? NO_NAME).id)
+        for point in answer.text { words.push(point) }
+        s.keys.intern(words)
+        for slot in answer.slots {
+            match slot {
+                .Cell(cell) => s.answers.push(KernSlot.cell(cells.intern(index, cell)?)),
+                .Boundary(label) => s.answers.push(KernSlot.boundary(label)),
+            }
+        }
+        s.answers.close(answer.refused)
+    }
+    s
+}
+
+impl Settle for CannedSettle {
+    fn settle(mut s: CannedSettle, index: Index, mut cells: CellSpace, texts: KernTexts, config: str, mut out: KernAnswers) fails { KernFault } {
+        let words: Vec<u32> = []
+        let own = cells.names.find(config)
+        for text in 0..texts.len() {
+            let found: Option<u32> = .None
+            for name in [own ?? NO_NAME, NO_NAME] {
+                if found.is_some() { continue }
+                words.clear()
+                words.push(name.id)
+                for point in texts.of(text) { words.push(point) }
+                // A text no answer is for joins the pool past the answers.
+                let id = s.keys.intern(words)
+                if id.to_u64() <= s.listed { found = .Some(id) }
+            }
+            let .Some(id) = found else {
+                if s.unlisted == .Error { fail KernFault { message: "the canned answers hold no answer for the text ${text_name(texts.of(text))} under $config" } }
+                out.close(true)
+                continue
+            }
+            // The pool's id zero is the empty list, which stands for no answer.
+            let answer = id.to_u64() - 1
+            for slot in s.answers.of(answer) { out.push(slot) }
+            out.close(s.answers.refused(answer))
+        }
+    }
+}
+
+/// A text's name in a message: its code points in hexadecimal, at least four digits each, joined by colons.
+pub fn text_name(points: [u32]) -> str {
+    let digits: str = "0123456789ABCDEF"
+    let out: str = ""
+    for i in 0..points.len() {
+        if i > 0 { out.push(":") }
+        let width: u32 = 4
+        while width < 8 && (points[i] >> (4 * width)) != 0 { width += 1 }
+        for place in 0..width {
+            let digit = ((points[i] >> (4 * (width - 1 - place))) & 15).to_u64()
+            out.push(digits[digit..digit + 1])
+        }
+    }
+    out
+}
+
+/// Where a text is cut at its marks, for the kern glyphs of one request.
+pub struct MarkCuts {
+    /// Whether the request has a kern glyph. With none, a text reaches the settler whole.
+    priv marked: bool,
+    /// The cell of the mark each code point types, by the code point plus one, the namer dot's left out.
+    priv cut_at: WordMap<u32>,
+    priv dot: Option<u32>,
+    priv lowered: Option<u32>,
+}
+
+/// The cuts for a request with an inventory. A later mark takes a code point an earlier one has.
+pub fn MarkCuts.new(request: KernRequest) -> MarkCuts {
+    let cuts = MarkCuts { marked: !request.glyphs.is_empty(), cut_at: WordMap.new(0), dot: .None, lowered: .None }
+    for i in 0..request.glyphs.len() {
+        let cell = (request.cells.len() + i).to_u32()
+        let name = request.text(request.glyphs[i].key)
+        if name == NAMER_DOT_GLYPH {
+            cuts.dot = .Some(cell)
+        } else if name == NAMER_DOT_LOWERED_GLYPH {
+            cuts.lowered = .Some(cell)
+        } else {
+            // The marks are in the kern glyphs' order.
+            cuts.cut_at.put(request.inventory[0].marks[i].1.to_u64() + 1, cell)
+        }
+    }
+    cuts
+}
+
+/// Settles a batch whose texts may hold kern glyphs, as the file's docstring says. The settler is asked the distinct pieces in sorted order, and nothing when no text has a piece. A text with a refused piece is refused.
+pub fn settle_marked<S: Settle>(cuts: MarkCuts, c: Collection, mut settler: S, index: Index, mut cells: CellSpace, texts: KernTexts, config: str, mut out: KernAnswers) fails { KernFault } {
+    if !cuts.marked {
+        settler.settle(index, mut cells, texts, config, mut out)?
+        return
+    }
+    let pieces = KernTexts.new()
+    // Each text's parts, end to end: a mark's cell, or a piece's id with `LABEL_BIT`.
+    let parts: Vec<u32> = []
+    let ends: Vec<u32> = Vec.with_capacity(texts.len())
+    for at in 0..texts.len() {
+        let text = texts.of(at)
+        let start: u64 = 0
+        for i in 0..text.len() {
+            let .Some(cell) = cuts.cut_at.get(text[i].to_u64() + 1) else { continue }
+            if start < i { parts.push(LABEL_BIT | pieces.add(text[start..i])) }
+            parts.push(cell)
+            start = i + 1
+        }
+        if start < text.len() { parts.push(LABEL_BIT | pieces.add(text[start..])) }
+        ends.push(parts.len().to_u32())
+    }
+    pieces.sort()
+    let settled = KernAnswers.new()
+    if pieces.len() > 0 { settler.settle(index, mut cells, pieces, config, mut settled)? }
+    let places = pieces.places()
+    let dot_label = cells.names.intern(NAMER_DOT_LABEL)
+    let next: u64 = 0
+    for end in ends {
+        let first = out.slots.len()
+        let refused: bool = false
+        while next < end.to_u64() {
+            let part = parts[next]
+            next += 1
+            if (part & LABEL_BIT) == 0 {
+                out.push(KernSlot.cell(part))
+                continue
+            }
+            let place = places[part & ~LABEL_BIT].to_u64()
+            if settled.refused(place) { refused = true }
+            for slot in settled.of(place) { out.push(slot) }
+        }
+        if cuts.dot is .Some(dot) {
+            for i in first..out.slots.len() {
+                if out.slots[i] != KernSlot.boundary(dot_label) { continue }
+                let drawn = dot
+                if i + 1 < out.slots.len() {
+                    if out.slots[i + 1].as_cell() is .Some(after) {
+                        if !cells.faces[after].glyph() && c.is_short(cells.rune(after)) { drawn = cuts.lowered ?? dot }
+                    }
+                }
+                out.slots[i] = KernSlot.cell(drawn)
+            }
+        }
+        out.close(refused)
+    }
+}

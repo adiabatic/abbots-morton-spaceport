@@ -1,0 +1,378 @@
+// The tests of the check that holds a derived spec to the one it was derived from, over `fixtures/check-sets/altered.json`.
+//
+// Each entry there is a list of cases, and each case two of the specs beside it, the edits that alter each, and what the check says: `ok`, and the line of a pass or the message of a refusal. An edit is a path with the value it puts there, or a path alone, which takes the member out; one put back goes last. The specs are of ·It, ·May, ·No, ·Owe, ·Oy, ·Tea and ·Tea+Oy. `derived.json` was written by the prototype of the design and not by the kernel, so it is a second author's reading of the same definition.
+//
+// `original.json` is the dump of the rune files narrowed to those letters, and it does not follow the rune files: the check compares the two specs with each other. The `ranked-*` pairs are specs of ·Pea and ·It, and some of ·No and ·Tea, in which two prefers that ss04 turns on meet two resolves, and the joins of a text hang on the order the prefers apply in. In `ranked-two-sets-*` ·Pea joins at the x-height only with ss03 on, so no set alone shows it. `forming.json` has ·Day+Utter, for the texts in which a ligature forms. All are edited by hand.
+//
+// A case's specs, its edits and its `ok` are written by hand, and what the check says is its own answer (`uv run python -m engine.tools.goldens check-sets`), which each test holds to parts written here by hand. A new case goes into the entry whose name says what it shows, or into a new entry with a test of that name.
+namespace ams_build
+
+priv const SETS_FIXTURES: str = "fixtures/check-sets"
+
+/// A value put at a path of a JSON document, or the member there taken out. A place past a list's end adds to it.
+priv struct JsonEdit {
+    path: Vec<str>,
+    value: Option<str>,
+}
+
+priv fn push_edited(doc: ams_kernel.Json, node: u32, edits: [JsonEdit], depth: u64, mut out: str) {
+    let whole: Option<str> = .None
+    for edit in edits { if edit.path.len() == depth { whole = edit.value.clone() } }
+    if whole is .Some(text) {
+        out.push(text)
+        return
+    }
+    let is_object = doc.kind(node) == .Object
+    if edits.is_empty() || (!is_object && doc.kind(node) != .Array) {
+        out.push(ams_sweep.json_value_text(doc, node))
+        return
+    }
+    out.push(if is_object { "{" } else { "[" })
+    let first = true
+    let added: Vec<str> = []
+    for edit in edits { if edit.path.len() == depth + 1 && edit.value.is_none() { added.push(edit.path[depth].clone()) } }
+    let gone = added.len()
+    for at in 0..doc.len(node) {
+        let key = if is_object { doc.key(node, at).to_owned() } else { "$at" }
+        if added[..gone].to_vec().contains(key) { continue }
+        let under: Vec<JsonEdit> = []
+        for edit in edits { if edit.path[depth] == key { under.push(JsonEdit { path: edit.path.clone(), value: edit.value.clone() }) } }
+        if !first { out.push(",") }
+        first = false
+        if is_object { out.push("${ams_kernel.debug_str(key)}:") }
+        push_edited(doc, if is_object { doc.value(node, at) } else { doc.item(node, at) }, under, depth + 1, mut out)
+        added.push(key)
+    }
+    for edit in edits {
+        if edit.path.len() != depth + 1 || edit.value.is_none() { continue }
+        if added[gone..].to_vec().contains(edit.path[depth]) { continue }
+        if !first { out.push(",") }
+        first = false
+        if is_object { out.push("${ams_kernel.debug_str(edit.path[depth])}:") }
+        out.push(edit.value ?? "")
+    }
+    out.push(if is_object { "}" } else { "]" })
+}
+
+/// The document's text with the edits made.
+priv fn edited_json(doc: ams_kernel.Json, edits: [JsonEdit]) -> str {
+    let out = ""
+    push_edited(doc, doc.root, edits, 0, mut out)
+    out
+}
+
+priv fn listed_edits(doc: ams_kernel.Json, node: u32) -> Vec<JsonEdit> {
+    let out: Vec<JsonEdit> = []
+    for at in 0..doc.len(node) {
+        let edit = doc.item(node, at)
+        let path: Vec<str> = []
+        for step in 0..doc.len(doc.item(edit, 0)) { path.push(doc.text(doc.item(doc.item(edit, 0), step)).to_owned()) }
+        let value: Option<str> = .None
+        if doc.len(edit) > 1 { value = .Some(ams_sweep.json_value_text(doc, doc.item(edit, 1))) }
+        out.push(JsonEdit { path, value })
+    }
+    out
+}
+
+/// One of a case's two specs, as the check reads it.
+priv fn altered_spec(doc: ams_kernel.Json, case: u32, which: str) -> ams_kernel.Index needs { std.sys.Fs } fails { ams_kernel.IngestError } {
+    let base = read_fixture("../check-sets/${text_at(doc, case, which)}")
+    let text = edited_json(base, listed_edits(doc, at_key(doc, case, "${which}_edits")))
+    ams_kernel.Index.new(ams_kernel.parse_spec(text)?)
+}
+
+/// Whether what a check says of a case is right, whatever the fixture says. `expected` has a number of cases in a row, and the parts of the message that each of them gives, in order, with ` … ` between them. A case passes that has no part, or that begins as a table's pass does. The message ends with ` (end)`, for a part that is to be the last.
+priv fn is_right(expected: [(u64, str)], case: u64, ok: bool, said: str) -> bool {
+    let first: u64 = 0
+    for (count, parts) in expected {
+        first += count
+        if case < first { return ok == (parts.is_empty() || parts.starts_with("the table answers every window a text reaches")) && holds_in_order("$said (end)", parts.split(" … ")) }
+    }
+    false
+}
+
+/// How many cases `expected` speaks of.
+priv fn cases_expected(expected: [(u64, str)]) -> u64 {
+    let out: u64 = 0
+    for (count, _) in expected { out += count }
+    out
+}
+
+/// Holds the check to every case under `name`, and to what is right of each. A message names no copy by its name in the derived spec.
+priv fn check_altered(name: str, expected: [(u64, str)]) needs { std.sys.Env, std.sys.Fs, std.test.Asserts } fails { ams_kernel.IngestError } {
+    let doc = read_fixture("../check-sets/altered.json")
+    let cases = at_key(doc, doc.root, name)
+    assert doc.len(cases) > 0 && doc.len(cases) == cases_expected(expected)
+    for at in 0..doc.len(cases) {
+        let case = doc.item(cases, at)
+        let tried = try check_projection(altered_spec(doc, case, "original")?, altered_spec(doc, case, "derived")?)
+        let (ok, said) = match tried {
+            .Ok(passed) => (true, passed.text()),
+            .Err(error) => (false, error.message.clone()),
+        }
+        assert !said.contains("@") && is_right(expected, at, ok, said)
+        hold_verdict("case $at of `$name`, $said", "$ok", value_at(doc, case, "ok"), "`ok` in altered.json")
+        if leave_members("$SETS_FIXTURES/altered.json", [name.clone(), "$at"], [("said", .Some(ams_kernel.json_str(said)))]) { continue }
+        assert said == text_at(doc, case, "said")
+    }
+}
+
+@tag("golden", "golden-check-sets")
+test "each entry of altered specs has its test" {
+    provide { std.sys.Host } {
+        let doc = read_fixture("../check-sets/altered.json")
+        assert run_by_none(keys_of(doc, doc.root), "set_projection_tests.blood", "check_altered(") == ""
+    }
+}
+
+@tag("golden", "golden-check-sets")
+test "a changed drawing or anchor on one copy is named by field" { provide { std.sys.Host } { check_altered("a changed drawing or anchor on one copy is named by field", [(1u64, "·Tea with ss05 on and ss03 off: `stances.half.bitmap.y_offset` is `-7`, and should be `0`"), (1, "·It with ss04 on: `stances.sole.surface.exits.baseline.x` is `40`, and should be `1`")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a class of one letter ranks with the letter" { provide { std.sys.Host } { check_altered("a class of one letter ranks with the letter", [(1u64, ""), (1, "·It with ss04 on: `letter` in made-up.yaml outranks `class` in made-up.yaml, and by the rune files neither outranks the other"), (1, "")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a copy has a code point of its own" { provide { std.sys.Host } { check_altered("a copy has a code point of its own", [(1u64, "·Tea: the code point of the copy with ss05 on and ss03 off is U+E652, which another letter has too"), (1, "·Tea: the code point of the copy with ss05 on and ss03 off is missing")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a copy is named as itself and listed as a family" { provide { std.sys.Host } { check_altered("a copy is named as itself and listed as a family", [(1u64, "·Tea: the name of the copy with ss05 on and ss03 off is not the name the derived spec lists it under"), (1, "·Tea: the registry entry of the copy with ss05 on and ss03 off is missing from the families")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a dropped unlock is named with the sets that miss it" { provide { std.sys.Host } { check_altered("a dropped unlock is named with the sets that miss it", [(1u64, "·Owe with ss07 on: `stances.sole.surface.unlocks[0]` in glyph_data/runes/qsOwe.yaml does not apply, and by the rune file it does")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a feature the rune file does not have is a fault" { provide { std.sys.Host } { check_altered("a feature the rune file does not have is a fault", [(1u64, "·No whatever sets are on: `x` in made-up.yaml has `when.feature` wrong: it is `ss05`, and should be nothing"), (1, "·Tea whatever sets are on: `x` in made-up.yaml has `when.feature` wrong: it is `ss05`, and should be nothing")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a gated prefer about the exit passes" { provide { std.sys.Host } { check_altered("a gated prefer about the exit passes", [(5u64, "")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a gated prefer is refused for some fields that change nothing" { provide { std.sys.Host } { check_altered("a gated prefer is refused for some fields that change nothing", [(1u64, "nothing else, and its `when:` names `self_exit:`"), (1, "nothing else, and it names a `stance:`"), (1, "nothing else, and its `over:` names more than an exit"), (1, "nothing else, and its `when:` names `self_entry:`")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a gated prefer keeps its gate and names the copies with its set on" { provide { std.sys.Host } { check_altered("a gated prefer keeps its gate and names the copies with its set on", [(1u64, "·May with ss05 on: `x` in made-up.yaml has `when.feature` wrong: it is nothing, and should be `ss05`"), (1, "·May with ss05 off: `x` in made-up.yaml applies, and the rune file turns it on only with ss05"), (1, "·May: `x` in made-up.yaml names ·Tea in `when.right.family` only with ss05 on and ss03 off, and must name exactly the copies of ·Tea with ss05 on")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a gated prefer needs a stance that stands unjoined" { provide { std.sys.Host } { check_altered("a gated prefer needs a stance that stands unjoined", [(6u64, ""), (4, "nothing else, and no stance of the letter can stand unjoined whatever is beside it")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a gated prefer that asks about more than the exit applies with its set off" { provide { std.sys.Host } { check_altered("a gated prefer that asks about more than the exit applies with its set off", [(2u64, "it has no `cell:` that names an exit"), (1, "its `cell:` names more than an exit"), (1, "its `when:` names `self_entry:`"), (1, "its `left:` names `joined_at:`"), (1, "its `left:` names `stance:`"), (1, "its `left:` names `joined_at:`"), (1, "its `left:` names `stroke:`"), (1, "its `left:` names `stance:`"), (2, "")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a gated record is confined by its right slot" { provide { std.sys.Host } { check_altered("a gated record is confined by its right slot", [(9u64, "does not say what the rune files say (13 faults)"), (1, "only its `left:` names ·Tea. A settled letter on the left does not show which sets it had, so the record would not follow ss05"), (1, "its `right:` names ·It, which ss05 does not change either, so there it would apply with ss05 off"), (2, "its `right:` lists no letters, so it would apply with ss05 off"), (1, "it has no `cell:` that names an exit"), (1, "its `right:` lists no letters in a `family:`, only `class:` `round`, so it would apply with ss05 off")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a gated resolve names the copies with its set on" { provide { std.sys.Host } { check_altered("a gated resolve names the copies with its set on", [(1u64, ""), (1, "·May with ss05 off: `x` in made-up.yaml applies, and the rune file turns it on only with ss05")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a letter named in part is found wherever a name stands" {
+    provide { std.sys.Host } {
+        let (record, unlock) = ("·May: `x` in made-up.yaml names", "·Owe: `stances.sole.surface.unlocks[0]` in glyph_data/runes/qsOwe.yaml names")
+        let expected: Vec<(u64, str)> = []
+        // At each place, every copy of ·It is named, then the one with ss04 off alone, and then none.
+        for (partly, place) in [
+            (record.clone(), "when.left.family"), (record.clone(), "when.left.except[0].family"), (record.clone(), "when.right.family"), (record.clone(), "when.right.except[0].family"), (record.clone(), "when.right.then.family"),
+            (unlock.clone(), "when.left.family"), (unlock.clone(), "when.left.except[0].family"), (unlock.clone(), "when.right.family"),
+            ("·May: `stances.loop.surface.entries.baseline` names", "scope[0].family"), ("·May: `stances.loop.surface.exits.x-height` names", "scope[0].family"), ("·May: `stances.loop.surface.exits.x-height` names", "scope[0].then.family"),
+            ("·May: ", "policy.groups.made-up"), ("the script registry: ", "predicate_classes.made-up"),
+        ] {
+            expected.push((1, ""))
+            expected.push((1, "$partly … $place` … only with ss04 off, and must name every copy of ·It or none"))
+            expected.push((1, "$place` … leaves out ·It"))
+        }
+        check_altered("a letter named in part is found wherever a name stands", expected)?
+    }
+}
+
+@tag("golden", "golden-check-sets")
+test "a letter's own gated prefer is not kept on the copy without its set" { provide { std.sys.Host } { check_altered("a letters own gated prefer is not kept on the copy without its set", [(1u64, ""), (1, "·It: `x` in made-up.yaml names ·It in `when.right.family` only with ss04 on, and must name every copy of ·It or none")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a letter's own gated record names every copy or those with its set on" { provide { std.sys.Host } { check_altered("a letters own gated record names every copy or those with its set on", [(5u64, ""), (2, "only with ss05 on and ss03 off, and must name exactly the copies of ·Tea with ss05 on"), (2, "only with ss05 on and ss03 off, or with ss03 and ss05 on, and must name every copy of ·Tea or none")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a letter's own group names every copy" { provide { std.sys.Host } { check_altered("a letters own group names every copy", [(1u64, ""), (1, "·Owe: `policy.groups.round` names ·Owe only with ss07 off, and must name every copy of ·Owe or none")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a letter's own record keeps its gate" { provide { std.sys.Host } { check_altered("a letters own record keeps its gate", [(1u64, ""), (1, "·Owe with ss07 on: `policy.refuse[9]` in made-up.yaml has `when.feature` wrong: it is nothing, and should be `ss07`")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a missing copy is named by its sets" { provide { std.sys.Host } { check_altered("a missing copy is named by its sets", [(1u64, "·Tea: the copy with ss03 and ss05 on is missing, so no text with those sets can be spelled")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a moved record, a class member and the registry are compared" { provide { std.sys.Host } { check_altered("a moved record a class member and the registry are compared", [(1u64, "(4 faults) … the script registry: `predicate_classes.can-enter-at-baseline` names ·Tea only with ss03 and ss05 off, or … the script registry: `heights.x-height` is `6`, and should be `5` … ·May whatever sets are on: `policy.refuse[0]` in glyph_data/runes/qsMay.yaml comes in another place in its list … ·May whatever sets are on: `policy.groups.x-height-arrivers` leaves out ")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a narrowed left slot is a fault" { provide { std.sys.Host } { check_altered("a narrowed left slot is a fault", [(1u64, "·It: `policy.refuse[5]` in glyph_data/runes/qsIt.yaml names ·Owe in `when.left.family` only with ss07 on, and must name every copy of ·Owe or none")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a record at the start of a word names the copies with its set on" { provide { std.sys.Host } { check_altered("a record at the start of a word names the copies with its set on", [(1u64, ""), (2, "·May with ss04 off: `own` in made-up.yaml applies, and the rune file turns it on only with ss04")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a record narrowed too far is missing where it should apply" { provide { std.sys.Host } { check_altered("a record narrowed too far is missing where it should apply", [(1u64, "·May with ss03 and ss05 on: `policy.refuse[2]` in glyph_data/runes/qsMay.yaml does not apply, and by the rune file it does")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a record no set turns on names every copy" { provide { std.sys.Host } { check_altered("a record no set turns on names every copy", [(1u64, "·Owe: `x` in made-up.yaml names ·Owe in `when.right.family` only with ss07 off, and must name every copy of ·Owe or none"), (1, "·No: `x` in made-up.yaml names ·Tea in `when.right.family` only with ss03 and ss05 off, or with ss03 on and ss05 off, and must name every copy of ·Tea or none")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a record not narrowed applies with its set off" { provide { std.sys.Host } { check_altered("a record not narrowed applies with its set off", [(1u64, "·May with ss03 off: `policy.refuse[2]` in glyph_data/runes/qsMay.yaml applies, and the rune file turns it on only with ss03")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a record that is off is not ranked" { provide { std.sys.Host } { check_altered("a record that is off is not ranked", [(1u64, "")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a right condition that leaves out a copy is named by field" { provide { std.sys.Host } { check_altered("a right condition that leaves out a copy is named by field", [(1u64, "·No with ss05 on and ss03 off: `policy.refuse[9]` in made-up.yaml has `when.right.family` wrong: it leaves out ·Tea")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a self resolve names every copy" { provide { std.sys.Host } { check_altered("a self resolve names every copy", [(1u64, ""), (1, "·Tea: `policy.resolve[0]` in made-up.yaml has an `against:` that names 1 of the 4 copies of ·Tea")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a spec without sets is checked against itself" { provide { std.sys.Host } { check_altered("a spec without sets is checked against itself", [(1u64, "")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a then under a gated record names every copy" { provide { std.sys.Host } { check_altered("a then under a gated record names every copy", [(1u64, ""), (1, "names ·Tea in `when.right.then.family` only with ss05 on and ss03 off, or with ss03 and ss05 on, and must name every copy of ·Tea or none"), (1, ""), (1, "names ·Tea in `when.right.then.family` only with ss05 on and ss03 off, or with ss03 and ss05 on, and must name every copy of ·Tea or none")])? } }
+
+@tag("golden", "golden-check-sets")
+test "a wrong field of a gated record is its only fault" { provide { std.sys.Host } { check_altered("a wrong field of a gated record is its only fault", [(1u64, "(1 fault) … ·May with ss03 on: `policy.refuse[2]` in glyph_data/runes/qsMay.yaml has `when.word` wrong: it is `final`, and should be nothing (end)")])? } }
+
+@tag("golden", "golden-check-sets")
+test "adjustments that can apply together are ranked" { provide { std.sys.Host } { check_altered("adjustments that can apply together are ranked", [(10u64, "·It with ss04 on: `one` in made-up.yaml neither outranks nor is outranked by `two` in made-up.yaml, and by the rune files that one outranks it"), (5, "")])? } }
+
+@tag("golden", "golden-check-sets")
+test "alike records of two sets are narrowed by either" { provide { std.sys.Host } { check_altered("alike records of two sets are narrowed by either", [(1u64, ""), (1, "·No: `x` in made-up.yaml names ·Tea in `when.right.family` only with ss05 on and ss03 off, and must name exactly the copies of ·Tea with ss03 or ss05 on"), (1, "·No with ss05 off: `x` in made-up.yaml applies, and the rune file turns it on only with ss03 or ss05")])? } }
+
+@tag("golden", "golden-check-sets")
+test "an except of the copies with the set off is exact" { provide { std.sys.Host } { check_altered("an except of the copies with the set off is exact", [(2u64, ""), (14, "·Tea with ss05 on: `own` in made-up.yaml has `when.right.except` wrong"), (2, ""), (2, "·Tea with ss05 on: `own` in made-up.yaml has `when.right.except` wrong"), (1, ""), (2, "·May with ss05 on: `may` in made-up.yaml has `when.right.except` wrong")])? } }
+
+@tag("golden", "golden-check-sets")
+test "an extra copy is named by its sets" { provide { std.sys.Host } { check_altered("an extra copy is named by its sets", [(1u64, "·Tea: the copy with ss07 on is extra: ·Tea changes by ss03 and ss05 alone"), (1, "·May: the copy with ss05 on is extra: no set changes ·May"), (1, "·Fee: it is a letter the rune files do not have"), (1, "·Tea: the copy with ss05 and ss03 on is a second copy for that state, or is not named by its sets in order")])? } }
+
+@tag("golden", "golden-check-sets")
+test "an unlock kept on the copy without its set is a fault" { provide { std.sys.Host } { check_altered("an unlock kept on the copy without its set is a fault", [(1u64, "·Owe with ss07 off: `stances.sole.surface.unlocks[0]` in glyph_data/runes/qsOwe.yaml applies, and the rune file turns it on only with ss07")])? } }
+
+@tag("golden", "golden-check-sets")
+test "an unlock that asks for another letter's set is refused" { provide { std.sys.Host } { check_altered("an unlock that asks for another letters set is refused", [(1u64, "asks for ss04 beside its own set, and ss04 does not change ·Owe, so no copy of ·Owe shows whether ss04 is on")])? } }
+
+@tag("golden", "golden-check-sets")
+test "letters and stances come in the rune files' order" { provide { std.sys.Host } { check_altered("letters and stances come in the rune files order", [(1u64, "the order of the letters is not the rune files'"), (1, "·Tea with ss05 on and ss03 off: `stances` lists `half` and `full`, and should list `full` and `half`")])? } }
+
+@tag("golden", "golden-check-sets")
+test "prefers that can apply together are ranked" { provide { std.sys.Host } { check_altered("prefers that can apply together are ranked", [(6u64, "·It with ss04 on: `own` in made-up.yaml neither outranks nor is outranked by `may` in made-up.yaml of ·May, and by the rune files it outranks that one"), (3, ""), (2, "·May with ss05 on: `may` in made-up.yaml neither outranks nor is outranked by `own` in made-up.yaml of ·Tea, and by the rune files that one outranks it")])? } }
+
+@tag("golden", "golden-check-sets")
+test "records rank as in the rune files" { provide { std.sys.Host } { check_altered("records rank as in the rune files", [(1u64, "·It with ss04 on: `prefer[0]` in qsIt.yaml (id `b`) neither outranks nor is outranked by `prefer[0]` in qsPea.yaml (id `r1`) of ·Pea, and by the rune files it outranks that one"), (1, ""), (1, "·It with ss04 on: `prefer[0]` in qsIt.yaml (id `b`) neither outranks nor is outranked by `prefer[0]` in qsPea.yaml (id `r1`) of ·Pea, and by the rune files it outranks that one"), (1, ""), (1, "·It with ss04 on: `prefer[0]` in qsIt.yaml (id `b`) neither outranks nor is outranked by `prefer[0]` in qsPea.yaml (id `r1`) of ·Pea, and by the rune files it outranks that one"), (1, "")])? } }
+
+@tag("golden", "golden-check-sets")
+test "the prototype's derived spec gives back the original" { provide { std.sys.Host } { check_altered("the prototypes derived spec gives back the original", [(1u64, "")])? } }
+
+test "two adjustments of one side meet in the stance that either leaves open" {
+    let pool = ValuePool.new()
+    let keys: Vec<(ams_kernel.Sym, u32)> = []
+    for name in ["entry", "exit", "stance"] {
+        let symbol = pool.texts.intern(name)
+        keys.push((symbol, VALUE_NULL))
+    }
+    let empty = pool.map(keys)
+    let texts: Vec<u32> = []
+    for name in ["mono", "hook", "baseline", "x-height"] {
+        let symbol = pool.texts.intern(name)
+        texts.push(pool.of_symbol(symbol))
+    }
+    let bare = pool.with(empty, "exit", texts[2])
+    let first = pool.with(bare, "stance", texts[0])
+    let second = pool.with(bare, "stance", texts[1])
+    let higher = pool.with(first, "exit", texts[3])
+    let entered = pool.with(first, "entry", texts[2])
+    for (ours, theirs, meet) in [(first, second, false), (first, higher, false), (first, entered, false), (bare, higher, false)] { assert one_side(pool, ours, theirs) == meet && one_side(pool, theirs, ours) == meet }
+    assert one_side(pool, first, first) && one_side(pool, bare, bare) && one_side(pool, first, bare) && one_side(pool, bare, first)
+}
+
+test "subsets are described by the sets that decide them" {
+    let sets: Vec<str> = ["ss03", "ss04", "ss05"]
+    // A subset has a bit for each set, the first one's lowest.
+    assert subset_words([0, 1, 2, 3, 4, 5, 6, 7], sets) == "whatever sets are on"
+    assert subset_words([1, 3], sets) == "with ss03 on and ss05 off"
+    assert subset_words([0, 3], sets) == "with no set and ss03+ss04 on"
+    assert subset_words([0, 1, 2, 3, 4], sets) == "with no set, ss03, ss04, ss03+ss04 and ss05 on"
+    assert subset_words([0, 1, 2, 3, 4, 5], sets) == "with no set, ss03, ss04, ss03+ss04 and 2 other combinations on"
+}
+
+/// The code points of ·It, ·No, ·May and ·Oy in `original.json`. In the derived spec ·It's own is the copy with ss04 off.
+priv const PROJECTED_IT: i64 = 0xE670
+priv const PROJECTED_NO: i64 = 0xE666
+priv const PROJECTED_MAY: i64 = 0xE665
+priv const PROJECTED_OY: i64 = 0xE679
+
+/// The height that each letter of a text exits at under these sets, as its place in the registry, and 0 where it has no exit.
+priv fn exits_told(index: ams_kernel.Index, sets: [str], text: [i64]) -> Vec<u32> fails { BuildError } {
+    let settler = Settler.new(index, "spec.json", SHIPPED_MODES, false)
+    let out: Vec<u32> = []
+    for outcome in settler.settle(index, [settle_request(text, sets)])?[0] { out.push(outcome.settled.exit()) }
+    out
+}
+
+/// For each case under `name`, whether its text's first letter exits by the derived spec with every set on as it does by the original one with none on. No text holds a letter that a set changes but ·It.
+priv fn first_exits_agree(name: str, texts: [[i64; 5]]) -> Vec<bool> needs { std.sys.Fs } fails { ams_kernel.IngestError, BuildError } {
+    let doc = read_fixture("../check-sets/altered.json")
+    let cases = at_key(doc, doc.root, name)
+    assert doc.len(cases) == texts.len()
+    let out: Vec<bool> = []
+    for at in 0..texts.len() {
+        let should = exits_told(altered_spec(doc, doc.item(cases, at), "original")?, [], texts[at])?
+        let does = exits_told(altered_spec(doc, doc.item(cases, at), "derived")?, ["ss03", "ss04", "ss05", "ss07"], texts[at])?
+        assert should.len() == 5
+        out.push(should[0] == does[0])
+    }
+    out
+}
+
+test "a gated prefer that asks about more than the exit settles a text otherwise with its set off" {
+    provide { std.sys.Host } {
+        let may = [PROJECTED_IT, PROJECTED_NO, PROJECTED_NO, PROJECTED_IT, PROJECTED_MAY]
+        let oy = [PROJECTED_IT, PROJECTED_NO, PROJECTED_NO, PROJECTED_NO, PROJECTED_OY]
+        // The last two cases are the prefers that pass.
+        let agree = first_exits_agree("a gated prefer that asks about more than the exit applies with its set off", [may, may, may, may, may, oy, may, may, oy, may, oy])?
+        assert agree == [false, false, false, false, false, false, false, false, false, true, true]
+        // Four more are refused though they change nothing here.
+        assert first_exits_agree("a gated prefer is refused for some fields that change nothing", [may, may, may, may])? == [true, true, true, true]
+    }
+}
+
+test "a gated prefer settles a text otherwise where no stance of its letter stands unjoined" {
+    provide { std.sys.Host } {
+        let may = [PROJECTED_IT, PROJECTED_NO, PROJECTED_NO, PROJECTED_IT, PROJECTED_MAY]
+        let agree = first_exits_agree("a gated prefer needs a stance that stands unjoined", [may, may, may, may, may, may, may, may, may, may])?
+        assert agree == [true, true, true, true, true, true, false, false, false, false]
+    }
+}
+
+/// The code points of these letters and copies in a spec.
+priv fn copies_text(index: ams_kernel.Index, names: [str]) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for name in names {
+        let .Some(rune) = rune_named(index, name) else { assert false }
+        out.push(rune.codepoint ?? 0)
+    }
+    out
+}
+
+test "a derived spec whose records rank as the rune files' settles a text as they do" {
+    provide { std.sys.Host } {
+        let doc = read_fixture("../check-sets/altered.json")
+        let cases = at_key(doc, doc.root, "records rank as in the rune files")
+        // Every second case is the derived spec that passes.
+        let texts: [([str], [str], [str]); 3] = [
+            (["ss04"], ["qsPea", "qsIt", "qsIt"], ["qsPea", "qsIt@ss04", "qsIt@ss04"]),
+            (["ss04"], ["qsPea", "qsIt", "qsIt", "qsNo"], ["qsPea", "qsIt@ss04", "qsIt@ss04", "qsNo"]),
+            (["ss03", "ss04"], ["qsNo", "qsPea", "qsIt", "qsIt", "qsNo"], ["qsNo", "qsPea@ss03", "qsIt@ss04", "qsIt@ss04", "qsNo"]),
+        ]
+        assert doc.len(cases) == 2 * texts.len()
+        for at in 0..texts.len() {
+            let case = doc.item(cases, 2 * at + 1)
+            let original = altered_spec(doc, case, "original")?
+            let derived = altered_spec(doc, case, "derived")?
+            let should = exits_told(original, texts[at].0, copies_text(original, texts[at].1))?
+            assert should.len() == texts[at].1.len() && exits_told(derived, ["ss03", "ss04", "ss05"], copies_text(derived, texts[at].2))? == should
+        }
+    }
+}

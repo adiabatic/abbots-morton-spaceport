@@ -40,7 +40,7 @@ READY = ({"checks": {"corpus": {"level": "ok", "detail": "present"}}}, True)
 
 @pytest.fixture(autouse=True)
 def _patient_with_other_workers(monkeypatch):
-    """Let a dry run wait as long as it takes for the sweep binary's relink lock, where a user's gives up after two seconds: the first test of each worker that needs the binary runs cargo under that lock, and the workers take turns. The test of the short wait sets its own."""
+    """Let a dry run wait as long as it takes for the sweep binary's relink lock, where a user's gives up after two seconds: the first test of each worker that needs the binary builds it under that lock, and the workers take turns. The test of the short wait sets its own."""
     monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
 
 
@@ -171,6 +171,7 @@ def test_the_accept_refuses_while_the_sweep_binary_cannot_answer_its_readiness(
     """Readiness builds nothing, so with a sweep binary older than its sources every row it computes fails as not checked, and the accept, dry run and `--apply` alike, refuses on them once, naming every blocking row with the one reason and the remedy, and writes nothing."""
     from engine.tools import verdict_ready
 
+    sweep_binary.ensure_built()
     stale = tmp_path / "stale-stamp"
     stale.write_text("0" * 64 + "\n", encoding="utf-8")
     monkeypatch.setattr(sweep_binary, "stamp_path", lambda: stale)
@@ -358,6 +359,7 @@ def _unsettle(green_build, how: str) -> None:
         lines[f"glyph_data/runes/qsTea.yaml{fingerprint.KERN_LINE_SUFFIX}"] = "k2"
 
 
+@pytest.mark.usefixtures("default_programs")
 @pytest.mark.parametrize("how", UNSETTLED)
 def test_a_retake_and_a_take_by_hand_refuse_a_build_no_green_run_left_whole(repo, green_build, capsys, how):
     """The tables' stamp is the sources' in each case, over a font that may be another build's."""
@@ -402,6 +404,7 @@ def test_a_retake_checks_the_build_while_no_run_can_write_it(repo, green_build, 
     assert writable == checks | ({"pass_lock": True} if apply else {})
 
 
+@pytest.mark.usefixtures("default_programs")
 @pytest.mark.parametrize("by_hand", [False, True])
 def test_a_snapshot_is_taken_while_no_run_can_write_the_build(repo, green_build, monkeypatch, by_hand):
     tables = green_build[0]
@@ -690,7 +693,9 @@ def test_the_apply_waits_for_a_writer_holding_the_store_s_lock_and_says_so(repo,
 
     def release() -> None:
         # The accept may first wait its turn for the sweep binary, so the lock goes a while after it says that it waits for it, not after a set time.
-        while waiting not in said.getvalue() and not ended.wait(0.05):
+        # An accept that never says so would wait for the lock without end, so the lock goes then too, and the count of the line fails the test.
+        deadline = time.monotonic() + 300
+        while waiting not in said.getvalue() and time.monotonic() < deadline and not ended.wait(0.05):
             pass
         time.sleep(0.5)
         released.append(time.time())
@@ -1177,12 +1182,13 @@ binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
 
 
 def test_the_remake_links_every_crate_s_target_so_each_binary_is_found_where_cargo_builds_it(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, run_crates
 ):
     """The remake's children build with `CARGO_TARGET_DIR` set, so cargo writes every crate's release binary under it, while each module that builds and runs a crate looks for the binary under the crate's own `target`. A tree exported with no target directory gets every crate's `target` linked to that directory before its build runs (`accept.build_in_tree`), so the kernel's, the spec loader's and the build crate's modules, which the remake's build runs, and the sweep crate's, which its snapshot take runs (`ams-sweep snapshot-take`), each find the binary they built. Here a stand-in `cargo` writes each binary where cargo would, each module is pointed at the tree, the sweep crate's HarfBuzz source is taken as fetched, and the tree's build itself is not run. The sweep binary's build records its sources, so a caller that must build nothing finds it current until a source moves (`sweep_binary.require_current`)."""
     from engine.pipeline import build_exec, kernel_exec, spec_exec
     from engine.tools import sweep_binary
 
+    run_crates(kernel_exec, spec_exec, build_exec, sweep_binary)
     tree = tmp_path / "tree"
     for module in (kernel_exec, spec_exec, build_exec, sweep_binary):
         manifest = tree / module.MANIFEST.relative_to(module.REPO_ROOT)
@@ -1200,7 +1206,7 @@ def test_the_remake_links_every_crate_s_target_so_each_binary_is_found_where_car
         accept.build_in_tree(
             tree, tmp_path / "out", tmp_path / "home", {"CARGO_TARGET_DIR": str(cargo_target)}
         )
-    monkeypatch.setattr(sweep_binary.harfbuzz_source, "ensure_source", lambda _root: None)
+    monkeypatch.setattr(sweep_binary.harfbuzz_source, "ensure_crate_source", lambda _root: None)
     for module in (kernel_exec, spec_exec, build_exec, sweep_binary):
         for name in ("MANIFEST", "BINARY", "LOCK_PATH"):
             monkeypatch.setattr(module, name, tree / getattr(module, name).relative_to(module.REPO_ROOT))
@@ -1218,7 +1224,7 @@ def test_the_remake_links_every_crate_s_target_so_each_binary_is_found_where_car
 def test_the_remake_seeds_the_trees_harfbuzz_source_from_this_checkouts_without_the_network(
     tmp_path, monkeypatch
 ):
-    """The exported tree builds its own sweep binary, which compiles the HarfBuzz source `uv.lock` pins, under the tree's crate `target`, linked to the remake's shared cargo target. The tree build copies this checkout's stamped source there when the tree's lock pins the same sdist (`harfbuzz_source.seed_source`), so it fetches nothing; a tree pinning another leaves its own build to fetch it, and one with a stamped source keeps it."""
+    """The exported tree builds its own sweep binary, which compiles the HarfBuzz source `uv.lock` pins. The tree build copies this checkout's stamped source to the store when the tree's lock pins the same sdist (`harfbuzz_source.seed_source`), so it fetches nothing, and to the tree's crate `target`, linked to the remake's shared cargo target, where the code of an older commit keeps it. A tree without the crate gets no folder of the crate's; a tree pinning another sdist leaves its own build to fetch it, and one with a stamped source keeps it."""
 
     def no_fetch(*_arguments):
         pytest.fail("the remake fetched the HarfBuzz sdist")
@@ -1248,12 +1254,21 @@ def test_the_remake_seeds_the_trees_harfbuzz_source_from_this_checkouts_without_
             repo_root=here,
         )
     seeded = harfbuzz_source.source_dir(tree, pin)
-    assert seeded.resolve().is_relative_to(cargo_target.resolve())
-    assert (seeded / "sub" / "hb.hh").read_text(encoding="utf-8") == "// a header\n"
+    crates = tree / "engine" / "sweep-rs" / "target" / "harfbuzz" / seeded.parent.name
+    assert crates.resolve().is_relative_to(cargo_target.resolve())
+    assert (crates / harfbuzz_source.STAMP_NAME).read_text(encoding="utf-8").strip() == pin.sha256
+    for copied in (seeded, crates / "src"):
+        assert (copied / "sub" / "hb.hh").read_text(encoding="utf-8") == "// a header\n"
     assert harfbuzz_source.ensure_source(tree) == seeded
+    assert harfbuzz_source.ensure_crate_source(tree) == crates / "src"
     (seeded / "sub" / "hb.hh").write_text("// kept\n", encoding="utf-8")
     assert harfbuzz_source.seed_source(tree, here) == seeded
     assert (seeded / "sub" / "hb.hh").read_text(encoding="utf-8") == "// kept\n"
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    shutil.copyfile(here / "uv.lock", bare / "uv.lock")
+    assert harfbuzz_source.seed_source(bare, here) == harfbuzz_source.source_dir(bare, pin)
+    assert [path.name for path in (bare / "engine").iterdir()] == [harfbuzz_source.STORE.name]
     other = tmp_path / "other"
     other.mkdir()
     (other / "uv.lock").write_text(
@@ -1323,8 +1338,9 @@ def _run_binary(argv: list[str], *, timeout: float = 60, **options) -> subproces
     return subprocess.CompletedProcess(argv, process.returncode, out, err)
 
 
-ACCEPT_BUILD = REPO_ROOT / "engine" / "sweep-rs" / "tests" / "fixtures" / "snapshot" / "after"
-SPEC_DUMP = REPO_ROOT / "engine" / "sweep-rs" / "tests" / "fixtures" / "review-units" / "spec.json"
+# A small build `engine/fixtures/make_snapshot.py` writes, and the mini fixture spec's dump, which `engine/fixtures/make_mini_spec.py` writes.
+ACCEPT_BUILD = REPO_ROOT / "engine" / "fixtures" / "snapshot" / "after"
+SPEC_DUMP = REPO_ROOT / "engine" / "build-blood" / "fixtures" / "mini-spec.json"
 ACCEPT_STORE = (
     b'{"format": "ams-review-verdicts/1", "manifest_generated_at": "S", "exported_at": "S", "verdicts": [\n'
     b'{"unit": "u-1", "verdict": "approve", "note": "", "at": "1"},\n'
@@ -1345,7 +1361,7 @@ def _shown(tables: Path) -> dict:
 
 
 def _accept_places(root: Path, *, older_files: int = 0, accepted: bool = False) -> dict:
-    """A checkout the accept writes into: a copy of the sweep crate's fixture build, a corpus manifest that shows it and names two human units, and a store approving both. With `accepted`, the ordinary case: an accept already ran, so a snapshot is current and the pointer names it, and the build has moved on since (its `kern.tsv` edited), so the next take installs another snapshot. With `older_files`, fifteen older snapshot directories of that many files each, which the take's install prunes after its commit, beside a current one (the accepted snapshot, or with none accepted a stand-in)."""
+    """A checkout the accept writes into: a copy of the fixture build (`ACCEPT_BUILD`), a corpus manifest that shows it and names two human units, and a store approving both. With `accepted`, the ordinary case: an accept already ran, so a snapshot is current and the pointer names it, and the build has moved on since (its `kern.tsv` edited), so the next take installs another snapshot. With `older_files`, fifteen older snapshot directories of that many files each, which the take's install prunes after its commit, beside a current one (the accepted snapshot, or with none accepted a stand-in)."""
     shutil.copytree(ACCEPT_BUILD, root / "build")
     _write_json(root / "engine" / "out" / "review" / "manifest.json", _shown(root / "build"))
     (root / AUTOSAVE_NAME).write_bytes(ACCEPT_STORE)
@@ -1526,7 +1542,9 @@ def test_a_save_the_server_makes_meanwhile_is_not_taken_for_the_accept_s(finish,
         assert process.stdin is not None
         time.sleep(0.4)
         if not finish:
+            # The lock stays held until the accept has ended: one that gets it as the lifeline closes can install its take first, and then finishes.
             process.stdin.close()
+            process.wait(timeout=STOP_WAIT_SECONDS)
     try:
         if finish:
             process.wait(timeout=STOP_WAIT_SECONDS)
@@ -1661,7 +1679,7 @@ sys.exit(
 
 
 def _stopped_checkout(root: Path, *, older: int) -> dict:
-    """A checkout that already has an accepted snapshot: a copy of the sweep crate's fixture build, a corpus manifest that shows it naming two human units, and a store approving both, accepted once in this process, after which the store is approved again and the build's kern table edited, so the next accept takes another snapshot. Beside the accepted one, `older` files in each of fifteen older snapshot directories give the take's prune, after its commit, time to be stopped in."""
+    """A checkout that already has an accepted snapshot: a copy of the fixture build (`ACCEPT_BUILD`), a corpus manifest that shows it naming two human units, and a store approving both, accepted once in this process, after which the store is approved again and the build's kern table edited, so the next accept takes another snapshot. Beside the accepted one, `older` files in each of fifteen older snapshot directories give the take's prune, after its commit, time to be stopped in."""
     tables = root / "build"
     shutil.copytree(ACCEPT_BUILD, tables)
     _write_json(root / "engine" / "out" / "review" / "manifest.json", _shown(tables))
@@ -1943,7 +1961,7 @@ def _require_current_recording(monkeypatch, held: list[bool]) -> None:
 def test_the_dry_run_builds_nothing_and_with_a_stale_binary_says_so_after_the_refusals(
     repo, built, capsys, monkeypatch
 ):
-    """A dry run builds nothing, as a fresh process runs it (no build yet in the process). It reads the binary's stamp holding the relink lock shared, as the land does. With the binary current it reads the store and plans the writes in it and runs no cargo. With the binary stale, the sources having moved since its build, it runs no binary and no cargo: it lists no writes, gives the refusals before the store's in the base's order, a pass holding the pass lock among them, then says it cannot read the store or list the writes and names `make sweep-build`, and exits 1, writing nothing."""
+    """A dry run builds nothing, as a fresh process runs it (no build yet in the process). It reads the binary's stamp holding the relink lock shared, as the land does. With the binary current it reads the store and plans the writes in it and builds nothing. With the binary stale, the sources having moved since its build, it runs no binary and builds none: it lists no writes, gives the refusals before the store's in the base's order, a pass holding the pass lock among them, then says it cannot read the store or list the writes and names `make sweep-build`, and exits 1, writing nothing."""
     monkeypatch.setattr(sweep_binary, "_BUILT", False)
     monkeypatch.setattr(sweep_binary, "cargo_build", _no_cargo)
     before = (repo / AUTOSAVE_NAME).read_bytes()

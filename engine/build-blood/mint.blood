@@ -1,0 +1,293 @@
+// Every glyph the chain makes from the spec, the tables' reachable cells and what the spec leaves out, each with the cell it is keyed by.
+//
+// - **Settled cells.** Each reachable cell of a modeled rune once, in the order of the labels, drawn by its plan and named by its label, which is at most [`MAX_GLYPH_NAME_BYTES`] long.
+// - **Raw glyphs**, keyed under the stance [`RAW_STANCE`]. For each rune, in the spec's order, the bare glyph is its isolated cell's drawing under the rune's name with no anchor and no check. Its copies are the same drawing under other names: for a letter, the ss10 copy; the marker copies ([`marker_states`]); and the locked copy of the bare name and of each marker copy's.
+// - **Cosmetic copies.** A settled cell with no entry and no exit has a copy where its rune has a cosmetic record of its stance for a cosmetic set. The copy is the cell's glyph with the record's drawing, named `<cell's glyph>.<set>`. Copies go in name order.
+// - **Variation glyphs.** A variation selector for Senior names a stance for each of some runes, whose unjoined cell it selects. A settled cell is its own glyph. Any other is drawn by [`variation_plan`] under its label, with no anchor and no check.
+// - **The namer dot's glyphs**, each a drawing with no anchor.
+namespace ams_build
+
+/// The stance every raw glyph is keyed under.
+pub const RAW_STANCE: str = "cmap"
+
+/// The most bytes a glyph's name may have.
+pub const MAX_GLYPH_NAME_BYTES: u64 = 63
+
+/// The font that a variation selector must name for its sequences to be made.
+pub const SENIOR: str = "senior"
+
+/// One cosmetic record of a rune: its set, its stance and its drawing. Its names, like every name in this file, are symbols of the glyph pool.
+@derive(Eq)
+pub struct CosmeticRecord {
+    pub feature: ams_kernel.Sym,
+    pub stance: ams_kernel.Sym,
+    pub bitmap: Vec<ams_kernel.Sym>,
+    pub y_offset: i64,
+}
+
+/// One variation selector: the fonts that have its sequences, and runes each with the stance whose unjoined drawing it selects.
+@derive(Eq)
+pub struct VariationSelector {
+    pub selector: i64,
+    pub fonts: Vec<str>,
+    pub runes: Vec<(ams_kernel.Sym, ams_kernel.Sym)>,
+}
+
+/// One of the namer dot's drawings.
+@derive(Eq)
+pub struct NamedDrawing {
+    pub name: ams_kernel.Sym,
+    pub bitmap: Vec<ams_kernel.Sym>,
+    pub y_offset: i64,
+}
+
+/// What minting reads that the spec dump leaves out: each rune's cosmetic records, the variation selectors and the namer dot's drawings.
+pub struct Extras {
+    pub cosmetic: Vec<(ams_kernel.Sym, Vec<CosmeticRecord>)>,
+    pub variation_sequences: Vec<VariationSelector>,
+    pub namer_dots: Vec<NamedDrawing>,
+}
+
+pub fn no_extras() -> Extras { Extras { cosmetic: [], variation_sequences: [], namer_dots: [] } }
+
+/// A glyph with the cell it is keyed by.
+pub struct ChainGlyph {
+    pub cell: ams_kernel.KernCell,
+    pub record: ams_kernel.GlyphRecord,
+}
+
+/// One variation sequence for the summary: `drawn` tells which drawing the glyph has.
+@derive(Eq)
+pub struct VariationReport {
+    pub selector: i64,
+    pub rune: ams_kernel.Sym,
+    pub stance: ams_kernel.Sym,
+    pub glyph: ams_kernel.Sym,
+    pub drawn: str,
+}
+
+/// The raw glyphs, their copies, and each letter with its ss10 copy, in the spec's order.
+pub struct RawGlyphs {
+    pub bare: Vec<ChainGlyph>,
+    pub copies: Vec<ChainGlyph>,
+    pub ss10_copies: Vec<(ams_kernel.Sym, ams_kernel.Sym)>,
+}
+
+/// The cosmetic copies; for each set, in the order the copies first name it, each cell's glyph with its copy; and each copy with the cell it copies, in the settled cells' order.
+pub struct CosmeticGlyphs {
+    pub glyphs: Vec<ChainGlyph>,
+    pub substitutions: Vec<(ams_kernel.Sym, Vec<(ams_kernel.Sym, ams_kernel.Sym)>)>,
+    pub sources: Vec<(ams_kernel.Sym, ams_kernel.KernCell)>,
+}
+
+/// The variation glyphs; for each selector, ascending, each code point with its glyph; and a report of each sequence.
+pub struct VariationGlyphs {
+    pub glyphs: Vec<ChainGlyph>,
+    pub sequences: Vec<(i64, Vec<(i64, ams_kernel.Sym)>)>,
+    pub report: Vec<VariationReport>,
+}
+
+/// Every glyph of the chain.
+pub struct Minted {
+    pub cells: Vec<ChainGlyph>,
+    pub raw: RawGlyphs,
+    pub cosmetic: CosmeticGlyphs,
+    pub variation: VariationGlyphs,
+    pub dots: Vec<ChainGlyph>,
+}
+
+/// The cell a raw glyph is keyed by.
+pub fn raw_cell(mut pool: ams_kernel.Interner, rune: ams_kernel.Sym, adjustments: Vec<ams_kernel.Sym>) -> ams_kernel.KernCell {
+    let cell = cell_of(rune, pool.intern(RAW_STANCE), .None, .None)
+    cell.adjustments = adjustments.clone()
+    cell
+}
+
+/// Takes a record's anchors and checks away.
+priv fn strip(mut record: ams_kernel.GlyphRecord) {
+    record.entry = .None
+    record.exit = .None
+    record.entry_curs_only = .None
+    record.safety_checks.clear()
+}
+
+priv fn renamed(record: ams_kernel.GlyphRecord, name: ams_kernel.Sym) -> ams_kernel.GlyphRecord {
+    let out = record.clone()
+    out.name = name
+    out
+}
+
+/// The settled cells' glyphs. `reachable` holds lists of reachable cells, one for each configuration.
+pub fn mint_cells(index: ams_kernel.Index, mut pool: ams_kernel.Interner, reachable: [Vec<ams_kernel.KernCell>]) -> Vec<ChainGlyph> fails { BuildError } {
+    let seen: Map<ams_kernel.KernCell, bool> = Map.new()
+    let cells: Vec<ams_kernel.KernCell> = []
+    let labels: Vec<(str, u64)> = []
+    for list in reachable {
+        for cell in list {
+            if index.rune(cell.rune).is_none() || seen.contains(cell) { continue }
+            seen.insert(cell.clone(), true)
+            check_cell(pool, cell)?
+            labels.push((chain_label(index, pool, cell)?, cells.len()))
+            cells.push(cell.clone())
+        }
+    }
+    labels.sort()
+    let out: Vec<ChainGlyph> = []
+    for at in 0..labels.len() {
+        let label = labels[at].0.clone()
+        if at > 0 && labels[at - 1].0 == label { fail build_failure("two settled cells share the label $label") }
+        if label.len() > MAX_GLYPH_NAME_BYTES { fail build_failure("cell label '$label' exceeds $MAX_GLYPH_NAME_BYTES bytes") }
+        let cell = cells[labels[at].1].clone()
+        let plan = resolve_cell(index, pool, cell)?
+        let name = pool.intern(label)
+        let record = realize(index, mut pool, cell, plan, name)?
+        out.push(ChainGlyph { cell, record })
+    }
+    out
+}
+
+/// The raw glyphs and their copies.
+pub fn mint_raw(index: ams_kernel.Index, mut pool: ams_kernel.Interner) -> RawGlyphs fails { BuildError } {
+    let markers = Markers.new(index)
+    let out = RawGlyphs { bare: [], copies: [], ss10_copies: [] }
+    let ss10 = pool.intern("ss10")
+    let locked = pool.intern("locked")
+    for at in 0..markers.runes.len() {
+        let rune = index.spec.root.runes[at].0
+        let isolated = isolated_cell(index, rune)?
+        let plan = resolve_cell(index, pool, isolated)?
+        let record = realize(index, mut pool, isolated, plan, rune)?
+        strip(mut record)
+        let composed = if index.spec.root.runes[at].1.sequence is .Some(parts) { !parts.is_empty() } else { false }
+        if !composed && index.spec.root.runes[at].1.codepoint.is_some() {
+            let copy = pool.intern("${markers.runes[at]}.ss10")
+            let cell = raw_cell(mut pool, rune, [ss10])
+            out.copies.push(ChainGlyph { cell, record: renamed(record, copy) })
+            out.ss10_copies.push((rune, copy))
+        }
+        let live: Vec<ams_kernel.Sym> = [rune]
+        for state in marker_states(markers.runes[at], markers.sets[at]) {
+            let marker = pool.intern(state.glyph)
+            let cell = raw_cell(mut pool, marker, [])
+            out.copies.push(ChainGlyph { cell, record: renamed(record, marker) })
+            live.push(marker)
+        }
+        for raw in live {
+            let copy = pool.intern(locked_name(pool.resolve(raw).to_owned()))
+            let cell = raw_cell(mut pool, rune, [locked, raw])
+            out.copies.push(ChainGlyph { cell, record: renamed(record, copy) })
+        }
+        let cell = raw_cell(mut pool, rune, [])
+        out.bare.push(ChainGlyph { cell, record })
+    }
+    out
+}
+
+/// The first record of a cell's rune that redraws its stance for one of `features`, or None, as for every cell with an entry or an exit.
+pub fn cosmetic_record(extras: Extras, cell: ams_kernel.KernCell, features: [ams_kernel.Sym]) -> Option<CosmeticRecord> {
+    if cell.entry.is_some() || cell.exit.is_some() { return .None }
+    for at in 0..extras.cosmetic.len() {
+        if extras.cosmetic[at].0 != cell.rune { continue }
+        for own in 0..extras.cosmetic[at].1.len() {
+            if extras.cosmetic[at].1[own].stance == cell.stance && has_name(features, extras.cosmetic[at].1[own].feature) { return .Some(extras.cosmetic[at].1[own].clone()) }
+        }
+        return .None
+    }
+    .None
+}
+
+/// The cosmetic copies of the settled cells.
+pub fn mint_cosmetic(index: ams_kernel.Index, mut pool: ams_kernel.Interner, extras: Extras, cells: [ChainGlyph]) -> CosmeticGlyphs {
+    let out = CosmeticGlyphs { glyphs: [], substitutions: [], sources: [] }
+    let sets = overlay_features(index, "cosmetic")
+    let named: Vec<(str, u64)> = []
+    for at in 0..cells.len() {
+        let .Some(drawing) = cosmetic_record(extras, cells[at].cell, sets) else { continue }
+        let name = "${pool.resolve(cells[at].record.name)}.${pool.resolve(drawing.feature)}"
+        out.sources.push((pool.intern(name), cells[at].cell.clone()))
+        named.push((name, at))
+    }
+    named.sort()
+    for copy in named {
+        let source: view ChainGlyph = cells[copy.1]
+        let .Some(drawing) = cosmetic_record(extras, source.cell, sets) else { assert false }
+        let name = pool.intern(copy.0)
+        let adjustments = source.cell.adjustments.clone()
+        adjustments.push(drawing.feature)
+        adjustments.push(name)
+        let record = renamed(source.record, name)
+        record.bitmap = drawing.bitmap.clone()
+        record.y_offset = drawing.y_offset
+        let cell = raw_cell(mut pool, source.cell.rune, adjustments)
+        out.glyphs.push(ChainGlyph { cell, record })
+        let slot = out.substitutions.len()
+        for at in 0..out.substitutions.len() { if out.substitutions[at].0 == drawing.feature { slot = at } }
+        if slot == out.substitutions.len() { out.substitutions.push((drawing.feature, [])) }
+        out.substitutions[slot].1.push((source.record.name, name))
+    }
+    out
+}
+
+/// The variation glyphs, over the settled cells' glyphs.
+pub fn mint_variation(index: ams_kernel.Index, mut pool: ams_kernel.Interner, extras: Extras, cells: [ChainGlyph]) -> VariationGlyphs fails { BuildError } {
+    let out = VariationGlyphs { glyphs: [], sequences: [], report: [] }
+    let settled: Map<ams_kernel.KernCell, ams_kernel.Sym> = Map.new()
+    let order: Vec<(i64, u64)> = []
+    for at in 0..extras.variation_sequences.len() { if has_text(extras.variation_sequences[at].fonts, SENIOR) { order.push((extras.variation_sequences[at].selector, at)) } }
+    if order.is_empty() { return out }
+    for glyph in cells { settled.insert(glyph.cell.clone(), glyph.record.name) }
+    order.sort()
+    for (selector, at) in order {
+        for (rune, stance) in extras.variation_sequences[at].runes {
+            let .Some(modeled) = index.rune(rune) else { continue }
+            let .Some(codepoint) = modeled.codepoint else { continue }
+            let cell = cell_of(rune, stance, .None, .None)
+            check_cell(pool, cell)?
+            let name = ams_kernel.NO_NAME
+            let drawn = "settled cell"
+            if settled.lookup(cell) is .Some(held) {
+                name = held
+            } else {
+                name = pool.intern(chain_label(index, pool, cell)?)
+                let planned = variation_plan(index, pool, cell)
+                drawn = planned.1.clone()
+                let record = realize(index, mut pool, cell, planned.0, name)?
+                strip(mut record)
+                let slot = out.glyphs.len()
+                for held in 0..out.glyphs.len() { if out.glyphs[held].cell == cell { slot = held } }
+                if slot == out.glyphs.len() { out.glyphs.push(ChainGlyph { cell, record }) }
+            }
+            if out.sequences.is_empty() || out.sequences[out.sequences.len() - 1].0 != selector { out.sequences.push((selector, [])) }
+            let last = out.sequences.len() - 1
+            let mapped = out.sequences[last].1.len()
+            for held in 0..out.sequences[last].1.len() { if out.sequences[last].1[held].0 == codepoint { mapped = held } }
+            if mapped == out.sequences[last].1.len() { out.sequences[last].1.push((codepoint, name)) } else { out.sequences[last].1[mapped] = (codepoint, name) }
+            out.report.push(VariationReport { selector, rune, stance, glyph: name, drawn })
+        }
+    }
+    out
+}
+
+/// The namer dot's glyphs, in the order given.
+pub fn mint_dots(mut pool: ams_kernel.Interner, extras: Extras) -> Vec<ChainGlyph> {
+    let out: Vec<ChainGlyph> = []
+    for drawing in extras.namer_dots {
+        let record = ams_kernel.GlyphRecord {
+            name: drawing.name, bitmap: drawing.bitmap.clone(), y_offset: drawing.y_offset, entry: .None, exit: .None, entry_curs_only: .None, advance_width: .None, exit_ink_y: .None,
+            convention_exempt: [], safety_checks: [], provenance: "",
+        }
+        let cell = raw_cell(mut pool, drawing.name, [])
+        out.push(ChainGlyph { cell, record })
+    }
+    out
+}
+
+/// Every glyph of the chain over the configurations' reachable cells.
+pub fn mint_all(index: ams_kernel.Index, mut pool: ams_kernel.Interner, extras: Extras, reachable: [Vec<ams_kernel.KernCell>]) -> Minted fails { BuildError } {
+    let cells = mint_cells(index, mut pool, reachable)?
+    let raw = mint_raw(index, mut pool)?
+    let cosmetic = mint_cosmetic(index, mut pool, extras, cells)
+    let variation = mint_variation(index, mut pool, extras, cells)?
+    let dots = mint_dots(mut pool, extras)
+    Minted { cells, raw, cosmetic, variation, dots }
+}

@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "punctuation.yaml:10 at glyphs.period.prop: the kern glyph 'period' carries advance_width; a kern glyph takes its advance and its ink position from its drawing alone",
+  "issues": [
+   {
+    "file": "punctuation.yaml",
+    "path": "glyphs.period.prop",
+    "line": 10,
+    "message": "the kern glyph 'period' carries advance_width; a kern glyph takes its advance and its ink position from its drawing alone"
+   }
+  ]
+ }
+}

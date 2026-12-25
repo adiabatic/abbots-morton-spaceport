@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern_glyphs.py::TestTheLoader::test_a_registry_that_lists_no_mark_never_opens_the_glyph_file",
+ "omissions": false
+}

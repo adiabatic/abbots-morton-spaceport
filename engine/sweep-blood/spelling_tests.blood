@@ -1,0 +1,139 @@
+// What certificates and witnesses spell over a small spec.
+namespace ams_sweep
+
+/// Writes a mapping's entry that is an empty mapping or list.
+priv fn write_empty(mut pen: JsonPen, key: str, map: bool) {
+    pen.key(key)
+    pen.raw(if map { "{}" } else { "[]" })
+}
+
+priv fn write_rune(mut pen: JsonPen, name: str, codepoint: Option<i64>, sequence: [str]) {
+    pen.key(name)
+    pen.begin_map()
+    pen.key("name")
+    pen.text(name)
+    pen.key("codepoint")
+    if codepoint is .Some(point) { pen.int(point) } else { pen.null() }
+    pen.key("sequence")
+    if sequence.is_empty() { pen.null() } else { pen.texts(sequence) }
+    write_empty(mut pen, "ductus", true)
+    pen.key("notes")
+    pen.null()
+    pen.key("mono")
+    pen.null()
+    write_empty(mut pen, "stances", true)
+    pen.key("policy")
+    pen.begin_map()
+    for list in ["order", "refuse", "prefer", "extend", "contract", "resolve"] { write_empty(mut pen, list, false) }
+    write_empty(mut pen, "groups", true)
+    pen.end_map()
+    pen.end_map()
+}
+
+/// The spelling of a small spec whose registry has the edge and one more boundary token, U+0020.
+priv fn small_spelling(boundary: str) -> Spelling fails { SweepError } {
+    let pen = JsonPen.new(COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text("ams-spec/1")
+    pen.key("runes")
+    pen.begin_map()
+    write_rune(mut pen, "qsPea", .Some(0xE650), [])
+    write_rune(mut pen, "qsTea", .Some(0xE652), [])
+    write_rune(mut pen, "qsPea_qsTea", .None, ["qsPea", "qsTea"])
+    write_rune(mut pen, "qsLong", .None, ["qsPea_qsTea", "qsTea"])
+    write_rune(mut pen, "qsLost", .None, ["qsPea", "qsNone"])
+    write_rune(mut pen, "qsHalf", .Some(0xD800), [])
+    write_rune(mut pen, "qsFar", .Some(0x110000), [])
+    pen.end_map()
+    pen.key("registry")
+    pen.begin_map()
+    pen.key("heights")
+    pen.begin_map()
+    pen.key("baseline")
+    pen.int(0)
+    pen.end_map()
+    pen.key("boundary_tokens")
+    pen.begin_map()
+    let tokens: Vec<(str, i64)> = [("edge", 0), (boundary.clone(), 0x20)]
+    for (name, point) in tokens {
+        pen.key(name)
+        pen.begin_map()
+        pen.key("codepoint")
+        pen.int(point)
+        pen.key("splits_runs")
+        pen.bool(true)
+        pen.end_map()
+    }
+    pen.end_map()
+    write_empty(mut pen, "features", true)
+    write_empty(mut pen, "interactions", false)
+    write_empty(mut pen, "predicate_classes", true)
+    write_empty(mut pen, "families", true)
+    pen.end_map()
+    pen.end_map()
+    Spelling.of(ams_kernel.parse_spec(pen.out) catch { ams_kernel.IngestError { message } => fail sweep_failure(message) })
+}
+
+priv fn spelled(s: Spelling, tokens: [str]) -> str {
+    let tried = try s.certificate(tokens)
+    match tried {
+        .Ok(text) => if text is .Some(points) { std.text.join(points.map { p => "$p" }, " ") } else { "nothing" },
+        .Err(error) => error.message.clone(),
+    }
+}
+
+priv fn witnessed(s: Spelling, labels: [str]) -> str {
+    let tried = try s.witness(labels)
+    match tried {
+        .Ok(text) => if text is .Some(points) { std.text.join(points.map { p => "$p" }, " ") } else { "nothing" },
+        .Err(error) => error.message.clone(),
+    }
+}
+
+test "a certificate spells its boundaries, letters and ligatures, without a guard's marker" {
+    let s = small_spelling("space")?
+    for (tokens, text) in [
+        ("qsPea space qsPea_qsTea", "58960 32 58960 58962"),
+        ("#guard ss03 #EDGE qsTea", "0 58962"),
+        ("#guard ss03", "nothing"),
+        ("qsPea.half", "\"qsPea.half\" names no rune"),
+        ("qsLost", "qsLost names \"qsNone\", which names no rune"),
+        ("qsLong", "ligature rune qsLong names qsPea_qsTea, which carries no code point"),
+        ("qsFar", "1114112 is not a code point"),
+        ("qsHalf", "55296"),
+    ] { assert spelled(s, tokens.split(" ")) == text }
+    assert spelled(s, []) == "nothing"
+}
+
+test "a witness spells its labels' runes, or nothing where a label has none" {
+    let s = small_spelling("space")?
+    for (labels, text) in [
+        ("#EDGE qsPea.half qsPea_qsTea.x.y", "0 58960 58960 58962"),
+        ("qsHalf qsNone", "nothing"),
+        ("qsLost", "nothing"),
+        ("qsLong", "nothing"),
+        ("qsHalf", "55296 is not a character's code point"),
+    ] { assert witnessed(s, labels.split(" ")) == text }
+}
+
+test "a boundary token with no label leaves the spec without a spelling" {
+    let s = small_spelling("tab")?
+    assert spelled(s, ["qsPea"]) == "the boundary token tab has no label" && witnessed(s, []) == "the boundary token tab has no label" && spelled(s, []) == "nothing"
+}
+
+test "a letter named with its sets spells as the letter" {
+    let s = small_spelling("space")?
+    assert spelled(s, ["qsPea@ss03_ss05", "space", "qsTea@ss04"]) == "58960 32 58962" && spelled(s, ["qsNothing@ss03"]) == "\"qsNothing@ss03\" names no rune"
+    assert witnessed(s, ["qsPea@ss03.half", "qsTea"]) == "58960 58962" && witnessed(s, ["qsNothing@ss03"]) == "nothing"
+}
+
+test "a witness spells each boundary token by its label, and a locked letter as the letter" {
+    let spec = ams_kernel.parse_spec(small_spec()) catch { ams_kernel.IngestError { message } => fail sweep_failure(message) }
+    let s = Spelling.of(spec)
+    for (labels, text) in [
+        ("uni200C qsAh.noentry qsBay_qsAh space periodcentered", "8204 58998 58999 58998 32 183"),
+        ("qsAh qsNowhere", "nothing"),
+        ("zwnj", "nothing"),
+    ] { assert witnessed(s, labels.split(" ")) == text }
+}

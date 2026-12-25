@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "script.yaml:13 at kern_glyphs: lists kern glyphs, but the glyph file they are drawn in, {case}/punctuation.yaml, does not exist",
+  "issues": [
+   {
+    "file": "script.yaml",
+    "path": "kern_glyphs",
+    "line": 13,
+    "message": "lists kern glyphs, but the glyph file they are drawn in, {case}/punctuation.yaml, does not exist"
+   }
+  ]
+ }
+}

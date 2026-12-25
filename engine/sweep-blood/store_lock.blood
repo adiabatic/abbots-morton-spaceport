@@ -1,0 +1,70 @@
+// The locks the review control plane takes, on the files `engine/review/store_lock.py` takes them on, so that a Python writer and a command here keep each other out: the verdict store's, `<store>.lock` beside the store, which every writer of the store holds, and the artifact cycle's, `var/cycle/pass.lock`, whose holder writes its pid into it.
+//
+// A lock is an exclusive `flock`. It belongs to the open file, so it goes when [`HeldLock.release`] closes the file and when the process ends by any means.
+namespace ams_sweep
+
+/// The verdict store's lock file.
+pub fn store_lock_path(store: str) -> str { staging_path(store, "", ".lock") }
+
+/// What a writer says when it must wait for the verdict store's lock.
+pub fn store_wait_line(lock: str) -> str { "waiting for the verdict store's lock ($lock); another writer holds it" }
+
+/// A lock this process holds, exclusive or shared. One that is never released is held until the process ends.
+pub struct HeldLock { priv fd: i32 }
+
+pub fn HeldLock.release(move held: HeldLock) needs { Posix } {
+    let _ = Posix.close(held.fd)
+}
+
+/// One `flock` call, run again while a signal interrupts it. False when a call that does not wait finds the lock held.
+priv fn flock_once(fd: i32, operation: i32) -> bool needs { Posix } fails { std.os.Errno } {
+    loop {
+        let tried = try Posix.flock(fd, operation)
+        let .Err(error) = tried else { return true }
+        if error.code == std.os.EAGAIN && operation & std.os.LOCK_NB != 0 { return false }
+        if error.code != std.os.EINTR { fail error }
+    }
+}
+
+/// Opens a lock file, made with its directory if it is missing, and takes it. None when it must not wait and another holds it. `on_wait` runs once before a wait.
+priv fn take_lock(path: str, flags: i32, mode: u32, kind: i32, waits: bool, on_wait: () -> () from { on_wait }) -> Option<HeldLock> needs { Posix, std.sys.Fs } fails { SweepError } {
+    make_parent(path)?
+    let opened = try open_file(path, flags | std.os.O_CREAT, mode)
+    let fd = match opened {
+        .Ok(fd) => fd,
+        .Err(error) => fail sweep_failure("$path: ${errno_text(error)}"),
+    }
+    let taken = try flock_once(fd, kind | std.os.LOCK_NB)
+    if waits && taken is .Ok(free) && !free {
+        on_wait()
+        taken = try flock_once(fd, kind)
+    }
+    if taken is .Ok(free) && free { return .Some(HeldLock { fd }) }
+    let _ = Posix.close(fd)
+    if taken is .Err(error) { fail sweep_failure("$path: ${errno_text(error)}") }
+    .None
+}
+
+/// Takes the exclusive lock on a file, waiting for it without end. When another holds it, `on_wait` runs once before the wait.
+pub fn hold_lock(path: str, on_wait: () -> () from { on_wait }) -> HeldLock needs { Posix, std.sys.Fs } fails { SweepError } {
+    let .Some(held) = take_lock(path, std.os.O_RDWR, 0o644, std.os.LOCK_EX, true, on_wait)? else { assert false }
+    held
+}
+
+/// Takes the shared lock on a file without waiting, or answers None while another holds it exclusively: the relink lock around a unit's start.
+pub fn try_shared_lock(path: str) -> Option<HeldLock> needs { Posix, std.sys.Fs } fails { SweepError } {
+    take_lock(path, std.os.O_WRONLY, 0o666, std.os.LOCK_SH, false, { => () })?
+}
+
+/// What the holder of the lock on a file wrote into it, `unknown` when that is nothing, and None while the lock is free or the file cannot be read.
+pub fn lock_holder(path: str) -> Option<str> needs { Posix } {
+    let opened = try open_file(path, std.os.O_RDONLY, 0)
+    let .Ok(fd) = opened else { return .None }
+    let free = flock_once(fd, std.os.LOCK_SH | std.os.LOCK_NB) ?? true
+    let told: [u8; 32] = [0; 32]
+    let count = if free { 0 } else { Posix.pread(fd, mut told, 0) ?? 0 }
+    let _ = Posix.close(fd)
+    if free { return .None }
+    let text = std.text.from_utf8_lossy(told[0..count.to_u64()]).trim()
+    .Some(if text.is_empty() { "unknown" } else { text })
+}

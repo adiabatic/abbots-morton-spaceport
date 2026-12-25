@@ -1,0 +1,425 @@
+// The stop signals of a table build, the children they kill, and the point past which they come too late ([`RunWatch`]); and the run's own streams, read and written with a limit ([`read_input`], [`write_bounded`]).
+//
+// **The rule for a stop.** A run is in one of three stages, and what SIGINT, SIGTERM or SIGHUP does depends on the stage alone:
+//
+// - `Idle`, from the start until the run is about to change its directory: nothing is written, so the process ends at once.
+// - `Running`, from then until the check before the last commit: the stop is recorded and the live child is killed, both under the lock that check takes, and whatever the run waits for is woken. The run reaps the child, commits nothing more, gives up every route it has not committed, and ends. The check comes before each commit ([`RunWatch.proceed`]), so a stop between two commits leaves each configuration that is not yet committed its previous head, and each one that is, its new head.
+// - `Decided`, from the check before the last commit on: the stop is too late. The last head goes into place, the run writes its answer, and it exits as a run that no signal reached.
+//
+// A run that has several children at once gives each a watch of its own ([`RunWatch.branch`]), which a stop of the run's reaches in the same hold of the lock. The stop the run ends by ([`RunWatch.verdict`]) and the children still to be reaped are the whole run's, whichever branch asks. A part of a run whose outcome can no longer matter is given up by the run itself ([`RunWatch.end`]): its child is killed, one that is being started as it is registered, and no other starts, and nothing else of the run is touched.
+//
+// **The lock.** One lock covers the whole run. It is held for steps that wait for nothing, a kill, a reap of a child that has exited, a byte to the caller, and never while a child is being started. So a child is registered, and looks for a stop, a part given up or an abandoned run, in one hold: either whoever kills the run's children finds it in the list, or it finds what they left and is killed there and then. A child is reaped, and its pid leaves the list, in one hold too, so no signal goes to a pid that may be another process's.
+//
+// A stopped run exits with 128 and the signal's number. In the second and the third stage the process also ends that way once the run's grace has passed since the stop, whatever it is still waiting for, so a stop is never waited out; what it leaves is what a kill at that point leaves, but for the files the run asked to have deleted first ([`RunWatch.parting`]). Later stops change nothing.
+//
+// **An end that nothing here sees.** A kill, or a fault of this program's own, ends the process with no step of the run's after it. So a file of an earlier build's that no run may leave beside what it changed is out of the way from the start: [`RunWatch.parting`] gives it another name, which nothing reads, and [`RunWatch.put_back`] gives it its own again right before the run replaces it, so that a file which holds the same bytes stays the file it was. The next run deletes what is still there under the other name. The kernels end with the process, since they hang on its lifeline.
+namespace ams_build
+
+/// How a run ends without its answer.
+@derive(Eq)
+pub enum RunFailure {
+    /// A stop signal, by its number.
+    Stopped { signal: i32 },
+    /// An error, with its message.
+    Failed { message: str },
+    /// The run gave this part of itself up ([`RunWatch.end`]), so nobody tells what it would have come to.
+    GivenUp,
+}
+
+pub fn run_failure(message: str) -> RunFailure { .Failed { message: message.clone() } }
+
+/// How far a run is, for what a stop does to it.
+@derive(Copy, Eq)
+pub enum RunStage { Idle, Running, Decided }
+
+/// One watch of the run's: the run's own, which is the first, or a branch's.
+priv struct WatchNode {
+    stage: RunStage,
+    /// The stop that is recorded, or 0.
+    stop: i32,
+    given_up: bool,
+    /// The live child, or 0.
+    child: i32,
+    /// Where the kernel's caller is told of a stop: the write end of a pipe that never blocks, or -1.
+    listener: i32,
+    branches: Vec<u64>,
+}
+
+/// How far the deletion of the run's parting is.
+@derive(Copy, Eq)
+priv enum Parted { Nothing, Asked, Running, Done }
+
+priv struct WatchState {
+    nodes: Vec<WatchNode>,
+    grace: u64,
+    /// The stop the run ends by, or 0.
+    stopped: i32,
+    /// Every child a signal may still go to, whichever branch it is of.
+    pids: Vec<i32>,
+    /// Whether the run is abandoned, so that a child which joins the list is killed as it does.
+    abandoned: bool,
+    parting: Vec<str>,
+    parted: Parted,
+    /// Whether the parting's files are being deleted or are gone, so that a part of the run which writes files of its own writes no more.
+    over: bool,
+    /// Whether a task is telling why the process ends.
+    told: bool,
+}
+
+/// A run's stop signals and its live child. Whoever makes one releases it.
+pub struct RunWatch {
+    priv shared: std.sync.Shared<Mutex<WatchState>>,
+    /// Held while a line of the run's goes to standard error.
+    priv writing: std.sync.Shared<Mutex<bool>>,
+    /// The names of the files the run put in place itself, which its parting leaves.
+    pub kept: std.sync.Shared<Mutex<Vec<str>>>,
+    /// The descriptors of the caller's that every kernel of the run inherits ([`handed_files`]).
+    pub handed: Vec<i32>,
+    /// The read end of the lifeline that every kernel of the run hangs on ([`open_lifeline`]), or -1.
+    pub lifeline: i32,
+    priv node: u64,
+}
+
+/// How long the process waits for its parting before it ends all the same, and for a last line to be taken.
+priv const PARTING_NS: u64 = 1_000_000_000
+/// How long a stop waits for a run that has not yet read its request's own grace.
+priv const FIRST_GRACE_NS: u64 = 60_000_000_000
+/// What the name of a file of the run's parting has after it until the run comes to replace the file.
+priv const ASIDE_SUFFIX: str = ".earlier"
+/// How often a parting that another task runs is looked at.
+priv const PARTING_POLL_MS: u64 = 5
+
+pub fn RunWatch.new() -> RunWatch { RunWatch.over([], -1) }
+
+/// A watch over a run whose kernels inherit the descriptors `handed` and hang on `lifeline`, or on none for -1.
+pub fn RunWatch.over(handed: [i32], lifeline: i32) -> RunWatch {
+    let first = WatchNode { stage: .Idle, stop: 0, given_up: false, child: 0, listener: -1, branches: [] }
+    let state = WatchState { nodes: [first], grace: FIRST_GRACE_NS, stopped: 0, pids: [], abandoned: false, parting: [], parted: .Nothing, over: false, told: false }
+    RunWatch { shared: std.sync.Shared.new_mutex(state), writing: std.sync.Shared.new_mutex(false), kept: std.sync.Shared.new_mutex([]), handed: handed.to_vec(), lifeline, node: 0 }
+}
+
+pub fn RunWatch.release(move watch: RunWatch) {
+    let RunWatch { shared, writing, kept, .. } = watch
+    std.sync.Shared.release_mutex(move shared)
+    std.sync.Shared.release_mutex(move writing)
+    std.sync.Shared.release_mutex(move kept)
+}
+
+/// Writes `text` to standard error with nothing of another task's inside it, waiting `limit` nanoseconds at most for a reader.
+pub fn RunWatch.write_alone(watch: RunWatch, text: str, limit: u64) -> Result<(), BuildError> needs { ams_sweep.Posix, std.sys.Clock } { watch.writing.with_mutex { mut _ => try write_bounded(2, std.bytes.of_str(text), limit) } }
+
+/// A watch for one more child beside this one's: a stop recorded here, before now or later, is recorded there too and kills that child.
+pub fn RunWatch.branch(watch: RunWatch) -> RunWatch {
+    let node = watch.shared.with_mutex { mut state =>
+        let made = state.nodes.len()
+        let above = state.nodes[watch.node]
+        let branch = WatchNode { stage: above.stage, stop: above.stop, given_up: above.given_up, child: 0, listener: -1, branches: [] }
+        state.nodes.push(move branch)
+        state.nodes[watch.node].branches.push(made)
+        made
+    }
+    RunWatch { shared: watch.shared.share(), writing: watch.writing.share(), kept: watch.kept.share(), handed: watch.handed.clone(), lifeline: watch.lifeline, node }
+}
+
+/// Why nothing more may start under a node, if anything says so.
+priv fn watch_refusal(state: WatchState, node: u64) -> Option<RunFailure> {
+    if state.nodes[node].stop != 0 { return .Some(.Stopped { signal: state.nodes[node].stop }) }
+    if state.nodes[node].given_up { .Some(.GivenUp) } else { .None }
+}
+
+/// Tells a node's listener of a stop. The pipe holds more bytes than a run writes, and one that is full wakes its reader already.
+priv fn tell_listener(fd: i32) needs { ams_sweep.Posix } { if fd >= 0 { let _ = try ams_sweep.Posix.write(fd, b"s") } }
+
+/// How a run that failed with `failure` ends, its message and its exit status: as stopped when the run has a stop recorded, whatever the failure and whichever branch asks, since a stop is what fails most of what a run does after it.
+pub fn RunWatch.verdict(watch: RunWatch, failure: RunFailure) -> (str, i32) {
+    let stopped = watch.shared.with_mutex { mut state => state.stopped }
+    if failure is .Stopped { signal } { stopped = signal }
+    if stopped != 0 { return (stopped_message(stopped), 128 + stopped) }
+    match failure {
+        .Failed { message } => (message.clone(), 1),
+        _ => ("the run gave itself up", 1),
+    }
+}
+
+/// Ends the process with `message`, every child of the run killed and none started from then on, where a task of it waits for something no kill and no wake has ended. A run with a stop recorded ends as stopped, whichever of this and the watch over the signals is first. It does not wait for a child that is being started.
+pub fn RunWatch.abandon(watch: RunWatch, message: str) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    watch.shared.with_mutex { mut state =>
+        state.abandoned = true
+        for pid in state.pids { ams_sweep.kill_unit(pid) }
+    }
+    watch.leave(run_failure(message))
+}
+
+/// Ends the process as `failure` ends the run, once the parting is done or has had its time. Of two tasks that come here at once both wait for the parting and one says its message; the other waits for the process to end, no longer than a line may take.
+priv fn RunWatch.leave(watch: RunWatch, failure: RunFailure) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let mine = watch.shared.with_mutex { mut state =>
+            let asked = state.parted == .Asked
+            if asked { state.parted = .Running }
+            asked
+        }
+        // The deletion has a task of its own, since what holds the run up may hold it up too. The process ends before the scope does.
+        let deletion = fork { if mine { watch.do_parting() } }
+        let deadline = deadline_after(PARTING_NS)
+        while watch.is_parting() && left_until(deadline) > 0 { std.sys.Clock.sleep(std.time.millis(PARTING_POLL_MS.to_i64())) }
+        let (message, status) = watch.verdict(failure)
+        let first = watch.shared.with_mutex { mut state => !std.mem.replace(mut state.told, true) }
+        if first { report_line(message) } else { std.sys.Clock.sleep(std.time.millis(1000)) }
+        ams_sweep.Posix.exit_now(status)
+        std.tasks.Task.cancel(move deletion)
+    }
+}
+
+priv fn RunWatch.is_parting(watch: RunWatch) -> bool { watch.shared.with_mutex { mut state => state.parted == .Running } }
+
+priv fn RunWatch.do_parting(watch: RunWatch) needs { ams_sweep.Posix } {
+    let _ = watch.withdraw()
+    watch.shared.with_mutex { mut state => state.parted = .Done }
+}
+
+/// Deletes the files of the run's parting that it has not put in place itself, for a run that ends without them, and answers what kept one from being deleted, each with its path. From then on [`RunWatch.is_over`] holds.
+pub fn RunWatch.withdraw(watch: RunWatch) -> Vec<(str, std.os.Errno)> needs { ams_sweep.Posix } {
+    let paths = watch.shared.with_mutex { mut state =>
+        state.over = true
+        state.parting.clone()
+    }
+    let kept = watch.kept.with_mutex { mut names => names.clone() }
+    let left: Vec<(str, std.os.Errno)> = []
+    for path in paths {
+        if kept.contains(ams_sweep.file_name(path)) { continue }
+        // The other name goes first, so that a file which is put back meanwhile is deleted under its own.
+        let _ = try ams_sweep.unlink_file(aside_path(path))
+        let removed = try ams_sweep.unlink_file(path)
+        if removed is .Err(error) && error.code != std.os.ENOENT { left.push((path.clone(), std.os.Errno { code: error.code })) }
+    }
+    left
+}
+
+/// Whether the parting's files are being deleted or are gone.
+pub fn RunWatch.is_over(watch: RunWatch) -> bool { watch.shared.with_mutex { mut state => state.over } }
+
+priv fn aside_path(path: str) -> str { "$path$ASIDE_SUFFIX" }
+
+/// Gives a file of the run's parting the name it has until the run comes to replace it. One that cannot be renamed keeps its own, and is deleted at the parting. Where there is none, what a killed run left under the other name goes.
+priv fn set_aside(path: str) needs { ams_sweep.Posix } {
+    let renamed = try ams_sweep.rename_file(path, aside_path(path))
+    if renamed is .Err(error) && error.code == std.os.ENOENT { let _ = try ams_sweep.unlink_file(aside_path(path)) }
+}
+
+/// Gives the file `name` of the run's parting its own name again, for a run that is about to replace it or to leave it. It does nothing for any other name.
+pub fn RunWatch.put_back(watch: RunWatch, name: str) needs { ams_sweep.Posix } {
+    let paths = watch.shared.with_mutex { mut state => state.parting.clone() }
+    for path in paths { if ams_sweep.file_name(path) == name { let _ = try ams_sweep.rename_file(aside_path(path), path) } }
+}
+
+/// Takes one more file to delete at the run's parting, after the ones it has, and sets it aside until then.
+pub fn RunWatch.parts_with(watch: RunWatch, path: str) needs { ams_sweep.Posix } {
+    watch.shared.with_mutex { mut state => state.parting.push(path.clone()) }
+    set_aside(path)
+}
+
+/// Takes `paths` as the files to delete where the run ends without having put its own in their place, and sets them aside until then. They are deleted by [`RunWatch.withdraw`], and before the process ends where nothing returns to the run: in [`RunWatch.abandon`], and once a stop's grace has passed. That is done once at most, and the process waits a second for it, no longer.
+pub fn RunWatch.parting(watch: RunWatch, paths: [str]) needs { ams_sweep.Posix } {
+    watch.shared.with_mutex { mut state =>
+        state.parting = paths.to_vec()
+        state.parted = .Asked
+    }
+    for path in paths { set_aside(path) }
+}
+
+/// Waits in `queue` for the signals that `stops` tells of, and handles the first as the head of this file says, until the scope of its task is cancelled.
+pub fn RunWatch.keep_listening(watch: RunWatch, stops: ams_sweep.StopSignals, mut queue: ReadyQueue) needs { ams_sweep.Posix, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let held = stops
+    let listening = (try queue.add(held.fd, 0, false)).is_ok()
+    let signal: i32 = 0
+    let deadline: u64 = 0
+    while !std.tasks.scope_cancelled() {
+        if signal == 0 && held.take() is .Some(number) {
+            // A second stop changes nothing, so the queue tells of none.
+            if listening { queue.drop_fd(held.fd) }
+            signal = number
+            let grace = watch.shared.with_mutex { mut state => state.grace }
+            deadline = deadline_after(grace)
+            if watch.stop(signal) == .Idle {
+                report_line(stopped_message(signal))
+                ams_sweep.Posix.exit_now(128 + signal)
+            }
+        }
+        if signal != 0 {
+            deadline = std.num.min(deadline, deadline_after(watch.shared.with_mutex { mut state => state.grace }))
+            if left_until(deadline) == 0 { watch.leave(.Stopped { signal }) }
+        }
+        let until: Option<u64> = if signal != 0 { .Some(deadline) } else if listening { .None } else { .Some(deadline_after(10_000_000)) }
+        if (try queue.wait(until)).is_err() { std.sys.Clock.sleep(std.time.millis(10)) }
+    }
+}
+
+/// Gives up what runs under this watch, its branches included: the live child is killed and none starts from then on. It is no stop of the run's, so [`RunWatch.verdict`] says nothing of it, and one that comes after it is recorded as ever.
+pub fn RunWatch.end(watch: RunWatch) needs { ams_sweep.Posix } { watch.shared.with_mutex { mut state => end_node(mut state, watch.node) } }
+
+priv fn end_node(mut state: WatchState, node: u64) needs { ams_sweep.Posix } {
+    if state.nodes[node].stage == .Decided || state.nodes[node].stop != 0 || state.nodes[node].given_up { return }
+    state.nodes[node].given_up = true
+    ams_sweep.kill_unit(state.nodes[node].child)
+    tell_listener(state.nodes[node].listener)
+    for at in 0..state.nodes[node].branches.len() { end_node(mut state, state.nodes[node].branches[at]) }
+}
+
+/// Records the stop `signal` and kills the live child, unless it is too late, and answers the stage it found the run in.
+pub fn RunWatch.stop(watch: RunWatch, signal: i32) -> RunStage needs { ams_sweep.Posix } {
+    watch.shared.with_mutex { mut state =>
+        stop_node(mut state, watch.node, signal)
+        state.nodes[watch.node].stage
+    }
+}
+
+priv fn stop_node(mut state: WatchState, node: u64, signal: i32) needs { ams_sweep.Posix } {
+    if state.nodes[node].stage == .Decided || state.nodes[node].stop != 0 { return }
+    state.nodes[node].stop = signal
+    if state.stopped == 0 { state.stopped = signal }
+    ams_sweep.kill_unit(state.nodes[node].child)
+    tell_listener(state.nodes[node].listener)
+    for at in 0..state.nodes[node].branches.len() { stop_node(mut state, state.nodes[node].branches[at], signal) }
+}
+
+/// Takes the grace the run's request gives, in nanoseconds.
+pub fn RunWatch.set_grace(watch: RunWatch, grace: u64) { watch.shared.with_mutex { mut state => state.grace = grace } }
+
+/// Enters the stage `Running`, before the run changes anything on disk.
+pub fn RunWatch.begin(watch: RunWatch) fails { RunFailure } {
+    let refusal = watch.shared.with_mutex { mut state =>
+        state.nodes[watch.node].stage = .Running
+        watch_refusal(state, watch.node)
+    }
+    if move refusal is .Some(failure) { fail failure }
+}
+
+/// Refuses to go on once a stop is recorded.
+pub fn RunWatch.check(watch: RunWatch) fails { RunFailure } {
+    let refusal = watch.shared.with_mutex { mut state => watch_refusal(state, watch.node) }
+    if move refusal is .Some(failure) { fail failure }
+}
+
+/// The check before a commit: refuses it once a stop is recorded, and with `last` otherwise enters the stage `Decided` in the same hold of the lock.
+pub fn RunWatch.proceed(watch: RunWatch, last: bool) fails { RunFailure } {
+    let refusal = watch.shared.with_mutex { mut state =>
+        let found = watch_refusal(state, watch.node)
+        if last && found.is_none() { state.nodes[watch.node].stage = .Decided }
+        found
+    }
+    if move refusal is .Some(failure) { fail failure }
+}
+
+/// Refuses the start of a child once a stop is recorded or the run is abandoned. [`RunWatch.child_started`] follows the start.
+pub fn RunWatch.may_start(watch: RunWatch) fails { RunFailure } {
+    watch.check()?
+    let abandoned = watch.shared.with_mutex { mut state => state.abandoned }
+    if abandoned { fail run_failure("the run is abandoned") }
+}
+
+/// Registers a child that is started as the one a stop kills, with `listener`, the write end of a pipe that never blocks, as where a stop writes a byte. A stop that came while the child was being started kills it here, and the child is the caller's to reap as any other.
+pub fn RunWatch.child_started(watch: RunWatch, pid: i32, listener: i32) needs { ams_sweep.Posix } {
+    watch.shared.with_mutex { mut state =>
+        let refused = watch_refusal(state, watch.node).is_some()
+        state.pids.push(pid)
+        state.nodes[watch.node].child = pid
+        state.nodes[watch.node].listener = listener
+        if refused || state.abandoned { ams_sweep.kill_unit(pid) }
+        if refused { tell_listener(listener) }
+    }
+}
+
+/// Kills the live child, if there is one.
+pub fn RunWatch.kill_child(watch: RunWatch) needs { ams_sweep.Posix } { watch.shared.with_mutex { mut state => ams_sweep.kill_unit(state.nodes[watch.node].child) } }
+
+priv fn forget_child(mut state: WatchState, node: u64) {
+    let pid = std.mem.replace(mut state.nodes[node].child, 0)
+    let left: Vec<i32> = []
+    for held in state.pids { if held != pid { left.push(held) } }
+    state.pids = left
+}
+
+/// Forgets the live child, where a wait for it finds none of this process's at its pid, which may be another process's by then, so that nothing signals it.
+pub fn RunWatch.lose_child(watch: RunWatch) { watch.shared.with_mutex { mut state => forget_child(mut state, watch.node) } }
+
+/// Reads the peak footprint of the live child, which has exited, reaps it and forgets it, all in one hold of the lock its kills are made under. A reap that fails forgets it too; a child that has not exited after all stays the live one.
+pub fn RunWatch.reap_child(watch: RunWatch) -> (ams_sweep.Reaped, Option<u64>) needs { ams_sweep.Posix } fails { BuildError } {
+    let ended = watch.shared.with_mutex { mut state => reap_node(mut state, watch.node) }
+    match ended {
+        .Ok(reaped) => reaped,
+        .Err(message) => fail build_failure(message),
+    }
+}
+
+priv fn reap_node(mut state: WatchState, node: u64) -> Result<(ams_sweep.Reaped, Option<u64>), str> needs { ams_sweep.Posix } {
+    let pid = state.nodes[node].child
+    if pid == 0 { return .Err("there is no child to reap") }
+    let footprint = ams_sweep.peak_footprint(pid)
+    let tried = try ams_sweep.reap(pid)
+    match tried {
+        .Ok(.Some(reaped)) => {
+            forget_child(mut state, node)
+            .Ok((reaped, footprint))
+        },
+        .Ok(.None) => .Err("process $pid was seen to exit and is still running"),
+        .Err(error) => {
+            forget_child(mut state, node)
+            .Err(error.message.clone())
+        },
+    }
+}
+
+/// Whether there is a live child, one that has exited and is not reaped yet among them.
+pub fn RunWatch.has_child(watch: RunWatch) -> bool { watch.shared.with_mutex { mut state => state.nodes[watch.node].child != 0 } }
+
+/// Tells the listener no more, so that its pipe can close.
+pub fn RunWatch.quiet(watch: RunWatch) { watch.shared.with_mutex { mut state => state.nodes[watch.node].listener = -1 } }
+
+/// The line a stopped run writes.
+pub fn stopped_message(signal: i32) -> str { "stopped by ${ams_sweep.signal_name(signal)}" }
+
+/// Writes `ams-build: ` and `message` to standard error, waiting a second at most for a reader, for a process that is about to end whether or not the line is read.
+pub fn report_line(message: str) needs { ams_sweep.Posix, std.sys.Clock } { let _ = try write_bounded(2, std.bytes.of_str("ams-build: $message\n"), PARTING_NS) }
+
+/// The most bytes [`write_bounded`] writes at once: the least that POSIX lets a pipe that can be written take without blocking.
+priv const STREAM_PIECE: u64 = 512
+
+/// Writes `bytes` to `fd`, one of the process's own streams, waiting at most `limit` nanoseconds in all for a reader to take them: a piece at a time once the stream can take it, so no write blocks, and a line shorter than a piece goes in one.
+pub fn write_bounded(fd: i32, bytes: [u8], limit: u64) needs { ams_sweep.Posix, std.sys.Clock } fails { BuildError } {
+    let deadline = deadline_after(limit)
+    let from: u64 = 0
+    while from < bytes.len() {
+        let ready = wait_ready(fd, true, -1, .Some(deadline)) catch { std.os.Errno { code } => fail build_failure(ams_sweep.errno_text(std.os.Errno { code })) }
+        if ready != .Now { fail build_failure("the reader did not take it all within ${seconds_text(limit)} seconds") }
+        let wrote = try ams_sweep.Posix.write(fd, bytes[from..std.num.min(bytes.len(), from + STREAM_PIECE)])
+        match wrote {
+            .Ok(count) => {
+                if count == 0 { fail build_failure("the stream took no bytes") }
+                from += count.to_u64()
+            },
+            .Err(error) => { if error.code != std.os.EINTR && error.code != std.os.EAGAIN { fail build_failure(ams_sweep.errno_text(error)) } },
+        }
+    }
+}
+
+/// Reads the input `what` at `path`, a file or a pipe the caller hands the binary (`/dev/fd/<number>`), to its end, within `limit` nanoseconds, and answers its bytes with what was open there.
+pub fn read_input(what: str, path: str, limit: u64) -> (Vec<u8>, std.sys.Stat) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Clock } fails { BuildError } {
+    let deadline = deadline_after(limit)
+    let fd = ams_sweep.open_file(path, std.os.O_RDONLY | std.os.O_NONBLOCK, 0) catch { std.os.Errno { code } => fail build_failure("$path: ${path_told(path, ams_sweep.errno_text(std.os.Errno { code }))}") }
+    defer close_file(fd)
+    let found = stat_open(fd) catch { std.sys.IoError { kind, .. } => fail build_failure("$path: ${ams_kernel.io_text(kind)}") }
+    let bytes = std.bytes.Bytes.new()
+    let buffer: Vec<u8> = Vec.zeroed_u8(PIPE_PIECE)
+    loop {
+        let ready = wait_ready(fd, false, -1, .Some(deadline)) catch { std.os.Errno { code } => fail build_failure("$path: ${ams_sweep.errno_text(std.os.Errno { code })}") }
+        if ready != .Now { fail build_failure("$path: $what did not end within ${seconds_text(limit)} seconds") }
+        let read = try ams_sweep.Posix.read(fd, mut buffer)
+        match read {
+            .Ok(count) => {
+                if count == 0 { return (bytes.view_of().to_vec(), found) }
+                bytes.push_bytes(buffer.view_range(0, count.to_u64()))
+            },
+            .Err(error) => { if error.code != std.os.EINTR && error.code != std.os.EAGAIN { fail build_failure("$path: ${ams_sweep.errno_text(error)}") } },
+        }
+    }
+}

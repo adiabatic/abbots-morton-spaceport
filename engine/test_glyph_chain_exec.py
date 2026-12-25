@@ -1,4 +1,4 @@
-"""Tests for the boundary between the build and the build crate's glyph chain (`engine/pipeline/glyph_chain_exec.py`, which `run_build.crate_glyph_chain` runs): the request the build writes, the answer it decodes into the records, texts and summary fields the build writes and compiles, the kern stage's resolution decoded as the review server's kern stage decodes `resolve-kern`'s (`kern.resolve`), and each way the chain refuses, raised as the build raises it: the kern stage's authoring errors (`kern.KernError`) and broken invariants (`kern.KernInternalError`), the binary's refusal of its input (`GlyphChainError`) and an answer outside the specification (`GlyphChainAnswerError`), with each defect gate's findings in the answer. What the crate mints, kerns and finds, and the texts of its messages, are held by its own tests (`engine/build-rs/tests/glyph_chain.rs` and its modules' unit tests). The Python stages that run beside a build's are held to the crate's answer over the same builds: the minting and the kern resolution the review server's kern routes run (`engine/pipeline/minting.py`, `kern.resolve`), and the defect gates as the tests state them a second time (`defects.run_gates`), so none of them describes a font other than the one the build compiles.
+"""Tests for the boundary between the build and the build binary's glyph chain (`engine/pipeline/glyph_chain_exec.py`, which `run_build.crate_glyph_chain` runs): the request the build writes, the answer it decodes into the records, texts and summary fields the build writes and compiles, the kern stage's resolution decoded as the review server's kern stage decodes `resolve-kern`'s (`kern.resolve`), and each way the chain refuses, raised as the build raises it: the kern stage's authoring errors (`kern.KernError`) and broken invariants (`kern.KernInternalError`), the binary's refusal of its input (`GlyphChainError`) and an answer outside the specification (`GlyphChainAnswerError`), with each defect gate's findings in the answer. What the binary mints, kerns and finds, and the texts of its messages, are held by its own tests (`engine/build-blood/glyph_chain_build_tests.blood` and its modules' tests). The Python stages that run beside a build's are held to the binary's answer over the same builds: the minting and the kern resolution the review server's kern routes run (`engine/pipeline/minting.py`, `kern.resolve`), and the defect gates as the tests state them a second time (`defects.run_gates`), so none of them describes a font other than the one the build compiles.
 
 The builds are kernel builds of the pipeline's mini fixture and of `engine/test_kern_glyphs.py`'s marked alphabet. The mini fixture's ·May draws its x-height exit's ink in its base drawing, so its isolated cell exits live and the kern stage refuses its ss10 copy; the other cases build the fixture with that exit declined `safe`. A case that varies what the dump leaves out (kern records, cosmetic records, variation sequences, the allow-list) or what the gates alone read (drawings, anchors, bands) reads the build it varies.
 """
@@ -140,7 +140,7 @@ def _tables(build: Path, configs: tuple[str, ...] = CONFIGS) -> dict[str, tuple]
 def _resolves_as_the_review_server_does(
     spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain, configs: tuple[str, ...] = CONFIGS
 ) -> kern.KernResolution:
-    """The answer's resolution, decoded (`fixtures.kern_resolution`), is the one the kernel's `resolve-kern` gives over the same tables and the crate's minted cells (`kern.resolve`), and the answered `kern.tsv` and `kern-classes.json` are that resolution's."""
+    """The answer's resolution, decoded (`fixtures.kern_resolution`), is the one the kernel's `resolve-kern` gives over the same tables and the binary's minted cells (`kern.resolve`), and the answered `kern.tsv` and `kern-classes.json` are that resolution's."""
     resolution = fixtures.kern_resolution(spec, chain)
     cells = chain.glyphs["cells"]
     assert resolution == kern.resolve(spec, _tables(build, configs), cells, chain.ss10_copies)
@@ -152,7 +152,7 @@ def _resolves_as_the_review_server_does(
 
 
 def _mints_as_python_does(spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain) -> None:
-    """The answer's records, group by group and in order, are the ones the Python minting gives over the same tables (`minting.mint_cell_glyphs`, `mint_raw_glyphs`, `mint_cosmetic_glyphs`, `mint_variation_glyphs`, `namer_dot_glyphs`), which the review server's kern routes and the compile's and read-back's tests mint from, while a build compiles the crate's."""
+    """The answer's records, group by group and in order, are the ones the Python minting gives over the same tables (`minting.mint_cell_glyphs`, `mint_raw_glyphs`, `mint_cosmetic_glyphs`, `mint_variation_glyphs`, `namer_dot_glyphs`), which the review server's kern routes and the compile's and read-back's tests mint from, while a build compiles the binary's."""
     cells = minting.mint_cell_glyphs(spec, _tables(build))
     bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
     cosmetic, substitutions = fixtures.mint_cosmetic_glyphs(spec, cells)
@@ -394,7 +394,7 @@ def test_an_authoring_error_refuses_the_kern_stage_as_kern_error(builds, code):
 
 
 def test_a_refused_kern_stage_still_shows_the_stages_the_crate_timed(builds, capsys):
-    """With `timings`, the crate's `[t]` lines reach this process's stdout before its answer is decoded, so a build whose kern stage refuses still shows the read and the minting it timed."""
+    """With `timings`, the binary's `[t]` lines reach this process's stdout before its answer is decoded, so a build whose kern stage refuses still shows the read and the minting it timed."""
     spec = _with_kern(kernable_spec(), "qsIt", *REFUSALS["E-KERN-UNMATCHED"])
     request = glyph_chain_exec.request_document(
         spec, builds["kernable"], CONFIGS, STAMP, namer_dots=DOTS, allow=()

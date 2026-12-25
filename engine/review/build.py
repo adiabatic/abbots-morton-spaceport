@@ -1,4 +1,4 @@
-"""Build the review app's output directory, engine/out/review/: the table-diff corpus (`build_table_diff`), the accepted build as a snapshot holds it (`engine/review/snapshot.py`) against a build, which the sweep binary builds (`ams-sweep review-corpus`, through `engine/review/review_corpus.py`; `engine/sweep-rs/src/review_corpus.rs` specifies the corpus), written as one unit shard per class, copies of both fonts, the static app files and, last, manifest.json, once the corpus passes its contract check (`engine/sweep-rs/src/review_check.rs`). The engine-to-frontend contract checker here (`check_manifest`, `check_unit`, `check_shards`, `check_output_dir`) checks a corpus on disk. `refresh-assets` copies the static app files over an existing corpus and restamps only that fingerprint component, without rebuilding any unit. A build into engine/out/review/ refuses while a review server that may serve this checkout listens (`refuse_the_served_corpus`); the artifact cycle builds beside it, at engine/out/review.next. Every form of the command refuses while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`).
+"""Build the review app's output directory, engine/out/review/: the table-diff corpus (`build_table_diff`), the accepted build as a snapshot holds it (`engine/review/snapshot.py`) against a build, which the sweep binary builds (`ams-sweep review-corpus`, through `engine/review/review_corpus.py`; the head of `engine/sweep-blood/review_corpus.blood` describes the build), written as one unit shard per class, copies of both fonts, the static app files and, last, manifest.json, once the corpus passes its contract check (`engine/sweep-blood/review_check.blood`). The engine-to-frontend contract checker here (`check_manifest`, `check_unit`, `check_shards`, `check_output_dir`) checks a corpus on disk. `refresh-assets` copies the static app files over an existing corpus and restamps only that fingerprint component, without rebuilding any unit. A build into engine/out/review/ refuses while a review server that may serve this checkout listens (`refuse_the_served_corpus`); the artifact cycle builds beside it, at engine/out/review.next. Every form of the command refuses while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`).
 
 Usage:
     uv run python -m engine.review.build [--snapshot <dir>] [--new engine/out/build] [--out <dir>] [--scan-threads N]
@@ -44,9 +44,9 @@ REVIEW_SERVER_PORT = 7294
 
 BUILD_OUT = REPO_ROOT / "engine" / "out" / "build"
 
-# The buckets of the table diff's row entries (the module doc of `engine/sweep-rs/src/table_diff.rs` specifies them), and a unit's `kinds` for its rows.
+# The buckets of the table diff's row entries (the head of `engine/sweep-blood/table_diff.blood` specifies the diff that makes them), and a unit's `kinds` for its rows.
 DIFF_BUCKETS = ("added", "removed", "regrouped", "changed", "provenance-only")
-# The table-diff classes in the manifest's order within a section, the ones that take no verdict, and what a fragment's `kinds` name: the row buckets (`DIFF_BUCKETS`), the kind of a substitution unit whose letter's own rows did not change, and what a redrawn glyph's drawing changed in. The crate's `CLASSES` in `engine/sweep-rs/src/review_corpus.rs` is the class table these ids name.
+# The table-diff classes in the manifest's order within a section, the ones that take no verdict, and what a fragment's `kinds` name: the row buckets (`DIFF_BUCKETS`), the kind of a substitution unit whose letter's own rows did not change, and what a redrawn glyph's drawing changed in. `diff_classes` in `engine/sweep-blood/corpus_manifest.blood` is the class table these ids name.
 CLASS_IDS = ("joins", "settlement", "glyphs", "kerning", "provenance-only")
 NO_VERDICT_CLASS_IDS = frozenset({"kerning", "provenance-only"})
 CONTEXT_KIND = "context"
@@ -200,7 +200,7 @@ def is_junction_token(token) -> bool:
 
 
 def check_manifest(manifest: dict) -> list[str]:
-    """The manifest's half of the contract check: its stamps, the triage index, the inputs fingerprint (`fingerprint.TABLE_DIFF_COMPONENTS`, with `snapshot` null exactly when no snapshot is present), the configurations (every settled one, the universe the badges are resolved against), the combinations of stylistic sets some unit is shown under (`combinations`, each two or more sets joined by `+`, none a settled configuration), which join that universe for a unit shown under one, the totals and the machine-approval record, the fonts, the snapshot it was built against (`baseline`, which says when none is present, in which case the corpus holds no units), the redrawn glyphs and moved kern pairs (`font_changes`), and each class's record, in section order, every class one of `CLASS_IDS` and taking no verdict exactly when it is one of `NO_VERDICT_CLASS_IDS`. The build checks its fragments against the manifest it is about to write in the binary (`review_check.rs`); this half runs over a corpus on disk (`check_output_dir`)."""
+    """The manifest's half of the contract check: its stamps, the triage index, the inputs fingerprint (`fingerprint.TABLE_DIFF_COMPONENTS`, with `snapshot` null exactly when no snapshot is present), the configurations (every settled one, the universe the badges are resolved against), the combinations of stylistic sets some unit is shown under (`combinations`, each two or more sets joined by `+`, none a settled configuration), which join that universe for a unit shown under one, the totals and the machine-approval record, the fonts, the snapshot it was built against (`baseline`, which says when none is present, in which case the corpus holds no units), the redrawn glyphs and moved kern pairs (`font_changes`), and each class's record, in section order, every class one of `CLASS_IDS` and taking no verdict exactly when it is one of `NO_VERDICT_CLASS_IDS`. The build checks its fragments against the manifest it is about to write in the binary (`review_check.blood`); this half runs over a corpus on disk (`check_output_dir`)."""
     errors: list[str] = []
 
     def need(condition: object, message: str) -> None:
@@ -377,7 +377,7 @@ def check_manifest(manifest: dict) -> list[str]:
 
 
 def check_unit(unit: dict) -> list[str]:
-    """The per-unit half of the contract check, over one fragment: the identity and its stamp, the machine flags, the class and the group, the row key, the text, the junctions, the highlight, the notation, the summary and explain, the config badge, and the cluster. `check_shards` and `check_output_dir` run it over a corpus read back from disk; the build runs the same predicates in the binary (`check_unit` in `engine/sweep-rs/src/review_check.rs`) before it writes the manifest."""
+    """The per-unit half of the contract check, over one fragment: the identity and its stamp, the machine flags, the class and the group, the row key, the text, the junctions, the highlight, the notation, the summary and explain, the config badge, and the cluster. `check_shards` and `check_output_dir` run it over a corpus read back from disk; the build runs the same predicates in the binary (`note_unit` in `engine/sweep-blood/review_check.blood`) before it writes the manifest."""
     errors: list[str] = []
     identifier = unit.get("id", "<missing>")
 
@@ -588,7 +588,7 @@ def check_unit(unit: dict) -> list[str]:
         isinstance(kinds, list) and all(kind in KINDS for kind in kinds),
         f"kinds must name the row buckets and {CONTEXT_KIND} ({', '.join(KINDS)})",
     )
-    # A unit that shows several changes names each in its row key, joined by `; `, and stands in `joins` when any of them is a join row, else in `settlement` when any is a cell change (`merge` in `engine/sweep-rs/src/review_units.rs`); a unit in `glyphs` shows only changes of glyphs, characters and pairs outside Quikscript, and one in `kerning` only kern pairs.
+    # A unit that shows several changes names each in its row key, joined by `; `, and stands in `joins` when any of them is a join row, else in `settlement` when any is a cell change (`ReviewBook.merge` in `engine/sweep-blood/review_units.blood`); a unit in `glyphs` shows only changes of glyphs, characters and pairs outside Quikscript, and one in `kerning` only kern pairs.
     changes = str(unit.get("row_key") or "").split("; ")
     if unit.get("class") in ("joins", "settlement"):
         need(
@@ -761,7 +761,7 @@ class _CorpusCheck:
 
 
 def check_shards(manifest: dict, shards_by_class: dict[str, list[dict]]) -> list[str]:
-    """Run the per-unit and cross-unit contract checks over shard payloads held in memory, keyed by class id: `check_output_dir` passes the shards it re-parsed from disk, which is what the binary's own check (`Check` in `engine/sweep-rs/src/review_check.rs`) ran over before it wrote the manifest. A class missing from the mapping is skipped here and reported by the caller.
+    """Run the per-unit and cross-unit contract checks over shard payloads held in memory, keyed by class id: `check_output_dir` passes the shards it re-parsed from disk, which is what the binary's own check (`check_corpus` in `engine/sweep-blood/review_check.blood`) ran over before it wrote the manifest. A class missing from the mapping is skipped here and reported by the caller.
 
     The cross-unit predicates check what no single fragment can: every unit id is unique, each class's counts and machine checks are the manifest's, the manifest's `human_unit_ids` lists the human units in `audit.triage_key` order, and every class's `batches` are the slices its units occupy in it.
     """
@@ -781,7 +781,7 @@ def check_shards(manifest: dict, shards_by_class: dict[str, list[dict]]) -> list
 
 
 def _check_output_files(out_dir: Path, manifest: dict, repo_root: Path | None = None) -> list[str]:
-    """Check the files beside the manifest: every shard the manifest lists is present and non-empty (a check that opens none), index.html exists, and each copied font matches the sha256 the manifest records and, when `repo_root` resolves its `source`, the font it was copied from, byte for byte, since the kern units show the `kern` lookup. A build already guarantees the source comparison (the binary checks each copy against the digest it took when it loaded the font, `copy_font` in `engine/sweep-rs/src/review_corpus.rs`), and the cycle's corpus skip and `make verdict-ready` compare the manifest's after-font sha256 with `engine/out/build/Senior-Regular.otf`; the comparison here is for `check_output_dir` and `refresh_assets`."""
+    """Check the files beside the manifest: every shard the manifest lists is present and non-empty (a check that opens none), index.html exists, and each copied font matches the sha256 the manifest records and, when `repo_root` resolves its `source`, the font it was copied from, byte for byte, since the kern units show the `kern` lookup. A build already guarantees the source comparison (the binary checks each copy against the digest it took when it loaded the font, `copy_font` in `engine/sweep-blood/corpus_files.blood`), and the cycle's corpus skip and `make verdict-ready` compare the manifest's after-font sha256 with `engine/out/build/Senior-Regular.otf`; the comparison here is for `check_output_dir` and `refresh_assets`."""
     errors: list[str] = []
     for meta in manifest.get("classes", ()):
         for part in shards.class_shards(meta):

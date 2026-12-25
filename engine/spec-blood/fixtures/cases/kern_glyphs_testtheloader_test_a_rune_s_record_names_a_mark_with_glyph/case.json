@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern_glyphs.py::TestTheLoader::test_a_rune_s_record_names_a_mark_with_glyph",
+ "omissions": false
+}

@@ -27,7 +27,7 @@ from engine.pipeline import build_lock
 from engine.review import landing
 from engine.tools import artifact_cycle as ac
 from engine.tools import calibrate_budgets as cb
-from engine.tools import console
+from engine.tools import blood_build, console
 from engine.tools import crate_build, cycle_paths, green_record
 from engine.tools import cycle_timings as ct
 from engine.tools import make_test_gate as mtg
@@ -587,7 +587,7 @@ def test_the_plan_block_counts_its_steps_and_leaves_the_sweep_undecided():
 
 
 def test_a_fresh_pass_has_run_build_build_its_tables_with_the_crate():
-    """Under `--fresh`, run_build's build argv ends with `--fresh-tables`, so the pass runs the crate's table build where the table-reuse record would let it re-stamp the tables on disk; a build planned without `--fresh` does not carry it."""
+    """Under `--fresh`, run_build's build argv ends with `--fresh-tables`, so the pass runs the kernel's table build where the table-reuse record would let it re-stamp the tables on disk; a build planned without `--fresh` does not carry it."""
     fresh = {step.name: step for step in _plan(fresh=True).steps}["build"].argv
     built = {step.name: step for step in _plan().steps}["build"].argv
     assert fresh is not None and fresh[-1] == "--fresh-tables"
@@ -2106,7 +2106,7 @@ def test_every_configuration_replays_in_one_wave_on_both_fleet_machines():
 
 
 def test_replay_threads_budget_cuts_a_stated_width_only_to_the_cap(monkeypatch):
-    """`AMS_REPLAY_THREADS` overrides the memory arithmetic, as `AMS_KERNEL_THREADS` does for the kernel width. The budget only applies the cap that the crate would apply anyway: a stated width above the configuration count is cut to it, and one below passes through."""
+    """`AMS_REPLAY_THREADS` overrides the memory arithmetic, as `AMS_KERNEL_THREADS` does for the kernel width. The budget only applies the cap that the kernel would apply anyway: a stated width above the configuration count is cut to it, and one below passes through."""
     from engine.pipeline.conform import SETTLEMENT_CONFIGS
 
     monkeypatch.setenv("AMS_REPLAY_THREADS", "2")
@@ -2340,17 +2340,17 @@ def test_cycle_summary_payload_marks_auto_skips_proved():
 
 
 def test_a_summary_the_cycle_writes_over_a_corpus_the_build_writes_reads_ready(tmp_path, monkeypatch):
-    """The readiness check's strict readers in the sweep binary (the corpus row's manifest shape, the gates row's `summary_shape` and the freshness row's components) take what the writers write: a corpus `build.build_table_diff` builds from the crate's golden inputs, whose fingerprint names `fingerprint.TABLE_DIFF_COMPONENTS` in order (its `tables` given the stamp a build with windows heads records), and the summary `cycle_summary_payload` writes of a green pass over it, read ready through `status.compute_status` with its snapshot current and named by the pointer. A writer that drifts from the binary's reader fails here rather than failing every pass's readiness closed."""
+    """The readiness check's strict readers in the sweep binary (the corpus row's manifest shape, the gates row's `summary_shape` and the freshness row's components) take what the writers write: a corpus `build.build_table_diff` builds from the review corpus's golden inputs, whose fingerprint names `fingerprint.TABLE_DIFF_COMPONENTS` in order (its `tables` given the stamp a build with windows heads records), and the summary `cycle_summary_payload` writes of a green pass over it, read ready through `status.compute_status` with its snapshot current and named by the pointer. A writer that drifts from the binary's reader fails here rather than failing every pass's readiness closed."""
     import dataclasses
 
     from engine.pipeline import fingerprint
     from engine.review import build, snapshot, status, verdict_store
-    from engine.test_review_corpus import _golden_inputs
+    from engine.test_review_corpus import golden_inputs
 
     sweep_binary.ensure_built()
     # The suite's other workers may hold the binary's relink lock for longer than the two seconds readiness waits for it.
     monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
-    root = _golden_inputs(tmp_path.resolve())
+    root = golden_inputs(tmp_path.resolve())
     corpus = root / "engine" / "out" / "review"
     build.build_table_diff(
         corpus, root / "snapshot", root / "new", repo_root=root, static_dir=root / "static"
@@ -3528,7 +3528,7 @@ def test_conform_skip_fingerprint_includes_max_length_and_the_behavior_classes(t
 
 @pytest.mark.parametrize("left", [None, "{", '{"format": "other", "classes": []}'])
 def test_a_build_whose_behavior_classes_do_not_read_has_no_conform_key(tmp_path, left):
-    """Without a behavior-class sidecar that reads, the per-edit sweep has no key: not one that leaves the code roster out, under which a green recorded over such a build would skip the sweep after an edit to its own code (`engine/sweep-rs/src/sweep.rs`). `settle_green` records no green under a missing key, even one that is missing again when it is recomputed, and a red clears the record there, since what it swept may be what the record names."""
+    """Without a behavior-class sidecar that reads, the per-edit sweep has no key: not one that leaves the code roster out, under which a green recorded over such a build would skip the sweep after an edit to its own code (`engine/sweep-blood/sweep.blood`). `settle_green` records no green under a missing key, even one that is missing again when it is recomputed, and a red clears the record there, since what it swept may be what the record names."""
     root = _fake_run_build_root(tmp_path)
     sidecar = root / "engine" / "out" / "build" / "behavior_classes.json"
     green = root / "conform-green.json"
@@ -3654,6 +3654,7 @@ def test_every_run_build_label_is_stamped_the_toolchain_kern_or_gate_side(tmp_pa
     stamped |= {
         line.split("\t", 1)[0] for line in fingerprint.path_lines(root, fingerprint.table_code_paths(root))
     }
+    stamped |= {line.split("\t", 1)[0] for line in blood_build.key_lines(root)}
     labels = [line.split("\t", 1)[0] for line in ac.run_build_skip_lines(root)]
     assert [
         label

@@ -1,0 +1,88 @@
+// How the configurations of one build spell the letters a stylistic set changes. A set renames such a letter before settlement reads it, so one configuration's plain name for it is another configuration's tagged one: `qsMay` with `ss03` on reads as `qsMay@ss03` in a configuration without it.
+namespace ams_kernel
+
+pub const TAG_SEPARATOR: str = "@"
+
+/// Each configuration's token, and for each letter a set changes the sets of its own that are on, joined by underscores.
+pub struct Spellings {
+    pub tokens: Vec<str>,
+    priv states: Vec<Map<str, str>>,
+    /// Each configuration's place when they are sorted by their sets in name order: where the emitter's fold appends its rules, `default` first.
+    pub ranks: Vec<u32>,
+}
+
+/// The spellings of some configurations, in their order.
+pub fn Spellings.new(index: Index, configs: Vec<Configuration>) -> Spellings {
+    let markers = marker_features(index)
+    let out = Spellings { tokens: [], states: [], ranks: [] }
+    let features: Vec<Vec<str>> = []
+    for config in configs {
+        let state: Map<str, str> = Map.new()
+        for marker in markers {
+            let on: Vec<Sym> = []
+            for set in marker.sets { if config.features.contains(set) { on.push(set) } }
+            state.insert(index.resolve(marker.rune).to_owned(), std.text.join(texts_of(index, on), "_"))
+        }
+        out.tokens.push(config.token.clone())
+        out.states.push(move state)
+        let names: Vec<str> = []
+        for name in texts_of(index, config.features) { if !names.contains(name) { names.push(name.clone()) } }
+        names.sort()
+        features.push(move names)
+    }
+    out.ranks = fold_ranks(features)
+    out
+}
+
+/// The spelling of a table that stands alone and names its copies itself, as the every-set table does: each label reads the same everywhere.
+pub fn Spellings.alone(token: str) -> Spellings { Spellings { tokens: [token.clone()], states: [Map.new()], ranks: [0] } }
+
+/// Whether list `a` of names comes before list `b`.
+priv fn names_before(a: [str], b: [str]) -> bool {
+    for at in 0..a.len() {
+        if at == b.len() { return false }
+        if a[at] != b[at] { return a[at] < b[at] }
+    }
+    a.len() < b.len()
+}
+
+/// Each configuration's place among all of them sorted by their names of sets, equal ones in list order.
+priv fn fold_ranks(features: [Vec<str>]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for config in 0..features.len() {
+        let rank: u32 = 0
+        for other in 0..features.len() {
+            if names_before(features[other], features[config]) || (other < config && features[other] == features[config]) { rank += 1 }
+        }
+        out.push(rank)
+    }
+    out
+}
+
+/// The configurations' tokens in the order the emitter folds their rules, which the windows file carries for the emitter to check against its own.
+pub fn Spellings.fold_order(s: Spellings) -> Vec<str> {
+    let out: Vec<str> = []
+    for rank in 0..s.ranks.len() {
+        for config in 0..s.ranks.len() { if s.ranks[config] == rank.to_u32() { out.push(s.tokens[config].clone()) } }
+    }
+    out
+}
+
+/// A label of one configuration in the form every configuration reads alike: the tag naming the sets it has on for a letter some set changes, and any other label, a tag among them, as it is.
+pub fn Spellings.canonical(s: Spellings, config: u64, label: str) -> str {
+    if label.contains(TAG_SEPARATOR) { return label.clone() }
+    if s.states[config].get_view(unlocked_name(label)) is .Some(state) { "$label$TAG_SEPARATOR$state" } else { label.clone() }
+}
+
+/// A canonical label as a configuration writes it: the plain name for a tag that names what the configuration has on, and anything else as it is.
+pub fn Spellings.local(s: Spellings, config: u64, label: str) -> str {
+    let .Some(parts) = split_once(label, TAG_SEPARATOR) else { return label.clone() }
+    if s.states[config].get_view(unlocked_name(parts.0)) is .Some(own) { if own == parts.1 { return parts.0.clone() } }
+    label.clone()
+}
+
+/// A label of one configuration as another writes it.
+pub fn Spellings.translate(s: Spellings, from: u64, to: u64, label: str) -> str { s.local(to, s.canonical(from, label)) }
+
+/// A letter's name from its raw label or its locked copy's.
+priv fn unlocked_name(label: str) -> str { if label.ends_with(LOCKED_SUFFIX) { label[..label.len() - LOCKED_SUFFIX.len()].clone() } else { label.clone() } }

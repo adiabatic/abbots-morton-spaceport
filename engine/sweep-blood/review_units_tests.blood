@@ -1,0 +1,153 @@
+// The merging of units over one text, the kern table and the words of a unit.
+namespace ams_sweep
+
+/// A unit under `configs` over a text, or none for an empty one, with one kind.
+priv fn test_unit(mut b: ReviewBook, kind: ReviewKind, subject: Subject, configs: [str], text: [u32], what: str) -> ReviewUnit {
+    let held = if text.is_empty() { 0u32 } else { b.texts.intern(text) }
+    b.unit(kind, subject, b.name_list(configs), held, b.name_list([what.clone()]), "a test")
+}
+
+/// A join row as `left right old new`, each value a junction and an extension with a colon between, or `-`.
+priv fn test_join(mut b: ReviewBook, row: str) -> Subject {
+    let parts = row.split(" ")
+    let values: Vec<JoinState> = []
+    for at in 2..4 {
+        let value = parts[at].split(":")
+        values.push(if parts[at] == "-" { NO_JOIN } else { JoinState { junction: b.id(value[0]), extension: std.num.parse_i64(value[1]) ?? 0 } })
+    }
+    b.joins.push(JoinChange { left: b.id(parts[0]), right: b.id(parts[1]), old: values[0], new: values[1] })
+    .Join { at: b.joins.len().to_u32() - 1 }
+}
+
+/// A cell change as `rune old new`, seen after some glyphs.
+priv fn test_cell(mut b: ReviewBook, row: str, lefts: [str]) -> Subject {
+    let parts = row.split(" ")
+    b.cells.push(CellChange { rune: b.id(parts[0]), old: b.id(parts[1]), new: b.id(parts[2]) })
+    let pairs: Vec<str> = []
+    for left in lefts { for _ in 0..2 { pairs.push(left.clone()) } }
+    b.lefts.push(b.name_list(pairs))
+    .Cell { at: b.cells.len().to_u32() - 1 }
+}
+
+/// A glyph change as `name old new differs`.
+priv fn test_glyph(mut b: ReviewBook, row: str) -> Subject {
+    let parts = row.split(" ")
+    b.glyphs.push(GlyphSubject { name: b.id(parts[0]), old: b.id(parts[1]), new: b.id(parts[2]), differs: b.name_list([parts[3].clone()]) })
+    .Glyph { at: b.glyphs.len().to_u32() - 1 }
+}
+
+/// The kinds of the units each unit shows, a comma between two and a space between two units.
+priv fn part_kinds(b: ReviewBook, units: [ReviewUnit]) -> str {
+    let out: Vec<str> = []
+    for unit in units {
+        let kinds: Vec<str> = []
+        for at in 0..unit.part_count() { kinds.push(b.part(unit, at).kind.name()) }
+        out.push(std.text.join(kinds, ","))
+    }
+    std.text.join(out, " ")
+}
+
+test "units over one text and one set of configurations merge, the join rows first" {
+    let b = ReviewBook.new()
+    let text: [u32; 2] = [0x61, 0x62]
+    let units: Vec<ReviewUnit> = []
+    units.push(test_unit(mut b, .Settlement, test_cell(mut b, "qsTea qsTea.x qsTea.y", ["qsIt.a"]), ["default"], text, "regrouped"))
+    units.push(test_unit(mut b, .Join, test_join(mut b, "qsIt.a qsTea.x x-height:1 -"), ["default"], text, "removed"))
+    units.push(test_unit(mut b, .Join, test_join(mut b, "qsIt.a qsTea.y - x-height:0"), ["default"], text, "added"))
+    units.push(test_unit(mut b, .Join, test_join(mut b, "qsIt.a qsTea.y - x-height:0"), ["ss04"], text, "changed"))
+    units.push(test_unit(mut b, .Join, test_join(mut b, "qsIt.b qsTea.y - x-height:0"), ["default"], [], "changed"))
+    units.push(test_unit(mut b, .Quiet, .Letter { rune: b.id("qsTea") }, ["default"], text, "changed"))
+    let merged = b.merge(units)
+    assert part_kinds(b, merged) == "join,join,settlement join join quiet"
+    assert merged[0].kind == .Join && b.joined(merged[0].kinds, " ") == "added regrouped removed"
+    // `qsTea.x` comes before `qsTea.y`, and the unit takes the first member's subject.
+    assert merged[0].subject == .Join { at: 0 } && b.summary(merged[0]).ends_with(" (one picture for 2 join rows and 1 cell change)")
+}
+
+test "a merged unit is unattributed when any member is" {
+    for (first, second) in [(true, false), (false, true), (false, false)] {
+        let b = ReviewBook.new()
+        let one = test_unit(mut b, .Join, test_join(mut b, "qsIt.a qsTea.x - x-height:0"), ["default"], [0x61], "added")
+        let other = test_unit(mut b, .Join, test_join(mut b, "qsIt.a qsTea.y - x-height:0"), ["default"], [0x61], "added")
+        one.unattributed = first
+        other.unattributed = second
+        let merged = b.merge([one, other])
+        assert merged.len() == 1 && merged[0].unattributed == (first || second)
+    }
+}
+
+test "glyph units merge with join units, and kern units with each other alone" {
+    let b = ReviewBook.new()
+    let text: [u32; 2] = [0x61, 0x62]
+    let glyph = test_unit(mut b, .Glyph, test_glyph(mut b, "qsTea.x a b outline"), ["default"], text, "outline")
+    let other = test_unit(mut b, .Glyph, test_glyph(mut b, "qsTea.y a c anchors"), ["default"], text, "anchors")
+    let joined = test_unit(mut b, .Join, test_join(mut b, "qsIt.a qsTea.x x-height:1 -"), ["default"], text, "removed")
+    let kerns: Vec<ReviewUnit> = []
+    for side in ["qsTea[half]", "qsTea[full]"] {
+        b.kerns.push(KernChange { leading_side: b.id("qsIt"), following_side: b.id(side), leading: b.id("qsIt"), following: b.id("qsTea"), old: .Some(-1), new: .Some(0) })
+        kerns.push(test_unit(mut b, .Kern, .Kern { at: b.kerns.len().to_u32() - 1 }, ["default"], text, "changed"))
+    }
+    let merged = b.merge([glyph, kerns[0], joined, other, kerns[1]])
+    assert part_kinds(b, merged) == "join,glyph,glyph kern,kern"
+    assert b.joined(merged[0].kinds, " ") == "anchors outline removed" && merged[0].kind.class_id() == "joins"
+    assert b.is_kerned(merged[1]) && !b.is_kerned(merged[0]) && b.summary(merged[0]).contains("1 join row and 2 glyph changes")
+    let glyphs = b.merge([glyph, other])
+    assert glyphs.len() == 1 && b.label(glyphs[0]) == "glyph qsTea.x: outline; glyph qsTea.y: anchors"
+}
+
+test "a cell's sentence counts its left glyphs, and a merged unit's counts none" {
+    let b = ReviewBook.new()
+    let cell = test_unit(mut b, .Settlement, test_cell(mut b, "qsTea qsTea.x qsTea.y", ["#EDGE", "qsIt.a"]), ["default"], [0x61], "changed")
+    let glyph = test_unit(mut b, .Glyph, test_glyph(mut b, "qsTea.y a b outline"), ["default"], [0x61], "outline")
+    assert b.summary(cell) == "·Tea settles to qsTea.y, where the accepted build settles it to qsTea.x, after 2 left glyphs"
+    assert b.summary(b.merge([cell, glyph])[0]) == "·Tea settles to qsTea.y, where the accepted build settles it to qsTea.x, after 0 left glyphs (one picture for 1 cell change and 1 glyph change)"
+}
+
+/// A row of a kern table of ·It before a side of ·Tea.
+priv fn kern_line(side: str, by: str, record: str, configs: str) -> str { "qsIt\tqsIt\tqsTea\t$side\t$by\t$record\t$configs\t\n" }
+
+test "kern tables differ by side pair, and a pair a table lacks counts as 0" {
+    let b = ReviewBook.new()
+    let old = b.read_kern_table("# kern table\nleading\tleading_side\tfollowing\tfollowing_side\tby\trecord\tconfigs\tmixed\n${kern_line("qsTea[half]", "-1", "a", "default,ss03")}${kern_line("qsMay", "0", "", "default")}${kern_line("qsDay", "-1", "b", "default")}", "old")?
+    let new = b.read_kern_table("${kern_line("qsTea[half]", "-2", "a", "default,ss03")}${kern_line("qsPea", "1", "b", "ss04")}${kern_line("qsLow", "0", "", "default")}", "new")?
+    let moves = b.kern_moves(old, new)
+    let said: Vec<str> = []
+    for unit in b.kern_units(moves, .None, new) { said.push("${b.label(unit)} | ${b.joined(unit.configs, ",")} | ${b.joined(unit.kinds, ",")} | ${if unit.record == 0 { "-" } else { b.name(unit.record).to_owned() }} | ${codepoints_text(b.texts.get(unit.text))} | ${b.name(unit.found_by)}") }
+    assert said == [
+        "kern qsIt + qsDay: -1 -> none | default | removed | b | E670:E652 | the two letters alone",
+        "kern qsIt + qsPea: none -> +1 | ss04 | added | b | E670:E652 | the two letters alone",
+        "kern qsIt + qsTea[half]: -1 -> -2 | default,ss03 | changed | a | E670:E652 | the two letters alone",
+    ]
+}
+
+test "pairs whose witness in the inventory is one text merge, the empty text too, which is not the text of a unit without one" {
+    let b = ReviewBook.new()
+    let old = b.read_kern_table("${kern_line("qsPea", "1", "", "default")}${kern_line("qsTea", "1", "", "default")}", "old")?
+    let new = b.read_kern_table("${kern_line("qsPea", "2", "", "default")}${kern_line("qsTea", "2", "", "default")}", "new")?
+    let moves = b.kern_moves(old, new)
+    for (points, shown) in [("", ""), ("58994", "E672")] {
+        let doc = parse_py(std.bytes.of_str("{\"sides\":[{\"name\":\"qsIt\"},{\"name\":\"qsPea\"},{\"name\":\"qsTea\"}],\"configs\":[\"default\"],\"glyphs\":[],\"texts\":[{\"cp\":[$points],\"config\":0,\"glyphs\":[]}],\"pairs\":[{\"lead\":0,\"follow\":1,\"witness\":0},{\"lead\":0,\"follow\":2,\"witness\":0}]}"), .LastWins)?
+        let inventory = KernInventory.read(mut b, doc)?
+        let units = b.kern_units(moves, .Some(move inventory), new)
+        assert units.len() == 2 && units[0].text != 0
+        let merged = b.merge(units)
+        assert merged.len() == 1 && codepoints_text(b.texts.get(merged[0].text)) == shown && b.name(units[0].found_by) == "the kerning inventory's witness of the pair"
+        // A unit that merges with no other shows an empty text as none.
+        let alone = b.merge([units[0]])
+        assert alone.len() == 1 && (alone[0].text == 0) == shown.is_empty() && (shown.is_empty() || alone[0].text == units[0].text)
+    }
+}
+
+test "a kern table refuses what its writer does not write" {
+    let b = ReviewBook.new()
+    for bad in ["+1", "01", "-0", "1_0", " 2", "", "-"] { assert (try b.read_kern_table(kern_line("s", bad, "", ""), "t")).is_err() }
+    assert (try b.read_kern_table("a\tb\tc\n", "t")).is_err()
+    let twice = try b.read_kern_table("${kern_line("s", "1", "", "")}${kern_line("s", "2", "", "")}", "t")
+    assert (move twice).err() is .Some(error) && error.message == "t line 2: a second row for the pair qsIt | s"
+    assert python_int("-12") == .Some(-12) && python_int("9223372036854775808").is_none()
+}
+
+test "a rune spells its letters" {
+    assert spelling_text("qsDay_qsUtter") == [0xE653, 0xE67A] && spelling_text("periodcentered").is_empty()
+    assert label_families("qsDay_qsUtter.full.ex-y5") == ["qsDay", "qsUtter"] && label_families("uni200C").is_empty() && label_families(RUN_START).is_empty()
+}

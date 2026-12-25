@@ -1,0 +1,185 @@
+// The tests of the driver's process calls, over small shell programs.
+namespace ams_build
+
+/// Runs a shell script with these descriptors inherited, and answers what it wrote and how it ended.
+priv fn shell_says(script: str, stdin: i32, inherited: [i32], allocator: bool) -> (str, str, i32) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { BuildError } {
+    let started = start_kernel("/bin/sh", ["-c", script.clone()], stdin, inherited, allocator, -1) catch { std.os.Errno { code } => fail build_failure("$code") }
+    for fd in inherited { close_file(fd) }
+    kernel_says(started)?
+}
+
+/// What a kernel writes until it ends, and how it ends.
+priv fn kernel_says(started: KernelProcess) -> (str, str, i32) needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
+    let texts: Vec<str> = []
+    for fd in [started.stdout, started.stderr] {
+        let source = PipeSource.new(fd, -1)
+        let text = std.bytes.Bytes.new()
+        while source.fill()? {
+            text.push_bytes(source.held())
+            let count = source.held().len()
+            source.consume(count)
+        }
+        source.close()
+        texts.push(std.text.from_utf8_lossy(text.view_of()))
+    }
+    let ended = try {
+        ams_sweep.wait_exit(started.pid)?
+        ams_sweep.reap(started.pid)?
+    }
+    let .Ok(.Some(reaped)) = ended else { assert false }
+    (texts[0].clone(), texts[1].clone(), reaped.returncode)
+}
+
+test "a kernel gets its streams, the descriptors it is named and no other" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let given = open_pipe()?
+        let kept = open_pipe()?
+        let wrote = try ams_sweep.write_whole(given.1, std.bytes.of_str("told\n"))
+        assert wrote.is_ok()
+        close_file(given.1)
+        let told = shell_says("read line; echo \"in=$$line\"; read line < /dev/fd/${given.0}; echo \"fd=$$line\"; if (exec 3<&${kept.0}) 2>/dev/null; then echo leak; fi; echo late >&2; exit 5", -1, [given.0], false)?
+        assert told.0 == "in=\nfd=told\n" && told.1 == "late\n" && told.2 == 5
+        assert (try ams_sweep.Posix.fcntl(kept.0, std.os.F_GETFL, 0)).is_ok()
+        close_file(kept.0)
+        close_file(kept.1)
+        assert shell_says("echo \"$$MallocLargeCache.\"; kill -9 $$$$", -1, [], true)? == (if std.os.linux() { ".\n" } else { "0.\n" }, "", -9)
+        let missing = try start_kernel("/nowhere/kernel", [], -1, [], false, -1)
+        let .Err(error) = missing else { assert false }
+        assert error.code == std.os.ENOENT
+    }
+}
+
+test "a kernel is told its lifeline, which ends for every kernel once this process lets it go" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let line = open_lifeline()?
+        assert line.read >= OWN_DESCRIPTORS && line.write >= OWN_DESCRIPTORS
+        for fd in [line.read, line.write] { assert ams_sweep.Posix.fcntl(fd, F_GETFD, 0)? & 1 == 1 }
+        // Each of the two would hold the pipe open for the other, and for itself, if it had the write end.
+        let script = "echo \"$$${ams_kernel.LIFELINE_VARIABLE}\"; read line </dev/fd/$$${ams_kernel.LIFELINE_VARIABLE}; echo ended"
+        let started: Vec<KernelProcess> = []
+        for _ in 0..2 { started.push(start_kernel("/bin/sh", ["-c", script.clone()], -1, [line.read], true, line.read)?) }
+        let told: [u8; 64] = [0; 64]
+        for kernel in started {
+            let count = ams_sweep.Posix.read(kernel.stdout, mut told)?.to_u64()
+            assert std.text.from_utf8_lossy(told[0..count]) == "${line.read}\n"
+        }
+        for kernel in started { assert wait_ready(kernel.stdout, false, -1, .Some(deadline_after(30_000_000)))? == .Late }
+        line.close()
+        for kernel in started {
+            assert wait_ready(kernel.stdout, false, -1, .Some(deadline_after(10_000_000_000)))? == .Now
+            let count = ams_sweep.Posix.read(kernel.stdout, mut told)?.to_u64()
+            assert std.text.from_utf8_lossy(told[0..count]) == "ended\n"
+            close_file(kernel.stdout)
+            close_file(kernel.stderr)
+            let _ = try ams_sweep.wait_exit(kernel.pid)
+            let _ = try ams_sweep.reap(kernel.pid)
+        }
+        assert shell_says("echo \"$$${ams_kernel.LIFELINE_VARIABLE}.\"", -1, [], false)?.0 == ".\n"
+    }
+}
+
+test "a kernel ends by the signals that the driver ignores or waits for" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let stops = ams_sweep.StopSignals.block_heeded() catch { ams_sweep.SweepError { message } => fail build_failure(message) }
+        assert shell_says("kill -PIPE $$$$; echo lives", -1, [], false)? == ("", "", -13)
+        assert shell_says("kill -TERM $$$$; echo lives", -1, [], false)? == ("", "", -15)
+        close_file(stops.fd)
+    }
+}
+
+test "a wait tells a wake before a deadline and a deadline before a ready pipe" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let pipe = open_pipe()?
+        let wake = Wake.open()?
+        let soon = std.sys.Clock.now() + 3_000_000
+        assert wait_ready(pipe.0, false, wake.read, .Some(soon))? == .Late && std.sys.Clock.now() >= soon
+        assert wait_ready(pipe.1, true, wake.read, .None)? == .Now
+        assert write_ready(pipe.1, std.bytes.of_str("x"))? == 1
+        assert wait_ready(pipe.0, false, wake.read, .None)? == .Now && wait_ready(pipe.0, false, wake.read, .Some(0))? == .Late
+        let source = PipeSource.new(pipe.0, wake.read)
+        assert source.fill()? && std.text.from_utf8_lossy(source.held()) == "x"
+        source.consume(1)
+        wake.wake()
+        assert wait_ready(-1, false, wake.read, .Some(0))? == .Woken
+        let given_up = try source.fill()
+        let .Err(error) = given_up else { assert false }
+        assert error.message == PIPE_GIVEN_UP
+        source.close()
+        never_block(pipe.1)?
+        let broken = try write_ready(pipe.1, std.bytes.of_str("x"))
+        let .Err(refused) = broken else { assert false }
+        assert refused.code == std.os.EPIPE
+        close_file(pipe.1)
+        wake.close()
+    }
+}
+
+test "the limit on open descriptors only goes up" {
+    provide { KernelPosix } {
+        let which: i32 = if std.os.linux() { 7 } else { 8 }
+        let before: [u64; 2] = [0, 0]
+        let after: [u64; 2] = [0, 0]
+        assert KernelPosix.getrlimit(which, mut before) == 0
+        raise_descriptor_limit()
+        assert KernelPosix.getrlimit(which, mut after) == 0
+        assert after[0] >= before[0] && after[0] >= std.num.min(10_240, before[1])
+    }
+}
+
+test "a descriptor of the driver's own leaves the low numbers" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let pipe = open_pipe()?
+        let moved = out_of_the_way(pipe.0)
+        let _ = write_ready(pipe.1, std.bytes.of_str("y"))?
+        let byte: [u8; 4] = [0; 4]
+        assert moved != pipe.0 && ams_sweep.Posix.read(moved, mut byte)? == 1 && byte[0] == 'y'
+        close_file(moved)
+        close_file(pipe.1)
+    }
+}
+
+test "the relink lock is shared by those that hold it so, and its directory is made" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-relink")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/nested/.relink.lock"
+        let first = ams_sweep.try_shared_lock(path)?
+        let second = ams_sweep.try_shared_lock(path)?
+        assert first.is_some() && second.is_some()
+        let builds = ams_sweep.open_file(path, std.os.O_RDONLY, 0)?
+        let refused = try ams_sweep.Posix.flock(builds, 2 | 4)
+        assert refused.is_err()
+        if move first is .Some(lock) { lock.release() }
+        if move second is .Some(lock) { lock.release() }
+        ams_sweep.Posix.flock(builds, 2 | 4)?
+        assert ams_sweep.try_shared_lock(path)?.is_none()
+        close_file(builds)
+        let last = ams_sweep.try_shared_lock(path)?
+        assert last.is_some()
+        if move last is .Some(lock) { lock.release() }
+    }
+}
+
+test "an input that another process holds unread is given up once the kernel's grace is over" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-held-input")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let watch = RunWatch.new()
+        defer watch.release()
+        // The shell exits at once, and the `sleep` it leaves keeps the read end of the input open. A shell may start a background command with no input of its own, so the `sleep` takes it from another descriptor.
+        std.sys.write_text("${dir.path()}/kernel.sh", "#!/bin/sh\nexec 3<&0\nsleep 6 <&3 3<&- >/dev/null 2>&1 &\necho $! >\"$0.pid\"\n")?
+        ams_sweep.set_mode("${dir.path()}/kernel.sh", 0o755)?
+        let limits = RunLimits { kernel: 20_000_000_000, relink: 20_000_000_000, grace: 300_000_000 }
+        // More than a pipe holds.
+        let stdin = LabeledInput { label: "the rows", input: .Bytes { bytes: std.bytes.of_str("x".repeat(1 << 20)) } }
+        let began = std.sys.Clock.now()
+        let asked = try ask_kernel(KernelQuestion { verb: "replay-emitted", kernel: "${dir.path()}/kernel.sh", relink_lock: "${dir.path()}/relink.lock", limits, allocator: false, timings: false, finds: false }, [], .Some(move stdin), { _ => [] }, watch)
+        let took = std.sys.Clock.now() - began
+        ams_sweep.kill_unit(std.num.parse_i64(std.sys.Fs.read_text("${dir.path()}/kernel.sh.pid")?.trim())?.to_i32())
+        assert asked is .Err(.Failed { message }) && message == "the kernel exited and something still holds its pipes open after 0.3 seconds"
+        assert took < 4_000_000_000
+    }
+}

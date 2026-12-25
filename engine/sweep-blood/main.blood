@@ -1,0 +1,152 @@
+// The sweep's command line. An answer goes to standard output and nothing else does; a usage error exits 2, and a run that fails exits 1 with one line on standard error.
+//
+// `shape` reads one text a line, its code points in hexadecimal with spaces between, and answers a line for each: its slots in the buffer's order with tabs between, each `<glyph id>:<cluster>:<x advance>:<x offset>:<y offset>`. `--no-kern` turns the font's kerning off. `harfbuzz-version` answers the version of the HarfBuzz that is linked. The head of the file that runs any other command describes it.
+namespace ams_sweep
+
+priv const USAGE: str = "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]\n       ams-sweep harfbuzz-version\n       ams-sweep sweep-font <spec> <facts> <font> (--max-length=N [--last=U+E650] [--triggers=U+E650,U+E652]... | --texts=<texts>) [--features=a,b] [--settle-features=a,b] [--memo-windows=N] [--config=default] [--candidacy-prospect] [--follower-prefer-slots-off] [--progress] [--cache-stats] [--lifeline=<path>]\n       ams-sweep sweep-run <request> [--lifeline=<path>] [--plan]\n       ams-sweep review-corpus <request> [--threads=N] [--lifeline=<path>]\n       ams-sweep snapshot-take <request> [--lifeline=<path>]\n       ams-sweep snapshot-load <directory>\n       ams-sweep snapshot-install <directory> <home> [--lifeline=<path>]\n       ams-sweep accept-sweep <request> [--threads=N] [--lifeline=<path>]\n       ams-sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]\n       ams-sweep review-status <request>\n       ams-sweep accept-apply <request> [--lifeline=<path>] [--now=STAMP]\n       ams-sweep check-pins <root> [--pages=site/index.html,site/the-manual.html] [--senior=<font>] [--glyph-facts=<facts>] [--glyphs-only] [--junior=<font>] [--skip-reason=junior:<reason>]\n       ams-sweep parse-glyph-names <names>\n       ams-sweep check-texts <font> <requests> [--glyph-facts=<facts>] [--glyphs-only]\n       ams-sweep check-inventory <font> <inventory> [--copies=<path>] [--overlay=ss10]"
+
+/// Reads a file, or standard input for `-`.
+pub fn read_text_input(path: str) -> str needs { std.sys.Host } fails { SweepError } {
+    ams_kernel.read_input(path) catch { ams_kernel.RunError { message, .. } => fail sweep_failure(message) }
+}
+
+/// Writes an answer to standard output.
+pub fn write_answer(text: str) needs { std.sys.Stdio } fails { SweepError } {
+    ams_kernel.write_out(text) catch { ams_kernel.RunError { message, .. } => fail sweep_failure(message) }
+}
+
+/// What `shape` is asked for.
+priv struct ShapePlan {
+    font: str,
+    texts: str,
+    features: Vec<str>,
+    kern: bool,
+}
+
+/// The names of a list flag, or None for an empty list or an empty name.
+pub fn name_list(list: str) -> Option<Vec<str>> {
+    let names = list.split(",")
+    for name in names { if name.is_empty() { return .None } }
+    .Some(names)
+}
+
+/// Reads the arguments of `shape`, or answers None for a usage error.
+priv fn plan_shape(rest: [str]) -> Option<ShapePlan> {
+    let positionals: Vec<str> = []
+    let features: Option<Vec<str>> = .None
+    let kern = true
+    for argument in rest {
+        if argument == "--no-kern" {
+            kern = false
+        } else if argument.starts_with("--features=") {
+            if features.is_some() { return .None }
+            let .Some(names) = name_list(argument["--features=".len()..argument.len()].clone()) else { return .None }
+            features = .Some(names.clone())
+        } else if argument.starts_with("--") {
+            return .None
+        } else {
+            positionals.push(argument.clone())
+        }
+    }
+    if positionals.len() != 2 { return .None }
+    .Some(ShapePlan { font: positionals[0].clone(), texts: positionals[1].clone(), features: features ?? [], kern })
+}
+
+/// About how many bytes of an answer are kept in one piece.
+priv const ANSWER_PART: u64 = 262_144
+
+/// Shapes each line of a text file and writes a line of slots for it.
+priv fn shape_texts(plan: ShapePlan) needs { std.sys.Host, Harfbuzz } fails { SweepError } {
+    let shaper = Shaper.open(plan.font, .MonotoneCharacters)?
+    let off: Vec<str> = if plan.kern { [] } else { ["kern"] }
+    let features = features_of(plan.features, off)?
+    let text: Vec<u32> = []
+    let glyphs: Vec<Glyph> = []
+    // The answer is written only once every text has shaped. It is kept in parts, since a text that grows is copied whole and a part is not.
+    let parts: Vec<str> = []
+    let out: str = ""
+    let number: u64 = 0
+    let input = read_text_input(plan.texts)?
+    let start: u64 = 0
+    while start < input.len() {
+        let (end, next) = line_end(input, start)
+        number += 1
+        read_codepoints(input[start..end], mut text) catch { SweepError { message } => fail sweep_failure("${plan.texts} line $number: $message") }
+        shaper.shape(text, features, mut glyphs)?
+        for at in 0..glyphs.len() {
+            let glyph = glyphs[at]
+            if at > 0 { out.push("\t") }
+            out.push("${glyph.id}:${glyph.cluster}:${glyph.x_advance}:${glyph.x_offset}:${glyph.y_offset}")
+        }
+        out.push("\n")
+        start = next
+        if out.len() >= ANSWER_PART {
+            parts.push(std.mem.replace(mut out, ""))
+            out.reserve(ANSWER_PART + 4096)
+        }
+    }
+    for part in parts { write_answer(part)? }
+    write_answer(out)?
+}
+
+/// Runs a command, or answers None for a usage error.
+priv fn dispatch(command: str, rest: [str]) -> Option<u8> needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix } fails { SweepError } {
+    match command {
+        "shape" => {
+            let .Some(plan) = plan_shape(rest) else { return .None }
+            shape_texts(plan)?
+        },
+        "check-pins" => { if !run_check_pins(rest)? { return .None } },
+        "parse-glyph-names" => { if !run_parse_glyph_names(rest)? { return .None } },
+        "check-texts" => { if !run_check_texts(rest)? { return .None } },
+        "check-inventory" => { if !run_check_inventory(rest)? { return .None } },
+        "sweep-run" => { return sweep_run(rest)? },
+        "sweep-font" => { return sweep_font(rest)? },
+        "snapshot-take" => { return snapshot_take(rest)? },
+        "snapshot-load" => { return snapshot_load(rest)? },
+        "snapshot-install" => { return snapshot_install(rest)? },
+        "review-corpus" => { return review_corpus(rest)? },
+        "accept-apply" => { return accept_apply(rest)? },
+        "accept-sweep" => { return accept_sweep(rest)? },
+        "land" => { return land_command(rest)? },
+        "review-status" => { return review_status(rest)? },
+        "harfbuzz-version" => {
+            if !rest.is_empty() { return .None }
+            write_answer("${harfbuzz_version()}\n")?
+        },
+        _ => { return .None },
+    }
+    .Some(0)
+}
+
+/// The arguments, or None when one of them is not Unicode.
+priv fn unicode_arguments(raw: [std.bytes.Bytes]) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    for argument in raw { out.push(argument.to_str() catch { std.Malformed { .. } => { return .None } }) }
+    .Some(out)
+}
+
+priv fn run(arguments: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix } {
+    let outcome: Result<Option<u8>, SweepError> = if arguments.is_empty() { .Ok(.None) } else { try dispatch(arguments[0], arguments[1..]) }
+    match outcome {
+        .Ok(ended) => {
+            if ended is .Some(status) { return status }
+            std.sys.Stdio.eprintln(USAGE)
+            2
+        },
+        .Err(error) => {
+            std.sys.Stdio.eprintln("ams-sweep: ${error.message}")
+            1
+        },
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        // A write to a pipe that nothing reads fails with a message of its own, in place of ending the process.
+        std.sys.Process.ignore_sigpipe()
+        open_missing_streams()
+        // An argument that is not Unicode is a usage mistake whatever the others are.
+        run(unicode_arguments(std.os.args_bytes()) ?? [])
+    }
+}

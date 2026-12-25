@@ -1,0 +1,251 @@
+// The tests of what a run's parts share: the glyph chain's waits and writes, what a run that ends early removes, and the reds. Whole runs are in `run_whole_tests.blood`.
+namespace ams_build
+
+test "a configuration is read once its own head is committed, and not before" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix } {
+        let watch = RunWatch.new()
+        defer watch.release()
+        let links = RunLinks.new()
+        defer links.release()
+        let reached = std.sync.Channel.new<str>(4)
+        defer std.sync.Channel.release(move reached)
+        let seen: Vec<str> = []
+        scope {
+            let reading = fork {
+                for config in ["default", "ss03"] {
+                    let name = if (try links.ready(watch, config)).is_ok() { config.clone() } else { "given up" }
+                    let _ = reached.send(name)
+                }
+            }
+            for commits in ["", "default", "ss03"] {
+                if commits != "" { links.committed(commits) }
+                // What was committed is read at once, and nothing after it.
+                for limit in [5_000_000_000u64, 100_000_000] {
+                    if commits == "" && limit > 100_000_000 { continue }
+                    let read = reached.recv_timeout(limit).ok() ?? "none"
+                    seen.push(read)
+                }
+            }
+            links.give_up()
+            std.tasks.Task.join_ok(move reading)
+        }
+        assert seen == ["none", "default", "none", "ss03", "none"]
+    }
+}
+
+test "a wait for a head ends with the commits or the run" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix } {
+        for gives_up in [false, true] {
+            let watch = RunWatch.new()
+            defer watch.release()
+            let links = RunLinks.new()
+            defer links.release()
+            let ended = scope {
+                let waiting = fork { try links.ready(watch, "ss03") }
+                std.sys.Clock.sleep(std.time.millis(50))
+                if gives_up { links.give_up() } else { links.commits_ended() }
+                std.tasks.Task.join_ok(move waiting)
+            }
+            let message = if gives_up { "the run gave the glyph chain up" } else { "ss03's windows head was never committed" }
+            assert ended is .Err(error) && error.message == message
+        }
+    }
+}
+
+test "a failure after the last commit ends both branches" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let watch = RunWatch.new()
+        defer watch.release()
+        let links = RunLinks.new()
+        defer links.release()
+        watch.begin()?
+        links.committed("default")
+        links.ready(watch, "default")?
+        links.go_on(watch)?
+        let kernels = watch.branch()
+        defer kernels.release()
+        let first = kernels.branch()
+        defer first.release()
+        let second = kernels.branch()
+        defer second.release()
+        let one = start_watched(first, "sleep 60", -1)?
+        let other = start_watched(second, "sleep 60", -1)?
+        give_all_up(kernels, links)
+        assert (try links.go_on(watch)).is_err() && (try links.ready(watch, "default")).is_err()
+        assert ended_with(first, one)? == -9 && ended_with(second, other)? == -9
+        let refused = try first.check()
+        assert refused is .Err(why) && why == .GivenUp
+        watch.check()?
+    }
+}
+
+/// How a run ends for its glyph chain.
+priv enum ChainEnd { GivenUp, Stopped, Withdrawn }
+
+test "the glyph chain writes only while the run goes on" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        for end in [ChainEnd.GivenUp, ChainEnd.Stopped, ChainEnd.Withdrawn] {
+            let dir = std.r#test.TempDir.with_prefix("ams-run-puts")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let watch = RunWatch.new()
+            defer watch.release()
+            let links = RunLinks.new()
+            defer links.release()
+            let lines = RunLines { timings: true, limit: 1_000_000_000 }
+            watch.begin()?
+            let tsv = "${dir.path()}/kern.tsv"
+            let last = "${dir.path()}/pipeline_summary.json"
+            provide { AfterHost.InRun(links, watch, lines) } {
+                AfterHost.go_on()?
+                AfterHost.put(tsv, "one\n")?
+                AfterHost.put("${dir.path()}/readback_summary.json", "{}\n")?
+                // The last file is only kept.
+                AfterHost.put(last, "{}\n")?
+                assert !std.sys.Fs.exists(last)? && links.chain.with_mutex { mut state => state.last.clone() } == .Some((last.clone(), "{}\n"))
+                assert watch.kept.with_mutex { mut names => names.clone() } == ["readback_summary.json"]
+                match end {
+                    .GivenUp => links.give_up(),
+                    .Stopped => { let _ = watch.stop(15) },
+                    .Withdrawn => { assert watch.withdraw().is_empty() },
+                }
+                assert (try AfterHost.go_on()).is_err() && (try AfterHost.put(tsv, "two\n")).is_err()
+                assert (try AfterHost.put_uncounted("${dir.path()}/kern-inventory.json", "{}\n")).is_err()
+            }
+            assert names_held(dir.path()) == ["kern.tsv", "readback_summary.json"] && std.sys.Fs.read_text(tsv)? == "one\n"
+        }
+    }
+}
+
+test "a file of the parting has no name that is read until the run replaces it, and is then the file it was" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-run-aside")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let watch = RunWatch.new()
+        defer watch.release()
+        let paths: Vec<str> = []
+        for name in RUN_WITHDRAWN { paths.push("${dir.path()}/$name") }
+        put_text(paths[0], "{}\n")?
+        // What a run that was killed set aside, where nothing has the name since.
+        put_text("${paths[1]}$ASIDE_SUFFIX", "{}\n")?
+        put_text("${dir.path()}/$KERN_CLASSES", "{}\n")?
+        let was = stat_there(paths[0])
+        watch.parting(paths)
+        assert names_held(dir.path()) == [KERN_CLASSES, "$PIPELINE_SUMMARY$ASIDE_SUFFIX"]
+        watch.parts_with("${dir.path()}/$KERN_CLASSES")
+        assert names_held(dir.path()) == ["$KERN_CLASSES$ASIDE_SUFFIX", "$PIPELINE_SUMMARY$ASIDE_SUFFIX"]
+        for name in [PIPELINE_SUMMARY, READBACK_SUMMARY, REPLAY_SUMMARY] { watch.put_back(name) }
+        assert names_held(dir.path()) == ["$KERN_CLASSES$ASIDE_SUFFIX", PIPELINE_SUMMARY]
+        let (.Some(before), .Some(after)) = (was, stat_there(paths[0])) else { assert false }
+        assert before.inode == after.inode && before.modified.ns == after.modified.ns
+        assert watch.withdraw().is_empty() && names_held(dir.path()).is_empty()
+    }
+}
+
+test "a withdrawal leaves what the run put there, and tells what it could not remove" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-run-withdrawn")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let watch = RunWatch.new()
+        defer watch.release()
+        let paths: Vec<str> = []
+        for name in RUN_WITHDRAWN { paths.push("${dir.path()}/$name") }
+        for name in [PIPELINE_SUMMARY, WITNESS_SUMMARY, REPLAY_SUMMARY, "kern.tsv"] { put_text("${dir.path()}/$name", "{}\n")? }
+        watch.parting(paths)
+        put_text("${dir.path()}/$READBACK_SUMMARY", "{}\n")?
+        watch.kept.with_mutex { mut names => names.push(READBACK_SUMMARY.clone()) }
+        ams_sweep.make_directories("${dir.path()}/$PIPELINE_SUMMARY")?
+        put_text("${dir.path()}/$EMITTED_SUMMARY", "{}\n")?
+        assert RUN_WITHDRAWN[0] == PIPELINE_SUMMARY && !watch.is_over()
+        // The one that cannot be removed leaves the ones after it to be.
+        let left = watch.withdraw()
+        assert left.len() == 1 && left[0].0 == "${dir.path()}/$PIPELINE_SUMMARY" && watch.is_over()
+        assert names_held(dir.path()) == ["kern.tsv", PIPELINE_SUMMARY, READBACK_SUMMARY, REPLAY_SUMMARY]
+    }
+}
+
+test "a font of an earlier build is left without its kern assignment" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        // Whether the heads may be this run's, and whether the fonts are.
+        for told in [(false, false), (true, false), (true, true)] {
+            let dir = std.r#test.TempDir.with_prefix("ams-run-classes")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let path = "${dir.path()}/$KERN_CLASSES"
+            put_text(path, "{}\n")?
+            let watch = RunWatch.new()
+            defer watch.release()
+            watch.parting([])
+            if told.0 { watch.parts_with(path) }
+            if told.1 { fonts_are_the_runs(watch) }
+            assert watch.withdraw().is_empty() && std.sys.Fs.exists(path)? == (!told.0 || told.1)
+        }
+    }
+}
+
+priv fn passed_answer() -> RunAnswer {
+    let answer = RunAnswer.none()
+    for part in RUN_PARTS { answer.came_to(part, .Passed) }
+    answer
+}
+
+test "a stage that did not pass is a red, though nothing told one" {
+    let whole = passed_answer()
+    whole.hold_to_its_stages(true)
+    assert whole.red.is_none()
+    for part in RUN_PARTS {
+        for came_to in [GateStage.NotRun, GateStage.Refused, GateStage.Failed] {
+            let answer = passed_answer()
+            answer.came_to(part, came_to)
+            // The outgoing check is held only to a run that was asked for it.
+            answer.hold_to_its_stages(part != .Outgoing)
+            if part == .Outgoing {
+                assert answer.red.is_none()
+                answer.hold_to_its_stages(true)
+            }
+            assert answer.red is .Some(red) && red.part == part && red.class.is_none() && red.message == "the run ended with nothing red and its ${part.name()} stage ${came_to.name()}"
+            answer.red = .Some(failed_red(.GlyphChain, "told"))
+            answer.hold_to_its_stages(true)
+            assert answer.red is .Some(red) && red.message == "told"
+        }
+    }
+}
+
+test "of two reds the first noted is the run's, and each is what its own stage came to" {
+    let answer = RunAnswer.none()
+    answer.goes_red(failed_red(.Packing, "a"))
+    answer.goes_red(found_red(.Replay, "SystemExit", "b"))
+    assert answer.red is .Some(red) && red.part == .Packing && red.message == "a"
+    assert answer.stages == [.NotRun, .NotRun, .Failed, .Refused, .NotRun, .NotRun, .NotRun]
+}
+
+priv fn gates_that(chain: Option<str>, replay: GateStage, emitted: Option<str>) -> GatesEnded {
+    let ended = GatesEnded.none()
+    if chain is .Some(message) { ended.chain = .Some(.Failed { failure: run_failure(message) }) }
+    if emitted is .Some(message) { ended.emitted = .Some(.Failed { failure: run_failure(message) }) }
+    ended.stages.replay = replay
+    ended
+}
+
+priv fn told_red(move ended: GatesEnded) -> (str, str) {
+    let gates = ended
+    let red = gates_red(mut gates)
+    if red is .Some(found) { (found.part.name(), found.message.clone()) } else { ("", "") }
+}
+
+test "the gates' red is the first stage's" {
+    assert told_red(gates_that(.Some("a"), .Failed, .Some("b"))) == ("replay", "a")
+    assert told_red(gates_that(.Some("a"), .Passed, .Some("b"))) == ("witnesses", "a")
+    assert told_red(gates_that(.None, .Passed, .Some("b"))) == ("shipped_order", "b")
+    assert told_red(gates_that(.None, .Passed, .None)) == ("", "")
+}
+
+test "the answer of a run that ended before its tables holds every member" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let answer = RunAnswer.none()
+        answer.goes_red(RunRed { part: .Outgoing, class: .Some("OutgoingError"), bucket: .Some("stance"), message: "m", issues: .Some([ams_kernel.KernIssue { code: "E", message: "one" }]) })
+        answer.outgoing = .Some(.Refused { refusal: OutgoingRefusal { class: "OutgoingError", bucket: .Some("stance"), message: "m" } })
+        answer.phases = [AfterPhase { name: "glyph_chain", took: 1_499_600, peaks: RunPeaks { resident: .Some(5), footprint: .None } }]
+        let text = answer.text()
+        assert text.starts_with("{\"format\":\"ams-run-build/1\",\"red\":{\"stage\":\"outgoing\",\"class\":\"OutgoingError\",\"bucket\":\"stance\",\"message\":\"m\",\"issues\":[[\"E\",\"one\"]]},\"stages\":{\"outgoing\":\"refused\",\"tables\":\"not run\",\"packing\":\"not run\",\"replay\":\"not run\",\"witnesses\":\"not run\",\"shipped_order\":\"not run\",\"glyph_chain\":\"not run\"},\"replaced\":false,\"summary\":null,\"outgoing\":{\"mappings\":null,\"windows\":null},\"tables\":null,\"lines\":[],\"phases\":[{\"name\":\"glyph_chain\",\"milliseconds\":1,\"resident\":5,\"footprint\":null}],\"peaks\":{\"outgoing\":null,\"tables\":null,\"replay\":null,\"witnesses\":null,\"walks\":{},\"driver\":{")
+        assert text.ends_with(",\"pending\":null}")
+    }
+}

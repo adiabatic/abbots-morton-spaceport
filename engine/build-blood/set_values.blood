@@ -1,0 +1,268 @@
+// A spec's document as values held once each, so that two equal values are one number and a changed copy of a value shares all that did not change. The check of the derived spec compares thousands of records under every combination of the sets, and works on these.
+//
+// A value is the id of a list of words in one pool: what kind of value it is, and then a text's symbol, an integer's two halves, a list's items, or a mapping's keys and values by turns. Two mappings are equal whatever the order of their keys, so each value also knows the one id that every value equal to it has in common.
+namespace ams_build
+
+priv const WORD_NULL: u32 = 0
+priv const WORD_FALSE: u32 = 1
+priv const WORD_TRUE: u32 = 2
+priv const WORD_INT: u32 = 3
+priv const WORD_TEXT: u32 = 4
+priv const WORD_LIST: u32 = 5
+priv const WORD_MAP: u32 = 6
+
+/// The null value, which a field that is not there reads as.
+pub const VALUE_NULL: u32 = 1
+
+/// The values of one or more documents, and their texts.
+pub struct ValuePool {
+    /// Each value's words. Id 0 is no value.
+    priv words: ams_kernel.ListPool<u32>,
+    /// By value, the id of the equal value whose mappings are sorted by key.
+    priv plain: Vec<u32>,
+    pub texts: ams_kernel.Interner,
+}
+
+pub fn ValuePool.new() -> ValuePool {
+    let pool = ValuePool { words: ams_kernel.ListPool.new(), plain: [0], texts: ams_kernel.Interner.new() }
+    let null = pool.keep([WORD_NULL])
+    assert null == VALUE_NULL
+    pool
+}
+
+/// The id of a value with these words.
+priv fn ValuePool.keep(mut pool: ValuePool, words: [u32]) -> u32 {
+    let id = pool.words.intern(words)
+    if id.to_u64() < pool.plain.len() { return id }
+    pool.plain.push(id)
+    if words[0] == WORD_LIST {
+        let changed = false
+        let other: Vec<u32> = [WORD_LIST]
+        for at in 1..words.len() {
+            let item = pool.plain[words[at]]
+            if item != words[at] { changed = true }
+            other.push(item)
+        }
+        if changed {
+            let same = pool.keep(other)
+            pool.plain[id] = same
+        }
+    } else if words[0] == WORD_MAP {
+        let changed = false
+        let entries: Vec<(u32, u32)> = []
+        for at in 0..(words.len() - 1) / 2 {
+            let value = pool.plain[words[at * 2 + 2]]
+            if value != words[at * 2 + 2] || (at > 0 && words[at * 2 - 1] > words[at * 2 + 1]) { changed = true }
+            entries.push((words[at * 2 + 1], value))
+        }
+        if changed {
+            entries.sort_by() { a, b => a.0.cmp(b.0) }
+            let other: Vec<u32> = [WORD_MAP]
+            for entry in entries {
+                other.push(entry.0)
+                other.push(entry.1)
+            }
+            let same = pool.keep(other)
+            pool.plain[id] = same
+        }
+    }
+    id
+}
+
+/// Whether two values are equal, whatever the order of the keys in them.
+pub fn ValuePool.eq(pool: ValuePool, a: u32, b: u32) -> bool { pool.plain[a] == pool.plain[b] }
+
+priv fn ValuePool.word(pool: ValuePool, value: u32, at: u64) -> u32 { pool.words.get(value)[at] }
+
+pub fn ValuePool.is_null(pool: ValuePool, value: u32) -> bool { value == VALUE_NULL }
+
+pub fn ValuePool.is_list(pool: ValuePool, value: u32) -> bool { pool.word(value, 0) == WORD_LIST }
+
+pub fn ValuePool.is_map(pool: ValuePool, value: u32) -> bool { pool.word(value, 0) == WORD_MAP }
+
+/// The symbol of a text, or none for any other value.
+pub fn ValuePool.symbol(pool: ValuePool, value: u32) -> Option<ams_kernel.Sym> {
+    if pool.word(value, 0) == WORD_TEXT { .Some(ams_kernel.Sym { id: pool.word(value, 1) }) } else { .None }
+}
+
+/// A text, or an empty one for any other value.
+pub fn ValuePool.text(pool: ValuePool, value: u32) -> str { if pool.symbol(value) is .Some(symbol) { pool.texts.resolve(symbol).to_owned() } else { "" } }
+
+/// Whether the value is this text.
+pub fn ValuePool.is(pool: ValuePool, value: u32, text: str) -> bool { if pool.symbol(value) is .Some(symbol) { pool.texts.resolve(symbol) == text } else { false } }
+
+/// An integer, or none for any other value.
+pub fn ValuePool.int(pool: ValuePool, value: u32) -> Option<i64> {
+    if pool.word(value, 0) != WORD_INT { return .None }
+    .Some((pool.word(value, 1).to_u64() << 32 | pool.word(value, 2).to_u64()).cast_signed())
+}
+
+/// How many items a list has, or keys a mapping, and 0 for any other value.
+pub fn ValuePool.len(pool: ValuePool, value: u32) -> u64 {
+    let words = pool.words.get(value)
+    if words[0] == WORD_LIST { words.len() - 1 } else if words[0] == WORD_MAP { (words.len() - 1) / 2 } else { 0 }
+}
+
+/// A list's item.
+pub fn ValuePool.item(pool: ValuePool, list: u32, at: u64) -> u32 { pool.word(list, at + 1) }
+
+/// The key of a mapping's entry.
+pub fn ValuePool.key(pool: ValuePool, map: u32, at: u64) -> ams_kernel.Sym { ams_kernel.Sym { id: pool.word(map, at * 2 + 1) } }
+
+/// The value of a mapping's entry.
+pub fn ValuePool.value(pool: ValuePool, map: u32, at: u64) -> u32 { pool.word(map, at * 2 + 2) }
+
+/// The place in a value's words of what a mapping holds under a key, or none.
+priv fn ValuePool.place(pool: ValuePool, map: u32, key: ams_kernel.Sym) -> Option<u64> {
+    let words = pool.words.get(map)
+    if words[0] != WORD_MAP { return .None }
+    let at: u64 = 1
+    while at < words.len() {
+        if words[at] == key.id { return .Some(at + 1) }
+        at += 2
+    }
+    .None
+}
+
+/// What a mapping holds under a symbol, or none where it lacks the key or is no mapping.
+pub fn ValuePool.held(pool: ValuePool, map: u32, key: ams_kernel.Sym) -> Option<u32> { if pool.place(map, key) is .Some(at) { .Some(pool.word(map, at)) } else { .None } }
+
+/// What a mapping holds under `key`, or none where it lacks the key or is no mapping.
+pub fn ValuePool.find(pool: ValuePool, map: u32, key: str) -> Option<u32> {
+    let .Some(symbol) = pool.texts.find(key) else { return .None }
+    pool.held(map, symbol)
+}
+
+/// What a mapping holds under `key`, or null where it lacks the key or is no mapping.
+pub fn ValuePool.get(pool: ValuePool, map: u32, key: str) -> u32 { pool.find(map, key) ?? VALUE_NULL }
+
+/// What the mappings along a path hold, each under the next key.
+pub fn ValuePool.at(pool: ValuePool, map: u32, path: [str]) -> u32 {
+    let found = map
+    for key in path { found = pool.get(found, key) }
+    found
+}
+
+/// The items of a list.
+pub fn ValuePool.items(pool: ValuePool, list: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for at in 0..pool.len(list) { out.push(pool.item(list, at)) }
+    out
+}
+
+/// The text of a symbol.
+pub fn ValuePool.of_symbol(mut pool: ValuePool, symbol: ams_kernel.Sym) -> u32 { pool.keep([WORD_TEXT, symbol.id]) }
+
+/// A list of these values.
+pub fn ValuePool.list(mut pool: ValuePool, items: [u32]) -> u32 {
+    let words: Vec<u32> = Vec.with_capacity(items.len() + 1)
+    words.push(WORD_LIST)
+    for item in items { words.push(item) }
+    pool.keep(words)
+}
+
+/// A mapping of these keys to these values, in this order.
+pub fn ValuePool.map(mut pool: ValuePool, entries: [(ams_kernel.Sym, u32)]) -> u32 {
+    let words: Vec<u32> = Vec.with_capacity(entries.len() * 2 + 1)
+    words.push(WORD_MAP)
+    for entry in entries {
+        words.push(entry.0.id)
+        words.push(entry.1)
+    }
+    pool.keep(words)
+}
+
+/// A copy of a mapping with another value under a key that it holds.
+pub fn ValuePool.with_held(mut pool: ValuePool, map: u32, key: ams_kernel.Sym, value: u32) -> u32 {
+    let .Some(at) = pool.place(map, key) else { return map }
+    if pool.word(map, at) == value { return map }
+    let words = pool.words.get(map).to_vec()
+    words[at] = value
+    pool.keep(words)
+}
+
+/// A copy of a mapping with another value under `key`, which it holds.
+pub fn ValuePool.with(mut pool: ValuePool, map: u32, key: str, value: u32) -> u32 {
+    let .Some(symbol) = pool.texts.find(key) else { return map }
+    pool.with_held(map, symbol, value)
+}
+
+/// A copy of a list with another first item.
+pub fn ValuePool.with_first(mut pool: ValuePool, list: u32, value: u32) -> u32 {
+    let words = pool.words.get(list).to_vec()
+    words[1] = value
+    pool.keep(words)
+}
+
+priv fn ValuePool.read(mut pool: ValuePool, doc: ams_kernel.Json, node: u32) -> u32 {
+    match doc.kind(node) {
+        .Null => VALUE_NULL,
+        .False => pool.keep([WORD_FALSE]),
+        .True => pool.keep([WORD_TRUE]),
+        .Number => {
+            // A spec writes each of its numbers from an `i64`.
+            let number: i64 = std.num.parse_i64(doc.text(node).to_owned()) catch { std.Malformed { .. } => assert false, std.Overflow { .. } => assert false }
+            let bits = number.cast_unsigned()
+            pool.keep([WORD_INT, (bits >> 32).to_u32(), (bits & 0xFFFF_FFFF).to_u32()])
+        }
+        .String => {
+            let symbol = pool.texts.intern(doc.text(node).to_owned())
+            pool.of_symbol(symbol)
+        }
+        .Array => {
+            let words: Vec<u32> = [WORD_LIST]
+            for at in 0..doc.len(node) { words.push(pool.read(doc, doc.item(node, at))) }
+            pool.keep(words)
+        }
+        .Object => {
+            let words: Vec<u32> = [WORD_MAP]
+            for at in 0..doc.len(node) {
+                words.push(pool.texts.intern(doc.key(node, at).to_owned()).id)
+                words.push(pool.read(doc, doc.value(node, at)))
+            }
+            pool.keep(words)
+        }
+    }
+}
+
+/// A spec as the document its dump is.
+pub fn ValuePool.spec(mut pool: ValuePool, index: ams_kernel.Index) -> u32 {
+    let text = ams_kernel.emit_spec(index.spec)
+    let tried = try ams_kernel.parse_json(text)
+    match tried {
+        .Ok(doc) => pool.read(doc, doc.root),
+        .Err(_error) => {
+            assert false
+            VALUE_NULL
+        }
+    }
+}
+
+/// Appends a value as compact JSON, with only the characters escaped that JSON requires.
+pub fn ValuePool.push_json(pool: ValuePool, value: u32, mut out: str) {
+    match pool.word(value, 0) {
+        WORD_NULL => out.push("null"),
+        WORD_FALSE => out.push("false"),
+        WORD_TRUE => out.push("true"),
+        WORD_INT => out.push_i64(pool.int(value) ?? 0),
+        WORD_TEXT => ams_kernel.push_json_raw_str(mut out, pool.text(value)),
+        WORD_LIST => {
+            out.push("[")
+            for at in 0..pool.len(value) {
+                if at > 0 { out.push(",") }
+                pool.push_json(pool.item(value, at), mut out)
+            }
+            out.push("]")
+        }
+        _ => {
+            out.push("{")
+            for at in 0..pool.len(value) {
+                if at > 0 { out.push(",") }
+                ams_kernel.push_json_raw_str(mut out, pool.texts.resolve(pool.key(value, at)))
+                out.push(":")
+                pool.push_json(pool.value(value, at), mut out)
+            }
+            out.push("}")
+        }
+    }
+}

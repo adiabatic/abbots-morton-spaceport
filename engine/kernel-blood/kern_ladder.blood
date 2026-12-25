@@ -1,0 +1,749 @@
+// The kern inventory's witness search: for every facing pair and every joined group, a text the kernel settles to put two of its cells side by side.
+//
+// The steps run in this order, each over the configurations in request order, and the first text to witness a pair or a group keeps it.
+//
+// 1. The Manual's words, under the first configuration. Every one that settles joins the inventory, whether or not it witnesses anything.
+// 2. The two letters alone. Under the first configuration every rune pair is typed, because the facing pair its two letters settle to there represents the rune pair. Under another one, only the rune pairs that still wait for something are.
+// 3. The two letters with a letter before, after or on both sides, taken from the join rows of the configuration, in rounds that try more letters each (`CONTEXT_WIDTHS`).
+// 4. For a pair a ZWNJ separates, a word that ends in its leading cell, a ZWNJ, and a word that starts with its following cell.
+// 5. For a pair the overlay reaches, its two letters under the first overlay configuration, which settles nothing: each letter is its ss10 copy.
+//
+// A pair or a group that no step reaches has no text, and the document shows its first pair of cells instead.
+//
+// The table `every-set` is no configuration. What it alone holds is looked for under the combinations of sets that have no table of their own: steps 2 and 3 after the configurations' own, and step 4 after theirs. The letters of context come from that table's rows, and what a combination's text settles to has to be among its breaks and joins.
+//
+// A settlement that shows two cells the tables do not set side by side is refused, with a message that names the text.
+namespace ams_kernel
+
+/// How many letters before and after each round of step 3 tries, and how many cell pairs of each facing pair or joined group.
+priv const CONTEXT_WIDTHS: [u64; 3] = [2, 6, 20]
+priv const CONTEXT_MEMBERS: u64 = 4
+/// How many letters step 4 tries on the far side of a cell, and how many cell pairs of each facing pair.
+priv const ZWNJ_WIDTH: u64 = 20
+priv const ZWNJ_MEMBERS: u64 = 8
+/// How many letters of context any step reads for one cell.
+priv const NEIGHBORS_KEPT: u64 = 20
+
+/// Stands for no text, table or cell pair in a list of numbers.
+priv const NOWHERE: u32 = 0xFFFF_FFFF
+
+/// Why an inventory stops. A refusal is an answer of the command; anything else fails the run.
+pub struct InventoryFault {
+    pub message: str,
+    pub refusal: bool,
+}
+
+pub fn refused_inventory(message: str) -> InventoryFault { InventoryFault { message: message.clone(), refusal: true } }
+pub fn faulty_inventory(message: str) -> InventoryFault { InventoryFault { message: message.clone(), refusal: false } }
+
+/// What the ladder and the document read: the request with its join tables, its breaks, merged and by how a text reaches them, and the resolution over them.
+pub struct LadderInputs {
+    pub index: view Index,
+    pub collection: view Collection,
+    pub breaks: view Breaks,
+    pub reached: view ReachedBreaks,
+    pub resolution: view Resolution,
+}
+
+/// The step that found a text.
+@derive(Copy, Eq)
+pub enum WitnessSource { Manual, Letters, Context, Zwnj, Overlay }
+
+pub fn WitnessSource.text(source: WitnessSource) -> str {
+    match source {
+        .Manual => "manual",
+        .Letters => "letters",
+        .Context => "context",
+        .Zwnj => "zwnj",
+        .Overlay => "ss10",
+    }
+}
+
+/// The join rows of one stance of a leading rune and one of a following rune at one height: the configurations that hold one, and the cell pairs, by their labels.
+pub struct JoinedGroup {
+    pub lead: Sym,
+    pub lead_stance: Sym,
+    pub follow: Sym,
+    pub follow_stance: Sym,
+    pub height: Sym,
+    pub configs: Vec<u32>,
+    pub members: Vec<(u32, u32)>,
+}
+
+/// A text, and the gap between two of its letters, counted from zero.
+@derive(Copy, Eq)
+pub struct Witness {
+    pub text: u32,
+    pub gap: u32,
+}
+
+/// The facing pair a rune pair's two letters settle to alone under the first configuration, with the two cells.
+@derive(Copy, Eq)
+pub struct Representative {
+    pub lead: Sym,
+    pub follow: Sym,
+    pub pair: u32,
+    pub cells: (u32, u32),
+}
+
+/// The texts of an inventory, each with its slots, what it settles under and the step that found it. A configuration is its place among the collection's, or past them among `Witnesses.combinations`.
+pub struct WitnessTexts {
+    priv points: Vec<u32>,
+    priv point_ends: Vec<u32>,
+    priv slots: Vec<KernSlot>,
+    priv slot_ends: Vec<u32>,
+    pub configs: Vec<u32>,
+    pub sources: Vec<WitnessSource>,
+}
+
+pub fn WitnessTexts.len(t: WitnessTexts) -> u64 { t.configs.len() }
+
+pub fn WitnessTexts.points(t: WitnessTexts, text: u64) -> [u32] from { t } {
+    let start: u64 = if text == 0 { 0 } else { t.point_ends[text - 1].to_u64() }
+    t.points[start..t.point_ends[text].to_u64()]
+}
+
+pub fn WitnessTexts.slots(t: WitnessTexts, text: u64) -> [KernSlot] from { t } {
+    let start: u64 = if text == 0 { 0 } else { t.slot_ends[text - 1].to_u64() }
+    t.slots[start..t.slot_ends[text].to_u64()]
+}
+
+priv fn WitnessTexts.push(mut t: WitnessTexts, points: [u32], slots: [KernSlot], config: u32, source: WitnessSource) {
+    for point in points { t.points.push(point) }
+    t.point_ends.push(t.points.len().to_u32())
+    for slot in slots { t.slots.push(slot) }
+    t.slot_ends.push(t.slots.len().to_u32())
+    t.configs.push(config)
+    t.sources.push(source)
+}
+
+/// What the ladder finds.
+pub struct Witnesses {
+    pub texts: WitnessTexts,
+    /// Each facing pair's witness and each joined group's.
+    pub pairs: Vec<Option<Witness>>,
+    pub groups: Vec<Option<Witness>>,
+    pub representatives: Vec<Representative>,
+    pub joined: Vec<JoinedGroup>,
+    /// The facing pair of each break, by the break's position.
+    pub pair_of: Vec<u32>,
+    /// The cell pairs that join, with the tables that hold each, and the joined group of each by its position there.
+    pub joins: Breaks,
+    pub group_of: Vec<u32>,
+    /// By facing pair, whether some of its breaks is reached in a word, across a ZWNJ and under the overlay.
+    pub reaches: Vec<(bool, bool, bool)>,
+    /// The combinations of sets the tables answer for in `every-set` alone, as `--configs=` names them.
+    pub combinations: Vec<str>,
+    /// How many texts the ladder settled, one counted in each batch it is in, and how long that took.
+    pub settled: u64,
+    pub settling: u64,
+}
+
+pub fn Witnesses.reach(w: Witnesses, pair: u64, reach: Reach) -> bool {
+    match reach {
+        .Word => w.reaches[pair].0,
+        .Zwnj => w.reaches[pair].1,
+        .Overlay => w.reaches[pair].2,
+    }
+}
+
+/// How many facing pairs each step witnessed, by the steps' names in ascending order, `bare` for those with no text. A step that witnessed none is left out.
+pub fn Witnesses.source_counts(w: Witnesses) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    let bare: u64 = 0
+    for held in w.pairs { if held.is_none() { bare += 1 } }
+    if bare > 0 { out.push(("bare", bare)) }
+    for source in [WitnessSource.Context, WitnessSource.Letters, WitnessSource.Manual, WitnessSource.Overlay, WitnessSource.Zwnj] {
+        let count: u64 = 0
+        for held in w.pairs { if held is .Some(found) { if w.texts.sources[found.text] == source { count += 1 } } }
+        if count > 0 { out.push((source.text(), count)) }
+    }
+    out
+}
+
+/// The combinations of sets a request's tables answer for in the table `every-set` alone: every one no table is named for, the fewest sets first, and none without that table.
+pub fn searched_combinations(index: Index, c: Collection) -> Vec<Combination> {
+    let out: Vec<Combination> = []
+    if table_named(c, EVERY_SET).is_none() { return out }
+    for combination in combinations(index) { if table_named(c, combination.token).is_none() { out.push(combination.clone()) } }
+    out
+}
+
+priv fn table_named(c: Collection, token: str) -> Option<u32> {
+    for i in 0..c.request.tables.len() { if c.configs[i] == token { return .Some(i.to_u32()) } }
+    .None
+}
+
+/// Two letters that stand side by side in a text, and whether a ZWNJ is between them.
+@derive(Copy, Eq)
+pub struct LetterGap {
+    pub left: u32,
+    pub right: u32,
+    pub across: bool,
+}
+
+/// Reads the gaps between a text's letters into `gaps`. A boundary other than a ZWNJ is refused.
+pub fn read_gaps(cells: CellSpace, slots: [KernSlot], mut gaps: Vec<LetterGap>) fails { InventoryFault } {
+    gaps.clear()
+    let left: Option<u32> = .None
+    let across: bool = false
+    for slot in slots {
+        let .Some(cell) = slot.as_cell() else {
+            let label = cells.names.resolve(slot.label())
+            if label != ZWNJ_LABEL { fail refused_inventory("a witness text holds the boundary $label; only a ZWNJ may") }
+            across = true
+            continue
+        }
+        if left is .Some(before) { gaps.push(LetterGap { left: before, right: cell, across }) }
+        left = .Some(cell)
+        across = false
+    }
+}
+
+/// Appends the code points a rune is typed with: its own, or its components' for a ligature. A rune or a component with no code point is refused.
+pub fn push_rune_points(index: Index, rune: str, mut out: Vec<u32>) fails { InventoryFault } {
+    let named = index.sym_of(rune)
+    let parts: Vec<Sym> = []
+    if named is .Some(name) {
+        if index.rune(name) is .Some(found) {
+            parts.push(name)
+            if found.sequence is .Some(components) { if !components.is_empty() { parts = components.clone() } }
+        }
+    }
+    if parts.is_empty() { fail faulty_inventory("$rune is no rune of the spec") }
+    for part in parts {
+        let text = index.resolve(part)
+        let point: Option<i64> = .None
+        if index.rune(part) is .Some(found) { point = found.codepoint } else { fail faulty_inventory("$text is no rune of the spec") }
+        let .Some(typed) = point else { fail refused_inventory("$text has no code point, so no text can be typed with it") }
+        if typed < 0 || typed > 0xFFFF_FFFF { fail faulty_inventory("$text's code point $typed is no code point") }
+        out.push(typed.to_u32())
+    }
+}
+
+/// What a batch settles under, and the table whose breaks and joins hold what it settles to: the configuration's own, or `every-set` for a combination.
+@derive(Copy)
+priv struct SettledUnder {
+    config: u32,
+    table: u32,
+}
+
+/// The search's state beside what it has found.
+priv struct WitnessSearch {
+    found: Witnesses,
+    cuts: MarkCuts,
+    /// The table `every-set`, or `NOWHERE`.
+    every: u32,
+    /// How many tables the request has.
+    tables: u64,
+    /// By facing pair and table, whether the table holds one of the pair's breaks in a word, and across a ZWNJ.
+    word_in: Vec<bool>,
+    zwnj_in: Vec<bool>,
+    /// By table and minted cell, the first letters its join rows put before the cell and after it, in row order.
+    before: Vec<Vec<Sym>>,
+    after: Vec<Vec<Sym>>,
+    /// The code points each rune asked about is typed with, by the rune's place in `typed_at`. The first list is empty.
+    typed: Vec<Vec<u32>>,
+    typed_at: Vec<u32>,
+    /// The ss10 source cell typed after the lowered namer dot, which the font draws only before such a letter: the first in rune order of a rune in `SHORTS_CLASS`.
+    short: Option<u32>,
+    gaps: Vec<LetterGap>,
+}
+
+/// The joined groups of a request, in the order of the leading rune's key, its stance, the following rune's key, its stance and the height. The groups that tie keep the order first met, and a group's members come by label.
+priv fn joined_groups(l: LadderInputs, cells: CellSpace, mut joins: Breaks) -> Vec<JoinedGroup> {
+    let request: view KernRequest = l.collection.request
+    let groups: Vec<JoinedGroup> = []
+    let keys = ListPool.new<u32>()
+    // The group of each distinct pair of cells and height.
+    let rows = ListPool.new<u32>()
+    let group_of: Vec<u32> = [0]
+    for config in 0..l.collection.joins.len() {
+        for row in l.collection.joins[config].rows {
+            if row.junction == BREAK { continue }
+            let left = l.collection.cell_of(row.left) ?? 0
+            let right = l.collection.cell_of(row.right) ?? 0
+            joins.add(left, right, config.to_u32())
+            let id = rows.intern([left, right, row.junction.id]).to_u64()
+            if id == group_of.len() {
+                let lead: view KernCell = request.cells[left].cell
+                let follow: view KernCell = request.cells[right].cell
+                let group = keys.intern([lead.rune.id, lead.stance.id, follow.rune.id, follow.stance.id, row.junction.id]) - 1
+                if group.to_u64() == groups.len() {
+                    groups.push(JoinedGroup { lead: lead.rune, lead_stance: lead.stance, follow: follow.rune, follow_stance: follow.stance, height: row.junction, configs: [], members: [] })
+                }
+                groups[group].members.push((left, right))
+                group_of.push(group)
+            }
+            let group = group_of[id]
+            if !groups[group].configs.contains(config.to_u32()) { groups[group].configs.push(config.to_u32()) }
+        }
+    }
+    let order_keys: Map<u32, Vec<i64>> = Map.new()
+    for group in groups {
+        for rune in [group.lead, group.follow] { if !order_keys.contains(rune.id) { order_keys.insert(rune.id, rune_order_key(l.index, request, rune)) } }
+    }
+    let names: Interner = cells.names
+    let by_rune: Vec<(u32, u32)> = []
+    for group in groups { by_rune.push((rank_key(order_keys, group.lead), rank_key(order_keys, group.follow))) }
+    let order: Vec<u32> = []
+    for i in 0..groups.len() { order.push(i.to_u32()) }
+    order.sort_by() { a, b =>
+        let one: view JoinedGroup = groups[a]
+        let two: view JoinedGroup = groups[b]
+        by_rune[a].0.cmp(by_rune[b].0)
+            .then(names.resolve(one.lead_stance).cmp(names.resolve(two.lead_stance)))
+            .then(by_rune[a].1.cmp(by_rune[b].1))
+            .then(names.resolve(one.follow_stance).cmp(names.resolve(two.follow_stance)))
+            .then(names.resolve(one.height).cmp(names.resolve(two.height)))
+    }
+    let out: Vec<JoinedGroup> = []
+    for at in order {
+        let group = groups[at].clone()
+        group.members.sort_by() { a, b => cells.labels[a.0].cmp(cells.labels[b.0]).then(cells.labels[a.1].cmp(cells.labels[b.1])) }
+        out.push(move group)
+    }
+    out
+}
+
+/// How many of the keys sort before a rune's, which two runes with one key share.
+priv fn rank_key(keys: Map<u32, Vec<i64>>, rune: Sym) -> u32 {
+    let own = keys.lookup(rune.id) ?? []
+    let rank: u32 = 0
+    for held in keys.values_view() { if compare_pair_keys(held, own) == .Less { rank += 1 } }
+    rank
+}
+
+priv fn WitnessSearch.new(l: LadderInputs, cells: CellSpace) -> WitnessSearch {
+    let c: view Collection = l.collection
+    let request: view KernRequest = c.request
+    let pairs = l.resolution.pairs.len()
+    let tables = request.tables.len()
+    let pair_of = Vec.filled(l.breaks.len(), 0u32)
+    for i in 0..pairs { for position in l.resolution.members.of(l.resolution.pairs[i].members.to_u64()) { pair_of[position] = i.to_u32() } }
+    let reaches = Vec.filled(pairs, (false, false, false))
+    let word_in = Vec.filled(pairs * tables, false)
+    let zwnj_in = Vec.filled(pairs * tables, false)
+    for (left, right) in l.reached.overlay.pairs { reaches[pair_of[l.breaks.find(left, right) ?? 0]].2 = true }
+    mark_reach(l.breaks, pair_of, l.reached.word, tables, mut word_in)
+    mark_reach(l.breaks, pair_of, l.reached.zwnj, tables, mut zwnj_in)
+    for i in 0..pairs {
+        for table in 0..tables {
+            if word_in[i * tables + table] { reaches[i].0 = true }
+            if zwnj_in[i * tables + table] { reaches[i].1 = true }
+        }
+    }
+    let joins = Breaks.new()
+    let joined = joined_groups(l, cells, mut joins)
+    // A pair of cells two groups hold belongs to the later one.
+    let group_of = Vec.filled(joins.len(), 0u32)
+    for i in 0..joined.len() { for (left, right) in joined[i].members { group_of[joins.find(left, right) ?? 0] = i.to_u32() } }
+    let before: Vec<Vec<Sym>> = Vec.filled(tables * request.minted, [])
+    let after: Vec<Vec<Sym>> = Vec.filled(tables * request.minted, [])
+    for table in 0..tables {
+        for row in c.joins[table].rows {
+            let left = c.cell_of(row.left) ?? 0
+            let right = c.cell_of(row.right) ?? 0
+            keep_neighbor(mut before[table * request.minted + right.to_u64()], cells.rune(left))
+            keep_neighbor(mut after[table * request.minted + left.to_u64()], cells.rune(right))
+        }
+    }
+    let combinations: Vec<str> = []
+    for combination in searched_combinations(l.index, c) { combinations.push(combination.token.clone()) }
+    let groups = joined.len()
+    WitnessSearch {
+        found: Witnesses {
+            texts: WitnessTexts { points: [], point_ends: [], slots: [], slot_ends: [], configs: [], sources: [] }, pairs: Vec.filled(pairs, .None),
+            groups: Vec.filled(groups, .None), representatives: [], joined, pair_of, joins, group_of, reaches, combinations, settled: 0, settling: 0,
+        },
+        cuts: MarkCuts.new(request), every: table_named(c, EVERY_SET) ?? NOWHERE, tables, word_in, zwnj_in, before, after, typed: [[]],
+        typed_at: Vec.filled(cells.names.len() + 1, 0), short: short_source(l), gaps: [],
+    }
+}
+
+/// Marks each facing pair one of these breaks is in, under each of the break's tables.
+priv fn mark_reach(breaks: Breaks, pair_of: Vec<u32>, reached: Breaks, tables: u64, mut marks: Vec<bool>) {
+    for i in 0..reached.len() {
+        let (left, right) = reached.pairs[i]
+        let pair = pair_of[breaks.find(left, right) ?? 0].to_u64()
+        for config in reached.configs(i) { marks[pair * tables + config.to_u64()] = true }
+    }
+}
+
+priv fn keep_neighbor(mut kept: Vec<Sym>, rune: Sym) {
+    if kept.len() == NEIGHBORS_KEPT || kept.contains(rune) { return }
+    kept.push(rune)
+}
+
+priv fn short_source(l: LadderInputs) -> Option<u32> {
+    let request: view KernRequest = l.collection.request
+    let best: Option<u32> = .None
+    let least: Vec<i64> = []
+    for copy in request.ss10 {
+        let rune = request.cells[copy.source].cell.rune
+        if !l.collection.is_short(rune) { continue }
+        let key = rune_order_key(l.index, request, rune)
+        if best.is_some() && compare_pair_keys(key, least) != .Less { continue }
+        best = .Some(copy.source.to_u32())
+        least = key
+    }
+    best
+}
+
+/// The place in `typed` of the code points a rune is typed with, or a kern glyph's in the inventory's marks. A name with none is refused.
+priv fn WitnessSearch.load(mut s: WitnessSearch, l: LadderInputs, rune: Sym) -> u64 fails { InventoryFault } {
+    let known = s.typed_at[rune.id]
+    if known != 0 { return known.to_u64() }
+    let points: Vec<u32> = []
+    for (name, point) in l.collection.request.inventory[0].marks { if name == rune { points.push(point) } }
+    if points.is_empty() { push_rune_points(l.index, l.collection.request.text(rune), mut points)? }
+    s.typed_at[rune.id] = s.typed.len().to_u32()
+    s.typed.push(points)
+    s.typed.len() - 1
+}
+
+/// The place in `typed` of what a text has to hold after a rune for the font to draw it: a letter that lowers the namer dot, after the lowered dot, and nothing after anything else.
+priv fn WitnessSearch.load_tail(mut s: WitnessSearch, l: LadderInputs, rune: Sym) -> u64 fails { InventoryFault } {
+    let .Some(short) = s.short else { return 0 }
+    if l.collection.request.text(rune) != NAMER_DOT_LOWERED_GLYPH { return 0 }
+    s.load(l, l.collection.request.cells[short].cell.rune)?
+}
+
+priv fn add_points(mut text: Vec<u32>, points: [u32]) { for point in points { text.push(point) } }
+
+/// Whether what some tables hold is looked for under `table`: always for a configuration's, and for `every-set` only when no other table holds it.
+priv fn WitnessSearch.sought(s: WitnessSearch, table: u32, configs: [u32]) -> bool {
+    let held: bool = false
+    for config in configs {
+        if config == table { held = true } else if table == s.every { return false }
+    }
+    held
+}
+
+/// [`WitnessSearch.sought`] for a facing pair, over the marks of one reach.
+priv fn WitnessSearch.sought_in(s: WitnessSearch, marks: Vec<bool>, pair: u64, table: u32) -> bool {
+    if !marks[pair * s.tables + table.to_u64()] { return false }
+    if table != s.every { return true }
+    for other in 0..s.tables { if other != table.to_u64() && marks[pair * s.tables + other] { return false } }
+    true
+}
+
+/// The facing pairs with no witness yet that a word reaches under a table.
+priv fn WitnessSearch.waiting_pairs(s: WitnessSearch, table: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for pair in 0..s.found.pairs.len() { if s.found.pairs[pair].is_none() && s.sought_in(s.word_in, pair, table) { out.push(pair.to_u32()) } }
+    out
+}
+
+/// The joined groups with no witness yet that a table holds.
+priv fn WitnessSearch.waiting_groups(s: WitnessSearch, table: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for group in 0..s.found.groups.len() { if s.found.groups[group].is_none() && s.sought(table, s.found.joined[group].configs) { out.push(group.to_u32()) } }
+    out
+}
+
+/// The name of what a text settles under.
+priv fn WitnessSearch.config_text(s: WitnessSearch, l: LadderInputs, config: u32) -> str {
+    let configs = l.collection.configs.len()
+    if config.to_u64() < configs { l.collection.configs[config].clone() } else { s.found.combinations[config.to_u64() - configs].clone() }
+}
+
+/// Settles a batch, which it leaves sorted.
+priv fn ask<S: Settle>(mut s: WitnessSearch, l: LadderInputs, mut cells: CellSpace, mut settler: S, mut texts: KernTexts, config: u32) -> KernAnswers needs { std.sys.Clock } fails { InventoryFault } {
+    let out = KernAnswers.new()
+    if texts.len() == 0 { return out }
+    texts.sort()
+    s.found.settled += texts.len()
+    let since = std.sys.Clock.now()
+    let named = s.config_text(l, config)
+    settle_marked(s.cuts, l.collection, mut settler, l.index, mut cells, texts, named, mut out) catch { KernFault { message } => fail faulty_inventory(message) }
+    s.found.settling += std.sys.Clock.now() - since
+    out
+}
+
+/// Records what a settled text witnesses that nothing has yet, and keeps the text when it witnesses something or is one of the Manual's words. A break in a word witnesses its facing pair when a word reaches the break under the text's table. A break across a ZWNJ does when a ZWNJ reaches it there, and then only in step 4 for a pair that a word reaches too. A join the table does not hold and a break no facing pair holds are refused.
+priv fn WitnessSearch.offer(mut s: WitnessSearch, l: LadderInputs, cells: CellSpace, points: [u32], slots: [KernSlot], under: SettledUnder, source: WitnessSource) fails { InventoryFault } {
+    let at = s.found.texts.len().to_u32()
+    let gaps = std.mem.take(mut s.gaps)
+    read_gaps(cells, slots, mut gaps)?
+    let used: bool = source == .Manual
+    for gap in 0..gaps.len() {
+        let LetterGap { left, right, across } = gaps[gap]
+        let here = Witness { text: at, gap: gap.to_u32() }
+        if cells.exit_live(left) {
+            if across || !s.found.joins.holds(left, right, under.table) {
+                fail refused_inventory("${text_name(points)} joins ${cells.labels[left]} to ${cells.labels[right]}, which no join row of ${s.config_text(l, under.config)} holds")
+            }
+            let group = s.found.group_of[s.found.joins.find(left, right) ?? 0]
+            if s.found.groups[group].is_none() {
+                s.found.groups[group] = .Some(here)
+                used = true
+            }
+            continue
+        }
+        let .Some(position) = l.breaks.find(left, right) else {
+            fail refused_inventory("${text_name(points)} breaks between ${cells.labels[left]} and ${cells.labels[right]} under ${s.config_text(l, under.config)}, which no facing pair holds")
+        }
+        let pair = s.found.pair_of[position]
+        if s.found.pairs[pair].is_some() { continue }
+        let taken = if across {
+            l.reached.zwnj.holds(left, right, under.table) && (source == .Zwnj || !s.found.reaches[pair].0)
+        } else {
+            l.reached.word.holds(left, right, under.table)
+        }
+        if taken {
+            s.found.pairs[pair] = .Some(here)
+            used = true
+        }
+    }
+    if used { s.found.texts.push(points, slots, under.config, source) }
+    s.gaps = move gaps
+}
+
+/// Offers every text of a batch that settled, in order.
+priv fn WitnessSearch.offer_all(mut s: WitnessSearch, l: LadderInputs, cells: CellSpace, texts: KernTexts, answers: KernAnswers, under: SettledUnder, source: WitnessSource) fails { InventoryFault } {
+    for at in 0..texts.len() { if !answers.refused(at) { s.offer(l, cells, texts.of(at), answers.of(at), under, source)? } }
+}
+
+/// Finds a witness for every facing pair and joined group that has one, as the file's docstring lays out.
+pub fn find_witnesses<S: Settle>(l: LadderInputs, mut cells: CellSpace, mut settler: S) -> Witnesses needs { std.sys.Clock } fails { InventoryFault } {
+    let s = WitnessSearch.new(l, cells)
+    // The configurations, then the combinations of sets.
+    let rounds: Vec<Vec<SettledUnder>> = [[], []]
+    for table in 0..s.tables.to_u32() { if table != s.every { rounds[0].push(SettledUnder { config: table, table }) } }
+    for i in 0..s.found.combinations.len() { rounds[1].push(SettledUnder { config: (l.collection.configs.len() + i).to_u32(), table: s.every }) }
+    if !rounds[0].is_empty() {
+        let words = KernTexts.new()
+        let inventory: view InventoryInput = l.collection.request.inventory[0]
+        for i in 0..inventory.word_count() { words.add(inventory.word(i)) }
+        let answers = ask(mut s, l, mut cells, mut settler, mut words, rounds[0][0].config)?
+        s.offer_all(l, cells, words, answers, rounds[0][0], .Manual)?
+    }
+    for unders in rounds {
+        for i in 0..unders.len() {
+            let first = i == 0 && unders[i].config.to_u64() < s.tables
+            witness_letters(mut s, l, mut cells, mut settler, unders[i], first)?
+        }
+        for width in CONTEXT_WIDTHS { for under in unders { witness_in_context(mut s, l, mut cells, mut settler, under, width)? } }
+    }
+    for unders in rounds { for under in unders { witness_across(mut s, l, mut cells, mut settler, under)? } }
+    s.witness_overlay(l, cells)?
+    move s.found
+}
+
+/// Step 2 under one configuration, or combination of sets. The first one types every rune pair and notes what represents each.
+priv fn witness_letters<S: Settle>(mut s: WitnessSearch, l: LadderInputs, mut cells: CellSpace, mut settler: S, under: SettledUnder, first: bool) needs { std.sys.Clock } fails { InventoryFault } {
+    let wanted: Vec<(Sym, Sym)> = []
+    let sides: view Vec<KernSide> = l.resolution.sides.sides
+    let pairs: Vec<u32> = if first { [i.to_u32() for i in 0..s.found.pairs.len()] } else { s.waiting_pairs(under.table) }
+    for pair in pairs { wanted.push((sides[l.resolution.pairs[pair].leading].rune, sides[l.resolution.pairs[pair].following].rune)) }
+    let groups: Vec<u32> = if first { [i.to_u32() for i in 0..s.found.groups.len()] } else { s.waiting_groups(under.table) }
+    for group in groups { wanted.push((s.found.joined[group].lead, s.found.joined[group].follow)) }
+    wanted.sort_by() { a, b => cells.names.resolve(a.0).cmp(cells.names.resolve(b.0)).then(cells.names.resolve(a.1).cmp(cells.names.resolve(b.1))) }
+    wanted.dedup()
+    let texts = KernTexts.new()
+    let ids: Vec<u32> = []
+    let text: Vec<u32> = []
+    for (lead, follow) in wanted {
+        let own = s.load(l, lead)?
+        let next = s.load(l, follow)?
+        let tail = s.load_tail(l, follow)?
+        text.clear()
+        add_points(mut text, s.typed[own])
+        add_points(mut text, s.typed[next])
+        add_points(mut text, s.typed[tail])
+        ids.push(texts.add(text))
+    }
+    let answers = ask(mut s, l, mut cells, mut settler, mut texts, under.config)?
+    s.offer_all(l, cells, texts, answers, under, .Letters)?
+    if !first { return }
+    // Two rune pairs can be typed with the same letters, and each reads the one settlement for itself.
+    let places = texts.places()
+    for i in 0..wanted.len() {
+        let slots = answers.of(places[ids[i]].to_u64())
+        if slots.len() != 2 { continue }
+        let .Some(left) = slots[0].as_cell() else { continue }
+        let .Some(right) = slots[1].as_cell() else { continue }
+        let (lead, follow) = wanted[i]
+        if cells.rune(left) != lead || cells.rune(right) != follow || cells.exit_live(left) { continue }
+        if l.breaks.find(left, right) is .Some(position) {
+            s.found.representatives.push(Representative { lead, follow, pair: s.found.pair_of[position], cells: (left, right) })
+        }
+    }
+}
+
+/// One round of step 3 under one configuration, or combination of sets.
+priv fn witness_in_context<S: Settle>(mut s: WitnessSearch, l: LadderInputs, mut cells: CellSpace, mut settler: S, under: SettledUnder, width: u64) needs { std.sys.Clock } fails { InventoryFault } {
+    let minted = l.collection.request.minted
+    let members: Vec<(u32, u32)> = []
+    for pair in s.waiting_pairs(under.table) {
+        let taken: u64 = 0
+        for position in l.resolution.members.of(l.resolution.pairs[pair].members.to_u64()) {
+            if taken == CONTEXT_MEMBERS { break }
+            let (left, right) = l.breaks.pairs[position]
+            if !l.reached.word.holds(left, right, under.table) { continue }
+            members.push((left, right))
+            taken += 1
+        }
+    }
+    for group in s.waiting_groups(under.table) {
+        let taken: u64 = 0
+        for (left, right) in s.found.joined[group].members {
+            if taken == CONTEXT_MEMBERS { break }
+            if !s.found.joins.holds(left, right, under.table) { continue }
+            members.push((left, right))
+            taken += 1
+        }
+    }
+    let texts = KernTexts.new()
+    let text: Vec<u32> = []
+    let core: Vec<u32> = []
+    // The places in `typed` of the letters to try on each side, no letter first.
+    let heads: Vec<u64> = []
+    let ends: Vec<u64> = []
+    for (left, right) in members {
+        let own = s.load(l, cells.rune(left))?
+        let next = s.load(l, cells.rune(right))?
+        let tail = s.load_tail(l, cells.rune(right))?
+        core.clear()
+        add_points(mut core, s.typed[own])
+        add_points(mut core, s.typed[next])
+        add_points(mut core, s.typed[tail])
+        s.load_neighbors(l, true, under.table, left, width, minted, mut heads)?
+        s.load_neighbors(l, false, under.table, right, width, minted, mut ends)?
+        for head in heads {
+            text.clear()
+            add_points(mut text, s.typed[head])
+            add_points(mut text, core)
+            let length = text.len()
+            for end in ends {
+                text.truncate(length)
+                add_points(mut text, s.typed[end])
+                texts.add(text)
+            }
+        }
+    }
+    let answers = ask(mut s, l, mut cells, mut settler, mut texts, under.config)?
+    s.offer_all(l, cells, texts, answers, under, .Context)?
+}
+
+/// Reads into `out` the places in `typed` of no letter and then of the first `width` letters a table's rows put before a cell, or after it. A kern glyph has none.
+priv fn WitnessSearch.load_neighbors(mut s: WitnessSearch, l: LadderInputs, leading: bool, table: u32, cell: u32, width: u64, minted: u64, mut out: Vec<u64>) fails { InventoryFault } {
+    out.clear()
+    out.push(0)
+    if cell.to_u64() >= minted { return }
+    let at = table.to_u64() * minted + cell.to_u64()
+    let count = std.num.min(width, if leading { s.before[at].len() } else { s.after[at].len() })
+    for i in 0..count {
+        let rune = if leading { s.before[at][i] } else { s.after[at][i] }
+        out.push(s.load(l, rune)?)
+    }
+}
+
+/// Step 4 under one configuration, or combination of sets. Of the words that end in a cell, or start with one, the shortest is kept, and of those the first in order.
+priv fn witness_across<S: Settle>(mut s: WitnessSearch, l: LadderInputs, mut cells: CellSpace, mut settler: S, under: SettledUnder) needs { std.sys.Clock } fails { InventoryFault } {
+    let minted = l.collection.request.minted
+    // The cell pairs to try, end to end, with where each facing pair's end.
+    let chosen: Vec<(u32, u32)> = []
+    let chosen_ends: Vec<u64> = []
+    for pair in 0..s.found.pairs.len() {
+        if s.found.pairs[pair].is_some() || !s.sought_in(s.zwnj_in, pair, under.table) { continue }
+        let taken: u64 = 0
+        for position in l.resolution.members.of(l.resolution.pairs[pair].members.to_u64()) {
+            if taken == ZWNJ_MEMBERS { break }
+            let (left, right) = l.breaks.pairs[position]
+            if !l.reached.zwnj.holds(left, right, under.table) { continue }
+            chosen.push((left, right))
+            taken += 1
+        }
+        chosen_ends.push(chosen.len())
+    }
+    if chosen.is_empty() { return }
+    // Each cell's word on the leading side and on the following one, empty until one is found.
+    let words: Vec<Vec<Vec<u32>>> = []
+    let text: Vec<u32> = []
+    let near: Vec<u64> = []
+    for leading in [true, false] {
+        let wanted = Vec.filled(cells.known.to_u64(), false)
+        let texts = KernTexts.new()
+        for (left, right) in chosen {
+            let cell = if leading { left } else { right }
+            if wanted[cell] { continue }
+            wanted[cell] = true
+            let own = s.load(l, cells.rune(cell))?
+            let tail = if leading { 0 } else { s.load_tail(l, cells.rune(cell))? }
+            s.load_neighbors(l, leading, under.table, cell, ZWNJ_WIDTH, minted, mut near)?
+            for beside in near {
+                text.clear()
+                if leading {
+                    add_points(mut text, s.typed[beside])
+                    add_points(mut text, s.typed[own])
+                    text.push(ZWNJ_POINT)
+                } else {
+                    text.push(ZWNJ_POINT)
+                    add_points(mut text, s.typed[own])
+                    add_points(mut text, s.typed[if beside == 0 { tail } else { beside }])
+                }
+                texts.add(text)
+            }
+        }
+        let answers = ask(mut s, l, mut cells, mut settler, mut texts, under.config)?
+        let held: Vec<Vec<u32>> = Vec.filled(wanted.len(), [])
+        for at in 0..texts.len() {
+            let points = texts.of(at)
+            let slots = answers.of(at)
+            if answers.refused(at) || slots.is_empty() { continue }
+            if slots[if leading { slots.len() - 1 } else { 0 }].as_cell().is_some() { continue }
+            let met: Option<u32> = .None
+            for slot in slots {
+                if slot.as_cell() is .Some(cell) { if leading || met.is_none() { met = .Some(cell) } }
+            }
+            let .Some(cell) = met else { continue }
+            if cell >= cells.known || !wanted[cell] { continue }
+            if !held[cell].is_empty() && points.len() - 1 >= held[cell].len() { continue }
+            held[cell] = (if leading { points[..points.len() - 1] } else { points[1..] }).to_vec()
+        }
+        words.push(move held)
+    }
+    let texts = KernTexts.new()
+    let next: u64 = 0
+    for end in chosen_ends {
+        while next < end {
+            let (left, right) = chosen[next]
+            next += 1
+            if words[0][left].is_empty() || words[1][right].is_empty() { continue }
+            text.clear()
+            add_points(mut text, words[0][left])
+            text.push(ZWNJ_POINT)
+            add_points(mut text, words[1][right])
+            texts.add(text)
+            next = end
+        }
+    }
+    let answers = ask(mut s, l, mut cells, mut settler, mut texts, under.config)?
+    s.offer_all(l, cells, texts, answers, under, .Zwnj)?
+}
+
+/// Step 5.
+priv fn WitnessSearch.witness_overlay(mut s: WitnessSearch, l: LadderInputs, cells: CellSpace) fails { InventoryFault } {
+    if l.collection.overlay.is_empty() { return }
+    let config = l.collection.overlay[0]
+    for pair in 0..s.found.pairs.len() {
+        if s.found.pairs[pair].is_some() || !s.found.reaches[pair].2 { continue }
+        for position in l.resolution.members.of(l.resolution.pairs[pair].members.to_u64()) {
+            let (left, right) = l.breaks.pairs[position]
+            if l.reached.overlay.find(left, right).is_none() { continue }
+            let tail = s.load_tail(l, cells.rune(right))?
+            let own = s.load(l, cells.rune(left))?
+            let next = s.load(l, cells.rune(right))?
+            let points = s.typed[own].clone()
+            add_points(mut points, s.typed[next])
+            add_points(mut points, s.typed[tail])
+            let slots: Vec<KernSlot> = [KernSlot.cell(left), KernSlot.cell(right)]
+            if tail != 0 { slots.push(KernSlot.cell(s.short ?? 0)) }
+            s.found.pairs[pair] = .Some(Witness { text: s.found.texts.len().to_u32(), gap: 0 })
+            s.found.texts.push(points, slots, config, .Overlay)
+            break
+        }
+    }
+}

@@ -1,0 +1,64 @@
+{
+  "pass": false,
+  "font": "target/test-scratch/readback/captured-a_foreign_lookup_after_the_plans_lookups/font.otf",
+  "checked": {
+    "gsub_budget": {
+      "gsub_bytes": 19728,
+      "lookups": 43,
+      "subtables": 127,
+      "lookuplist_offset_headroom": 64963,
+      "subtable_offset_headroom": 63655,
+      "tightest_lookup_index": 28,
+      "floor": 16384
+    },
+    "gsub_features": 7,
+    "gsub_lookups_flag_checked": 43,
+    "boundary_glyphs": {
+      "substituted_positions": 1479,
+      "uni200C": {
+        "advance": 0,
+        "inked": false
+      },
+      "space": {
+        "advance": 350,
+        "inked": false
+      }
+    },
+    "gpos_features": 3,
+    "gpos_lookups_flag_checked": 16,
+    "cursive_anchors": {
+      "y0": 95,
+      "y5": 87,
+      "y6": 13,
+      "y8": 19
+    },
+    "kern": {
+      "rules": 4,
+      "adjacent_rules": 2,
+      "one_zwnj_rules": 2,
+      "value_lookups": 1,
+      "pairs": 156,
+      "values": [
+        "qs_kern_value_m50"
+      ]
+    },
+    "anchorless_copies": 9,
+    "foreign_lookups": {
+      "gsub_lookups": 2,
+      "ccmp": 2,
+      "gpos_lookups": 10,
+      "kern": 2,
+      "mark": 8
+    },
+    "variation_sequences": {
+      "sequences": 1,
+      "glyphs": 1
+    }
+  },
+  "divergences": [
+    "calt registration: calt carries 6 lookups [5, 7, 12, 28, 29, 0], expected 5 for stages ['qs_formation_guarded', 'qs_formation', 'qs_zwnj', 'qs_settle', 'qs_namer_dot_word_start']",
+    "foreign lookups: GSUB lookups [0, 1] are reached by both a planned and a foreign feature",
+    "lookup order: GSUB foreign lookup 3 is defined after the plan's lookup 0, so the Latin features no longer come first"
+  ],
+  "divergence_count": 3
+}

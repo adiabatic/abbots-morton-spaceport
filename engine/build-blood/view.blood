@@ -1,0 +1,158 @@
+// The spec as the glyph chain reads it: the kernel's index, and the cells the chain names.
+//
+// The chain keeps its names in one pool that begins as a copy of the spec's ([`glyph_pool`]), so a symbol of the spec is the same symbol in the pool, and the pool holds as well the names the chain makes: glyph names, adjustment tokens and the stances and runes of raw glyphs. A cell is the kernel's `KernCell` and a glyph its `GlyphRecord`, with every name a symbol of that pool.
+namespace ams_build
+
+/// The chain's pool: every text of the spec under its own symbol, and room for more.
+pub fn glyph_pool(index: ams_kernel.Index) -> ams_kernel.Interner { index.spec.symbols.clone() }
+
+/// The texts of some symbols of a pool.
+pub fn pool_texts(pool: ams_kernel.Interner, names: [ams_kernel.Sym]) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in names { out.push(pool.resolve(name).to_owned()) }
+    out
+}
+
+/// A cell of a rune and a stance with these heights and no adjustment.
+pub fn cell_of(rune: ams_kernel.Sym, stance: ams_kernel.Sym, entry: Option<ams_kernel.Sym>, exit: Option<ams_kernel.Sym>) -> ams_kernel.KernCell {
+    ams_kernel.KernCell { rune, stance, entry, exit, adjustments: [] }
+}
+
+priv fn pooled(mut pool: ams_kernel.Interner, text: Option<str>) -> Option<ams_kernel.Sym> { if text is .Some(held) { .Some(pool.intern(held)) } else { .None } }
+
+/// A cell from its names.
+pub fn cell_named(mut pool: ams_kernel.Interner, rune: str, stance: str, entry: Option<str>, exit: Option<str>, adjustments: [str]) -> ams_kernel.KernCell {
+    let cell = cell_of(pool.intern(rune), pool.intern(stance), .None, .None)
+    cell.entry = pooled(mut pool, entry)
+    cell.exit = pooled(mut pool, exit)
+    for token in adjustments { cell.adjustments.push(pool.intern(token)) }
+    cell
+}
+
+/// The modeled rune of a name, or None for a name that is none.
+pub fn rune_named(index: ams_kernel.Index, name: str) -> Option<view ams_kernel.Rune> from { index } {
+    let .Some(symbol) = index.sym_of(name) else { return .None }
+    index.rune(symbol)
+}
+
+/// A rune's stance by name, or None for a name it does not declare.
+pub fn stance_named(rune: ams_kernel.Rune, name: ams_kernel.Sym) -> Option<view ams_kernel.Stance> from { rune } {
+    for at in 0..rune.stances.len() { if rune.stances[at].0 == name { return .Some(rune.stances[at].1) } }
+    .None
+}
+
+/// A stance's sibling drawing by name, or None for a name it does not declare.
+pub fn sibling_named(stance: ams_kernel.Stance, name: ams_kernel.Sym) -> Option<view ams_kernel.Bitmap> from { stance } {
+    for at in 0..stance.bitmaps.len() { if stance.bitmaps[at].0 == name { return .Some(stance.bitmaps[at].1) } }
+    .None
+}
+
+/// The stance a rune defaults to: the first name of its order, whether or not a stance has that name, or its first declared stance.
+pub fn default_stance_of(rune: ams_kernel.Rune) -> Option<ams_kernel.Sym> {
+    if !rune.policy.order.is_empty() { return .Some(rune.policy.order[0]) }
+    if rune.stances.is_empty() { .None } else { .Some(rune.stances[0].0) }
+}
+
+/// The glyph-space y of a height the registry declares, or None for any other name.
+pub fn height_y(index: ams_kernel.Index, height: ams_kernel.Sym) -> Option<i64> {
+    let code = index.names.height(height).to_u64()
+    if code == 0 || code > index.names.ys.len() { return .None }
+    .Some(index.names.ys[code - 1])
+}
+
+/// Every registered feature, in the registry's order.
+pub fn registered_features(index: ams_kernel.Index) -> Vec<ams_kernel.Sym> {
+    let out: Vec<ams_kernel.Sym> = []
+    for entry in index.spec.root.registry.features { out.push(entry.0) }
+    out
+}
+
+/// The registered features drawn through one overlay, in the registry's order.
+pub fn overlay_features(index: ams_kernel.Index, overlay: str) -> Vec<ams_kernel.Sym> {
+    let out: Vec<ams_kernel.Sym> = []
+    for entry in index.spec.root.registry.features {
+        if entry.1.overlay is .Some(held) { if index.resolve(held) == overlay { out.push(entry.0) } }
+    }
+    out
+}
+
+/// The label of a cell, which is its glyph's name: the rune, the stance, the y of each height it has and its adjustments, joined by dots. Fails on a height the registry does not declare.
+pub fn chain_label(index: ams_kernel.Index, pool: ams_kernel.Interner, cell: ams_kernel.KernCell) -> str fails { BuildError } {
+    let out = "${pool.resolve(cell.rune)}.${pool.resolve(cell.stance)}"
+    push_side_label(index, pool, cell, cell.entry, ".en-y", mut out)?
+    push_side_label(index, pool, cell, cell.exit, ".ex-y", mut out)?
+    for token in cell.adjustments {
+        out.push(".")
+        out.push(pool.resolve(token))
+    }
+    out
+}
+
+priv fn push_side_label(index: ams_kernel.Index, pool: ams_kernel.Interner, cell: ams_kernel.KernCell, side: Option<ams_kernel.Sym>, before: str, mut out: str) fails { BuildError } {
+    let .Some(height) = side else { return }
+    let .Some(y) = height_y(index, height) else {
+        fail build_failure("${repr_cell(pool, cell)}: no height ${ams_kernel.debug_str(pool.resolve(height))} in the registry")
+    }
+    out.push(before)
+    out.push_i64(y)
+}
+
+priv fn repr_side(pool: ams_kernel.Interner, side: Option<ams_kernel.Sym>) -> str { if side is .Some(height) { "'${pool.resolve(height)}'" } else { "None" } }
+
+/// A cell as Python's `repr` writes it: `CellId(rune='qsTea', stance='full', entry=None, exit='baseline', adjustments=())`.
+pub fn repr_cell(pool: ams_kernel.Interner, cell: ams_kernel.KernCell) -> str {
+    let out = "CellId(rune='${pool.resolve(cell.rune)}', stance='${pool.resolve(cell.stance)}', entry=${repr_side(pool, cell.entry)}, exit=${repr_side(pool, cell.exit)}, adjustments=("
+    for at in 0..cell.adjustments.len() {
+        if at > 0 { out.push(", ") }
+        out.push("'")
+        out.push(pool.resolve(cell.adjustments[at]))
+        out.push("'")
+    }
+    out.push(if cell.adjustments.len() == 1 { ",))" } else { "))" })
+    out
+}
+
+/// Refuses a cell with a name that [`check_name`] refuses, so that [`repr_cell`] writes what Python does.
+pub fn check_cell(pool: ams_kernel.Interner, cell: ams_kernel.KernCell) fails { BuildError } {
+    check_name(pool.resolve(cell.rune), "a cell's rune")?
+    check_name(pool.resolve(cell.stance), "a cell's stance")?
+    if cell.entry is .Some(height) { check_name(pool.resolve(height), "a cell's height")? }
+    if cell.exit is .Some(height) { check_name(pool.resolve(height), "a cell's height")? }
+    for token in cell.adjustments { check_name(pool.resolve(token), "a cell's adjustment")? }
+}
+
+priv fn recast(from: ams_kernel.Interner, mut to: ams_kernel.Interner, name: ams_kernel.Sym) -> ams_kernel.Sym { to.intern(from.resolve(name)) }
+
+priv fn recast_opt(from: ams_kernel.Interner, mut to: ams_kernel.Interner, name: Option<ams_kernel.Sym>) -> Option<ams_kernel.Sym> {
+    if name is .Some(held) { .Some(recast(from, mut to, held)) } else { .None }
+}
+
+priv fn recast_all(from: ams_kernel.Interner, mut to: ams_kernel.Interner, names: [ams_kernel.Sym]) -> Vec<ams_kernel.Sym> {
+    let out: Vec<ams_kernel.Sym> = []
+    for name in names { out.push(recast(from, mut to, name)) }
+    out
+}
+
+/// A cell of one pool with its names in another, as a kern request keeps its own.
+pub fn recast_cell(from: ams_kernel.Interner, mut to: ams_kernel.Interner, cell: ams_kernel.KernCell) -> ams_kernel.KernCell {
+    let rune = recast(from, mut to, cell.rune)
+    let stance = recast(from, mut to, cell.stance)
+    let entry = recast_opt(from, mut to, cell.entry)
+    let exit = recast_opt(from, mut to, cell.exit)
+    let adjustments = recast_all(from, mut to, cell.adjustments)
+    ams_kernel.KernCell { rune, stance, entry, exit, adjustments }
+}
+
+/// A glyph of one pool with its names in another.
+pub fn recast_record(from: ams_kernel.Interner, mut to: ams_kernel.Interner, record: ams_kernel.GlyphRecord) -> ams_kernel.GlyphRecord {
+    let out = record.clone()
+    out.name = recast(from, mut to, record.name)
+    out.bitmap = recast_all(from, mut to, record.bitmap)
+    out.convention_exempt = recast_all(from, mut to, record.convention_exempt)
+    out.safety_checks = []
+    for check in record.safety_checks {
+        let height = recast(from, mut to, check.0)
+        out.safety_checks.push((height, recast(from, mut to, check.1)))
+    }
+    out
+}

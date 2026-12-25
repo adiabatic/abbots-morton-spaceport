@@ -1,4 +1,4 @@
-"""Tests for conform.py: the alphabet and the configuration rosters, which partition the acceptance configurations by the registry, and the combinations, which with the settlement configurations are every subset of the registry's settlement sets. The conformance sweep itself, its merges, its summary and the kern assignment its facts carry are the crates' (engine/sweep-rs/tests/sweep_font.rs and sweep_run.rs, the unit tests of engine/sweep-rs/src/sweep_run.rs, and engine/build-rs/tests/sweep_facts.rs); what the deep sweep makes of the plan-time check is engine/test_deep_sweep.py's."""
+"""Tests for conform.py: the alphabet and the configuration rosters, which partition the acceptance configurations by the registry, and the combinations, which with the settlement configurations are every subset of the registry's settlement sets. The conformance sweep itself, its merges, its summary and the kern assignment its facts carry are the packages' (engine/sweep-blood/sweep_unit_tests.blood and sweep_run_tests.blood beside it, and engine/build-blood/sweep_facts_cases_tests.blood); what the deep sweep makes of the plan-time check is engine/test_deep_sweep.py's."""
 
 import dataclasses
 import importlib.util
@@ -39,7 +39,7 @@ class TestAlphabet:
 
 
 class TestIsolatedOverlay:
-    """`OVERLAY_CONFIGS` is exactly the acceptance configurations whose features activate an `overlay: isolated` taste set, `COSMETIC_CONFIGS` exactly the rest that hold an `overlay: cosmetic` set, and `SETTLEMENT_CONFIGS` the others. For an overlay configuration the conformance sweep takes everything from the registry and the font's `hmtx`, and never calls the crate; a cosmetic configuration settles as its settlement configuration does. The live registry knows every acceptance configuration's features."""
+    """`OVERLAY_CONFIGS` is exactly the acceptance configurations whose features activate an `overlay: isolated` taste set, `COSMETIC_CONFIGS` exactly the rest that hold an `overlay: cosmetic` set, and `SETTLEMENT_CONFIGS` the others. For an overlay configuration the conformance sweep takes everything from the registry and the font's `hmtx`, and never calls the kernel; a cosmetic configuration settles as its settlement configuration does. The live registry knows every acceptance configuration's features."""
 
     def test_the_rosters_partition_the_acceptance_set_by_the_registry(self, spec):
         from engine.pipeline.model import cosmetic_features, isolated_overlay_active

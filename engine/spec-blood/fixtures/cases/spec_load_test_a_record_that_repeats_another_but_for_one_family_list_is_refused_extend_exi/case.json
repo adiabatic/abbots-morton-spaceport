@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_record_that_repeats_another_but_for_one_family_list_is_refused[extend-{exit: baseline, by: 1, when: {right: {family: qsDay, then: {family: qsMay}}}}-{exit: baseline, by: 1, when: {right: {family: qsDay, then: {family: qsNo}}}}-policy.extend[1].when.right.then.family-add qsNo to policy.extend[0].when.right.then.family]",
+ "omissions": false
+}

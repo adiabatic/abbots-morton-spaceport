@@ -1,0 +1,51 @@
+namespace ams_sweep
+
+test "signals that are held back are found when they arrive and when they wait already" {
+    provide { std.sys.Host, Posix } {
+        let me = std.sys.Process.pid().to_i32()
+        let stops = StopSignals.block()?
+        assert stops.take() == .None
+        let _ = Posix.kill(me, std.os.SIGTERM)
+        assert stops.take() == .Some(std.os.SIGTERM) && stops.take() == .None
+        // Those that wait already when the signals are taken over are found too. On macOS the first is still there, since what tells of a signal does not take it.
+        if std.os.linux() { let _ = Posix.kill(me, std.os.SIGTERM) }
+        let again = StopSignals.block()?
+        assert again.take() == .Some(std.os.SIGTERM)
+        let _ = Posix.close(stops.fd)
+        let _ = Posix.close(again.fd)
+    }
+}
+
+test "signals of two kinds that arrive before one is taken are told of as SIGTERM" {
+    if std.os.linux() { return }
+    provide { std.sys.Host, Posix } {
+        let me = std.sys.Process.pid().to_i32()
+        let stops = StopSignals.block()?
+        // SIGINT is left out: a shell script starts a background job with it ignored.
+        for pair in [[std.os.SIGHUP, std.os.SIGTERM], [std.os.SIGTERM, std.os.SIGHUP]] {
+            for number in pair { let _ = Posix.kill(me, number) }
+            assert stops.take() == .Some(std.os.SIGTERM) && stops.take() == .None
+        }
+        let _ = Posix.kill(me, std.os.SIGHUP)
+        assert stops.take() == .Some(std.os.SIGHUP)
+        let _ = Posix.close(stops.fd)
+    }
+}
+
+test "a signal that the process ignores stays ignored where only the others are asked for" {
+    provide { std.sys.Host, Posix } {
+        let me = std.sys.Process.pid().to_i32()
+        let _ = Posix.signal(std.os.SIGHUP, std.os.SIG_IGN)
+        let stops = StopSignals.block_heeded()?
+        let _ = Posix.kill(me, std.os.SIGHUP)
+        assert stops.take() == .None
+        let _ = Posix.kill(me, std.os.SIGTERM)
+        assert stops.take() == .Some(std.os.SIGTERM)
+        let _ = Posix.close(stops.fd)
+        let _ = Posix.signal(std.os.SIGHUP, std.os.SIG_DFL)
+    }
+}
+
+test "a stop signal has a name" {
+    assert signal_name(std.os.SIGHUP) == "SIGHUP" && signal_name(std.os.SIGINT) == "SIGINT" && signal_name(std.os.SIGTERM) == "SIGTERM"
+}

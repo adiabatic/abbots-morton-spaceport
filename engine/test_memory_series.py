@@ -1,4 +1,4 @@
-"""Tests for the memory series (`engine/tools/memory_series.py`). The steps build the mini fixture narrowed to ·Tea, ·May and ·It, a build of a fraction of a second, so they run the real crate. The meter, the machine reading and the waits are replaced where a test reads their arithmetic."""
+"""Tests for the memory series (`engine/tools/memory_series.py`). The steps build the mini fixture narrowed to ·Tea, ·May and ·It, a build of a fraction of a second, so they run the real kernel. The meter, the machine reading and the waits are replaced where a test reads their arithmetic."""
 
 import io
 import json
@@ -56,7 +56,7 @@ def _listing(directory):
 def test_a_step_reads_through_pipes_what_a_build_on_files_writes_and_leaves_only_null_links(
     monkeypatch, tmp_path
 ):
-    """A step's windows counts and digests are what the same build writes as files, counted and hashed after it exits, and each payload's byte count the crate answers is its file's size. The step's crate takes each payload's pipe as `--windows=<config>=/dev/fd/<number>`, inheriting its write end, and its directory holds the settlement and joins links to the null device and nothing else at the spawn and while the crate writes the payloads, so the build writes no file and no payload stands at a path. The directory is gone once the step returns."""
+    """A step's windows counts and digests are what the same build writes as files, counted and hashed after it exits, and each payload's byte count the kernel answers is its file's size. The step's kernel takes each payload's pipe as `--windows=<config>=/dev/fd/<number>`, inheriting its write end, and its directory holds the settlement and joins links to the null device and nothing else at the spawn and while the kernel writes the payloads, so the build writes no file and no payload stands at a path. The directory is gone once the step returns."""
     spec_path = _spec_path(tmp_path)
     files = tmp_path / "files"
     arguments = ms.step_arguments(kernel_exec.BINARY, spec_path, files, CONFIGS, STAMP, FLAGS)
@@ -115,7 +115,7 @@ def test_a_step_reads_through_pipes_what_a_build_on_files_writes_and_leaves_only
 
 
 def test_a_step_whose_payload_lost_bytes_stops_the_run(monkeypatch, tmp_path):
-    """A payload whose reader receives fewer bytes than the crate answers it wrote, here one row another reader took, stops the run naming both counts instead of recording a short count, and the step's directory is still removed."""
+    """A payload whose reader receives fewer bytes than the kernel answers it wrote, here one row another reader took, stops the run naming both counts instead of recording a short count, and the step's directory is still removed."""
     scan = ms.scan
 
     def losing(source):
@@ -259,7 +259,7 @@ def test_the_peak_moment_is_the_sample_with_the_highest_footprint():
 
 
 def test_the_rendezvous_reads_the_samples_from_the_moment_the_crate_names():
-    """The crate names the rendezvous in wall-clock milliseconds on one configuration's line, and the child's spawn time places it among the samples: the figures are the highest resident set and footprint from that moment on, whatever the samples before it read. A child whose lines name no rendezvous has none."""
+    """The kernel names the rendezvous in wall-clock milliseconds on one configuration's line, and the child's spawn time places it among the samples: the figures are the highest resident set and footprint from that moment on, whatever the samples before it read. A child whose lines name no rendezvous has none."""
     child = ms.ChildRun(
         returncode=0,
         stdout=b"",
@@ -305,7 +305,7 @@ def test_a_second_series_refuses_the_tree_another_holds(monkeypatch, tmp_path):
 def test_a_table_run_settles_its_setups_writes_before_the_idle_reading_and_records_the_whole_alphabet(
     monkeypatch, tmp_path
 ):
-    """The crate's build, the tree, the spec dump and the head's index refresh all write before the step, so the run flushes them and waits for them to reach the device before the step's idle reading, which would otherwise count them as the device's idle rate. The step builds the whole alphabet's one spec dump in the tree's one step directory, and the run records its line, making the record's directory."""
+    """The kernel's build, the tree, the spec dump and the head's index refresh all write before the step, so the run flushes them and waits for them to reach the device before the step's idle reading, which would otherwise count them as the device's idle rate. The step builds the whole alphabet's one spec dump in the tree's one step directory, and the run records its line, making the record's directory."""
     events: list[object] = []
 
     def prepare_tree(tree, binary):
@@ -343,7 +343,7 @@ def test_a_table_run_settles_its_setups_writes_before_the_idle_reading_and_recor
 
 
 def test_the_tree_is_emptied_and_holds_its_own_copy_of_the_binary_run_once(tmp_path):
-    """Preparing the tree removes what an earlier run left, files and the step's directory alike, and copies the binary in, so a crate rebuilt elsewhere during the run changes nothing it measures; the copy has already run once."""
+    """Preparing the tree removes what an earlier run left, files and the step's directory alike, and copies the binary in, so a kernel rebuilt elsewhere during the run changes nothing it measures; the copy has already run once."""
     tree = tmp_path / "series"
     (tree / ms.TABLES).mkdir(parents=True)
     (tree / ms.SPEC_DUMP).write_text("{}")

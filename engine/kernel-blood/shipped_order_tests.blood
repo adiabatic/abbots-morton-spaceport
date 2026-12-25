@@ -1,0 +1,158 @@
+// The shipped-order walk over tables and rows written by hand, each small enough to follow.
+namespace ams_kernel
+
+/// A table of rules for `qsPea`, one a line: the four lookahead slots, `-` for one without a constraint, and the outcome.
+priv fn hand_table(rules: [[str; 5]]) -> RuleTable {
+    let text = "# settlement table, config default\n$SETTLEMENT_COLUMNS\n"
+    for rule in rules { text.push("qsPea\t-\t${rule[0]}\t${rule[1]}\t${rule[2]}\t${rule[3]}\t${rule[4]}\t-\t\n") }
+    read_settlement_tsv(text) catch { RunError { .. } => { assert false } }
+}
+
+priv const CATCH_ALL: [str; 5] = ["-", "-", "-", "-", "qsPea.whole"]
+
+priv const BOTH_MEMBERS: [str; 5] = ["-", "-", "qsPea qsTea", "-", "qsPea.whole"]
+priv const TEA_WHOLE: [str; 5] = ["-", "-", "qsTea", "-", "qsPea.whole"]
+priv const TEA_OTHER: [str; 5] = ["-", "-", "qsTea", "-", "qsPea.other"]
+priv const BOTH_BEFORE_MAY: [str; 5] = ["-", "-", "qsPea qsTea", "qsMay", "qsPea.whole"]
+
+priv const OPEN_AT_LOOK3: str = "qsPea\t#EDGE\tqsPea\tqsPea\t#NA\t#NA\tqsPea.whole"
+
+/// What a walk of these rows answers: its four counts, or its message.
+priv fn walk_rows(table: [[str; 5]], order: [[str; 5]], context: str, rows: [str]) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    let text = "# $SHIPPED_WINDOWS_FORMAT\t{}\n$SHIPPED_WINDOWS_COLUMNS\n"
+    for row in rows { text.push("$row\n") }
+    walk_text(table, order, context, text)
+}
+
+priv fn walk_text(table: [[str; 5]], order: [[str; 5]], context: str, text: str) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    let read = read_shipped_context(context) catch { RunError { message, .. } => return message }
+    let walk = ShippedWalk.new("default", hand_table(table), hand_table(order), move read)
+    let payload = Payload.of_file(LineSource.of_text(text))
+    let ports = Ports.new()
+    let answer = try {
+        let report = walk.walk(mut payload, ports)?
+        "${report.rows} ${report.checked_per_member} ${report.open_rows} ${report.continued}"
+    } catch { RunError { message, .. } => message }
+    ports.close()
+    answer
+}
+
+test "a partial deep class is tried member by member" {
+    provide { std.sys.Host } {
+        let row = ["qsPea\t#EDGE\tqsPea\tqsPea\t#Cabc\t#NA\tqsPea.whole"]
+        let context = "class\t#Cabc\tqsPea qsTea\n"
+        assert walk_rows([BOTH_MEMBERS], [BOTH_MEMBERS], context, row) == "1 0 1 0"
+        assert walk_rows([BOTH_MEMBERS], [["-", "-", "qsPea", "-", "qsPea.whole"], BOTH_MEMBERS], context, row) == "1 1 1 0"
+        let error = walk_rows([BOTH_MEMBERS], [TEA_OTHER, BOTH_MEMBERS], context, row)
+        assert error.contains("tried at (qsTea, #NA)") && error.contains("emitted rule 0") && error.contains("qsPea.other")
+    }
+}
+
+test "an open slot is checked at every continuation" {
+    provide { std.sys.Host } {
+        let wrong = walk_rows([CATCH_ALL], [TEA_OTHER, CATCH_ALL], "", [OPEN_AT_LOOK3])
+        assert wrong.contains("at the continuation (qsTea) of its open look3") && wrong.contains("emitted rule 0") && wrong.contains("qsPea.other")
+        assert walk_rows([CATCH_ALL], [TEA_WHOLE, CATCH_ALL], "", [OPEN_AT_LOOK3]) == "1 0 1 1"
+        let bare = walk_rows([TEA_WHOLE], [TEA_WHOLE], "", [OPEN_AT_LOOK3])
+        assert bare.contains("at the continuation (any other) of its open look3") && bare.contains("no emitted rule matches")
+    }
+}
+
+test "a row open at its first lookahead keeps every rule of its input and left" {
+    provide { std.sys.Host } {
+        let rows = ["qsPea\t#EDGE\tqsTea\t#NA\t#NA\t#NA\tqsPea.whole", "qsPea\t#EDGE\t#NA\t#NA\t#NA\t#NA\tqsPea.whole"]
+        let error = walk_rows([CATCH_ALL], [["qsMay", "-", "-", "-", "qsPea.other"], CATCH_ALL], "", rows)
+        assert error.starts_with("1 shipped-order") && error.contains("at the continuation (qsMay) of its open look1")
+    }
+}
+
+test "a disagreement reads a copy as the raw label whose last rename gives it" {
+    provide { std.sys.Host } {
+        let table: [[str; 5]; 1] = [["qsTea", "qsMay", "-", "-", "qsPea.whole"]]
+        let order: [[str; 5]; 2] = [["qsTea", "qsMay.x", "-", "-", "qsPea.other"], CATCH_ALL]
+        let row = ["qsPea\t#EDGE\tqsTea\t#NA\t#NA\t#NA\tqsPea.whole"]
+        assert walk_rows(table, order, "rename\tqsMay\tqsMay.x\n", row).contains("by its table's rule 0")
+        assert walk_rows(table, order, "rename\tqsMay\tqsMay.x\nrename\tqsMay\tqsMay.y\n", row).contains("by no rule of its own table")
+        assert walk_rows(table, order, "rename\tqsMay\tqsMay.y\nrename\tqsMay\tqsMay.x\n", row).contains("by its table's rule 0")
+    }
+}
+
+test "a continuation is a label the stream carries after a letter" {
+    provide { std.sys.Host } {
+        let copy = [["-", "-", "qsTea.ss03", "-", "qsPea.other"], CATCH_ALL]
+        let raw = [TEA_OTHER, CATCH_ALL]
+        let foreign = "foreign\tqsTea.ss03\n"
+        let renamed = "rename\tqsTea\tqsTea.ss03\n"
+        assert walk_rows([CATCH_ALL], copy, foreign, [OPEN_AT_LOOK3]) == "1 0 1 1"
+        assert walk_rows([CATCH_ALL], copy, "", [OPEN_AT_LOOK3]).contains("at the continuation (qsTea.ss03")
+        assert walk_rows([CATCH_ALL], copy, foreign, ["qsPea\t#EDGE\tqsPea\tqsTea.ss03\t#NA\t#NA\tqsPea.whole"]).contains("never carries")
+        assert walk_rows([CATCH_ALL], raw, renamed, [OPEN_AT_LOOK3]) == "1 0 1 1"
+        assert walk_rows([CATCH_ALL], copy, renamed, [OPEN_AT_LOOK3]).contains("at the continuation (qsTea.ss03")
+        // No window reads past a boundary, so the slots after one are not open.
+        assert walk_rows([CATCH_ALL], raw, "", ["qsPea\t#EDGE\tqsPea\tspace\t#NA\t#NA\tqsPea.whole"]) == "1 0 0 0"
+    }
+}
+
+test "a search wider than a mask reads every distinct rule set" {
+    provide { std.sys.Host } {
+        let row = ["qsPea\t#EDGE\tqsTea\t#NA\t#NA\t#NA\tqsPea.whole"]
+        for wrong in [0u64, 63, 64, 79] {
+            for outcome in ["qsPea.other", "qsPea.whole"] {
+                let order: Vec<[str; 5]> = []
+                for at in 0..80 {
+                    if at == wrong { order.push(["-", "h$at", "qsMay", "-", outcome.clone()]) }
+                    order.push(["-", "g$at h$at", "-", "-", "qsPea.whole"])
+                }
+                order.push(CATCH_ALL.clone())
+                let answer = walk_rows([CATCH_ALL], order, "", row)
+                if outcome == "qsPea.whole" { assert answer == "1 0 1 1" } else { assert answer.contains("at the continuation (h$wrong, qsMay) of its open look2") }
+            }
+        }
+    }
+}
+
+test "a partial class before an open last slot is tried member by member" {
+    provide { std.sys.Host } {
+        let context = "class\t#Cabc\tqsPea qsTea\n"
+        let row = ["qsPea\t#EDGE\tqsPea\tqsPea\t#Cabc\t#NA\tqsPea.whole"]
+        assert walk_rows([CATCH_ALL], [BOTH_BEFORE_MAY, TEA_WHOLE, CATCH_ALL], context, row) == "1 1 1 1"
+        let error = walk_rows([CATCH_ALL], [BOTH_BEFORE_MAY, TEA_OTHER, CATCH_ALL], context, row)
+        assert error.contains("tried at (qsTea, #NA) at the continuation (any other)") && error.contains("emitted rule 1") && error.contains("qsPea.other")
+    }
+}
+
+test "the row's own rules answer its continuations" {
+    provide { std.sys.Host } {
+        let order = [TEA_OTHER, CATCH_ALL]
+        assert walk_rows(order, order, "", [OPEN_AT_LOOK3]).contains("answers that continuation qsPea.other, but in the shipped order")
+    }
+}
+
+test "a context file is renames, classes and foreign labels and nothing else" {
+    let context = read_shipped_context("rename\tqsPea\tqsPea.ss03\nclass\t#Cabc\tqsPea qsTea\nforeign\tqsTea.ss05\n")?
+    assert context.foreign == ["qsTea.ss05"]
+    assert context.renames.len() == 1 && context.renames[0].0 == "qsPea" && context.renames[0].1 == "qsPea.ss03"
+    assert context.classes.len() == 1 && context.classes[0].token == "#Cabc" && context.classes[0].members == ["qsPea", "qsTea"]
+    let error = try { read_shipped_context("rename\tqsPea\tqsPea.ss03\nlabel\tx\n")?; "" } catch { RunError { message, .. } => message }
+    assert error == "context line 2 is not a rename, class, or foreign record: \"label\\tx\""
+}
+
+test "a malformed payload is refused" {
+    provide { std.sys.Host } {
+        let head = "# $SHIPPED_WINDOWS_FORMAT\t{}\n"
+        assert walk_text([CATCH_ALL], [CATCH_ALL], "", "# something else\n") == "not a $SHIPPED_WINDOWS_FORMAT enumeration"
+        assert walk_text([CATCH_ALL], [CATCH_ALL], "", head) == "the enumeration ends before its column line"
+        assert walk_text([CATCH_ALL], [CATCH_ALL], "", "${head}columns\n") == "the second line is not the windows column line"
+        assert walk_rows([CATCH_ALL], [CATCH_ALL], "", [OPEN_AT_LOOK3, "qsPea\t#EDGE"]).starts_with("row 2 of the enumeration is not seven fields")
+        // The longer row shares its leading fields with the row before it.
+        assert walk_rows([CATCH_ALL], [CATCH_ALL], "", [OPEN_AT_LOOK3, "$OPEN_AT_LOOK3\textra"]).starts_with("row 2 of the enumeration is not seven fields")
+    }
+}
+
+test "a replay-emitted command line names one configuration, its files and its counts" {
+    let line = "w.tsv --config=ss03 --table=t --order=o --order-rules=0 --context=c"
+    assert plan_emitted(line.split(" ")).is_some()
+    for word in line.split(" ") { assert plan_emitted(line.replace(word, "").trim().replace("  ", " ").split(" ")).is_none() }
+    for more in ["--segments=a:1", "--cache-stats", "--follower-prefer-slots-off", "--base-rows=x", "-"] { assert plan_emitted("$line $more".split(" ")).is_none() }
+    assert plan_emitted("$line --base-rows=2 --segments=a:1".split(" ")).is_some()
+}

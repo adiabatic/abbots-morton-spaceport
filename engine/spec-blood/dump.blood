@@ -1,0 +1,690 @@
+// The `ams-spec/1` dump and the two documents beside it, byte for byte as `engine/pipeline/kernel_io.py` writes them: every dataclass field in declaration order with `None` as `null`, mappings in their order, membership sets sorted, a provenance as `[file, path]`, compact ASCII JSON.
+//
+// - `spec_bytes` is `kernel_io.spec_bytes`: the fields the kernel's processes read, without the ones `model.py` marks `KERNEL_FIELD: False`.
+// - `kern_payload_json` is `json.dumps(kernel_io.kern_payload(spec), separators=(",", ":"))`: `narrowed`, each rune's `KernBlock`, the kern glyphs and the kern groups.
+// - `extras_json` writes the rest of the non-dump fields through the same codec: each rune's `cosmetic` records, the registry's `variation_sequences` (as `[selector, VariationSelector]` pairs, since the codec has no rule for an integer-keyed mapping) and its `kern_glyphs`.
+// - `load_document` writes the `ams-spec-load/1` document a Python caller reads one load from: `{"format": "ams-spec-load/1", "warnings": [...], "spec": <dump>, "kern": <kern payload>, "extras": <extras>, "error": null}` for a load, and the same with the three documents null and `"error": {"kind": <class>, "message": <str(error)>, "issues": [{"file", "path", "line", "message", "reader"}, ...] or null}` for a refusal, `issues` set for a `SpecError` alone.
+//
+// Like `kernel_io._encode`, the codec refuses a value whose runtime type does not fit its declared type with the same `TypeError` text: a `pick:` value that is not a string, or a kern glyph's `y_offset` that is not an integer.
+namespace ams_spec
+
+pub const SPEC_FORMAT: str = "ams-spec/1"
+pub const LOAD_FORMAT: str = "ams-spec-load/1"
+
+priv fn mismatch(kind: Kind, declared: str) -> PyErr {
+    PyErr {
+        kind: "TypeError",
+        message: "kernel_io: a ${type_name(kind)} does not fit the declared <class '$declared'>",
+    }
+}
+
+/// `kernel_io.spec_bytes(spec)`.
+pub fn spec_bytes(spec: ResolvedSpec) -> str fails { PyErr } {
+    let w = Writer.new()
+    w.begin_object()
+    w.key("format")
+    w.str(SPEC_FORMAT)
+    w.key("runes")
+    w.begin_object()
+    for i in 0..spec.runes.len() {
+        w.key(spec.runes.keys_view()[i])
+        w.rune(spec.runes.values_view()[i])?
+    }
+    w.end_object()
+    w.key("registry")
+    w.registry(spec.registry)
+    w.end_object()
+    w.out.push("\n")
+    w.out
+}
+
+/// `json.dumps(kernel_io.kern_payload(spec), separators=(",", ":"))`, with a trailing newline.
+pub fn kern_payload_json(spec: ResolvedSpec) -> str fails { PyErr } {
+    let w = Writer.new()
+    w.begin_object()
+    w.key("narrowed")
+    w.bool(spec.narrowed)
+    w.key("runes")
+    w.begin_object()
+    for rune in spec.runes.values_view() {
+        w.key(rune.name)
+        w.kern_block(rune.kern)
+    }
+    w.end_object()
+    w.key("kern_glyphs")
+    w.begin_object()
+    for glyph in spec.kern_glyphs.values_view() {
+        w.key(glyph.name)
+        w.begin_object()
+        w.key("name")
+        w.str(glyph.name)
+        w.key("record")
+        w.glyph_record(glyph.record)?
+        w.key("kern")
+        w.kern_block(glyph.kern)
+        w.end_object()
+    }
+    w.end_object()
+    w.key("kern_groups")
+    w.begin_object()
+    for group in spec.kern_groups.values_view() {
+        w.key(group.name)
+        w.begin_object()
+        w.key("name")
+        w.str(group.name)
+        w.key("glyphs")
+        w.str_array(group.glyphs)
+        w.key("kern")
+        w.kern_block(group.kern)
+        w.end_object()
+    }
+    w.end_object()
+    w.end_object()
+    w.out.push("\n")
+    w.out
+}
+
+/// The non-dump fields the kern payload does not carry: `{"cosmetic": {rune: [CosmeticRecord, ...]}, "variation_sequences": [[selector, VariationSelector], ...], "kern_glyphs": [...]}`, with a trailing newline.
+pub fn extras_json(spec: ResolvedSpec) -> str {
+    let w = Writer.new()
+    w.begin_object()
+    w.key("cosmetic")
+    w.begin_object()
+    for rune in spec.runes.values_view() {
+        w.key(rune.name)
+        w.begin_array()
+        for record in rune.cosmetic {
+            w.begin_object()
+            w.key("rune")
+            w.str(record.rune)
+            w.key("feature")
+            w.str(record.feature)
+            w.key("stance")
+            w.str(record.stance)
+            w.key("bitmap")
+            w.bitmap(record.bitmap)
+            w.key("provenance")
+            w.provenance(record.provenance)
+            w.end_object()
+        }
+        w.end_array()
+    }
+    w.end_object()
+    w.key("variation_sequences")
+    w.begin_array()
+    for entry in spec.registry.variation_sequences {
+        w.begin_array()
+        w.int(entry.selector)
+        w.begin_object()
+        w.key("fonts")
+        w.str_array(entry.fonts)
+        w.key("runes")
+        w.str_map(entry.runes)
+        w.end_object()
+        w.end_array()
+    }
+    w.end_array()
+    w.key("kern_glyphs")
+    w.str_array(spec.registry.kern_glyphs)
+    w.end_object()
+    w.out.push("\n")
+    w.out
+}
+
+priv fn Writer.opt_str(mut w: Writer, text: Option<str>) {
+    match text {
+        .Some(value) => w.str(value),
+        .None => w.null(),
+    }
+}
+
+/// An object key and an optional text.
+priv fn Writer.opt_field(mut w: Writer, key: str, text: Option<str>) {
+    w.key(key)
+    w.opt_str(text)
+}
+
+priv fn Writer.opt_int_field(mut w: Writer, key: str, value: Option<i64>) {
+    w.key(key)
+    w.opt_int(value)
+}
+
+priv fn Writer.str_map(mut w: Writer, map: Map<str, str>) {
+    w.begin_object()
+    for i in 0..map.len() {
+        w.key(map.keys_view()[i])
+        w.str(map.values_view()[i])
+    }
+    w.end_object()
+}
+
+priv fn Writer.opt_str_map(mut w: Writer, map: Option<Map<str, str>>) {
+    match map {
+        .Some(held) => w.str_map(held),
+        .None => w.null(),
+    }
+}
+
+priv fn Writer.opt_str_array(mut w: Writer, items: Option<Vec<str>>) {
+    match items {
+        .Some(held) => w.str_array(held),
+        .None => w.null(),
+    }
+}
+
+priv fn Writer.sets(mut w: Writer, sets: Map<str, NameSet>) {
+    w.begin_object()
+    for i in 0..sets.len() {
+        w.key(sets.keys_view()[i])
+        w.str_array(sets.values_view()[i].all())
+    }
+    w.end_object()
+}
+
+priv fn Writer.provenance(mut w: Writer, provenance: Provenance) {
+    w.begin_array()
+    w.str(provenance.file)
+    w.str(provenance.path)
+    w.end_array()
+}
+
+priv fn Writer.bitmap(mut w: Writer, bitmap: Bitmap) {
+    w.begin_object()
+    w.key("rows")
+    w.str_array(bitmap.rows)
+    w.key("y_offset")
+    w.int(bitmap.y_offset)
+    w.end_object()
+}
+
+priv fn Writer.rune(mut w: Writer, rune: Rune) fails { PyErr } {
+    w.begin_object()
+    w.key("name")
+    w.str(rune.name)
+    w.opt_int_field("codepoint", rune.codepoint)
+    w.key("sequence")
+    w.opt_str_array(rune.sequence)
+    w.key("ductus")
+    w.str_map(rune.ductus)
+    w.opt_field("notes", rune.notes)
+    w.key("mono")
+    match rune.mono {
+        .Some(mono) => w.bitmap(mono),
+        .None => w.null(),
+    }
+    w.key("stances")
+    w.begin_object()
+    for stance in rune.stances.values_view() {
+        w.key(stance.name)
+        w.stance(stance)
+    }
+    w.end_object()
+    w.key("policy")
+    w.policy(rune.policy)?
+    w.end_object()
+}
+
+priv fn Writer.stance(mut w: Writer, stance: Stance) {
+    w.begin_object()
+    w.key("name")
+    w.str(stance.name)
+    w.key("motion")
+    w.str(stance.motion)
+    w.key("traits")
+    w.str_array(stance.traits)
+    w.key("bitmap")
+    w.bitmap(stance.bitmap)
+    w.key("bitmaps")
+    w.begin_object()
+    for i in 0..stance.bitmaps.len() {
+        w.key(stance.bitmaps.keys_view()[i])
+        w.bitmap(stance.bitmaps.values_view()[i])
+    }
+    w.end_object()
+    w.key("surface")
+    w.surface(stance.surface)
+    w.end_object()
+}
+
+priv fn Writer.rows(mut w: Writer, rows: Map<str, SurfaceRow>) {
+    w.begin_object()
+    for row in rows.values_view() {
+        w.key(row.height)
+        w.row(row)
+    }
+    w.end_object()
+}
+
+priv fn Writer.surface(mut w: Writer, surface: Surface) {
+    w.begin_object()
+    w.key("entries")
+    w.rows(surface.entries)
+    w.key("exits")
+    w.rows(surface.exits)
+    w.key("pairings")
+    w.begin_object()
+    w.key("never")
+    w.pairings(surface.pairings.never)
+    w.key("only")
+    match surface.pairings.only {
+        .Some(only) => w.pairings(only),
+        .None => w.null(),
+    }
+    w.end_object()
+    w.key("cells")
+    w.begin_array()
+    for cell in surface.cells {
+        w.begin_object()
+        w.key("entry")
+        w.str(cell.entry)
+        w.key("exit")
+        w.str(cell.exit)
+        w.key("bitmap")
+        w.str(cell.bitmap)
+        w.opt_int_field("entry_x", cell.entry_x)
+        w.opt_int_field("exit_x", cell.exit_x)
+        w.key("provenance")
+        w.provenance(cell.provenance)
+        w.end_object()
+    }
+    w.end_array()
+    w.key("unlocks")
+    w.begin_array()
+    for unlock in surface.unlocks {
+        w.begin_object()
+        w.key("feature")
+        w.str(unlock.feature)
+        w.opt_field("entry", unlock.entry)
+        w.opt_field("exit", unlock.exit)
+        w.key("pairing")
+        match unlock.pairing {
+            .Some(pairing) => w.pairing(pairing),
+            .None => w.null(),
+        }
+        w.key("when")
+        match unlock.when {
+            .Some(when) => w.when_block(when),
+            .None => w.null(),
+        }
+        w.opt_field("why", unlock.why)
+        w.key("provenance")
+        w.provenance(unlock.provenance)
+        w.end_object()
+    }
+    w.end_array()
+    w.key("require")
+    w.str_array(surface.require)
+    w.end_object()
+}
+
+priv fn Writer.pairing(mut w: Writer, pairing: Pairing) {
+    w.begin_object()
+    w.key("entry")
+    w.str(pairing.entry)
+    w.key("exit")
+    w.str(pairing.exit)
+    w.end_object()
+}
+
+priv fn Writer.pairings(mut w: Writer, pairings: Vec<Pairing>) {
+    w.begin_array()
+    for pairing in pairings { w.pairing(pairing) }
+    w.end_array()
+}
+
+priv fn Writer.row(mut w: Writer, row: SurfaceRow) {
+    w.begin_object()
+    w.key("height")
+    w.str(row.height)
+    w.key("x")
+    w.int(row.x)
+    w.opt_field("stroke", row.stroke)
+    w.opt_field("joined", row.joined)
+    w.opt_int_field("joined_x", row.joined_x)
+    w.opt_field("unjoined", row.unjoined)
+    w.key("stub")
+    match row.stub {
+        .Some(stub) => {
+            w.begin_object()
+            w.key("cols")
+            w.begin_array()
+            for col in stub.cols { w.int(col) }
+            w.end_array()
+            w.key("inks_when")
+            w.str(stub.inks_when)
+            w.end_object()
+        }
+        .None => w.null(),
+    }
+    w.key("scope")
+    w.conditions(row.scope)
+    w.key("selectable")
+    w.bool(row.selectable)
+    w.opt_int_field("ink_y", row.ink_y)
+    w.key("x_off_convention")
+    w.bool(row.x_off_convention)
+    w.key("provenance")
+    w.provenance(row.provenance)
+    w.end_object()
+}
+
+priv fn Writer.conditions(mut w: Writer, conditions: Vec<Condition>) {
+    w.begin_array()
+    for condition in conditions { w.condition(condition) }
+    w.end_array()
+}
+
+priv fn Writer.condition(mut w: Writer, condition: Condition) {
+    w.begin_object()
+    w.key("family")
+    w.str_array(condition.family)
+    w.key("klass")
+    w.str_array(condition.klass)
+    w.key("stance")
+    w.str_array(condition.stance)
+    w.opt_field("joined_at", condition.joined_at)
+    w.opt_field("stroke", condition.stroke)
+    w.opt_field("is_token", condition.is_token)
+    w.key("except_")
+    w.conditions(condition.except)
+    w.key("then")
+    match condition.then {
+        .Some(then) => w.condition(then.view()),
+        .None => w.null(),
+    }
+    w.end_object()
+}
+
+priv fn Writer.side(mut w: Writer, key: str, side: Option<Condition>) {
+    w.key(key)
+    match side {
+        .Some(condition) => w.condition(condition),
+        .None => w.null(),
+    }
+}
+
+priv fn Writer.when_block(mut w: Writer, when: When) {
+    w.begin_object()
+    w.side("left", when.left)
+    w.side("right", when.right)
+    w.opt_field("self_entry", when.self_entry)
+    w.opt_field("self_exit", when.self_exit)
+    w.opt_field("word", when.word)
+    w.opt_field("feature", when.feature)
+    w.end_object()
+}
+
+priv fn Writer.policy(mut w: Writer, policy: Policy) fails { PyErr } {
+    w.begin_object()
+    w.key("order")
+    w.str_array(policy.order)
+    for kind in RECORD_KINDS {
+        w.key(kind.name())
+        w.begin_array()
+        for record in policy.records(kind) { w.record(record)? }
+        w.end_array()
+    }
+    w.key("groups")
+    w.sets(policy.groups)
+    w.end_object()
+}
+
+priv fn Writer.record(mut w: Writer, record: PolicyRecord) fails { PyErr } {
+    w.begin_object()
+    w.key("kind")
+    w.str(record.kind.name())
+    w.key("when")
+    w.when_block(record.when)
+    w.opt_field("id", record.id)
+    w.opt_field("stance", record.stance)
+    w.opt_field("entry", record.entry)
+    w.opt_field("exit", record.exit)
+    w.key("cell")
+    w.opt_str_map(record.cell)
+    w.key("over")
+    w.opt_str_map(record.over)
+    w.opt_field("mode", record.mode)
+    w.opt_int_field("by", record.by)
+    w.key("ok")
+    match record.ok {
+        .Some((low, high)) => {
+            w.begin_array()
+            w.int(low)
+            w.int(high)
+            w.end_array()
+        }
+        .None => w.null(),
+    }
+    w.opt_field("bind", record.bind)
+    w.opt_int_field("trim", record.trim)
+    w.key("split")
+    w.null()
+    w.key("against")
+    match record.against {
+        .Some(against) => {
+            w.begin_array()
+            w.str(against.rune)
+            w.opt_str(against.id)
+            w.end_array()
+        }
+        .None => w.null(),
+    }
+    w.key("pick")
+    match record.pick {
+        .Some(picks) => {
+            w.begin_object()
+            for pick in picks {
+                if pick.text is .Some(text) {
+                    w.key(pick.key)
+                    w.str(text)
+                } else {
+                    fail mismatch(pick.kind, "str")
+                }
+            }
+            w.end_object()
+        }
+        .None => w.null(),
+    }
+    w.opt_field("why", record.why)
+    w.key("provenance")
+    w.provenance(record.provenance)
+    w.end_object()
+}
+
+priv fn Writer.registry(mut w: Writer, registry: ScriptRegistry) {
+    w.begin_object()
+    w.key("heights")
+    w.begin_object()
+    for i in 0..registry.heights.len() {
+        w.key(registry.heights.keys_view()[i])
+        w.int(registry.heights.values_view()[i])
+    }
+    w.end_object()
+    w.key("boundary_tokens")
+    w.begin_object()
+    for i in 0..registry.boundary_tokens.len() {
+        let token: view BoundaryToken = registry.boundary_tokens.values_view()[i]
+        w.key(registry.boundary_tokens.keys_view()[i])
+        w.begin_object()
+        w.key("codepoint")
+        w.int(token.codepoint)
+        w.key("splits_runs")
+        w.bool(token.splits_runs)
+        w.end_object()
+    }
+    w.end_object()
+    w.key("features")
+    w.begin_object()
+    for i in 0..registry.features.len() {
+        let info: view FeatureInfo = registry.features.values_view()[i]
+        w.key(registry.features.keys_view()[i])
+        w.begin_object()
+        w.key("kind")
+        w.str(info.kind)
+        w.key("description")
+        w.str(info.description)
+        w.opt_field("overlay", info.overlay)
+        w.end_object()
+    }
+    w.end_object()
+    w.key("interactions")
+    w.begin_array()
+    for group in registry.interactions { w.str_array(group) }
+    w.end_array()
+    w.key("predicate_classes")
+    w.sets(registry.predicate_classes)
+    w.key("families")
+    w.begin_object()
+    for i in 0..registry.families.len() {
+        let info: view FamilyInfo = registry.families.values_view()[i]
+        w.key(registry.families.keys_view()[i])
+        w.begin_object()
+        w.opt_int_field("codepoint", info.codepoint)
+        w.key("sequence")
+        w.opt_str_array(info.sequence)
+        w.end_object()
+    }
+    w.end_object()
+    w.end_object()
+}
+
+priv fn Writer.follower(mut w: Writer, follower: KernFollower) {
+    w.begin_object()
+    w.key("family")
+    w.str_array(follower.family)
+    w.opt_field("klass", follower.klass)
+    w.opt_field("stance", follower.stance)
+    w.opt_field("exit", follower.exit)
+    w.opt_field("bitmap", follower.bitmap)
+    w.key("except_")
+    w.begin_array()
+    for item in follower.except { w.follower(item) }
+    w.end_array()
+    w.key("glyph")
+    w.str_array(follower.glyph)
+    w.end_object()
+}
+
+priv fn Writer.kern_block(mut w: Writer, block: KernBlock) {
+    w.begin_object()
+    w.key("records")
+    w.begin_array()
+    for record in block.records {
+        w.begin_object()
+        w.key("rune")
+        w.str(record.rune)
+        w.key("right")
+        w.follower(record.right)
+        w.key("by")
+        w.int(record.by)
+        w.opt_field("stance", record.stance)
+        w.opt_field("entry", record.entry)
+        w.opt_field("bitmap", record.bitmap)
+        w.opt_field("why", record.why)
+        w.key("provenance")
+        w.provenance(record.provenance)
+        w.end_object()
+    }
+    w.end_array()
+    w.key("inherits")
+    w.str_map(block.inherits)
+    w.end_object()
+}
+
+priv fn Writer.glyph_record(mut w: Writer, record: GlyphRecord) fails { PyErr } {
+    w.begin_object()
+    w.key("name")
+    w.str(record.name)
+    w.key("bitmap")
+    w.str_array(record.bitmap)
+    w.key("y_offset")
+    match record.y_offset {
+        .Some(offset) => w.int(offset),
+        .None => fail mismatch(record.y_offset_kind, "int"),
+    }
+    for key in ["entry", "exit", "entry_curs_only"] {
+        w.key(key)
+        w.null()
+    }
+    w.key("advance_width")
+    w.int(record.advance_width)
+    w.key("exit_ink_y")
+    w.null()
+    for key in ["convention_exempt", "safety_checks"] {
+        w.key(key)
+        w.begin_array()
+        w.end_array()
+    }
+    w.key("provenance")
+    w.str(record.provenance)
+    w.end_object()
+}
+
+/// A loaded spec's three documents, each with its trailing newline.
+pub struct Documents {
+    pub spec: str
+    pub kern: str
+    pub extras: str
+}
+
+pub fn documents(spec: ResolvedSpec) -> Documents fails { PyErr } {
+    Documents { spec: spec_bytes(spec)?, kern: kern_payload_json(spec)?, extras: extras_json(spec) }
+}
+
+/// The `ams-spec-load/1` document for one load's outcome and warnings.
+pub fn load_document(result: Result<Documents, LoadError>, warnings: Vec<str>) -> str {
+    let w = Writer.new()
+    w.begin_object()
+    w.key("format")
+    w.str(LOAD_FORMAT)
+    w.key("warnings")
+    w.str_array(warnings)
+    match result {
+        .Ok(documents) => {
+            w.key("spec")
+            w.raw(documents.spec.trim_end())
+            w.key("kern")
+            w.raw(documents.kern.trim_end())
+            w.key("extras")
+            w.raw(documents.extras.trim_end())
+            w.key("error")
+            w.null()
+        }
+        .Err(error) => {
+            for key in ["spec", "kern", "extras"] {
+                w.key(key)
+                w.null()
+            }
+            w.key("error")
+            w.begin_object()
+            w.key("kind")
+            w.str(error.kind())
+            w.key("message")
+            w.str(error.message())
+            w.key("issues")
+            match error {
+                .Spec(issues) => {
+                    w.begin_array()
+                    for issue in issues {
+                        w.begin_object()
+                        w.key("file")
+                        w.str(issue.file)
+                        w.key("path")
+                        w.str(issue.path)
+                        w.opt_int_field("line", issue.line)
+                        w.key("message")
+                        w.str(issue.message)
+                        w.key("reader")
+                        w.bool(issue.reader)
+                        w.end_object()
+                    }
+                    w.end_array()
+                }
+                .Py(_) => w.null(),
+            }
+            w.end_object()
+        }
+    }
+    w.end_object()
+    w.out
+}

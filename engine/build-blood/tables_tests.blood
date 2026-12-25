@@ -1,0 +1,200 @@
+// The tests of the table reader, over small tables written as a build leaves them.
+namespace ams_build
+
+priv const TABLE_LINE: str = "{\"config\":\"default\",\"inputs\":\"stamp\",\"identity_guard_rules\":0,\"cited_provenance\":[\"c\"],\"cells\":[[\"qsIt\",\"sole\",null,\"baseline\",[]],[\"qsIt\",\"sole\",null,\"baseline\",[]],[\"qsTea\",\"full\",\"baseline\",null,[\"locked\"]]],\"deep_classes\":[],\"rules\":[[\"qsIt\",null,[\"a\",\"b\"],null,null,null,\"out\",[\"p\",\"q\"],false]],\"certificates\":[[]],\"zwnj_before\":[\"b\",\"a\",\"a\"],\"edge_after\":[]}"
+priv const TABLE_JOINS: str = "# join table, config default\nleft\tright\tjunction\textension\nqsIt.sole\tqsTea.full\tbreak\t0\n"
+priv const TABLE_RULE: str = "[\"qsIt\",null,[\"a\",\"b\"],null,null,null,\"out\",[\"p\",\"q\"],false]"
+
+/// Writes a head file that holds `line`, its windows head stamped `stamp`, and the join table, and answers their paths.
+priv fn tables_written(directory: str, line: str, stamp: str) -> TablePaths needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
+    let packed = packed_text(directory, "$WINDOWS_LINE_MARKER$line\n", "")
+    let paths = TablePaths {
+        config: "default", head: ams_sweep.path_in(directory, "windows-default.tsv.gz.head"), head_file: ams_sweep.path_in(directory, "windows-default.head.json.gz"), joins: ams_sweep.path_in(directory, "joins-default.tsv"),
+    }
+    let digest = ams_kernel.sha256_hex(packed)
+    let size = packed.len()
+    std.sys.Fs.write_atomic(paths.head_file, packed)?
+    let head = "{\"format\":\"ams-row-delta-head/1\",\"output\":\"windows-default.tsv.gz\",\"generation\":2,\"content\":0,\"stamps\":{\"inputs\":\"$stamp\",\"head_file\":{\"name\":\"windows-default.head.json.gz\",\"size\":$size,\"sha256\":\"$digest\""
+    head.push("}},\"base\":{\"name\":\"windows-default.tsv.gz.2.base\",\"size\":0,\"sha256\":\"\",\"rows\":0,\"rows_bytes\":0},\"segments\":[{\"name\":\"windows-default.tsv.gz.2.1.delta\",\"size\":0,\"sha256\":\"\",\"rows\":0,\"rows_bytes\":0}],\"merge\":\"key\"}")
+    put_text(paths.head, head)?
+    put_text(paths.joins, TABLE_JOINS)?
+    paths
+}
+
+/// The refusal of tables with this line, or nothing where they read.
+priv fn table_refusal(directory: str, line: str, stamp: str, use: LineUse) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
+    let paths = tables_written(directory, line, stamp)?
+    let labels = Labels.new()
+    let told = ""
+    match use {
+        .Gates => {
+            let read = try read_gate_table(paths, "stamp")
+            if read is .Err(error) { told = error.message.clone() }
+        },
+        .Shipping => {
+            let read = try read_shipping_table(paths, "stamp", mut labels)
+            if read is .Err(error) { told = error.message.clone() }
+        },
+        _ => {
+            let read = try read_table(paths, "stamp")
+            if read is .Err(error) { told = error.message.clone() }
+        },
+    }
+    told
+}
+
+priv fn sorted_cited(table: Table) -> Vec<str> {
+    let cited: Vec<str> = []
+    for text in table.cited.items_view() { cited.push(text.clone()) }
+    cited.sort()
+    cited
+}
+
+test "a head line reads as the glyph chain keeps it" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-tables")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let read = read_table(tables_written(root, TABLE_LINE, "stamp")?, "stamp")?
+        assert read.table.cells.len() == 2 && read.table.cells[1].adjustments == ["locked"] && read.table.cells[1].exit == .None && read.table.cells[0].exit == .Some("baseline")
+        assert read.table.beside[0] == .Some(["a", "b"]) && read.table.beside[1] == .None && read.table.beside[3] == .Some([])
+        assert sorted_cited(read.table) == ["c", "p", "q"]
+        assert read.table.rules == 1 && read.joins.rows.len() == 1 && read.shipping.rules.len() == 0
+        assert head_line_rules("$WINDOWS_LINE_MARKER$TABLE_LINE\n", "a line", "default", "stamp")? == 1
+    }
+}
+
+test "a table that no build left is refused by name" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-tables")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        assert table_refusal(root, TABLE_LINE, "other", .Chain)?.contains("the head is stamped \"other\" where the build is stamped \"stamp\"")
+        for (from, to, said) in [
+            ("\"default\"", "\"ss03\"", "is ss03's, not default's"),
+            ("\"edge_after\":[]", "\"edge_after\":[],\"config\":\"default\"", "holds \"config\" twice"),
+            ("\"deep_classes\":[],", "", "has no \"deep_classes\""),
+            (",false]]", "]]", "does not read"),
+            ("\"edge_after\":[]", "\"edge_after\":-0", "invalid type: integer `0`, expected"),
+            ("\"inputs\":\"stamp\"", "\"inputs\":\"other\"", "is stamped \"other\" where its head records \"stamp\""),
+        ] {
+            assert table_refusal(root, TABLE_LINE.replace(from, to), "stamp", .Chain)?.contains(said)
+        }
+        let paths = tables_written(root, TABLE_LINE, "stamp")?
+        std.sys.Fs.write_atomic(paths.head_file, packed_text(root, "other\n", ""))?
+        let told = ""
+        let read = try read_table(paths, "stamp")
+        if read is .Err(error) { told = error.message.clone() }
+        assert told.ends_with("is not the head file its head records: the build that wrote it never committed")
+    }
+}
+
+test "the gates' reading keeps the certificates and the imports" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-tables")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let imported = "[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"default\"]"
+        let line = TABLE_LINE.replace("\"certificates\":[[]]", "\"certificates\":[[\"qsIt\",\"space\"]],\"imports\":[$imported]")
+        let paths = tables_written(root, line, "stamp")?
+        std.sys.Fs.remove(paths.joins)?
+        let table = read_gate_table(paths, "stamp")?
+        assert table.rules == 1 && table.certificates == [["qsIt", "space"]] && table.imports == [["a", "b", "c", "d", "e", "f", "g", "default"]]
+        let bare = read_gate_table(tables_written(root, TABLE_LINE.replace("\"certificates\":[[]],", ""), "stamp")?, "stamp")?
+        assert bare.rules == 1 && bare.certificates.is_empty() && bare.imports.is_empty()
+        for (from, to, said) in [
+            (imported.clone(), "[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\"]", "does not read"),
+            (imported.clone(), "[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\"]", "does not read"),
+            ("[\"qsIt\",\"space\"]", "[1]", "does not read"),
+            ("\"imports\"", "\"certificates\":[],\"imports\"", "holds \"certificates\" twice"),
+            ("\"imports\"", "\"imports\":[],\"imports\"", "holds \"imports\" twice"),
+        ] {
+            assert table_refusal(root, line.replace(from, to), "stamp", .Gates)?.contains(said)
+        }
+    }
+}
+
+test "the gates' reading names the settlement table that holds the rules" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-tables")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let two = TABLE_LINE.replace(TABLE_RULE, "$TABLE_RULE,[\"b\",[\"a\"],null,null,null,[\"a\",\"b\",\"out\"],\"b\",[\"q\",\"\",\"q\",\"p\"],true]")
+        let table = read_gate_table(tables_written(root, two, "stamp")?, "stamp")?
+        assert table.rules == 2
+        assert table.settlement == ams_kernel.sha256_hex(std.bytes.of_str("# settlement table, config default\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\nqsIt\t-\ta b\t-\t-\t-\tout\t-\tp; q\nb\ta\t-\t-\t-\ta b out\tb\tjoint\tq; p\n"))
+        assert table_refusal(root, TABLE_LINE.replace("[\"a\",\"b\"],null", "[\"a b\"],null"), "stamp", .Gates)?.contains("names the label \"a b\"")
+        assert table_refusal(root, TABLE_LINE.replace("[\"a\",\"b\"],null", "[],null"), "stamp", .Gates)?.contains("whose slot is an empty list")
+    }
+}
+
+test "the emission's reading keeps every rule whole" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-tables")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let line = TABLE_LINE.replace("\"deep_classes\":[]", "\"deep_classes\":[[\"#C1\",[\"a\",\"b\"]]],\"fold_order\":[\"default\",\"ss03\"],\"buckets\":[18446744073709551615]")
+        let labels = Labels.new()
+        let read = read_shipping_table(tables_written(root, line, "stamp")?, "stamp", mut labels)?
+        assert read.table.rules == 1 && sorted_cited(read.table) == ["c", "p", "q"]
+        let rule = read.shipping.rules.rule(0)
+        assert labels.name(rule.input) == "qsIt" && labels.name(rule.outcome) == "out" && !rule.joint
+        assert read.shipping.rules.slot(0, 0).is_empty() && read.shipping.rules.provenance(0).len() == 2
+        let ahead: Vec<str> = []
+        for id in read.shipping.rules.slot(0, 1) { ahead.push(labels.name(id).to_owned()) }
+        assert ahead == ["a", "b"]
+        assert read.shipping.fold_order == ["default", "ss03"] && read.shipping.buckets == [std.u64.MAX] && read.shipping.deep_classes == [("#C1", ["a", "b"])]
+        let context = read_context_table(tables_written(root, line, "stamp")?, "stamp")?
+        assert context.shipping.deep_classes == read.shipping.deep_classes && context.shipping.rules.len() == 0 && context.shipping.buckets.is_empty()
+        let bare = read_shipping_table(tables_written(root, TABLE_LINE, "stamp")?, "stamp", mut labels)?
+        assert bare.shipping.fold_order.is_empty() && bare.shipping.buckets.is_empty() && bare.shipping.rules.rule(0).input == rule.input
+    }
+}
+
+test "a rule the kernel never writes is refused for the emission" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-tables")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        assert table_refusal(root, TABLE_LINE.replace("[\"a\",\"b\"],null", "[],null"), "stamp", .Shipping)?.contains("holds a rule whose slot is an empty list")
+        assert table_refusal(root, TABLE_LINE.replace("\"out\"", "\"o t\""), "stamp", .Shipping)?.contains("names the label \"o t\", which is not printable ASCII")
+        // A label that a rule's provenance spelled first is checked all the same.
+        let first = TABLE_LINE.replace(TABLE_RULE, "[\"qsIt\",null,[\"a\"],null,null,null,\"out\",[\"\u{b7}x\"],false],[\"qsIt\",null,[\"\u{b7}x\"],null,null,null,\"out\",[],false]")
+        assert table_refusal(root, first, "stamp", .Shipping)?.contains("names the label \"\u{b7}x\", which is not printable ASCII")
+    }
+}
+
+test "a head's count may be written -0, and no other number that is not a count is taken" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-tables")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let paths = tables_written(dir.path().clone(), TABLE_LINE, "stamp")?
+        let head = std.text.from_utf8_lossy(std.sys.Fs.read(paths.head)?)
+        put_text(paths.head, head.replace("\"content\":0", "\"content\":-0"))?
+        assert read_table(paths, "stamp")?.table.rules == 1
+        for number in ["-1", "1.0", "1e2"] {
+            put_text(paths.head, head.replace("\"content\":0", "\"content\":$number"))?
+            let told = ""
+            let read = try read_table(paths, "stamp")
+            if read is .Err(error) { told = error.message.clone() }
+            assert told.contains("not a count")
+        }
+    }
+}
+
+test "a path that holds a NUL is refused as such" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let said = "file name contained an unexpected NUL byte"
+        let path = "/dev\0/null"
+        let table = try read_regular(path)
+        assert table is .Err(error) && error.message == said
+        let part = try read_part_file(path)
+        assert part is .Err(refused) && refused.message == "$path: $said"
+        let id = try FileId.at(path)
+        assert id is .Err(unread) && unread.message == "$path: $said"
+        let input = try read_input("spec", path, 1_000_000_000)
+        assert input is .Err(failed) && failed.message == "$path: $said"
+        let gone = try read_regular("/nowhere/at/all")
+        assert gone is .Err(other) && other.message == "No such file or directory (os error 2)"
+    }
+}

@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:17 at policy.pad_left[0]: pad_left re-places 'sole''s anchors by convention, so its rows may not set ink_y",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.pad_left[0]",
+    "line": 17,
+    "message": "pad_left re-places 'sole''s anchors by convention, so its rows may not set ink_y"
+   }
+  ]
+ }
+}

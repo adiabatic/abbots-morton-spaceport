@@ -1,0 +1,321 @@
+// The tables a build leaves on disk, as text: each configuration's ordered settlement rules and its join rows, a comment line naming the configuration, a line of column names, and one tab-separated line a row. The checks read the rules back from here, so what they hold to the engine is what the font is made from.
+namespace ams_kernel
+
+priv const SETTLEMENT_COMMENT: str = "# settlement table, config "
+priv const SETTLEMENT_COLUMNS: str = "input\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance"
+priv const JOIN_COMMENT: str = "# join table, config "
+priv const JOIN_COLUMNS: str = "left\tright\tjunction\textension"
+
+/// Appends one slot of a rule: its labels in order between spaces, or `-` for no constraint.
+fn push_slot_text(mut out: str, labels: LabelPool, slot: RuleSlot) {
+    if !slot.constrained || slot.members.is_empty() {
+        out.push("-")
+        return
+    }
+    for at in 0..slot.members.len() {
+        if at > 0 { out.push(" ") }
+        out.push(labels.rule_text(slot.members[at]))
+    }
+}
+
+/// Appends the pointers of a rule, each once and in order, between semicolons.
+fn push_provenance_text(mut out: str, provenance: Vec<str>) {
+    let first = true
+    for at in 0..provenance.len() {
+        if provenance[at].is_empty() { continue }
+        let seen = false
+        for before in 0..at { if provenance[before] == provenance[at] { seen = true } }
+        if seen { continue }
+        if !first { out.push("; ") }
+        out.push(provenance[at])
+        first = false
+    }
+}
+
+/// Appends a rule's line, without its newline.
+pub fn push_rule_line(mut out: str, labels: LabelPool, rule: Rule) {
+    out.push(labels.rule_text(rule.input))
+    for slot in rule.slots {
+        out.push("\t")
+        push_slot_text(mut out, labels, slot)
+    }
+    out.push("\t")
+    out.push(labels.rule_text(rule.outcome))
+    out.push(if rule.joint { "\tjoint\t" } else { "\t-\t" })
+    push_provenance_text(mut out, rule.provenance)
+}
+
+/// One configuration's settlement table as its file holds it.
+pub fn settlement_tsv(config: str, table: RuleTable) -> str {
+    let out = "$SETTLEMENT_COMMENT$config\n$SETTLEMENT_COLUMNS\n"
+    for rule in table.rules {
+        push_rule_line(mut out, table.labels, rule)
+        out.push("\n")
+    }
+    out
+}
+
+/// One configuration's join table as its file holds it.
+pub fn join_tsv(joins: JoinTable) -> str {
+    let out = "$JOIN_COMMENT${joins.config}\n$JOIN_COLUMNS\n"
+    for row in joins.rows { out.push("${row.left}\t${row.right}\t${row.junction}\t${row.extension}\n") }
+    out
+}
+
+/// A place in a text read a line at a time. A line ends at its newline, and a carriage return before that is not part of it.
+pub struct LineReader { pub at: u64 }
+
+/// Where the next line starts and ends, or None past the last one. No line follows a final newline.
+pub fn LineReader.next(mut r: LineReader, text: str) -> Option<(u64, u64)> {
+    if r.at >= text.len() { return .None }
+    let from = r.at
+    let end = (try text.find_from("\n", from)).ok() ?? text.len()
+    r.at = end + 1
+    if end < text.len() && end > from && text.byte(end - 1) == '\r' { return .Some((from, end - 1)) }
+    .Some((from, end))
+}
+
+/// Finds the fields of a line between tabs, as where each starts and ends.
+fn split_fields(text: str, from: u64, to: u64, mut fields: Vec<(u64, u64)>) {
+    fields.clear()
+    let bytes: [u8] = text
+    let start = from
+    loop {
+        let end = std.bytes.find_byte(bytes, start, to, '\t')
+        fields.push((start, end))
+        if end == to { return }
+        start = end + 1
+    }
+}
+
+/// Whether the first line of a table's file starts with `comment` and the second is `columns`, with what the first line says after the comment.
+fn read_head(mut lines: LineReader, text: str, comment: str, columns: str, what: str) -> str fails { RunError } {
+    let config: Option<str> = .None
+    if lines.next(text) is .Some(head) {
+        if text[head.0..head.1].starts_with(comment) { config = .Some(text[head.0 + comment.len()..head.1].clone()) }
+    }
+    let .Some(named) = config else { fail failed("not a $what table: no config comment on the first line") }
+    let fits = if lines.next(text) is .Some(line) { text[line.0..line.1] == columns } else { false }
+    if !fits { fail failed("not a $what table: the second line is not the column line") }
+    named
+}
+
+/// The id of the label between two places of a text.
+fn label_at(mut labels: LabelPool, text: str, from: u64, to: u64) -> u32 {
+    let known = labels.find_rule(text[from..to])
+    if known != NO_RULE_LABEL { return known }
+    labels.intern_rule(text[from..to].clone())
+}
+
+/// The rules of a settlement table's text, in order.
+pub fn read_settlement_tsv(text: str) -> RuleTable fails { RunError } {
+    let lines = LineReader { at: 0 }
+    read_head(mut lines, text, SETTLEMENT_COMMENT, SETTLEMENT_COLUMNS, "settlement")?
+    let labels = LabelPool.new()
+    let rules: Vec<Rule> = []
+    let fields: Vec<(u64, u64)> = []
+    let bytes: [u8] = text
+    // Neighboring rules name the same classes over and over, so a field equal to the one above it takes that one's labels.
+    let above: [(u64, u64); 5] = [(0, 0); 5]
+    let named_at: [u64; 5] = [0; 5]
+    let number: u64 = 0
+    while lines.next(text) is .Some(line) {
+        number += 1
+        split_fields(text, line.0, line.1, mut fields)
+        if fields.len() != 9 { fail failed("settlement row $number has ${fields.len()} tab-separated fields, expected 9") }
+        let flag = text[fields[7].0..fields[7].1]
+        if flag != "joint" && flag != "-" { fail failed("settlement row $number has joint flag ${debug_str(flag)}, expected joint or -") }
+        let joint = flag == "joint"
+        let input = label_at(mut labels, text, fields[0].0, fields[0].1)
+        let slots: Vec<RuleSlot> = Vec.with_capacity(5)
+        for slot in 1..6 {
+            let from = fields[slot].0
+            let to = fields[slot].1
+            if to == from + 1 && bytes[from] == '-' {
+                slots.push(RuleSlot { constrained: false, members: [] })
+                continue
+            }
+            let before = above[slot - 1]
+            above[slot - 1] = (from, to)
+            if to > from && to - from == before.1 - before.0 && bytes[from..to] == bytes[before.0..before.1] {
+                slots.push(RuleSlot { constrained: true, members: rules[named_at[slot - 1]].slots[slot - 1].members.clone() })
+                named_at[slot - 1] = rules.len()
+                continue
+            }
+            named_at[slot - 1] = rules.len()
+            let members: Vec<u32> = []
+            let start = from
+            loop {
+                let end = std.bytes.find_byte(bytes, start, to, ' ')
+                members.push(label_at(mut labels, text, start, end))
+                if end == to { break }
+                start = end + 1
+            }
+            slots.push(RuleSlot { constrained: true, members })
+        }
+        let outcome = label_at(mut labels, text, fields[6].0, fields[6].1)
+        let provenance: Vec<str> = []
+        let start = fields[8].0
+        while start < fields[8].1 {
+            let end = std.bytes.find(bytes, start, fields[8].1, "; ")
+            if end > start { provenance.push(text[start..end].clone()) }
+            start = end + 2
+        }
+        rules.push(Rule { input, slots, outcome, provenance, joint })
+    }
+    RuleTable { labels, rules }
+}
+
+/// The rows of a join table's text, in order, with the configuration it names.
+pub fn read_join_tsv(text: str) -> JoinTable fails { RunError } {
+    let lines = LineReader { at: 0 }
+    let config = read_head(mut lines, text, JOIN_COMMENT, JOIN_COLUMNS, "join")?
+    let rows: Vec<JoinRow> = []
+    let fields: Vec<(u64, u64)> = []
+    let number: u64 = 2
+    while lines.next(text) is .Some(line) {
+        number += 1
+        split_fields(text, line.0, line.1, mut fields)
+        if fields.len() != 4 { fail failed("line $number has ${fields.len()} tab-separated fields, expected 4") }
+        let pixels = text[fields[3].0..fields[3].1]
+        let .Some(extension) = parse_integer(pixels) else { fail failed("line $number has the extension ${debug_str(pixels)}, which is not an integer") }
+        rows.push(JoinRow {
+            left: text[fields[0].0..fields[0].1].clone(), right: text[fields[1].0..fields[1].1].clone(), junction: text[fields[2].0..fields[2].1].clone(), extension,
+        })
+    }
+    JoinTable { config, rows }
+}
+
+/// The rules of the settlement table at a path. When `wanted` is a SHA-256 in lowercase hex, a file whose bytes have another is refused before it is read.
+pub fn read_settlement_at(path: str, wanted: Option<str>) -> RuleTable needs { std.sys.Fs } fails { RunError } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail failed("$path: ${io_text(kind)}") }
+    if wanted is .Some(hash) {
+        let held = sha256_hex(bytes)
+        if held != hash { fail failed("$path: the file's SHA-256 is $held, where --settlement-sha256= names $hash, so it is not the table the caller means") }
+    }
+    if utf8_flaw(bytes) is .Some(flaw) { fail failed("$path: $flaw") }
+    let text = std.Vec.into_str(move bytes) catch { std.Malformed { .. } => { assert false } }
+    read_settlement_tsv(text) catch { RunError { message, .. } => fail failed("$path: $message") }
+}
+
+/// The SHA-256 of some bytes, in lowercase hex.
+pub fn sha256_hex(bytes: [u8]) -> str {
+    let digest = std.crypto.sha256(bytes)
+    let out = ""
+    for byte in digest { push_hex(mut out, byte.to_u32(), 2) }
+    out
+}
+
+/// What keeps some bytes from being UTF-8, in the words Rust's standard library uses, or None when nothing does.
+pub fn utf8_flaw(bytes: [u8]) -> Option<str> {
+    if std.bytes.is_valid_utf8(bytes) { return .None }
+    let at: u64 = 0
+    while at < bytes.len() {
+        let first = bytes[at]
+        let width: u64 = if first < 0x80 { 1 } else if first >= 0xC2 && first <= 0xDF { 2 } else if first >= 0xE0 && first <= 0xEF { 3 } else if first >= 0xF0 && first <= 0xF4 { 4 } else { 0 }
+        if width == 0 { return .Some("invalid utf-8 sequence of 1 bytes from index $at") }
+        for past in 1..width {
+            if at + past >= bytes.len() { return .Some("incomplete utf-8 byte sequence from index $at") }
+            let low: u8 = if past > 1 { 0x80 } else if first == 0xE0 { 0xA0 } else if first == 0xF0 { 0x90 } else { 0x80 }
+            let high: u8 = if past > 1 { 0xBF } else if first == 0xED { 0x9F } else if first == 0xF4 { 0x8F } else { 0xBF }
+            if bytes[at + past] < low || bytes[at + past] > high { return .Some("invalid utf-8 sequence of $past bytes from index $at") }
+        }
+        at += width
+    }
+    .None
+}
+
+/// The path of a file in a directory.
+pub fn path_in(directory: str, name: str) -> str { if directory.is_empty() || directory.ends_with("/") { "$directory$name" } else { "$directory/$name" } }
+
+/// One rule as an error message names it: the input, its five slots with `any` for an unconstrained one, the outcome, and the first pointer that produced it.
+pub fn rule_repr(labels: LabelPool, rule: Rule) -> str {
+    let slots: Vec<str> = []
+    for slot in rule.slots {
+        if !slot.constrained {
+            slots.push("any")
+            continue
+        }
+        let names: Vec<str> = []
+        for member in slot.members { names.push(python_repr(labels.rule_text(member))) }
+        slots.push("[${std.text.join(names, ", ")}]")
+    }
+    let from = if rule.provenance.is_empty() { "no provenance" } else { python_repr(rule.provenance[0]) }
+    "${python_repr(labels.rule_text(rule.input))} ${python_tuple(slots)} -> ${python_repr(labels.rule_text(rule.outcome))}, from $from"
+}
+
+priv const SMALL_TABLE: str = "# settlement table, config ss03\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\nqsPea\tqsTea.half qsMay.bare\t-\tqsIt\t-\t-\tqsPea.half\tjoint\ta.yaml:x; b.yaml:y\nqsPea.noentry\t-\t-\t-\t-\t-\tqsPea.half.locked\t-\t\n"
+
+priv fn refusal_of<T>(outcome: Result<T, RunError>) -> str { if outcome is .Err(error) { error.message.clone() } else { "" } }
+
+test "a settlement table reads back into the rules that wrote it" {
+    let table = read_settlement_tsv(SMALL_TABLE)?
+    assert table.rules.len() == 2 && table.rules[0].provenance == ["a.yaml:x", "b.yaml:y"]
+    assert table.rules[0].joint && !table.rules[1].joint && table.rules[1].provenance.is_empty()
+    assert table.rules[0].slots[0].members.len() == 2 && !table.rules[0].slots[1].constrained
+    assert settlement_tsv("ss03", table) == SMALL_TABLE
+    assert rule_repr(table.labels, table.rules[0]) == "'qsPea' (['qsTea.half', 'qsMay.bare'], any, ['qsIt'], any, any) -> 'qsPea.half', from 'a.yaml:x'"
+}
+
+test "a pointer ends at its own field, and a class repeated in the next rule is read whole" {
+    let head = "$SETTLEMENT_COMMENT$DEFAULT_CONFIG\n$SETTLEMENT_COLUMNS\n"
+    let text = "${head}qsPea\tqsTea qsMay\tqsIt\t-\t-\t-\tqsPea.a\t-\ta:x\nqsPea\tqsTea qsMay\tqsIt\t-\t-\t-\tqsPea.b\t-\tb:y; c:z\nqsPea\t-\tqsIt qsMay\t-\t-\t-\tqsPea.c\t-\td:w\nqsPea\tqsTea qsMay\tqsIt\t-\t-\t-\tqsPea.d\t-\te:v\n"
+    let table = read_settlement_tsv(text)?
+    assert table.rules[0].provenance == ["a:x"] && table.rules[1].provenance == ["b:y", "c:z"] && table.rules[3].provenance == ["e:v"]
+    assert settlement_tsv(DEFAULT_CONFIG, table) == text
+}
+
+test "reading a table of single-pointer rules takes time in proportion to its length" {
+    let sizes: [u64; 2] = [1500, 6000]
+    let took: [u64; 2] = [0, 0]
+    for at in 0..2 {
+        let text = "$SETTLEMENT_COMMENT$DEFAULT_CONFIG\n$SETTLEMENT_COLUMNS\n"
+        for rule in 0..sizes[at] { text.push("qs${rule % 40}\tqsLeft\t-\t-\t-\t-\tqsOut\t-\tqsPea.yaml:policy.prefer[$rule]\n") }
+        let best = std.u64.MAX
+        for _ in 0..5 {
+            let since = std.perf.now_ns()
+            assert read_settlement_tsv(text)?.rules.len() == sizes[at]
+            best = std.num.min(best, std.perf.now_ns() - since)
+        }
+        took[at] = best
+    }
+    // Four times the rules take four times as long, and sixteen times as long when each pointer is looked for to the end of the file.
+    assert took[1] < took[0] * 9
+}
+
+test "a settlement table the writer could not have written is refused" {
+    let head = "$SETTLEMENT_COMMENT$DEFAULT_CONFIG\n"
+    let cases: Vec<(str, str)> = [
+        ("", "not a settlement table: no config comment on the first line"), (head.clone(), "not a settlement table: the second line is not the column line"),
+        ("$head$SETTLEMENT_COLUMNS\na\tb\n", "settlement row 1 has 2 tab-separated fields, expected 9"),
+        ("$head$SETTLEMENT_COLUMNS\na\t-\t-\t-\t-\t-\tb\tx\t\n", "settlement row 1 has joint flag \"x\", expected joint or -"),
+    ]
+    for case in cases { assert refusal_of(try read_settlement_tsv(case.0)) == case.1 }
+}
+
+test "a join table reads back into the rows that wrote it, and a malformed one is refused" {
+    let text = "$JOIN_COMMENT$DEFAULT_CONFIG\n$JOIN_COLUMNS\nqsPea.half\tqsTea.half\tbaseline\t-2\n#EDGE\tqsPea.half\tbreak\t0\n"
+    let joins = read_join_tsv(text)?
+    assert joins.rows.len() == 2 && joins.rows[0].extension == -2
+    assert join_tsv(joins) == text
+    let cases: Vec<(str, str)> = [
+        ("x\n", "not a join table: no config comment on the first line"), ("$JOIN_COMMENT\nx\n", "not a join table: the second line is not the column line"),
+        ("$text\n", "line 5 has 1 tab-separated fields, expected 4"), ("$text${"a\tb\tc\t1.5\n"}", "line 5 has the extension \"1.5\", which is not an integer"),
+    ]
+    for case in cases { assert refusal_of(try read_join_tsv(case.0)) == case.1 }
+}
+
+test "the hash of known texts is what the standard says" {
+    assert sha256_hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    assert sha256_hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert sha256_hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+}
+
+test "bytes that are not UTF-8 are described by where they stop being it" {
+    let cases: Vec<(Vec<u8>, str)> = [
+        ([97, 0xFF], "invalid utf-8 sequence of 1 bytes from index 1"), ([97, 98, 0xE2, 0x82], "incomplete utf-8 byte sequence from index 2"),
+        ([0xE2, 0x82, 0x41], "invalid utf-8 sequence of 2 bytes from index 0"), ([0xED, 0xA0, 0x80], "invalid utf-8 sequence of 1 bytes from index 0"),
+    ]
+    for case in cases { assert utf8_flaw(case.0) == .Some(case.1.clone()) }
+    assert utf8_flaw("·Pea").is_none()
+}

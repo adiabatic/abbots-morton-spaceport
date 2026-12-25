@@ -1,0 +1,706 @@
+// One settlement configuration's tables as they are read back from a build directory: its windows head, its head file and its join table. A table build leaves them there ([`build_tables_command`]).
+//
+// The windows head is a small JSON object that names the output's parts, carries the build's stamp, and says which head file belongs to it by name, size and SHA-256. The head file is checked against that before it is unpacked, so a head file that a stopped build left without its head is refused. It unpacks to one line: a marker, and a JSON object of megabytes with the reachable cells, the rules and what the checks read beside them. That line is read front to back and only what its reader uses is kept. The parts, which hold the window rows, are not opened here.
+//
+// Four readers take different things from the line. [`read_table`] takes what the glyph chain reads, [`read_shipping_table`] the rules too, whole, for the emission, [`read_context_table`] the deep classes in place of the rules, and [`read_gate_table`] what the table gates read.
+//
+// **The head** has exactly the fields `format`, `output`, `generation`, `content`, `stamps`, `base`, `segments` and `merge`, as `row_delta.Head.document` writes them. Of its stamps this reader wants `inputs`, the build's stamp, which has to be the caller's, and `head_file`, `{"name", "size", "sha256"}`.
+//
+// **The head file's object** always has `config`, `inputs`, `cells`, `rules`, `identity_guard_rules`, `cited_provenance` and `deep_classes`, and the first two have to be the configuration and the head's stamp. A key that only some lines have is read as empty where the line lacks it, except the lists of cells beside a boundary, which are then absent, since the kern stage tells a list that is missing from one that is empty. A label is written into the feature text as a glyph's name, so it has to be printable ASCII with no space, quotation mark or backslash.
+namespace ams_build
+
+/// A windows head's format.
+pub const WINDOWS_HEAD_FORMAT: str = "ams-row-delta-head/1"
+/// What a head line opens with.
+pub const WINDOWS_LINE_MARKER: str = "# ams-windows/3\t"
+/// The head's stamp of the build's inputs, and its stamp that names the head file.
+pub const WINDOWS_INPUTS_STAMP: str = "inputs"
+pub const WINDOWS_HEAD_FILE_STAMP: str = "head_file"
+
+priv const TABLE_HEAD_FIELDS: [str; 8] = ["base", "content", "format", "generation", "merge", "output", "segments", "stamps"]
+priv const TABLE_PART_FIELDS: [str; 5] = ["name", "rows", "rows_bytes", "sha256", "size"]
+priv const TABLE_HEAD_FILE_FIELDS: [str; 3] = ["name", "sha256", "size"]
+/// The keys every head line has, in the order a refusal looks for them.
+priv const TABLE_LINE_KEYS: [str; 7] = ["config", "inputs", "cells", "rules", "identity_guard_rules", "cited_provenance", "deep_classes"]
+
+/// Where one configuration's three files are.
+@derive(Eq)
+pub struct TablePaths {
+    pub config: str,
+    /// The windows head, `windows-<config>.tsv.gz.head`.
+    pub head: str,
+    /// The head file, `windows-<config>.head.json.gz`.
+    pub head_file: str,
+    /// The join table, `joins-<config>.tsv`.
+    pub joins: str,
+}
+
+/// A settled cell by the names of its parts.
+@derive(Eq, Hash)
+pub struct TableCell {
+    pub rune: str,
+    pub stance: str,
+    /// The heights the cell joins at, none where it does not.
+    pub entry: Option<str>,
+    pub exit: Option<str>,
+    pub adjustments: Vec<str>,
+}
+
+/// What the glyph chain reads of one configuration's tables.
+pub struct Table {
+    pub config: str,
+    /// The reachable cells, each once, in the line's order.
+    pub cells: Vec<TableCell>,
+    /// The six lists of labels that settle beside a boundary, in the order of `ams_kernel.BESIDE_KEYS`: each sorted with no repeat, or none where the line lacks it.
+    pub beside: Vec<Option<Vec<str>>>,
+    /// The provenance the line cites and that of every rule: the records that some settlement fired.
+    pub cited: Set<str>,
+    /// How many rules the line holds.
+    pub rules: u64,
+}
+
+/// Labels as small numbers, so that the rules of several configurations hold each label's text once.
+pub struct Labels {
+    priv ids: Map<str, u32>,
+    priv names: Vec<str>,
+    /// Whether each label has passed [`admissible_label`]. A provenance shares the pool and is not checked.
+    priv admitted: Vec<bool>,
+}
+
+pub fn Labels.new() -> Labels { Labels { ids: Map.new(), names: [], admitted: [] } }
+
+/// The number of a text, which it is given at first sight.
+pub fn Labels.intern(mut labels: Labels, text: str) -> u32 {
+    if labels.ids.lookup(text) is .Some(id) { return id }
+    let id = table_place(labels.names.len())
+    labels.names.push(text.clone())
+    labels.admitted.push(false)
+    labels.ids.insert(text.clone(), id)
+    id
+}
+
+/// The number of a glyph label, or none for one that [`admissible_label`] refuses.
+pub fn Labels.intern_glyph(mut labels: Labels, text: str) -> Option<u32> {
+    let known = labels.ids.lookup(text)
+    if known is .Some(id) && labels.admitted[id] { return known }
+    if !admissible_label(text) { return .None }
+    let id = labels.intern(text)
+    labels.admitted[id] = true
+    .Some(id)
+}
+
+/// The number of a text that has one.
+pub fn Labels.get(labels: Labels, text: str) -> Option<u32> { labels.ids.lookup(text) }
+
+pub fn Labels.name(labels: Labels, id: u32) -> view str from { labels } { labels.names[id] }
+
+/// How many texts have a number. The numbers are those below it.
+pub fn Labels.len(labels: Labels) -> u64 { labels.names.len() }
+
+/// Whether a label can be a glyph's: printable ASCII with no space, quotation mark or backslash.
+pub fn admissible_label(label: str) -> bool {
+    for at in 0..label.len() {
+        let b = label.byte(at)
+        if b <= ' ' || b > '~' || b == '\'' || b == '"' || b == '\\' { return false }
+    }
+    !label.is_empty()
+}
+
+/// One rule, its labels as numbers in a [`Labels`]. The members of its slots and its provenance are in the [`RuleList`] that holds the rule.
+@derive(Copy)
+pub struct RuleHead {
+    pub input: u32,
+    pub outcome: u32,
+    pub joint: bool,
+    /// Where each of the five slots starts among the list's members, then where the provenance does, then where that ends.
+    priv bounds: [u32; 7],
+}
+
+/// Rules in order, with their members end to end.
+///
+/// A rule is added a part at a time: its members with [`RuleList.push_member`], [`RuleList.end_slot`] after each of the five slots, a constrained one or not, then its provenance as members too, and last [`RuleList.end_rule`].
+pub struct RuleList {
+    priv heads: Vec<RuleHead>,
+    priv members: Vec<u32>,
+    /// The ends of the slots of the rule that is being added.
+    priv ends: Vec<u32>,
+}
+
+/// A place in one of the lists a table is read into, or a trap where 32 bits do not hold it.
+priv fn table_place(at: u64) -> u32 {
+    assert at <= std.u32.MAX.to_u64()
+    at.to_u32()
+}
+
+/// How many slots a rule has: the backtrack and then the four lookahead slots.
+pub const RULE_SLOTS: u64 = 5
+
+pub fn RuleList.new() -> RuleList { RuleList { heads: [], members: [], ends: [] } }
+
+pub fn RuleList.len(rules: RuleList) -> u64 { rules.heads.len() }
+
+/// A rule's input, outcome and joint flag.
+pub fn RuleList.rule(rules: RuleList, rule: u64) -> RuleHead { rules.heads[rule] }
+
+/// The members of a slot in the line's order, or none at all where the slot is unconstrained. A constrained slot is never empty.
+@inline
+pub fn RuleList.slot(rules: RuleList, rule: u64, slot: u64) -> [u32] from { rules } {
+    let head: view RuleHead = rules.heads[rule]
+    rules.members[head.bounds[slot].to_u64()..head.bounds[slot + 1].to_u64()]
+}
+
+/// The provenance of a rule, each pointer as the line has it.
+pub fn RuleList.provenance(rules: RuleList, rule: u64) -> [u32] from { rules } { rules.slot(rule, RULE_SLOTS) }
+
+@inline
+pub fn RuleList.push_member(mut rules: RuleList, label: u32) { rules.members.push(label) }
+
+pub fn RuleList.end_slot(mut rules: RuleList) { rules.ends.push(table_place(rules.members.len())) }
+
+pub fn RuleList.end_rule(mut rules: RuleList, input: u32, outcome: u32, joint: bool) {
+    assert rules.ends.len() == RULE_SLOTS
+    let start: u32 = if rules.heads.is_empty() { 0 } else { rules.heads[rules.heads.len() - 1].bounds[6] }
+    let bounds: [u32; 7] = [start; 7]
+    for at in 0..RULE_SLOTS { bounds[at + 1] = rules.ends[at] }
+    bounds[6] = table_place(rules.members.len())
+    rules.ends.clear()
+    rules.heads.push(RuleHead { input, outcome, joint, bounds })
+}
+
+/// What the emission reads of a head line besides what the glyph chain does. Each list is empty where the line lacks it.
+pub struct Shipping {
+    pub rules: RuleList,
+    pub fold_order: Vec<str>,
+    pub buckets: Vec<u64>,
+    /// Each deep class: its name and its members.
+    pub deep_classes: Vec<(str, Vec<str>)>,
+}
+
+pub fn Shipping.empty() -> Shipping { Shipping { rules: RuleList.new(), fold_order: [], buckets: [], deep_classes: [] } }
+
+/// What the table gates read of a head line.
+@derive(Eq)
+pub struct GateTable {
+    /// How many rules the line holds.
+    pub rules: u64,
+    /// The SHA-256 of the settlement table that holds exactly those rules.
+    pub settlement: str,
+    /// Each rule's certificate, a window's tokens.
+    pub certificates: Vec<Vec<str>>,
+    /// The windows taken from other configurations, eight texts each.
+    pub imports: Vec<Vec<str>>,
+}
+
+/// One configuration's tables as they were read. `shipping` is empty but for what its reader keeps of it.
+pub struct ReadTable {
+    pub table: Table,
+    pub joins: ams_kernel.JoinTable,
+    pub shipping: Shipping,
+}
+
+/// Why a call over `path` failed: `told`, or for a path that holds a NUL, which names no file and which the system calls an invalid argument, that it does.
+priv fn path_told(path: str, told: str) -> str { if std.bytes.find_byte(path, 0, path.len(), 0) == path.len() { told.clone() } else { "file name contained an unexpected NUL byte" } }
+
+/// Opens a regular file to read it. Anything else that stands there, a pipe or a device that another process could keep it waiting at, is refused. The message is the system's alone, and the caller puts the path before it.
+pub fn open_regular(path: str) -> std.os.Fd needs { std.sys.Fs } fails { BuildError } {
+    let file = std.sys.Fs.open(path, .ReadNonBlock) catch { std.sys.IoError { kind, .. } => fail build_failure(path_told(path, ams_kernel.io_text(kind))) }
+    let found = try std.sys.Fs.stat_fd(file)
+    match found {
+        .Ok(stat) => { if stat.kind == .File { return file } },
+        .Err(error) => {
+            std.sys.Fs.close_quiet(move file)
+            fail build_failure(ams_kernel.io_text(error.kind))
+        },
+    }
+    std.sys.Fs.close_quiet(move file)
+    fail build_failure("not a regular file")
+}
+
+/// The bytes of a regular file, opened as [`open_regular`] opens one.
+pub fn read_regular(path: str) -> Vec<u8> needs { std.sys.Fs } fails { BuildError } {
+    let file = open_regular(path)?
+    defer std.sys.Fs.close_quiet(move file)
+    try {
+        let into = std.bytes.Bytes.with_capacity(std.sys.Fs.size(file)? + 1)
+        while std.sys.Fs.read_some(file, mut into)? > 0 {}
+        std.bytes.Bytes.into_vec(move into)
+    } catch { std.sys.IoError { kind, .. } => fail build_failure(ams_kernel.io_text(kind)) }
+}
+
+/// The text of a regular file, opened as [`open_regular`] opens one.
+pub fn read_regular_text(path: str) -> str needs { std.sys.Fs } fails { BuildError } {
+    let bytes = read_regular(path)?
+    Vec.into_str(move bytes) catch { std.Malformed { .. } => fail build_failure("stream did not contain valid UTF-8") }
+}
+
+/// Fails with a message about a file, its path before it.
+priv fn at_path<T: ?Discard>(path: str, move outcome: Result<T, BuildError>) -> T fails { BuildError } {
+    match move outcome {
+        .Ok(done) => move done,
+        .Err(error) => fail build_failure("$path: ${error.message}"),
+    }
+}
+
+/// Refuses a value that is not an object of exactly these fields, which are given in order.
+priv fn table_record(doc: ams_kernel.Json, node: u32, what: str, fields: [str]) fails { BuildError } {
+    if doc.kind(node) != .Object { fail build_failure("$what is ${ams_sweep.shape_of(doc, node)}, not an object") }
+    let held: Vec<str> = []
+    for at in 0..doc.len(node) { held.push(doc.key(node, at).to_owned()) }
+    held.sort()
+    let same = held.len() == fields.len()
+    if same { for at in 0..fields.len() { same = same && held[at] == fields[at] } }
+    if !same { fail build_failure("$what holds the fields ${ams_kernel.debug_strs(held)}, where the writer writes exactly ${ams_kernel.debug_strs(fields)}") }
+}
+
+priv fn table_count(doc: ams_kernel.Json, node: u32, what: str) -> u64 fails { BuildError } {
+    let .Some(count) = ams_sweep.as_count(doc, node) else { fail build_failure("$what is ${ams_sweep.shape_of(doc, node)}, not a count") }
+    count
+}
+
+/// Checks one part of a head, which must have this name.
+priv fn check_table_part(doc: ams_kernel.Json, node: u32, what: str, name: str) fails { BuildError } {
+    table_record(doc, node, what, TABLE_PART_FIELDS)?
+    for field in ["name", "size", "sha256", "rows", "rows_bytes"] {
+        let value = ams_sweep.field_of(doc, node, field)
+        if field == "name" || field == "sha256" {
+            if doc.kind(value) != .String { fail build_failure("$what.$field is ${ams_sweep.shape_of(doc, value)}, not a string") }
+            if field == "name" && doc.text(value) != name { fail build_failure("$what is not named $name") }
+        } else {
+            let _ = table_count(doc, value, "$what.$field")?
+        }
+    }
+}
+
+/// A head file as its windows head records it.
+priv struct RecordedFile {
+    /// None where the head records no count of bytes, which no file then is.
+    size: Option<u64>,
+    sha256: str,
+}
+
+/// Reads a windows head, checks it, and answers what it records of the head file.
+priv fn check_table_head(paths: TablePaths, text: str, inputs: str) -> RecordedFile fails { BuildError } {
+    let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail build_failure("not JSON: $message") }
+    settle_numbers(mut doc)
+    let top = doc.root
+    table_record(doc, top, "the head", TABLE_HEAD_FIELDS)?
+    if !ams_sweep.is_the_text(doc, ams_sweep.field_of(doc, top, "format"), WINDOWS_HEAD_FORMAT) { fail build_failure("not an $WINDOWS_HEAD_FORMAT head") }
+    let name = ams_sweep.file_name(paths.head)
+    if !name.ends_with(".head") { fail build_failure("a head's name ends in .head") }
+    let output = name[0..name.len() - 5].clone()
+    let named = ams_sweep.field_of(doc, top, "output")
+    if !ams_sweep.is_the_text(doc, named, output) { fail build_failure("the head names the output ${ams_sweep.json_value_text_of_build(doc, named)}, not $output") }
+    let generation = table_count(doc, ams_sweep.field_of(doc, top, "generation"), "generation")?
+    let _ = table_count(doc, ams_sweep.field_of(doc, top, "content"), "content")?
+    let merge = ams_sweep.field_of(doc, top, "merge")
+    if !ams_sweep.is_the_text(doc, merge, "key") { fail build_failure("the head merges its parts by ${ams_sweep.json_value_text_of_build(doc, merge)}") }
+    check_table_part(doc, ams_sweep.field_of(doc, top, "base"), "base", "$output.$generation.base")?
+    let segments = ams_sweep.field_of(doc, top, "segments")
+    if doc.kind(segments) != .Array { fail build_failure("the head's segments are not a list") }
+    for at in 0..doc.len(segments) { check_table_part(doc, doc.item(segments, at), "segment ${at + 1}", "$output.$generation.${at + 1}.delta")? }
+    let stamps = ams_sweep.field_of(doc, top, "stamps")
+    if doc.kind(stamps) != .Object { fail build_failure("the head's stamps are not an object") }
+    let stamped: Option<str> = if doc.field(stamps, WINDOWS_INPUTS_STAMP) is .Some(held) && doc.kind(held) == .String { .Some(doc.text(held).to_owned()) } else { .None }
+    let .Some(stamp) = stamped else { fail build_failure("the head records no $WINDOWS_INPUTS_STAMP stamp") }
+    if stamp != inputs { fail build_failure("the head is stamped ${ams_kernel.debug_str(stamp)} where the build is stamped ${ams_kernel.debug_str(inputs)}") }
+    let .Some(recorded) = doc.field(stamps, WINDOWS_HEAD_FILE_STAMP) else { fail build_failure("the $WINDOWS_HEAD_FILE_STAMP stamp is null, not an object") }
+    table_record(doc, recorded, "the $WINDOWS_HEAD_FILE_STAMP stamp", TABLE_HEAD_FILE_FIELDS)?
+    let file = ams_sweep.file_name(paths.head_file)
+    if !ams_sweep.is_the_text(doc, ams_sweep.field_of(doc, recorded, "name"), file) { fail build_failure("the head names no head file $file") }
+    let sha256 = ams_sweep.field_of(doc, recorded, "sha256")
+    RecordedFile { size: ams_sweep.as_count(doc, ams_sweep.field_of(doc, recorded, "size")), sha256: if doc.kind(sha256) == .String { doc.text(sha256).to_owned() } else { "" } }
+}
+
+/// The head line of a configuration's head file, once its head and the file are checked.
+priv fn read_head_file_line(paths: TablePaths, inputs: str) -> str needs { std.sys.Fs } fails { BuildError } {
+    let text = at_path(paths.head, try read_regular_text(paths.head))?
+    let recorded = at_path(paths.head, try check_table_head(paths, text, inputs))?
+    let packed = at_path(paths.head_file, try read_regular(paths.head_file))?
+    if recorded.size != .Some(packed.len()) || ams_kernel.sha256_hex(packed) != recorded.sha256 {
+        fail build_failure("${paths.head_file} is not the head file its head records: the build that wrote it never committed")
+    }
+    head_line_text(at_path(paths.head_file, try unpack_member(packed))?, paths.head_file)?
+}
+
+/// Reads one configuration's tables as the glyph chain keeps them. `inputs` is the stamp the build's heads must carry.
+pub fn read_table(paths: TablePaths, inputs: str) -> ReadTable needs { std.sys.Fs } fails { BuildError } {
+    let labels = Labels.new()
+    read_tables(paths, inputs, .Chain, mut labels)?
+}
+
+/// Reads one configuration's tables as [`read_table`] does, and everything in [`Shipping`] too, the rules' labels as numbers of `labels`.
+pub fn read_shipping_table(paths: TablePaths, inputs: str, mut labels: Labels) -> ReadTable needs { std.sys.Fs } fails { BuildError } { read_tables(paths, inputs, .Shipping, mut labels)? }
+
+/// Reads one configuration's tables and checks its rules as [`read_shipping_table`] does, and of [`Shipping`] keeps the deep classes alone: for a configuration whose rules do not ship, so that a run over many of them never holds more than one's rules.
+pub fn read_context_table(paths: TablePaths, inputs: str) -> ReadTable needs { std.sys.Fs } fails { BuildError } {
+    let labels = Labels.new()
+    let read = read_tables(paths, inputs, .Shipping, mut labels)?
+    read.shipping.rules = RuleList.new()
+    read.shipping.fold_order = []
+    read.shipping.buckets = []
+    read
+}
+
+priv fn read_tables(paths: TablePaths, inputs: str, use: LineUse, mut labels: Labels) -> ReadTable needs { std.sys.Fs } fails { BuildError } {
+    let line = read_head_file_line(paths, inputs)?
+    let read = read_table_line(line, paths.head_file, paths.config, inputs, use, mut labels)?
+    line = ""
+    let text = at_path(paths.joins, try read_regular_text(paths.joins))?
+    let joins = ams_kernel.read_join_tsv(text) catch { ams_kernel.RunError { message, .. } => fail build_failure("${paths.joins}: $message") }
+    if joins.config != paths.config { fail build_failure("${paths.joins}: the join table is ${joins.config}'s, not ${paths.config}'s") }
+    for held in mut read.beside { if held is .Some(_) { held = .Some(sorted_once(std.mem.replace(mut held, .None) ?? [])) } }
+    let table = Table { config: paths.config.clone(), cells: std.mem.take(mut read.cells), beside: std.mem.take(mut read.beside), cited: std.mem.replace(mut read.cited, Set.new()), rules: read.rules }
+    ReadTable { table, joins, shipping: std.mem.replace(mut read.shipping, Shipping.empty()) }
+}
+
+/// A list sorted, with each text once.
+priv fn sorted_once(move texts: Vec<str>) -> Vec<str> {
+    texts.sort()
+    let out: Vec<str> = Vec.with_capacity(texts.len())
+    for text in move texts { if out.is_empty() || out[out.len() - 1] != text { out.push(move text) } }
+    out
+}
+
+/// Reads what the table gates need of one configuration's tables. Its join table is not opened.
+pub fn read_gate_table(paths: TablePaths, inputs: str) -> GateTable needs { std.sys.Fs } fails { BuildError } {
+    let line = read_head_file_line(paths, inputs)?
+    gate_table(line, paths.head_file, paths.config, inputs)?
+}
+
+/// What the table gates read of a head line, its newline included: what [`read_gate_table`] answers once the line's head is committed. `name` is what a refusal calls the line's file.
+pub fn gate_table(line: str, name: str, config: str, inputs: str) -> GateTable fails { BuildError } {
+    let labels = Labels.new()
+    let read = read_table_line(line, name, config, inputs, .Gates, mut labels)?
+    GateTable { rules: read.rules, settlement: std.mem.take(mut read.settlement), certificates: std.mem.take(mut read.certificates), imports: std.mem.take(mut read.imports) }
+}
+
+/// How many rules a head line holds, its newline included, once it is checked: what a table build asks of a line before it commits a head over it. `name` is what a refusal calls the line's file.
+pub fn head_line_rules(line: str, name: str, config: str, inputs: str) -> u64 fails { BuildError } {
+    let labels = Labels.new()
+    read_table_line(line, name, config, inputs, .Count, mut labels)?.rules
+}
+
+/// A head line's bytes as text. `name` is what a refusal calls the line's file.
+pub fn head_line_text(move line: Vec<u8>, name: str) -> str fails { BuildError } {
+    let flaw = ams_kernel.utf8_flaw(line)
+    Vec.into_str(move line) catch { std.Malformed { .. } => fail build_failure("$name: the head line is not UTF-8: ${flaw ?? ""}") }
+}
+
+/// Who reads a head line, which decides what is kept of it.
+@derive(Copy, Eq)
+priv enum LineUse {
+    /// The table build, which counts the rules.
+    Count,
+    Chain,
+    Shipping,
+    Gates,
+}
+
+/// What is kept of a head line.
+priv struct TableLine {
+    config: str,
+    inputs: str,
+    cells: Vec<TableCell>,
+    /// The cells met so far.
+    seen: Set<TableCell>,
+    beside: Vec<Option<Vec<str>>>,
+    cited: Set<str>,
+    rules: u64,
+    shipping: Shipping,
+    settlement: str,
+    certificates: Vec<Vec<str>>,
+    imports: Vec<Vec<str>>,
+}
+
+/// Reads a head line with its newline, and checks its form, its configuration and its stamp.
+priv fn read_table_line(line: str, name: str, config: str, inputs: str, use: LineUse, mut labels: Labels) -> TableLine fails { BuildError } {
+    let end = line.len()
+    if end == 0 || std.bytes.find_byte(line, 0, end, '\n') != end - 1 { fail build_failure("$name is not one line") }
+    if !line.starts_with(WINDOWS_LINE_MARKER) { fail build_failure("$name is not an ams-windows/3 head line") }
+    let read = TableLine {
+        config: "", inputs: "", cells: [], seen: Set.new(), beside: Vec.filled(ams_kernel.BESIDE_KEYS.len(), .None), cited: Set.new(), rules: 0, shipping: Shipping.empty(),
+        settlement: "", certificates: [], imports: [],
+    }
+    let keys = read.read_object(line[WINDOWS_LINE_MARKER.len()..end - 1], config, use, mut labels) catch { ams_sweep.SweepError { message } => fail build_failure("$name: the head line does not read: $message") }
+    for key in TABLE_LINE_KEYS { if !keys.contains(key) { fail build_failure("$name: the head line has no ${ams_kernel.debug_str(key)}") } }
+    if read.config != config { fail build_failure("$name: the head line is ${read.config}'s, not $config's") }
+    if read.inputs != inputs { fail build_failure("$name: the head line is stamped ${ams_kernel.debug_str(read.inputs)} where its head records ${ams_kernel.debug_str(inputs)}") }
+    read
+}
+
+/// Reads the line's object and answers its keys.
+priv fn TableLine.read_object(mut line: TableLine, s: str, config: str, use: LineUse, mut labels: Labels) -> Vec<str> fails { ams_sweep.SweepError } {
+    let r = ams_sweep.JsonStream.new()
+    r.signed_zero = true
+    let keys: Vec<str> = []
+    let key = ""
+    r.open_map(s, "an object")?
+    let first = true
+    while r.next_key(s, mut first, mut key)? {
+        if keys.contains(key) { fail r.refuse_map(s, "holds ${ams_kernel.debug_str(key)} twice") }
+        r.colon(s)?
+        if key == "config" {
+            r.read_text(s, "a string", mut line.config)?
+        } else if key == "inputs" {
+            r.read_text(s, "a string", mut line.inputs)?
+        } else if key == "cells" {
+            line.read_cells(mut r, s, use)?
+        } else if key == "rules" {
+            line.read_rules(mut r, s, config, use, mut labels)?
+        } else if key == "cited_provenance" {
+            for text in read_text_list(mut r, s)? { if use == .Chain || use == .Shipping { let _ = line.cited.insert(text.clone()) } }
+        } else if use == .Gates && key == "certificates" {
+            r.open_list(s, "a sequence")?
+            let first_item = true
+            while r.more(s, mut first_item)? { line.certificates.push(read_text_list(mut r, s)?) }
+            r.close_list(s)?
+        } else if use == .Gates && key == "imports" {
+            r.open_list(s, "a sequence")?
+            let first_item = true
+            while r.more(s, mut first_item)? { line.imports.push(read_import(mut r, s)?) }
+            r.close_list(s)?
+        } else if use == .Shipping && key == "fold_order" {
+            line.shipping.fold_order = read_text_list(mut r, s)?
+        } else if use == .Shipping && key == "buckets" {
+            r.open_list(s, "a sequence")?
+            let first_item = true
+            while r.more(s, mut first_item)? { line.shipping.buckets.push(r.read_u64(s)?) }
+            r.close_list(s)?
+        } else if use == .Shipping && key == "deep_classes" {
+            r.open_list(s, "a sequence")?
+            let first_item = true
+            while r.more(s, mut first_item)? { line.shipping.deep_classes.push(read_deep_class(mut r, s)?) }
+            r.close_list(s)?
+        } else {
+            let place: Option<u64> = .None
+            for at in 0..ams_kernel.BESIDE_KEYS.len() { if ams_kernel.BESIDE_KEYS[at] == key { place = .Some(at) } }
+            if place is .Some(at) { line.beside[at] = .Some(read_text_list(mut r, s)?) } else { r.skip(s)? }
+        }
+        keys.push(key.clone())
+    }
+    r.close_map(s)?
+    r.finish(s)?
+    keys
+}
+
+/// Reads a list of strings.
+priv fn read_text_list(mut r: ams_sweep.JsonStream, s: str) -> Vec<str> fails { ams_sweep.SweepError } {
+    let out: Vec<str> = []
+    let held = ""
+    r.open_list(s, "a sequence")?
+    let first = true
+    while r.more(s, mut first)? {
+        r.read_text(s, "a string", mut held)?
+        out.push(held.clone())
+    }
+    r.close_list(s)?
+    out
+}
+
+/// Reads one of the eight texts of an import after another.
+priv fn read_import(mut r: ams_sweep.JsonStream, s: str) -> Vec<str> fails { ams_sweep.SweepError } {
+    let out: Vec<str> = Vec.with_capacity(8)
+    let held = ""
+    r.open_list(s, "an array of length 8")?
+    let first = true
+    for at in 0..8 {
+        if !r.more(s, mut first)? { fail r.refuse_list(s, "invalid length $at, expected an array of length 8") }
+        r.read_text(s, "a string", mut held)?
+        out.push(held.clone())
+    }
+    r.close_list(s)?
+    out
+}
+
+priv fn read_deep_class(mut r: ams_sweep.JsonStream, s: str) -> (str, Vec<str>) fails { ams_sweep.SweepError } {
+    let name = ""
+    r.open_list(s, "a tuple of size 2")?
+    let first = true
+    if !r.more(s, mut first)? { fail r.refuse_list(s, "invalid length 0, expected a tuple of size 2") }
+    r.read_text(s, "a string", mut name)?
+    if !r.more(s, mut first)? { fail r.refuse_list(s, "invalid length 1, expected a tuple of size 2") }
+    let members = read_text_list(mut r, s)?
+    r.close_list(s)?
+    (name, members)
+}
+
+/// Reads the cells, each its rune, its stance, the heights it joins at and its adjustments.
+priv fn TableLine.read_cells(mut line: TableLine, mut r: ams_sweep.JsonStream, s: str, use: LineUse) fails { ams_sweep.SweepError } {
+    r.open_list(s, "a sequence")?
+    let first = true
+    while r.more(s, mut first)? {
+        let texts: [str; 4] = ["", "", "", ""]
+        let named: [bool; 4] = [false; 4]
+        let adjustments: Vec<str> = []
+        r.open_list(s, "a tuple of size 5")?
+        let first_field = true
+        for field in 0..5 {
+            if !r.more(s, mut first_field)? { fail r.refuse_list(s, "invalid length $field, expected a tuple of size 5") }
+            if field == 4 {
+                adjustments = read_text_list(mut r, s)?
+            } else if field < 2 || !r.is_null(s)? {
+                r.read_text(s, "a string", mut texts[field])?
+                named[field] = true
+            }
+        }
+        r.close_list(s)?
+        if use != .Chain && use != .Shipping { continue }
+        let cell = TableCell {
+            rune: texts[0].clone(), stance: texts[1].clone(), entry: if named[2] { .Some(texts[2].clone()) } else { .None }, exit: if named[3] { .Some(texts[3].clone()) } else { .None }, adjustments,
+        }
+        if line.seen.contains(cell) { continue }
+        let _ = line.seen.insert(cell.clone())
+        line.cells.push(move cell)
+    }
+    r.close_list(s)?
+}
+
+/// What a rule's label that no glyph can have is refused with.
+priv fn bad_label(label: str) -> str { "names the label ${ams_kernel.debug_str(label)}, which is not printable ASCII free of spaces, quotation marks and backslashes, as every glyph name is" }
+
+priv const EMPTY_SLOT: str = "holds a rule whose slot is an empty list, which the kernel writes as null"
+
+/// Reads the rules, each its input, five slots, its outcome, its provenance and its joint flag.
+priv fn TableLine.read_rules(mut line: TableLine, mut r: ams_sweep.JsonStream, s: str, config: str, use: LineUse, mut labels: Labels) fails { ams_sweep.SweepError } {
+    let rows = SettlementRows { hash: std.crypto.Sha256.new(), row: "", fault: "", pointers: [] }
+    if use == .Gates { rows.hash.update(std.bytes.of_str("# settlement table, config $config\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\n")) }
+    // Which numbers of `labels` the rules have as a provenance.
+    let cited: Vec<bool> = []
+    let held = ""
+    r.open_list(s, "a list of rules")?
+    let first = true
+    while r.more(s, mut first)? {
+        if use == .Shipping {
+            line.keep_rule(mut r, s, mut labels, mut cited, mut held)?
+        } else {
+            r.open_list(s, "a rule's nine fields")?
+            line.check_rule(mut r, s, use, mut rows, mut held)?
+            if use == .Gates && !rows.fault.is_empty() { fail r.refuse_list(s, rows.fault) }
+        }
+        line.rules += 1
+    }
+    r.close_list(s)?
+    for id in 0..cited.len() { if cited[id] { let _ = line.cited.insert(labels.names[id].clone()) } }
+    if use == .Gates {
+        for byte in rows.hash.finish() { ams_kernel.push_hex(mut line.settlement, byte.to_u32(), 2) }
+    }
+}
+
+/// The rules as the rows of their settlement table, which are hashed and not kept.
+priv struct SettlementRows {
+    hash: std.crypto.Sha256,
+    row: str,
+    /// What is wrong with the first rule that no row can hold.
+    fault: str,
+    /// The provenance of the row so far.
+    pointers: Vec<str>,
+}
+
+/// Adds a label to the row, or keeps what is wrong with it.
+priv fn SettlementRows.put(mut rows: SettlementRows, label: str) {
+    if !admissible_label(label) && rows.fault.is_empty() { rows.fault = bad_label(label) }
+    rows.row.push(label)
+}
+
+/// Fails for a rule that ends after `field` of its fields, or goes on after the last.
+priv fn next_rule_field(mut r: ams_sweep.JsonStream, s: str, mut first: bool, field: u64) fails { ams_sweep.SweepError } {
+    if !r.more(s, mut first)? { fail r.refuse_list(s, "invalid length $field, expected a rule's nine fields") }
+}
+
+priv fn close_rule(mut r: ams_sweep.JsonStream, s: str, mut first: bool) fails { ams_sweep.SweepError } {
+    if r.more(s, mut first)? {
+        r.skip(s)?
+        fail r.refuse_list(s, "invalid length 10, expected a rule's nine fields")
+    }
+    r.close_list(s)?
+}
+
+/// Reads the fields of a rule for a reader that keeps none, and takes its provenance and its row where the reader wants them.
+priv fn TableLine.check_rule(mut line: TableLine, mut r: ams_sweep.JsonStream, s: str, use: LineUse, mut rows: SettlementRows, mut held: str) fails { ams_sweep.SweepError } {
+    let gates = use == .Gates
+    rows.row.clear()
+    rows.pointers.clear()
+    let first = true
+    for field in 0..9 {
+        next_rule_field(mut r, s, mut first, field)?
+        if field == 0 || field == 6 {
+            r.read_text(s, "a string", mut held)?
+            if gates { rows.put(held) }
+        } else if field == 8 {
+            if r.read_bool(s)? { rows.row.push("joint") } else { rows.row.push("-") }
+        } else if field != 7 && r.is_null(s)? {
+            rows.row.push("-")
+        } else {
+            r.open_list(s, "a sequence")?
+            let first_text = true
+            let count: u64 = 0
+            while r.more(s, mut first_text)? {
+                r.read_text(s, "a string", mut held)?
+                count += 1
+                if field == 7 {
+                    if use == .Chain && !line.cited.contains(held) { let _ = line.cited.insert(held.clone()) }
+                    if gates && !held.is_empty() && !rows.pointers.contains(held) { rows.pointers.push(held.clone()) }
+                } else if gates {
+                    if count > 1 { rows.row.push(" ") }
+                    rows.put(held)
+                }
+            }
+            r.close_list(s)?
+            if field != 7 && count == 0 && rows.fault.is_empty() { rows.fault = EMPTY_SLOT.clone() }
+        }
+        if field != 7 { rows.row.push("\t") }
+    }
+    close_rule(mut r, s, mut first)?
+    if !gates || !rows.fault.is_empty() { return }
+    for at in 0..rows.pointers.len() {
+        if at > 0 { rows.row.push("; ") }
+        rows.row.push(rows.pointers[at])
+    }
+    rows.row.push("\n")
+    rows.hash.update(rows.row)
+}
+
+/// Reads a glyph label and answers its number.
+priv fn read_glyph_label(mut r: ams_sweep.JsonStream, s: str, mut labels: Labels, mut held: str) -> u32 fails { ams_sweep.SweepError } {
+    r.read_text(s, "a string", mut held)?
+    let .Some(id) = labels.intern_glyph(held) else { fail r.refuse_value(s, bad_label(held)) }
+    id
+}
+
+/// Reads a rule and keeps it whole.
+priv fn TableLine.keep_rule(mut line: TableLine, mut r: ams_sweep.JsonStream, s: str, mut labels: Labels, mut cited: Vec<bool>, mut held: str) fails { ams_sweep.SweepError } {
+    let ends: [u32; 2] = [0, 0]
+    r.open_list(s, "a rule's nine fields")?
+    let first = true
+    for field in 0..8 {
+        next_rule_field(mut r, s, mut first, field)?
+        if field == 0 || field == 6 {
+            ends[field / 6] = read_glyph_label(mut r, s, mut labels, mut held)?
+            continue
+        }
+        if field == 7 || !r.is_null(s)? {
+            r.open_list(s, "a list of strings")?
+            let first_text = true
+            let count: u64 = 0
+            while r.more(s, mut first_text)? {
+                count += 1
+                if field < 7 {
+                    line.shipping.rules.push_member(read_glyph_label(mut r, s, mut labels, mut held)?)
+                    continue
+                }
+                r.read_text(s, "a string", mut held)?
+                let id = labels.intern(held)
+                while cited.len() <= id.to_u64() { cited.push(false) }
+                cited[id] = true
+                line.shipping.rules.push_member(id)
+            }
+            r.close_list(s)?
+            if field < 7 && count == 0 { fail r.refuse_list(s, EMPTY_SLOT) }
+        }
+        if field < 7 { line.shipping.rules.end_slot() }
+    }
+    next_rule_field(mut r, s, mut first, 8)?
+    let joint = r.read_bool(s)?
+    close_rule(mut r, s, mut first)?
+    line.shipping.rules.end_rule(ends[0], ends[1], joint)
+}

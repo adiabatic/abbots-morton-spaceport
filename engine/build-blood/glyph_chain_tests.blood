@@ -1,0 +1,229 @@
+// Tests of the glyph chain: its request, and a run over the letters of `overlay_index`.
+namespace ams_build
+
+priv const CHAIN_EMIT: str = "{\"midword\":[],\"outputs\":{\"substitution\":null,\"cursive\":null,\"kern\":null,\"behavior_classes\":null,\"emitted_order\":null,\"plan\":null},\"answered\":[\"plan\"],\"contexts\":true}"
+
+/// A request over ·It, ·Oy and ·Tea with one table, and these fields besides.
+priv fn chain_ask_text(kern: str, more: str) -> str {
+    let shared = "\"format\":\"ams-glyph-chain-request/1\",\"inputs\":\"stamp\",\"tables\":[{\"config\":\"default\",\"head\":\"h\",\"head_file\":\"f\",\"joins\":\"j\"}],\"kern\":$kern,\"cosmetic\":{},\"variation_sequences\":[]"
+    "{$shared,\"namer_dots\":[{\"name\":\"periodcentered\",\"bitmap\":[\"#\"],\"y_offset\":3},{\"name\":\"periodcentered.lowered\",\"bitmap\":[\"#\"],\"y_offset\":2}],\"allow\":[],\"outputs\":{\"kern_tsv\":\"k\",\"kern_classes\":null,\"glyph_facts\":null,\"summary\":null},\"answered\":[\"glyph_facts\"]$more}"
+}
+
+priv const BARE_KERN: str = "{\"narrowed\":false,\"runes\":{},\"kern_glyphs\":{},\"kern_groups\":{}}"
+
+priv fn ask_refusal(more: str) -> str {
+    let _ = parse_chain_ask(chain_ask_text(BARE_KERN, more)) catch { BuildError { message } => { return message.clone() } }
+    ""
+}
+
+priv fn compile_field_text(regular: str, bold: str, fea: str, files: str) -> str { "\"compile\":{\"glyph_files\":$files,\"glyph_names\":\"n\",\"outputs\":{\"regular\":\"$regular\",\"bold\":\"$bold\"},\"fea\":\"$fea\"}" }
+
+test "a request's emission and compile are read beside the shared fields" {
+    let plain = parse_chain_ask(chain_ask_text(BARE_KERN, ""))?
+    assert plain.emit.is_none() && plain.compile.is_none() && plain.chain.outputs.kern_tsv == .Some("k") && plain.chain.answered == ["glyph_facts"]
+    let whole = parse_chain_ask(chain_ask_text(BARE_KERN, ",\"emit\":${CHAIN_EMIT.replace("\"midword\":[]", "\"midword\":null")},${compile_field_text("r", "b", "f", "[\"g\"]")}"))?
+    let .Some(field) = whole.compile else { assert false }
+    assert whole.emit.is_some() && field.glyph_files == .Some(["g"]) && field.glyph_names == "n" && field.regular == "r" && field.bold == .Some("b") && field.fea == .Some("f")
+}
+
+test "a compile without what it needs, or with a path another output names, is refused" {
+    assert ask_refusal(",\"emit\":null,${compile_field_text("r", "b", "f", "[]")}") == "compile is not null, and the request asks for no emission, whose rune feature text it compiles"
+    let emits = ",\"emit\":$CHAIN_EMIT,"
+    assert ask_refusal("$emits${compile_field_text("k", "b", "f", "[]")}") == "compile.outputs.regular names the path outputs.kern_tsv names, k"
+    assert ask_refusal("$emits${compile_field_text("r", "r", "f", "[]")}") == "compile.outputs.bold names the path compile.outputs.regular names, r"
+    assert ask_refusal(",\"emit\":${CHAIN_EMIT.replace("\"plan\":null", "\"plan\":\"p\"").replace("[\"plan\"]", "[]")},${compile_field_text("r", "b", "p", "[]")}") == "compile.fea names the path emit.outputs.plan names, p"
+    let derived = CHAIN_EMIT.replace("\"midword\":[]", "\"midword\":null")
+    let refused = "emit.midword is null, which takes the mid-word glyphs from the glyph files compile names, and compile names none"
+    assert ask_refusal(",\"emit\":$derived") == refused && ask_refusal(",\"emit\":$derived,${compile_field_text("r", "b", "f", "null")}") == refused
+    assert ask_refusal(",\"extra\":1").starts_with("the request holds the fields")
+}
+
+/// The chain over ·Tea's full stance and ·It with ·Tea breaking before ·It, where ·Tea has these kern records.
+priv fn chain_run(records: [str], more: str, keep_tables: bool) -> (ChainAsk, Chained, str) needs { std.sys.Clock, std.sys.Fs } fails { BuildError } {
+    let index = overlay_index(false)
+    let bare = ams_kernel.mapping([("records", "[]"), ("inherits", "{}")])
+    let tea = ams_kernel.mapping([("records", "[${std.text.join(records.to_vec(), ",")}]"), ("inherits", "{}")])
+    let kern = ams_kernel.mapping([("narrowed", "false"), ("runes", ams_kernel.mapping([("qsIt", bare.clone()), ("qsOy", bare.clone()), ("qsTea", tea)])), ("kern_glyphs", "{}"), ("kern_groups", "{}")])
+    let ask = parse_chain_ask(chain_ask_text(kern, more))?
+    let sources = begin_chain_read(index, "request.json", ask)?
+    let beside: Vec<Option<Vec<str>>> = []
+    for _list in 0..6 { beside.push(.Some(["qsIt.sole", "qsTea.full"])) }
+    let named: Vec<TableCell> = [TableCell { rune: "qsTea", stance: "full", entry: .None, exit: .None, adjustments: [] }, TableCell { rune: "qsIt", stance: "sole", entry: .None, exit: .None, adjustments: [] }]
+    sources.tables.push(Table { config: "default", cells: named, beside, cited: Set.new(), rules: 1 })
+    sources.joins.push(ams_kernel.JoinTable { config: "default", rows: [stage_break("qsTea.full")] })
+    sources.shipping.push(short_table(mut sources.labels, "default", [("qsTea", "", "", "qsTea.full")]))
+    let timings = ChainTimings.new()
+    let ran = run_chain_stages(index, mut ask, move sources, keep_tables, mut timings, 0)?
+    (move ask, move ran, timings.text())
+}
+
+/// The answer of a run, as it is written.
+priv fn written_answer(ask: ChainAsk, ran: ChainRan) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, std.os.Errno, BuildError } {
+    let scratch = std.r#test.TempDir.with_prefix("ams-glyph-chain-answer")?
+    defer scratch.close()?
+    let path = "${scratch.path()}/answer"
+    let fd = create_new_file(path)?
+    defer close_file(fd)
+    write_chain_answer(fd, ask, ran)?
+    whole_text(path)
+}
+
+test "a run answers every group of glyphs, the summary, the texts asked for and the emission" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let (ask, chained, stages) = chain_run([stage_record(-2, "null", 0)], ",\"emit\":$CHAIN_EMIT", false)?
+        let .Ran(ran) = chained else { assert false }
+        let labels: Vec<str> = []
+        for line in stages.split("\n") { if !line.is_empty() { labels.push(line.split(" ")[1].clone()) } }
+        assert labels == ["glyph_chain_read", "glyph_minting", "kern", "defect_gates", "glyph_facts", "emission"]
+        assert ran.tables.is_empty() && ran.joins.is_empty() && ran.compiled.is_none() && ran.compiled_files.is_empty()
+        assert ran.summary.configs == [("default", 1)] && ran.summary.every_set_rules.is_none() && ran.summary.settled_cells == 2 && ran.summary.total_glyphs == minted_places(ran.minted, 6).len()
+        assert ran.summary.text().starts_with("{\n  \"configs\": [\n    \"default\"\n  ],\n  \"rules_per_config\": {\n    \"default\": 1\n  },\n  \"settled_cell_glyphs\": 2,\n")
+        let answer = written_answer(ask, ran)?
+        let doc = ams_kernel.parse_json(answer) catch { ams_kernel.JsonError { message } => fail build_failure(message) }
+        let keys: Vec<str> = []
+        for key in ["format", "glyphs", "ss10_copies", "ss10_sources", "cosmetic_substitutions", "cosmetic_sources", "variation_sequences", "summary", "defects", "texts", "resolution", "emission"] { if doc.field(doc.root, key).is_some() { keys.push(key.clone()) } }
+        assert keys.len() == 12 && doc.field(doc.root, "compile").is_none()
+        assert answer.starts_with("{\"format\":\"ams-glyph-chain/1\",\"glyphs\":{\"cells\":[{\"cell\":[\"qsIt\",\"sole\",null,null,[]],\"record\":{\"name\":\"qsIt.sole\",") && answer.ends_with("}\n")
+        assert answer.contains("\"texts\":{\"glyph_facts\":") && !answer.contains("\"kern_tsv\":")
+        let .Some(.Emitted(emitted)) = ran.emission else { assert false }
+        assert emitted.gsub_rule_count == 1 && emitted.files.is_empty() && emitted.answered.len() == 1 && emitted.contexts.len() == 1 && emitted.rune.is_none()
+    }
+}
+
+test "a caller that asks for the tables gets them back" {
+    provide { std.sys.Host } {
+        let (_ask, chained, _stages) = chain_run([], "", true)?
+        let .Ran(ran) = chained else { assert false }
+        assert ran.tables.len() == 1 && ran.tables[0].config == "default" && ran.joins.len() == 1 && ran.emission.is_none()
+    }
+}
+
+test "a kern stage that refuses is the whole answer" {
+    provide { std.sys.Host } {
+        let (_ask, chained, _stages) = chain_run([stage_record(-2, "\"full\"", 0), stage_record(-1, "null", 1), stage_record(-3, "null", 2)], "", false)?
+        let answer = kern_refusal_answer(chained)
+        assert answer.starts_with("{\"format\":\"ams-glyph-chain/1\",\"kern_issues\":[[\"E-KERN-INCOMPARABLE\",") && answer.ends_with("]]}\n")
+        assert kern_refusal_answer(.KernInternal("a \"fault\"")) == "{\"format\":\"ams-glyph-chain/1\",\"kern_internal\":\"a \\\"fault\\\"\"}\n"
+    }
+}
+
+test "a compile answers null, its refusal, or its fonts and its warnings" {
+    let told = ""
+    for compiled in [ChainCompiled.Skipped, ChainCompiled.Refused("no ·Tea"), ChainCompiled.Written("[{}]", ["a \"b\"", "c"])] {
+        let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+        pen_compiled(mut pen, compiled)
+        told.push(pen.take())
+        told.push("|")
+    }
+    assert told == "null|{\"refused\":\"no ·Tea\"}|{\"fonts\":[{}],\"warnings\":[\"a \\\"b\\\"\",\"c\"]}|"
+}
+
+test "a cosmetic record of a rune the spec lacks is refused before a table is read" {
+    provide { std.sys.Host } {
+        let ask = parse_chain_ask(chain_ask_text(BARE_KERN, "").replace("\"cosmetic\":{}", "\"cosmetic\":{\"qsNo\":[{\"feature\":\"ss06\",\"stance\":\"loop\",\"bitmap\":[\"#\"],\"y_offset\":0}]}"))?
+        let told = ""
+        let _ = begin_chain_read(overlay_index(false), "request.json", ask) catch { BuildError { message } => {
+            told = message.clone()
+            ChainSources { font_data: .None, midword: [], tables: [], joins: [], labels: Labels.new(), shipping: [] }
+        } }
+        assert told == "request.json: cosmetic.qsNo names a rune the spec does not model"
+    }
+}
+
+test "an output that holds its bytes is left alone, and any other is written over" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-glyph-chain")?
+        defer scratch.close()?
+        let path = "${scratch.path()}/kern.tsv"
+        write_chain_output(path, "a longer text")?
+        let first = FileId.at(path)?
+        write_chain_output(path, "a longer text")?
+        assert first.is_some() && FileId.at(path)? == first && std.sys.Fs.read_text(path)? == "a longer text"
+        // Its mode is what the process gives any file it makes.
+        let plain = "${scratch.path()}/plain"
+        close_file(create_new_file(plain)?)
+        assert std.sys.Fs.lstat(path)?.mode == std.sys.Fs.lstat(plain)?.mode
+        // A text of the same length is another one all the same. Linux tells the time of a write in steps of a few milliseconds.
+        std.sys.Clock.sleep(std.time.millis(20))
+        write_chain_output(path, "a larger text")?
+        assert FileId.at(path)? != first && std.sys.Fs.read_text(path)? == "a larger text"
+        write_chain_output(path, "short")?
+        assert std.sys.Fs.read_text(path)? == "short"
+        let told = ""
+        write_chain_output("${scratch.path()}/none/kern.tsv", "x") catch { BuildError { message } => { told = message.clone() } }
+        assert told == "${scratch.path()}/none/kern.tsv: No such file or directory (os error 2)"
+    }
+}
+
+test "a text of the answer goes out in parts that together are its JSON" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        // After one byte, the characters of two, three and four bytes stand across the edges of the parts.
+        let long = "a"
+        for piece in ["é", "語", "𐑐", "\"\\\n\u{1}\u{7F}"] {
+            let held = long.len() + ANSWER_PART + 7
+            while long.len() < held { long.push(piece) }
+        }
+        let scratch = std.r#test.TempDir.with_prefix("ams-glyph-chain-answer")?
+        defer scratch.close()?
+        let path = "${scratch.path()}/answer"
+        let fd = create_new_file(path)?
+        defer close_file(fd)
+        let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+        write_answer_texts(fd, mut pen, [("long", long.clone()), ("none", ""), ("short", "é")])?
+        // The pen holds what follows the last text, and none of the texts.
+        assert pen.out == "\"}"
+        write_answer_part(fd, pen.out)?
+        let expected = "{\"long\":"
+        ams_kernel.push_json_str(mut expected, long)
+        expected.push(",\"none\":\"\",\"short\":\"\\u00e9\"}")
+        assert whole_text(path) == expected
+    }
+}
+
+test "an answer that cannot be written is refused" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let told = ""
+        write_answer_part(-1, "x") catch { BuildError { message } => { told = message.clone() } }
+        assert told == "stdout: Bad file descriptor (os error 9)"
+    }
+}
+
+test "a code point past 32 bits is refused" {
+    assert chain_code_point(0)? == 0 && chain_code_point(4_294_967_295)? == 0xFFFF_FFFF
+    for value in [-1i64, 4_294_967_296] {
+        let told = ""
+        let read = try chain_code_point(value)
+        if read is .Err(refused) { told = refused.message.clone() }
+        assert told == "the minted code point $value is no code point"
+    }
+}
+
+/// A request that fills every field of the glyph chain's.
+priv fn full_chain_ask() -> str {
+    let named = chain_ask_text(BARE_KERN, "").replace("\"cosmetic\":{}", "\"cosmetic\":{\"qsIt\":[{\"feature\":\"ss06\",\"stance\":\"sole\",\"bitmap\":[\"#\"],\"y_offset\":0}]}")
+    named.replace("\"variation_sequences\":[]", "\"variation_sequences\":[{\"selector\":65024,\"fonts\":[\"senior\"],\"runes\":{\"qsTea\":\"half\"}}]").replace("\"allow\":[]", "\"allow\":[\"a\",\"b\"]")
+}
+
+test "a glyph chain's request reads into its fields" {
+    let read = parse_chain_ask(full_chain_ask())?.chain
+    assert read.inputs == "stamp" && read.tables.len() == 1 && read.tables[0].head == "h" && read.tables[0].head_file == "f" && read.tables[0].joins == "j"
+    assert read.extras.cosmetic.len() == 1 && read.extras.cosmetic[0].0 == "qsIt" && read.extras.cosmetic[0].1[0].feature == "ss06"
+    assert read.extras.variation_sequences.len() == 1 && read.extras.variation_sequences[0].selector == 65_024 && read.extras.variation_sequences[0].runes == [("qsTea", "half")]
+    assert read.extras.namer_dots[1].y_offset == 2 && read.allow == ["a", "b"] && read.outputs.kern_tsv == .Some("k") && read.outputs.summary.is_none()
+}
+
+test "a glyph chain's request with a field of another shape is refused by the field" {
+    let table = "{\"config\":\"default\",\"head\":\"h\",\"head_file\":\"f\",\"joins\":\"j\"}"
+    for (from, to, said) in [
+        ("ams-glyph-chain-request/1", "ams-glyph-chain-request/0", "its format is \"ams-glyph-chain-request/0\""), ("\"stamp\"", "\"\"", "inputs is empty"), ("[$table]", "[$table,$table]", "tables[1] lists the configuration default a second time"),
+        ("\"narrowed\":false", "\"narrowed\":1", "kern: "), ("[{\"feature\":\"ss06\",\"stance\":\"sole\",\"bitmap\":[\"#\"],\"y_offset\":0}]", "[]", "cosmetic.qsIt lists no record"), ("65024", "true", "variation_sequences[0].selector is a boolean, not an integer"),
+        ("\"periodcentered\"", "\"periodcentered.lowered\"", "namer_dots[0] is periodcentered.lowered, where it is periodcentered"), ("[\"a\",\"b\"]", "[\"a\",\"a\"]", "allow[1] is not after allow[0]"), (",\"kern_classes\":null,\"glyph_facts\":null,\"summary\":null", "", "outputs holds the fields"),
+    ] {
+        let told = ""
+        let _ = parse_chain_ask(edited_once(full_chain_ask(), from, to)) catch { BuildError { message } => {
+            told = message.clone()
+            parse_chain_ask(full_chain_ask())?
+        } }
+        assert told.contains(said)
+    }
+}

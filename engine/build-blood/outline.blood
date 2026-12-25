@@ -1,0 +1,285 @@
+// A pixel glyph's outline: one rectangle for each filled pixel of its bitmap, and the union of the rectangles traced into contours.
+//
+// The union is traced on the grid of the rectangles' own edges, so it is exact. A contour keeps the filled area on its left, which is the direction a CFF font uses: an outer contour runs counter-clockwise and a hole clockwise. It holds only the points where it turns, and it starts at its lowest, then leftmost point, which its end does not repeat. Where two filled areas meet only at a corner, the trace turns left, so each area has a contour of its own and both hold that point.
+namespace ams_build
+
+/// A point in font units.
+@derive(Copy, Eq)
+pub struct Point { pub x: i64, pub y: i64 }
+
+/// A rectangle in font units: its lower-left corner, its width and its height.
+@derive(Copy)
+pub struct Rectangle { pub x: i64, pub y: i64, pub width: i64, pub height: i64 }
+
+/// A glyph's pixels, rows top first. The rows may differ in width.
+pub struct Grid {
+    /// Where each row starts in `ink`, and after the last where it ends.
+    pub starts: Vec<u32>,
+    /// Whether each pixel is filled, row by row.
+    pub ink: Vec<bool>,
+}
+
+pub fn Grid.height(g: Grid) -> i64 { g.starts.len().to_i64() - 1 }
+
+/// A row's pixels.
+pub fn Grid.row(g: Grid, row: u64) -> [bool] { g.ink.view_of()[g.starts[row].to_u64()..g.starts[row + 1].to_u64()] }
+
+/// The width of the widest row.
+pub fn Grid.width(g: Grid) -> i64 {
+    let widest: u32 = 0
+    for row in 1..g.starts.len() { widest = std.num.max(widest, g.starts[row] - g.starts[row - 1]) }
+    widest.to_i64()
+}
+
+/// The pixels of a bitmap's rows: a `#` is filled and anything else is not. The compile refuses a row that holds a character other than `#` and a space, which `stray_pixel` finds, before it draws one.
+pub fn parse_grid(rows: [str]) -> Grid {
+    let starts: Vec<u32> = [0]
+    let size: u64 = 0
+    for row in rows { size += row.len() }
+    let ink: Vec<bool> = Vec.filled(size, false)
+    let at: u64 = 0
+    for row in rows {
+        let bytes: [u8] = row
+        for byte in bytes {
+            // A byte that continues a character begins no pixel.
+            if byte & 0xC0 == 0x80 { continue }
+            if byte == '#' { ink[at] = true }
+            at += 1
+        }
+        starts.push(at.to_u32())
+    }
+    ink.truncate(at)
+    Grid { starts, ink }
+}
+
+/// A row that cannot be drawn: its index from the top, and the end of a message that begins with the glyph's name.
+pub struct StrayPixel { pub row: u64, pub problem: str }
+
+/// The first row that holds a character other than `#` and a space, or None when every row can be drawn.
+pub fn stray_pixel(rows: [str]) -> Option<StrayPixel> {
+    for index in 0..rows.len() {
+        let drawn = true
+        let bytes: [u8] = rows[index]
+        for byte in bytes { drawn = drawn && (byte == '#' || byte == ' ') }
+        if drawn { continue }
+        for ch in rows[index].chars() {
+            if ch != '#' && ch != ' ' {
+                return .Some(StrayPixel { row: index, problem: "row $index, ${ams_kernel.debug_str(rows[index])}, holds ${outline_debug_char(ch)}, where a pixel is `#` for ink or a space for blank" })
+            }
+        }
+    }
+    .None
+}
+
+/// A character quoted as Rust's `{:?}` quotes one.
+priv fn outline_debug_char(ch: u32) -> str {
+    if ch == '\'' { return "'\\''" }
+    if ch == '"' { return "'\"'" }
+    let text: str = ""
+    std.text.push_char(mut text, std.text.Char(ch))
+    let quoted = ams_kernel.debug_str(text)
+    "'${quoted[1..quoted.len() - 1]}'"
+}
+
+/// One rectangle for each filled pixel, row by row from the top and each row left to right, with y = 0 at the baseline. `y_offset` is in pixels: 0 puts the bottom row on the baseline and -3 puts it three pixels below.
+@overflow(wrap)
+pub fn rectangles(grid: Grid, pixel_width: i64, pixel_height: i64, y_offset: i64) -> Vec<Rectangle> {
+    let height = grid.height()
+    let found: Vec<Rectangle> = []
+    for row in 0..height.to_u64() {
+        let y = (y_offset + height - 1 - row.to_i64()) * pixel_height
+        let pixels = grid.row(row)
+        for column in 0..pixels.len() {
+            if pixels[column] { found.push(Rectangle { x: column.to_i64() * pixel_width, y, width: pixel_width, height: pixel_height }) }
+        }
+    }
+    found
+}
+
+/// A glyph's closed contours, sorted by their first points' heights, then by those points' places across, then by their points in order.
+pub struct Outline {
+    pub points: Vec<Point>,
+    /// Where each contour's points end in `points`.
+    pub ends: Vec<u32>,
+}
+
+pub fn Outline.empty() -> Outline { Outline { points: [], ends: [] } }
+
+pub fn Outline.count(o: Outline) -> u64 { o.ends.len() }
+
+/// A contour's points.
+pub fn Outline.contour(o: Outline, index: u64) -> [Point] {
+    let start = if index == 0 { 0 } else { o.ends[index - 1].to_u64() }
+    o.points.view_of()[start..o.ends[index].to_u64()]
+}
+
+/// The coordinates sorted, each once.
+priv fn outline_edges(move edges: Vec<i64>) -> Vec<i64> {
+    edges.sort()
+    let kept: u64 = 0
+    for i in 0..edges.len() {
+        if kept == 0 || edges[i] != edges[kept - 1] {
+            edges[kept] = edges[i]
+            kept += 1
+        }
+    }
+    edges.truncate(kept)
+    edges
+}
+
+/// The index of a coordinate among the sorted edges, which hold it.
+priv fn outline_edge(edges: [i64], at: i64) -> u64 {
+    let low: u64 = 0
+    let high = edges.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if edges[middle] < at { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+/// The four unit steps, counter-clockwise from rightward, as bits of a vertex's mask.
+priv const OUTLINE_RIGHT: u8 = 1
+priv const OUTLINE_UP: u8 = 2
+priv const OUTLINE_LEFT: u8 = 4
+priv const OUTLINE_DOWN: u8 = 8
+/// Beside a vertex's steps, that the cell the vertex names is filled.
+priv const OUTLINE_FILLED: u8 = 16
+
+/// Adds a step to those that leave a vertex, and the vertex to the boundary's with its first step.
+@inline
+priv fn outline_leave(mut grid: Vec<u8>, mut vertices: Vec<u64>, vertex: u64, step: u8) {
+    if grid[vertex] & 15 == 0 { vertices.push(vertex) }
+    grid[vertex] |= step
+}
+
+/// The step of a mask that turns most to the left after arriving by `step`. A boundary never doubles back.
+priv fn outline_turn(mask: u8, step: u8) -> u8 {
+    for turn in [1u8, 0, 3, 2] {
+        let next = (step + turn) % 4
+        if mask & (1 << next) != 0 { return next }
+    }
+    assert false
+}
+
+/// A corner of the boundary: its place on the grid of edges, and the step that leaves it.
+@derive(Copy)
+priv struct OutlineCorner { column: u32, row: u32, step: u8 }
+
+priv fn outline_corner_before(a: OutlineCorner, b: OutlineCorner) -> bool {
+    if a.row != b.row { return a.row < b.row }
+    if a.column != b.column { return a.column < b.column }
+    a.step < b.step
+}
+
+priv fn outline_order(points: [Point], a: (u32, u32), b: (u32, u32)) -> Ordering {
+    let p = points[a.0.to_u64()]
+    let q = points[b.0.to_u64()]
+    if p.y != q.y { return p.y.cmp(q.y) }
+    let i = a.0.to_u64()
+    let j = b.0.to_u64()
+    while i < a.1.to_u64() && j < b.1.to_u64() {
+        let left = points[i]
+        let right = points[j]
+        if left.x != right.x { return left.x.cmp(right.x) }
+        if left.y != right.y { return left.y.cmp(right.y) }
+        i += 1
+        j += 1
+    }
+    (a.1 - a.0).cmp(b.1 - b.0)
+}
+
+/// The outline of the union of rectangles.
+@overflow(wrap)
+pub fn union_contours(rectangles: [Rectangle]) -> Outline {
+    if rectangles.is_empty() { return Outline.empty() }
+    let across: Vec<i64> = Vec.with_capacity(rectangles.len() * 2)
+    let upward: Vec<i64> = Vec.with_capacity(rectangles.len() * 2)
+    for r in rectangles {
+        across.push(r.x)
+        across.push(r.x + r.width)
+        upward.push(r.y)
+        upward.push(r.y + r.height)
+    }
+    let xs = outline_edges(move across)
+    let ys = outline_edges(move upward)
+
+    // A cell of the grid is named by its lower-left vertex, one place in from a blank border, so every neighbor of a filled cell is in the grid. `span` is a column's number of vertices with the border. A glyph may fill few cells of a large grid, so the loops below go over the filled cells and the boundary's vertices, never over the grid.
+    let span = ys.len() + 1
+    let grid: Vec<u8> = Vec.filled((xs.len() + 1) * span, 0)
+    let cells: Vec<u64> = Vec.with_capacity(rectangles.len())
+    for r in rectangles {
+        let top = outline_edge(ys, r.y + r.height)
+        for i in outline_edge(xs, r.x)..outline_edge(xs, r.x + r.width) {
+            for j in outline_edge(ys, r.y)..top {
+                let cell = (i + 1) * span + j + 1
+                if grid[cell] == 0 { cells.push(cell) }
+                grid[cell] = OUTLINE_FILLED
+            }
+        }
+    }
+
+    // The steps that leave each vertex along a boundary edge, each directed so its filled cell is on its left. Only a vertex where two filled cells meet at their corners alone has two.
+    let vertices: Vec<u64> = []
+    for cell in cells {
+        if grid[cell - 1] & OUTLINE_FILLED == 0 { outline_leave(mut grid, mut vertices, cell, OUTLINE_RIGHT) }
+        if grid[cell + span] & OUTLINE_FILLED == 0 { outline_leave(mut grid, mut vertices, cell + span, OUTLINE_UP) }
+        if grid[cell + 1] & OUTLINE_FILLED == 0 { outline_leave(mut grid, mut vertices, cell + span + 1, OUTLINE_LEFT) }
+        if grid[cell - span] & OUTLINE_FILLED == 0 { outline_leave(mut grid, mut vertices, cell + 1, OUTLINE_DOWN) }
+    }
+    // Above its steps a vertex holds those not traced yet.
+    for cell in cells { grid[cell] &= 15 }
+    let edges: u64 = 0
+    for vertex in vertices {
+        edges += grid[vertex].popcount().to_u64()
+        grid[vertex] |= grid[vertex] << 4
+    }
+    vertices.sort_u64()
+
+    let traced: Vec<Point> = []
+    let spans: Vec<(u32, u32)> = []
+    let corners: Vec<OutlineCorner> = []
+    for vertex in vertices {
+        for first in 0u8..4 {
+            if grid[vertex] & (16 << first) == 0 { continue }
+            corners.clear()
+            let at = vertex
+            let step = first
+            loop {
+                assert edges > 0
+                edges -= 1
+                grid[at] ^= 16 << step
+                at = match step {
+                    0 => at + span,
+                    1 => at + 1,
+                    2 => at - span,
+                    _ => at - 1,
+                }
+                let next = outline_turn(grid[at], step)
+                if next != step { corners.push(OutlineCorner { column: (at / span).to_u32() - 1, row: (at % span).to_u32() - 1, step: next }) }
+                step = next
+                if at == vertex && step == first { break }
+            }
+            let start: u64 = 0
+            for k in 1..corners.len() {
+                if outline_corner_before(corners[k], corners[start]) { start = k }
+            }
+            let from = traced.len().to_u32()
+            for k in 0..corners.len() {
+                let corner = corners[(start + k) % corners.len()]
+                traced.push(Point { x: xs[corner.column.to_u64()], y: ys[corner.row.to_u64()] })
+            }
+            spans.push((from, traced.len().to_u32()))
+        }
+    }
+
+    if spans.len() == 1 { return Outline { points: traced, ends: [spans[0].1] } }
+    spans.sort_by() { a, b => outline_order(traced, a, b) }
+    let points: Vec<Point> = Vec.with_capacity(traced.len())
+    let ends: Vec<u32> = Vec.with_capacity(spans.len())
+    for held in spans {
+        for i in held.0..held.1 { points.push(traced[i.to_u64()]) }
+        ends.push(points.len().to_u32())
+    }
+    Outline { points, ends }
+}

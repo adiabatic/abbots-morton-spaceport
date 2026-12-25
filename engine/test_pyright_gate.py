@@ -332,7 +332,7 @@ class TestWhenTheCheckIsJoined:
     def test_a_run_that_reaches_no_pin_page_publishes_but_builds_no_binary(
         self, root: ModuleType, builds: list[list[str]], monkeypatch: pytest.MonkeyPatch
     ):
-        """A run whose targets hold no pin page (`pytest test/test_outlines.py`) publishes the fonts and never runs cargo, so it starts no worker with the binary built; a run of `site/` or of one pin page builds it."""
+        """A run whose targets hold no pin page (`pytest test/test_outlines.py`) publishes the fonts and never builds the sweep binary, so it starts no worker with the binary built; a run of `site/` or of one pin page builds it."""
         self._begin(monkeypatch, _FakeCheck(0))
         root.pytest_configure(_RootStubConfig("test/test_outlines.py"))
         assert len(builds) == 1 and "engine.tools.build_fonts" in builds[0]
@@ -345,7 +345,7 @@ class TestWhenTheCheckIsJoined:
     def test_only_the_pin_pages_are_collected_as_pins(
         self, root: ModuleType, builds: list[list[str]], tmp_path
     ):
-        """The pin pages are the crate's (`pins_exec.PIN_PAGES`) under the repository; any other file named like one, the review app's `index.html` among them, is not collected as pins, so the engine suite's collection runs no binary and no strict scan of markup that is not a pin page."""
+        """The pin pages are the pin checker's (`pins_exec.PIN_PAGES`) under the repository; any other file named like one, the review app's `index.html` among them, is not collected as pins, so the engine suite's collection runs no binary and no strict scan of markup that is not a pin page."""
         assert root._pin_pages() == [ROOT / "site" / "index.html", ROOT / "site" / "the-manual.html"]
         other = tmp_path / "index.html"
         other.write_text("<div class=x></div>\n")

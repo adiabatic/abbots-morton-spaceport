@@ -1,0 +1,16 @@
+// The test of what a process reads of its own memory.
+namespace ams_build
+
+test "a process's peaks are read and never fall" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let first = RunPeaks.own()
+        let .Some(resident) = first.resident else { assert false }
+        assert resident > 1_000_000
+        let held: Vec<u8> = Vec.filled(32 << 20, 1)
+        let second = RunPeaks.own()
+        assert held[held.len() - 1] == 1 && (second.resident ?? 0) >= resident
+        // Only macOS tells a process's footprint.
+        if std.os.macos() { assert (first.footprint ?? 0) > 0 && (second.footprint ?? 0) >= (first.footprint ?? 0) } else { assert first.footprint.is_none() && second.footprint.is_none() }
+        assert RunPeaks { resident: .Some(1_234_000_000), footprint: .Some(0) }.tokens() == "rss_gb=1.23 footprint_gb=0.00"
+    }
+}

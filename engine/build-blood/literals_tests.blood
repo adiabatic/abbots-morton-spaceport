@@ -1,0 +1,31 @@
+// The tests of the code points a command line gives.
+namespace ams_build
+
+priv fn codepoint_read(text: str) -> str {
+    let .Some(read) = Codepoint.parse(text) else { return "none" }
+    read.hex4()
+}
+
+test "a code point is hexadecimal digits after an optional prefix" {
+    for text in ["E650", "e650", "U+E650", "u+e650", "0xE650", "0XE650", "000E650"] { assert codepoint_read(text) == "E650" }
+    assert codepoint_read("B7") == "00B7" && codepoint_read("0") == "0000" && codepoint_read("000") == "0000"
+    assert codepoint_read("FFFFFFFFFFFFFFFFFFFF") == "FFFFFFFFFFFFFFFFFFFF"
+    for text in ["", "U+", "0x", "-1", "+E650", " E650", "E650 ", "E6_50", "0x0xE650", "U+0xE650", "qsMay", "\u{663}", "E65G"] { assert codepoint_read(text) == "none" }
+}
+
+priv fn codepoint_value(text: str) -> Option<i64> {
+    let .Some(read) = Codepoint.parse(text) else { return .None }
+    read.value()
+}
+
+test "a value is the code point's where an i64 holds it" {
+    assert codepoint_value("E650") == .Some(0xE650)
+    assert codepoint_value("7FFFFFFFFFFFFFFF") == .Some(std.i64.MAX)
+    assert codepoint_value("8000000000000000") == .None
+    assert codepoint_value("10000000000000000") == .None
+    assert Codepoint.of(0xB7).hex4() == "00B7" && Codepoint.of(-3).hex4() == "0000"
+}
+
+test "uppercase follows Unicode's full mapping" {
+    assert uppercased("u+e650:äß") == "U+E650:ÄSS" && uppercased("\u{1f83}\u{1f9f}\u{fb03}\u{1ff7}") == "\u{1f0b}\u{399}\u{1f2f}\u{399}FFI\u{3a9}\u{342}\u{399}"
+}

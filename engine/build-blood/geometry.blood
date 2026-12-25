@@ -1,0 +1,373 @@
+// A cell's drawing: its plan and its adjustments drawn into a glyph record, and what the defect gates measure on records.
+//
+// A record is drawn in this order.
+//
+// 1. The plan's drawing, each row padded with blanks to the widest.
+// 2. A live side's stub columns, inked or blanked on the side's row. A column past the drawing widens every row.
+// 3. The anchors, at the plan's x and the height's y.
+// 4. The adjustments, `locked` and `bind` first and the others after them, each group in the cell's order, so that what redraws the bound drawing is not lost to it. `locked` drops the entry anchor. `bind` takes a sibling drawing and places both anchors by convention, the entry on the leftmost ink of its row and the exit one past the rightmost. `ext` inks pixels beyond the side's outermost ink and moves the exit anchor right by as many: on the entry side it does so by adding columns at the left of the drawing. `con` blanks the side's outermost ink and moves its anchor in. `trim` blanks it and leaves the anchor, which is then exempt from the convention.
+namespace ams_build
+
+/// A drawing as pixels, top row first and every row as wide as the others, and the y of its bottom row.
+priv struct CellGrid {
+    rows: Vec<Vec<u32>>,
+    y_offset: i64,
+}
+
+priv fn grid_of(texts: ams_kernel.Interner, bitmap: ams_kernel.Bitmap) -> CellGrid {
+    let out = CellGrid { rows: [], y_offset: bitmap.y_offset }
+    let width: u64 = 0
+    for name in bitmap.rows {
+        let row: Vec<u32> = []
+        for pixel in texts.resolve(name).chars() {
+            let raw: u32 = pixel
+            row.push(raw)
+        }
+        width = std.num.max(width, row.len())
+        out.rows.push(row)
+    }
+    out.widen(width)
+    out
+}
+
+priv fn CellGrid.widen(mut g: CellGrid, width: u64) { for at in 0..g.rows.len() { while g.rows[at].len() < width { g.rows[at].push(' ') } } }
+
+/// The ink columns of the row at `y`, and none outside the drawing.
+priv fn CellGrid.ink(g: CellGrid, y: i64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let .Some(at) = row_index(g.rows.len(), y, g.y_offset) else { return out }
+    for column in 0..g.rows[at].len() { if g.rows[at][column] == '#' { out.push(column) } }
+    out
+}
+
+/// Sets some pixels of the row at `y`, which is in the drawing.
+priv fn CellGrid.paint(mut g: CellGrid, y: i64, columns: [u64], pixel: u32) {
+    let .Some(at) = row_index(g.rows.len(), y, g.y_offset) else { assert false }
+    for column in columns { g.rows[at][column] = pixel }
+}
+
+/// What one adjustment token says. `by` is zero for `locked` and `bind`, and `bitmap` is empty for all but `bind`.
+@derive(Eq)
+pub struct AdjustmentToken {
+    pub form: ams_kernel.AdjustmentForm,
+    pub side: ams_kernel.Side,
+    pub by: u64,
+    pub bitmap: str,
+}
+
+priv fn bad_token(token: str) -> BuildError { build_failure("unrecognized adjustments token: '$token'") }
+
+/// Reads an adjustment token: `locked`, or a side, `en` or `ex`, with `ext`, `con` or `trim` and a count, or with `bind` and a drawing's name. A count is a positive decimal with no sign and no leading zero.
+pub fn parse_adjustment(token: str) -> AdjustmentToken fails { BuildError } {
+    if token == "locked" { return AdjustmentToken { form: .Locked, side: .Entry, by: 0, bitmap: "" } }
+    let side: ams_kernel.Side = if token.starts_with("en-") { .Entry } else if token.starts_with("ex-") { .Exit } else { fail bad_token(token) }
+    let rest = token[3..].clone()
+    let dash = rest.find("-") catch { NotFound { .. } => rest.len() }
+    let argument = if dash < rest.len() { rest[dash + 1..].clone() } else { "" }
+    let form: ams_kernel.AdjustmentForm = match rest[..dash].clone() {
+        "ext" => .Extend,
+        "con" => .Contract,
+        "trim" => .Trim,
+        "bind" => { return AdjustmentToken { form: .Bind, side, by: 0, bitmap: argument } },
+        _ => fail bad_token(token),
+    }
+    if argument.is_empty() || argument.starts_with("0") { fail bad_token(token) }
+    for at in 0..argument.len() { if argument.byte(at) < '0' || argument.byte(at) > '9' { fail bad_token(token) } }
+    let by = std.num.parse_u64(argument) catch {
+        std.Malformed { .. } => fail bad_token(token),
+        std.Overflow { .. } => fail bad_token(token),
+    }
+    AdjustmentToken { form, side, by, bitmap: "" }
+}
+
+/// Whether an adjustment is drawn before the ones that move pixels.
+pub fn AdjustmentToken.is_first(a: AdjustmentToken) -> bool { a.form == .Locked || a.form == .Bind }
+
+priv fn CellGrid.apply_stub(mut g: CellGrid, y: i64, stub: StubPlan) fails { BuildError } {
+    if row_index(g.rows.len(), y, g.y_offset).is_none() { fail build_failure("stub row y=$y is outside the bitmap") }
+    for column in stub.cols {
+        if column < 0 { fail build_failure("a stub column $column is negative") }
+        g.widen(column.to_u64() + 1)
+        g.paint(y, [column.to_u64()], if stub.joined { '#' } else { ' ' })
+    }
+}
+
+/// Blanks the outermost ink of a side's row.
+priv fn CellGrid.blank_edge(mut g: CellGrid, y: i64, amount: u64, side: ams_kernel.Side) fails { BuildError } {
+    let ink = g.ink(y)
+    if ink.is_empty() { fail build_failure("cannot remove ink at y=$y: no ink at that row") }
+    if ink.len() < amount { fail build_failure("cannot remove $amount ink pixels at y=$y: only ${ink.len()} present") }
+    g.paint(y, if side == .Entry { ink[..amount] } else { ink[ink.len() - amount..] }, ' ')
+}
+
+/// The y of a live side's height.
+priv fn drawn_y(index: ams_kernel.Index, pool: ams_kernel.Interner, height: ams_kernel.Sym) -> i64 fails { BuildError } {
+    let .Some(y) = height_y(index, height) else { fail build_failure("unknown height '${pool.resolve(height)}'") }
+    y
+}
+
+/// The stance of a cell, or None for a rune or a stance the spec does not have.
+pub fn cell_stance(index: ams_kernel.Index, cell: ams_kernel.KernCell) -> Option<view ams_kernel.Stance> from { index } {
+    let .Some(rune) = index.rune(cell.rune) else { return .None }
+    stance_named(rune, cell.stance)
+}
+
+/// The adjustments of a cell in the order they are drawn. Fails on a token outside the grammar, and on two that bind different drawings.
+priv fn drawn_adjustments(pool: ams_kernel.Interner, cell: ams_kernel.KernCell, shown: str) -> Vec<(str, AdjustmentToken)> fails { BuildError } {
+    let read: Vec<(str, AdjustmentToken)> = []
+    for name in cell.adjustments {
+        let token = pool.resolve(name).to_owned()
+        let adjustment = parse_adjustment(token)?
+        read.push((token, adjustment))
+    }
+    let out: Vec<(str, AdjustmentToken)> = []
+    let binding: Option<u64> = .None
+    for at in 0..read.len() {
+        if read[at].1.is_first() { out.push(read[at].clone()) }
+        if read[at].1.form != .Bind { continue }
+        if binding is .Some(held) {
+            if read[held].1.bitmap != read[at].1.bitmap {
+                fail build_failure("adjustments '${read[held].0}' and '${read[at].0}' on $shown bind two drawings, and a cell draws one: narrow one of the two records' `when:`, or have both bind one bitmap, since a `cells:` row does not override a policy record's `bind:`")
+            }
+        }
+        binding = .Some(at)
+    }
+    for one in read { if !one.1.is_first() { out.push(one.clone()) } }
+    out
+}
+
+/// The glyph of a cell, named `name`, drawn by its plan and its adjustments. The plan gives an x for each side the cell has.
+pub fn realize(index: ams_kernel.Index, mut pool: ams_kernel.Interner, cell: ams_kernel.KernCell, plan: CellPlan, name: ams_kernel.Sym) -> ams_kernel.GlyphRecord fails { BuildError } {
+    let shown = repr_cell(pool, cell)
+    let .Some(stance) = cell_stance(index, cell) else { fail build_failure("cell $shown names an unknown rune or stance") }
+    let grid = grid_of(index.spec.symbols, stance.bitmap)
+    if plan.bitmap is .Some(bound) {
+        let .Some(sibling) = sibling_named(stance, bound) else { fail build_failure("cell $shown binds unknown bitmap '${pool.resolve(bound)}'") }
+        grid = grid_of(index.spec.symbols, sibling)
+    }
+    if cell.entry is .Some(height) { if plan.entry_stub is .Some(stub) { grid.apply_stub(drawn_y(index, pool, height)?, stub)? } }
+    if cell.exit is .Some(height) { if plan.exit_stub is .Some(stub) { grid.apply_stub(drawn_y(index, pool, height)?, stub)? } }
+    let entry: Option<(i64, i64)> = .None
+    let exit: Option<(i64, i64)> = .None
+    if cell.entry is .Some(height) {
+        let y = drawn_y(index, pool, height)?
+        let .Some(x) = plan.entry_x else { assert false }
+        entry = .Some((x, y))
+    }
+    if cell.exit is .Some(height) {
+        let y = drawn_y(index, pool, height)?
+        let .Some(x) = plan.exit_x else { assert false }
+        exit = .Some((x, y))
+    }
+    let coverage = plan.entry_curs_only
+    let exempt = plan.convention_exempt.clone()
+    for (token, adjustment) in drawn_adjustments(pool, cell, shown)? {
+        if adjustment.form == .Locked {
+            entry = .None
+            continue
+        }
+        if adjustment.form == .Bind {
+            let bound: Option<view ams_kernel.Bitmap> = if index.sym_of(adjustment.bitmap) is .Some(symbol) { sibling_named(stance, symbol) } else { .None }
+            let .Some(sibling) = bound else { fail build_failure("adjustment '$token' on $shown names unknown bitmap '${adjustment.bitmap}'") }
+            grid = grid_of(index.spec.symbols, sibling)
+            if entry is .Some(anchor) {
+                let ink = grid.ink(anchor.1)
+                if ink.is_empty() { fail build_failure("cannot place a en anchor by convention at y=${anchor.1}: no ink at that row") }
+                entry = .Some((ink[0].to_i64(), anchor.1))
+            }
+            if exit is .Some(anchor) {
+                let ink = grid.ink(anchor.1)
+                if ink.is_empty() { fail build_failure("cannot place a ex anchor by convention at y=${anchor.1}: no ink at that row") }
+                exit = .Some((ink[ink.len() - 1].to_i64() + 1, anchor.1))
+            }
+            continue
+        }
+        let .Some(anchor) = (if adjustment.side == .Entry { entry } else { exit }) else { fail build_failure("adjustment '$token' on $shown targets a side with no live anchor") }
+        let by = adjustment.by
+        // A column is held in 63 bits.
+        assert by <= 0x7FFFFFFFFFFFFFFF
+        let moved = by.to_i64()
+        if adjustment.form == .Extend {
+            let ink = grid.ink(anchor.1)
+            if ink.is_empty() { fail build_failure("cannot extend an ${if adjustment.side == .Entry { "entry" } else { "exit" }} at y=${anchor.1}: no ink at that row") }
+            let columns: Vec<u64> = []
+            if adjustment.side == .Exit {
+                let from = ink[ink.len() - 1] + 1
+                for column in from..from + by { columns.push(column) }
+                grid.widen(from + by)
+                exit = .Some((anchor.0.wrapping_add(moved), anchor.1))
+            } else {
+                for column in ink[0]..ink[0] + by { columns.push(column) }
+                for at in 0..grid.rows.len() {
+                    let row: Vec<u32> = []
+                    for _ in 0..by { row.push(' ') }
+                    for pixel in grid.rows[at] { row.push(pixel) }
+                    grid.rows[at] = row
+                }
+                if exit is .Some(other) { exit = .Some((other.0.wrapping_add(moved), other.1)) }
+                if coverage is .Some(other) { coverage = .Some((other.0.wrapping_add(moved), other.1)) }
+            }
+            grid.paint(anchor.1, columns, '#')
+            continue
+        }
+        grid.blank_edge(anchor.1, by, adjustment.side)?
+        if adjustment.form == .Trim {
+            exempt.push(adjustment.side)
+        } else if adjustment.side == .Entry {
+            entry = .Some((anchor.0.wrapping_add(moved), anchor.1))
+        } else {
+            exit = .Some((anchor.0.wrapping_sub(moved), anchor.1))
+        }
+    }
+    let bitmap: Vec<ams_kernel.Sym> = []
+    for row in grid.rows {
+        let text = ""
+        for pixel in row { text.push_scalar(pixel) }
+        bitmap.push(pool.intern(text))
+    }
+    let sides: Vec<ams_kernel.Sym> = []
+    for side in exempt {
+        let word = pool.intern(if side == .Entry { "entry" } else { "exit" })
+        if !has_name(sides, word) { sides.push(word) }
+    }
+    let checks: Vec<(ams_kernel.Sym, ams_kernel.Sym)> = []
+    if !plan.safety_checks.is_empty() {
+        let word = pool.intern("exit")
+        for height in plan.safety_checks { checks.push((word, height)) }
+    }
+    ams_kernel.GlyphRecord {
+        name, bitmap, y_offset: grid.y_offset, entry, exit, entry_curs_only: coverage, advance_width: .None, exit_ink_y: plan.exit_ink_y, convention_exempt: sides, safety_checks: checks,
+        provenance: shown,
+    }
+}
+
+/// A record's ink: for each row from the bottom one up, its ink columns, ascending. A y past the end of 64 bits wraps to the other end, as an x moved by an anchor does.
+pub struct Ink {
+    pub bottom: i64,
+    /// Where each row's columns start in `columns`, and their end after the last row's start.
+    priv starts: Vec<u64>,
+    pub columns: Vec<i64>,
+}
+
+pub fn ink_of(pool: ams_kernel.Interner, record: ams_kernel.GlyphRecord) -> Ink {
+    let out = Ink { bottom: record.y_offset, starts: [0], columns: [] }
+    for below in 0..record.bitmap.len() {
+        let column: i64 = 0
+        for pixel in pool.resolve(record.bitmap[record.bitmap.len() - 1 - below]).chars() {
+            if pixel == '#' { out.columns.push(column) }
+            column += 1
+        }
+        out.starts.push(out.columns.len())
+    }
+    out
+}
+
+/// How many rows a drawing has.
+pub fn Ink.height(ink: Ink) -> i64 { ink.starts.len().to_i64() - 1 }
+
+/// The y of the row `up` rows above the bottom one.
+pub fn Ink.y_of(ink: Ink, up: i64) -> i64 { ink.bottom.wrapping_add(up) }
+
+/// The ink columns of the row at `y`, and none outside the drawing.
+pub fn Ink.row(ink: Ink, y: i64) -> [i64] from { ink } {
+    let at = y.wrapping_sub(ink.bottom)
+    if at < 0 || at >= ink.height() { return ink.columns[..0] }
+    ink.columns[ink.starts[at.to_u64()]..ink.starts[at.to_u64() + 1]]
+}
+
+/// Whether a pixel is inked.
+pub fn Ink.holds(ink: Ink, x: i64, y: i64) -> bool {
+    for column in ink.row(y) { if column == x { return true } }
+    false
+}
+
+/// Every pixel, by x and then y, `shift` further right.
+pub fn Ink.pixels(ink: Ink, shift: i64) -> Vec<(i64, i64)> {
+    let out: Vec<(i64, i64)> = []
+    for up in 0..ink.height() { for column in ink.row(ink.y_of(up)) { out.push((column.wrapping_add(shift), ink.y_of(up))) } }
+    out.sort()
+    out
+}
+
+/// The blank pixels between the left glyph's last ink and the right one's first on the row at `y`, with their anchors on each other: zero where the join closes, and less where they overlap. The left glyph's ink is read at its `exit_ink_y` where it has one.
+pub fn junction_gap(pool: ams_kernel.Interner, left: ams_kernel.GlyphRecord, right: ams_kernel.GlyphRecord, y: i64) -> i64 fails { BuildError } {
+    let needs = "junction_gap needs a live exit on the left and a live entry on the right"
+    let .Some(exit) = left.exit else { fail build_failure(needs) }
+    let .Some(entry) = right.entry else { fail build_failure(needs) }
+    let dry = "junction_gap at y=$y: a side has no ink at the junction row"
+    let .Some(left_ink) = ink_span(pool, left.bitmap, left.y_offset, left.exit_ink_y ?? y) else { fail build_failure(dry) }
+    let .Some(right_ink) = ink_span(pool, right.bitmap, right.y_offset, y) else { fail build_failure(dry) }
+    exit.0.wrapping_sub(1).wrapping_sub(left_ink.1).wrapping_add(right_ink.0.wrapping_sub(entry.0))
+}
+
+/// How many pixels of a declined side's row at `y` reach toward the missing neighbor: from the outermost ink pixel inward, the ones before the first with ink directly above or below it, and before a blank. Zero for a row with no ink.
+pub fn reaching_ink(ink: Ink, side: ams_kernel.Side, y: i64) -> i64 {
+    let row = ink.row(y)
+    if row.is_empty() { return 0 }
+    let x = if side == .Exit { row[row.len() - 1] } else { row[0] }
+    let inward: i64 = if side == .Exit { -1 } else { 1 }
+    let reach: i64 = 0
+    while ink.holds(x, y) && !ink.holds(x, y.wrapping_sub(1)) && !ink.holds(x, y.wrapping_add(1)) {
+        x += inward
+        reach += 1
+    }
+    reach
+}
+
+/// How far the piece of a drawing that a declined side's reaching pixels belong to is from the rest: the fewest blank columns and blank rows, added, between a pixel of the piece and one of the others. Pixels side by side or corner to corner are one piece. Zero for a drawing in one piece, and where no pixel reaches.
+pub fn reach_apart(ink: Ink, side: ams_kernel.Side, y: i64) -> i64 {
+    if reaching_ink(ink, side, y) == 0 { return 0 }
+    let row = ink.row(y)
+    let piece: Vec<(i64, i64)> = [(if side == .Exit { row[row.len() - 1] } else { row[0] }, y)]
+    let rest: Vec<(i64, i64)> = []
+    for pixel in ink.pixels(0) { if pixel != piece[0] { rest.push(pixel) } }
+    let read: u64 = 0
+    while read < piece.len() {
+        let kept: Vec<(i64, i64)> = []
+        let from = piece[read]
+        for pixel in rest { if blank_between(from.0, pixel.0) == 0 && blank_between(from.1, pixel.1) == 0 { piece.push(pixel) } else { kept.push(pixel) } }
+        rest = kept
+        read += 1
+    }
+    let nearest: Option<i64> = .None
+    for one in piece {
+        for other in rest {
+            let apart = blank_between(one.0, other.0) + blank_between(one.1, other.1)
+            nearest = .Some(std.num.min(nearest ?? apart, apart))
+        }
+    }
+    nearest ?? 0
+}
+
+/// The blank columns or rows between two, and zero for neighbors and for one and the same.
+priv fn blank_between(a: i64, b: i64) -> i64 {
+    let apart = a.wrapping_sub(b)
+    std.num.max(if apart > 0 { apart } else { b.wrapping_sub(a) }, 1) - 1
+}
+
+/// The fewest blank pixels between the left glyph's last ink and the right one's first on any row, with their anchors on each other: less than zero where the right's first ink is on or left of the left's last. Where no row has ink of both, the blank columns between the two drawings. None without an exit on the left and an entry on the right, and for a drawing with no ink.
+pub fn nearest_gap(left: ams_kernel.GlyphRecord, right: ams_kernel.GlyphRecord, left_ink: Ink, right_ink: Ink) -> Option<i64> {
+    let .Some(exit) = left.exit else { return .None }
+    let .Some(entry) = right.entry else { return .None }
+    let shift = exit.0.wrapping_sub(entry.0)
+    let nearest: Option<i64> = .None
+    for up in 0..left_ink.height() {
+        let row = left_ink.row(left_ink.y_of(up))
+        let other = right_ink.row(left_ink.y_of(up))
+        if row.is_empty() || other.is_empty() { continue }
+        let gap = first_moved(other, shift).wrapping_sub(row[row.len() - 1]).wrapping_sub(1)
+        nearest = .Some(std.num.min(nearest ?? gap, gap))
+    }
+    if nearest.is_some() { return nearest }
+    if left_ink.columns.is_empty() || right_ink.columns.is_empty() { return .None }
+    let last = left_ink.columns[0]
+    for column in left_ink.columns { last = std.num.max(last, column) }
+    .Some(first_moved(right_ink.columns, shift).wrapping_sub(last).wrapping_sub(1))
+}
+
+/// The least of some columns, of which there is one, each moved right by `shift`.
+pub fn first_moved(columns: [i64], shift: i64) -> i64 {
+    let first = columns[0].wrapping_add(shift)
+    for column in columns { first = std.num.min(first, column.wrapping_add(shift)) }
+    first
+}

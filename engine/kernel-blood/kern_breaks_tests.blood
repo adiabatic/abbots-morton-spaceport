@@ -1,0 +1,140 @@
+// Tests of the breaks a kern request's tables, heads and overlays reach.
+namespace ams_kernel
+
+/// ·It with no live side (0), entered (1) and exiting (2), ·No (3), and ·Tea with no live side (4) and entered (5). A kern glyph's cells come after them.
+priv fn break_cells() -> Vec<str> {
+    [
+        plain_cell("qsIt", "sole", "", "", "it"), plain_cell("qsIt", "sole", "baseline", "", "it.en"), plain_cell("qsIt", "sole", "", "baseline", "it.ex"),
+        plain_cell("qsNo", "loop", "", "", "no"), plain_cell("qsTea", "full", "", "", "tea"), plain_cell("qsTea", "full", "baseline", "", "tea.en"),
+    ]
+}
+
+/// The message the sketch's collection or its breaks fail with, empty for none.
+priv fn break_fault(sketch: KernSketch, index: Index) -> str {
+    let made = try sketch.collection(index)
+    match made {
+        .Err(error) => error.message.clone(),
+        .Ok(collection) => {
+            let collected = try collection.collect()
+            if collected is .Err(error) { error.message.clone() } else { "" }
+        },
+    }
+}
+
+test "a break row breaks in every configuration that holds it and a join row in none" {
+    let index = kern_index(true)?
+    let sketch = kern_sketch(break_cells())
+    sketch.tables = [("default", ["it tea break", "it.ex tea.en baseline"], "null"), ("ss03", ["it tea break"], "null")]
+    let collection = sketch.collection(index)?
+    assert collection.configs == ["default", "ss03", "ss10", "ss12"]
+    assert breaks_text(collection.collect()?) == "0-4:0,1"
+    assert breaks_text(collection.collect_reach(.Word)?) == "0-4:0,1"
+    assert collection.collect_reach(.Zwnj)?.len() == 0
+}
+
+test "a join row that breaks the invariant or names no minted cell is named" {
+    let index = kern_index(true)?
+    let rule: str = "a row is a break exactly when its left cell has no live exit and its right cell has no live entry"
+    let cases: Vec<(str, str)> = [
+        ("it.ex tea break", "default join row it.ex\ttea\tbreak: $rule"),
+        ("it tea.en baseline", "default join row it\ttea.en\tbaseline: $rule"),
+        ("it.ex tea baseline", "default join row it.ex\ttea\tbaseline: $rule"),
+        ("it nope break", "default join row it | nope: no minted glyph is the cell nope"),
+    ]
+    for (row, wanted) in cases {
+        let sketch = kern_sketch(break_cells())
+        sketch.tables = [("default", [row.clone()], "null")]
+        assert break_fault(sketch, index) == wanted
+    }
+}
+
+test "every cell before a ZWNJ meets every cell after one" {
+    let sketch = kern_sketch(break_cells())
+    sketch.tables = [("default", [], beside_json([["it", "no"], ["tea"], [], [], [], []])), ("ss03", [], "null")]
+    assert breaks_text(sketch.collection(kern_index(true)?)?.collect()?) == "0-4:0 3-4:0"
+}
+
+test "a head whose ZWNJ cells cannot be right is named" {
+    let index = kern_index(true)?
+    let unlisted = fill(r#"{"zwnj_before":[],"zwnj_after":null,"edge_before":[],"edge_after":[],"namer_dot_before":[],"namer_dot_after":[]}"#, [])
+    let cases: Vec<(str, str)> = [
+        (unlisted, "default's windows head lists no ZWNJ cells; the tables were written by a crate that predates them, so rebuild them (run_build --fresh-tables)"),
+        (beside_json([[], [], [], [], [], []]), "default's windows head lists no cell before and after a ZWNJ, though"),
+        (beside_json([["it"], [], [], [], [], []]), "default's windows head lists no cell after a ZWNJ, though"),
+        (beside_json([["nope"], ["tea"], [], [], [], []]), "default: the cell nope settles before a ZWNJ, but no minted glyph is that cell"),
+        (beside_json([["it.ex"], ["tea"], [], [], [], []]), "default: it.ex settles before a ZWNJ with a live exit; a ZWNJ is a boundary, so a cell beside one has no live side facing it"),
+        (beside_json([["it"], ["tea.en"], [], [], [], []]), "default: tea.en settles after a ZWNJ with a live entry; a ZWNJ is a boundary"),
+    ]
+    for (beside, wanted) in cases {
+        let sketch = kern_sketch(break_cells())
+        sketch.tables = [("default", [], beside.clone())]
+        assert break_fault(sketch, index).starts_with(wanted)
+    }
+    let sketch = kern_sketch(break_cells())
+    sketch.tables = [("default", [], beside_json([[], [], [], [], [], []]))]
+    assert break_fault(sketch, kern_index(false)?) == ""
+}
+
+test "under the overlay every ordered pair of letters breaks" {
+    let sketch = kern_sketch(break_cells())
+    sketch.realized = [plain_cell("qsNo", "flipped", "", "", "no.flipped")]
+    sketch.copies = [("qsIt.ss10", 0), ("qsNo.ss10", 6)]
+    let collection = sketch.collection(kern_index(true)?)?
+    assert collection.configs == ["default", "ss10", "ss12"]
+    assert breaks_text(collection.collect()?) == "0-0:1,2 0-6:1,2 6-0:1,2 6-6:1,2"
+    sketch.copies = [("qsIt.ss10", 1)]
+    assert break_fault(sketch, kern_index(true)?) == "qsIt.ss10 copies it.en, which has a live side; an ss10 copy kerns as its source cell only when that cell has neither"
+}
+
+test "a mark stands beside the cells its boundary lists" {
+    let sketch = kern_sketch(break_cells())
+    sketch.marks = [("period", []), ("periodcentered", []), ("periodcentered.lowered", [])]
+    sketch.tables = [("default", [], beside_json([["it"], ["it"], ["no"], ["tea"], ["tea"], ["it", "no"]]))]
+    let collection = sketch.collection(kern_index(true)?)?
+    let marks: str = "6-6:0 6-7:0 6-8:0 7-6:0 7-7:0 7-8:0"
+    // The period is cell 6, the namer dot 7 and the lowered one 8, which leads ·It alone, the one rune in `shorts`.
+    assert breaks_text(collection.collect_reach(.Word)?) == "3-6:0 6-4:0 4-7:0 7-0:0 7-3:0 4-8:0 8-0:0 $marks"
+    assert breaks_text(collection.collect_reach(.Zwnj)?) == "0-0:0 0-6:0 6-0:0 0-7:0 7-0:0 0-8:0 $marks"
+}
+
+test "under the overlay every letter meets every mark" {
+    let sketch = kern_sketch(break_cells())
+    sketch.marks = [("period", []), ("periodcentered.lowered", [])]
+    sketch.copies = [("qsIt.ss10", 0), ("qsNo.ss10", 3)]
+    let breaks = sketch.collection(kern_index(true)?)?.collect_reach(.Overlay)?
+    assert breaks_text(breaks) == "0-0:1,2 0-3:1,2 3-0:1,2 3-3:1,2 0-6:1,2 6-0:1,2 0-7:1,2 7-0:1,2 3-6:1,2 6-3:1,2 3-7:1,2 6-6:1,2 6-7:1,2"
+}
+
+test "a head whose cells beside a mark cannot be right is named" {
+    let index = kern_index(true)?
+    let cases: Vec<(str, str)> = [
+        (fill(r#"{"zwnj_before":["it"],"zwnj_after":["it"],"edge_before":["it"],"edge_after":null,"namer_dot_before":["it"],"namer_dot_after":["it"]}"#, []), "default's windows head has no edge_after; the tables were written by a crate that predates the cells beside the run edge and the namer dot"),
+        (beside_json([["it"], ["it"], [], ["it"], ["it"], []]), "default's windows head lists no cell in edge_before or namer_dot_after, though the alphabet has letters"),
+        (beside_json([["it"], ["it"], ["it"], ["nope"], ["it"], ["it"]]), "default: the cell nope is in the windows head's edge_after, but no minted glyph is that cell"),
+        (beside_json([["it"], ["it"], ["it"], ["it"], ["it.ex"], ["it"]]), "default: it.ex is in the windows head's namer_dot_before with a live exit; a cell beside a boundary has no live side facing it"),
+    ]
+    for (beside, wanted) in cases {
+        let sketch = kern_sketch(break_cells())
+        sketch.tables = [("default", [], beside.clone())]
+        assert break_fault(sketch, index) == ""
+        sketch.marks = [("period", [])]
+        assert break_fault(sketch, index).starts_with(wanted)
+    }
+}
+
+test "a collection that does not fit its spec or its tables is refused" {
+    let index = kern_index(true)?
+    let sketch = kern_sketch([plain_cell("qsZoo", "sole", "", "", "zoo")])
+    sketch.copies = [("qsZoo.ss10", 0)]
+    assert break_fault(sketch, index) == "qsZoo.ss10 copies a cell of qsZoo, which the spec does not model"
+    let request = parse_kern_request(sketch.text())?
+    let made = try Collection.new(index, move request, [KernJoins { config: "ss03", rows: [] }])
+    if made is .Err(error) { assert error.message == "joins-default.tsv: the join table is ss03's, where the request names it default's" } else { assert false }
+    let request = parse_kern_request(swapped(sketch.text(), "\"qsNo\":{\"records\"", "\"qsDay\":{\"records\""))?
+    let made = try Collection.new(index, move request, [KernJoins { config: "default", rows: [] }])
+    if made is .Err(error) {
+        assert error.message == "the request's kern blocks are the runes [\"qsIt\", \"qsDay\", \"qsTea\", \"qsIt_qsNo\"], where the spec models [\"qsIt\", \"qsNo\", \"qsTea\", \"qsIt_qsNo\"]"
+    } else {
+        assert false
+    }
+}

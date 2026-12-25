@@ -1,0 +1,572 @@
+// The ink readings over small fonts of rectangles, and the pictures and deltas under them.
+namespace ams_sweep
+
+/// The numbers in a text between spaces, commas and dashes.
+priv fn numbers_in(text: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for word in text.replace("-", " ").replace(",", " ").split(" ") { if !word.is_empty() { out.push((std.num.parse_u64(word) ?? 0).to_i64()) } }
+    out
+}
+
+/// A glyph of upright rectangles 150 units tall as a charstring, from each one's left and right X.
+priv fn columns_charstring(columns: [i64]) -> str {
+    let out: Vec<u8> = []
+    let x: i64 = 0
+    let y: i64 = 0
+    for at in 0..columns.len() / 2 {
+        let width = columns[2 * at + 1] - columns[2 * at]
+        push_short_operands(mut out, [columns[2 * at] - x, -y])
+        out.push(21)
+        push_short_operands(mut out, [width, 0, 0, 150, -width, 0])
+        out.push(5)
+        x = columns[2 * at]
+        y = 150
+    }
+    out.push(14)
+    hex_of(out)
+}
+
+priv fn push_short_operands(mut out: Vec<u8>, values: [i64]) {
+    for value in values {
+        out.push(28)
+        out.push_u16_be((value & 0xFFFF).to_u16())
+    }
+}
+
+/// A font of `.notdef` and glyphs, each its name, its advance and the left and right X of its rectangles, as in `qsA 100 0-50`. The space's code point is its own, and the others' run from U+E001 on.
+priv fn ink_font(glyphs: [str], gpos: [LookupRecipe]) -> Vec<u8> {
+    let names: Vec<str> = [".notdef"]
+    let charstrings: Vec<str> = ["0E"]
+    let hmtx = hex_bytes("01F4 0000")
+    let codes: Vec<(u32, u32)> = []
+    for at in 0..glyphs.len() {
+        let name: str = glyphs[at].split(" ")[0].clone()
+        let numbers = numbers_in(glyphs[at][name.len()..glyphs[at].len()])
+        let code: u32 = if name == "space" { 0x20 } else { 0xE001 + at.to_u32() }
+        codes.push((code, at.to_u32() + 1))
+        names.push(name)
+        charstrings.push(columns_charstring(numbers[1..numbers.len()]))
+        hmtx.push_u16_be(numbers[0].to_u16())
+        hmtx.push_u16_be((if numbers.len() > 1 { numbers[1] } else { 0 }).to_u16())
+    }
+    codes.sort_by() { a, b => a.0.cmp(b.0) }
+    let cmap = hex_bytes("0000 0001 0003 000A 0000000C 000C 0000")
+    cmap.push_u32_be((16 + 12 * codes.len()).to_u32())
+    cmap.push_u32_be(0)
+    cmap.push_u32_be(codes.len().to_u32())
+    for code in codes {
+        cmap.push_u32_be(code.0)
+        cmap.push_u32_be(code.0)
+        cmap.push_u32_be(code.1)
+    }
+    let count = names.len()
+    // HarfBuzz reads neither table without its version, nor `head` without its magic number.
+    let head: Vec<u8> = Vec.filled(54, 0)
+    head.put_u32_be(0, 0x10000)
+    head.put_u32_be(12, 0x5F0F_3CF5)
+    head.put_u16_be(18, 1000)
+    let hhea: Vec<u8> = Vec.filled(36, 0)
+    hhea.put_u32_be(0, 0x10000)
+    hhea.put_u16_be(34, count.to_u16())
+    let maxp = hex_bytes("00005000")
+    maxp.push_u16_be(count.to_u16())
+    let tables: Vec<(str, Vec<u8>)> = [("CFF ", cff_bytes(CffRecipe { names, charstrings, globals: [], locals: [], top: "" }))]
+    if !gpos.is_empty() { tables.push(("GPOS", gpos_bytes(gpos))) }
+    tables.push(("cmap", cmap))
+    tables.push(("head", head))
+    tables.push(("hhea", hhea))
+    tables.push(("hmtx", hmtx))
+    tables.push(("maxp", maxp))
+    font_bytes(tables)
+}
+
+/// Two fonts opened from files that are gone afterwards.
+priv fn open_ink_fonts(before: Vec<u8>, after: Vec<u8>) -> InkFonts needs { std.sys.Host, Harfbuzz } fails { SweepError } {
+    let opened = try {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-ink")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        std.sys.Fs.write("$at/before.otf", before)?
+        std.sys.Fs.write("$at/after.otf", after)?
+        try InkFonts.open("$at/before.otf", "$at/after.otf")
+    }
+    let .Ok(fonts) = move opened else { fail sweep_failure("the test's fonts are not written") }
+    fonts?
+}
+
+/// What the fonts say of a text under `default`: whether its ink is the same, whether its picture is, how much wider it is, and its delta.
+priv fn ink_reading(mut f: InkFonts, text: [u32]) -> str needs { Harfbuzz } fails { SweepError } { "${f.ink_identical(text, ["default"], false)?} ${f.picture_identical(text, ["default"], false)?} ${f.width_delta(text, "default", false)?} ${f.config_diff(text, "default", false)?.repr()}" }
+
+/// The shape and origin of an outline, given as in `M0,0 L50,0 Z`.
+priv fn placed_outline(mut shapes: InkShapes, drawing: str) -> ShapeKey {
+    let ops: Vec<u8> = []
+    let points: Vec<i32> = []
+    for command in drawing.split(" ") {
+        ops.push(if command == "Z" { DRAW_CLOSE } else if command.starts_with("M") { DRAW_MOVE } else if command.starts_with("L") { DRAW_LINE } else { DRAW_CURVE })
+        for number in numbers_in(command[1..command.len()]) { points.push(number.to_i32()) }
+    }
+    shapes.place(ops, points)
+}
+
+/// The cells an outline fills in its own frame, or `no picture`.
+priv fn outline_cells(drawing: str) -> str {
+    let shapes = InkShapes.new()
+    let key = placed_outline(mut shapes, drawing)
+    if !shapes.pictured[key.shape] { return "no picture" }
+    cells_repr(shapes.cells, 0)
+}
+
+test "a rectilinear outline fills the cells inside it, column by column" {
+    assert outline_cells("M50,100 L100,100 L100,150 L50,150 Z") == "((0, 0),)"
+    assert outline_cells("M0,0 L100,0 L100,150 L0,150 Z") == "((0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2))"
+    // A corner stroke, whose bounding box holds more.
+    assert outline_cells("M0,0 L100,0 L100,50 L50,50 L50,150 L0,150 Z") == "((0, 0), (0, 1), (0, 2), (1, 0))"
+    // Two contours that run the same way fill what they share.
+    assert outline_cells("M0,0 L100,0 L100,50 L0,50 Z M50,0 L150,0 L150,50 L50,50 Z") == "((0, 0), (1, 0), (2, 0))"
+}
+
+test "a contour that runs the other way leaves a hole" { assert outline_cells("M0,0 L150,0 L150,150 L0,150 Z M50,50 L50,100 L100,100 L100,50 Z") == "((0, 0), (0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1), (2, 2))" }
+
+test "a curve, a point off the grid and an open contour have no picture" {
+    assert outline_cells("M0,0 C0,50,50,50,50,0 Z") == "no picture"
+    assert outline_cells("M0,0 L100,0 L100,175 L0,175 Z") == "no picture"
+    assert outline_cells("M0,0 L100,0 L100,150") == "no picture"
+}
+
+test "a shape is held once wherever its outline lies" {
+    let shapes = InkShapes.new()
+    let first = placed_outline(mut shapes, "M50,100 L100,100 L100,150 Z")
+    let second = placed_outline(mut shapes, "M0,300 L50,300 L50,350 Z")
+    let other = placed_outline(mut shapes, "M0,300 L50,300 L50,400 Z")
+    assert first == ShapeKey { shape: 1, x: 50, y: 100 }
+    assert second == ShapeKey { shape: 1, x: 0, y: 300 }
+    assert other.shape == 2
+    assert shapes.place([], []) == ShapeKey { shape: 0, x: 0, y: 0 }
+    // An outline with no point is a shape, but draws nothing.
+    let bare = shapes.place([DRAW_CLOSE], [])
+    assert bare == ShapeKey { shape: 3, x: 0, y: 0 }
+    assert !shapes.draws[bare.shape]
+}
+
+test "an outline has the repr of what the recording pen records" {
+    let shapes = InkShapes.new()
+    let key = placed_outline(mut shapes, "M0,0 L50,0 C1,2,3,4,5,6 Z")
+    let out: str = ""
+    shapes.push_outline_repr(PlacedShape { shape: key.shape, x: 0, y: -7 }, mut out)
+    assert out == "(('moveTo', ((0, -7),)), ('lineTo', ((50, -7),)), ('curveTo', ((1, -5), (3, -3), (5, -1))), ('closePath', ()))"
+    let bare = shapes.place([DRAW_CLOSE], [])
+    let short: str = ""
+    shapes.push_outline_repr(PlacedShape { shape: 0, x: 0, y: 0 }, mut short)
+    short.push(" ")
+    shapes.push_outline_repr(PlacedShape { shape: bare.shape, x: 0, y: 0 }, mut short)
+    assert short == "() (('closePath', ()),)"
+}
+
+test "a cell moves left of the origin and below the baseline" {
+    let moved = moved_cell(cell_word(0, 1), cell_move(-1, -3))
+    assert moved == cell_word(-1, -2) && cell_column(moved) == -1 && cell_row(moved) == -2
+    assert moved_cell(moved, cell_move(3, 2)) == cell_word(2, 0)
+}
+
+/// The delta of two runs, each its pieces' cells on row 0 by column.
+priv fn column_delta(before: [Vec<i64>], after: [Vec<i64>]) -> str {
+    let cells: Vec<Vec<u64>> = [[], []]
+    let ends: Vec<Vec<u64>> = [[0], [0]]
+    for piece in before {
+        for column in piece { cells[0].push(cell_word(column, 0)) }
+        ends[0].push(cells[0].len())
+    }
+    for piece in after {
+        for column in piece { cells[1].push(cell_word(column, 0)) }
+        ends[1].push(cells[1].len())
+    }
+    picture_diff(cells[0], ends[0], cells[1], ends[1]).repr()
+}
+
+test "a tail that slid is put back, and a lost pixel before it stays" {
+    assert column_delta([[0, 1], [3]], [[0], [4]]) == "(((0, 0),), (), 1)"
+    assert column_delta([[0], [3]], [[0], [5]]) == "((), (), 2)"
+    assert column_delta([[0], [-3]], [[0], [-4]]) == "((), (), -1)"
+    assert column_delta([[0], [3]], [[0, 1], [3]]) == "((), ((0, 0),), 0)"
+    // A cell that two pieces draw is one cell.
+    assert column_delta([[0, 1], [1, 2]], [[0, 1], [2]]) == "((), (), 0)"
+    assert column_delta([[4], [7]], [[5, 6], [7]]) == "(((0, 0),), ((1, 0), (2, 0)), 0)"
+}
+
+test "the identity delta and its digest are fixed" {
+    assert InkDelta.identity().is_identity()
+    assert InkDelta.identity().repr() == "((), (), 0)"
+    assert InkDelta.identity().digest() == "d-f923c43ec75a"
+    let slid = InkDelta { lost: "()", gained: "()", shift: 1 }
+    assert !slid.is_identity() && slid.digest() != "d-f923c43ec75a"
+    assert slid.digest().len() == 14 && slid.digest().starts_with("d-")
+    for c in slid.digest()[2..14].chars() { assert c >= '0' && c <= '9' || c >= 'a' && c <= 'f' }
+}
+
+test "a configuration turns on each of its features once" {
+    assert features_for("default").is_empty() && features_for("").is_empty()
+    assert features_for("ss03+ss05+ss03") == ["ss03", "ss05"]
+}
+
+priv fn feature_text(features: [Feature]) -> str {
+    let out: str = ""
+    for feature in features { out.push("${feature.tag}=${feature.value} ") }
+    out
+}
+
+test "kern is on only when it is asked for, whatever the configuration names" {
+    provide { std.sys.Host, Harfbuzz } {
+        let font = ink_font(["qsA 100 0-50"], [])
+        let f = open_ink_fonts(font, font)?
+        defer f.close()
+        let off = ink_setting(mut f, "ss03+kern", false)?
+        let on = ink_setting(mut f, "ss03+kern", true)?
+        assert feature_text(f.features[off]) == feature_text(features_of(["ss03", "kern"], ["kern"])?)
+        assert feature_text(f.features[on]) == feature_text(features_of(["ss03", "kern"], [])?)
+        assert ink_setting(mut f, "ss03+kern", false)? == off
+        let refused = try f.runs([0xE001], "toolong", false)
+        assert refused is .Err(error) && error.message == "toolong: HarfBuzz cannot read the feature tag \"toolong\""
+    }
+}
+
+// ·B is inset 50 units in its own frame, and ·C draws what ·A draws.
+test "a run keeps every glyph, and its ink the ones that draw" {
+    provide { std.sys.Host, Harfbuzz } {
+        let font = ink_font(["qsA 100 0-100", "qsB 200 50-150", "qsC 100 0-100", "space 100"], [])
+        let f = open_ink_fonts(font, font)?
+        defer f.close()
+        let pair = f.runs([0x20, 0xE001, 0xE002], "default", false)?
+        let names: Vec<str> = []
+        for glyph in f.run(pair, 0) { names.push(f.name(glyph.name).to_owned()) }
+        assert names == ["space", "qsA", "qsB"]
+        assert f.run_ink(0, f.run(pair, 0)) == [InkPiece { shape: 1, x: 100, y: 0, origin: 0 }, InkPiece { shape: 1, x: 250, y: 0, origin: 50 }]
+        let one = f.runs([0xE001], "default", false)?
+        let other = f.runs([0xE003], "default", false)?
+        assert f.run(one, 0)[0].name != f.run(other, 0)[0].name
+        assert f.picture_digest(0, f.run(one, 0)) == f.picture_digest(1, f.run(other, 1))
+        assert f.junctions(0, f.run(pair, 0)) == ["break", "break"]
+        let placed = f.placement(1, f.shape([0xE002], "default", false)?.1)?
+        assert placed == [InkPlacement { x: 0, y: 0, advance: 0 }]
+    }
+}
+
+// ·B draws ·A's second column again before and leaves it to ·A after.
+test "an overlap taken away changes the ink and not the picture, unless the run is wider" {
+    provide { std.sys.Host, Harfbuzz } {
+        let before = ink_font(["qsA 50 0-100", "qsB 100 0-100"], [])
+        let text: [u32; 2] = [0xE001, 0xE002]
+        let f = open_ink_fonts(before, ink_font(["qsA 100 0-100", "qsB 50 0-50"], []))?
+        assert ink_reading(mut f, text)? == "false true 0 ((), (), 0)"
+        f.close()
+        let wider = open_ink_fonts(before, ink_font(["qsA 100 0-100", "qsB 100 0-50"], []))?
+        assert ink_reading(mut wider, text)? == "false false 50 ((), (), 0)"
+        wider.close()
+        // The last glyph is wider and every piece is where it was.
+        let advanced = open_ink_fonts(ink_font(["qsA 100 0-100", "qsB 50 0-50"], []), ink_font(["qsA 100 0-100", "qsB 100 0-50"], []))?
+        assert ink_reading(mut advanced, text)? == "false false 50 ((), (), 0)"
+        advanced.close()
+    }
+}
+
+// ·B lies half a pixel off the grid in one font, and has an edge off it in the other.
+test "a delta off the grid is read from the outlines" {
+    provide { std.sys.Host, Harfbuzz } {
+        let before = ink_font(["qsA 50 0-100", "qsB 100 0-100"], [])
+        let text: [u32; 2] = [0xE001, 0xE002]
+        for after in ["qsA 75 0-100,qsB 75 0-50", "qsA 100 0-100,qsB 50 0-25"] {
+            let f = open_ink_fonts(before, ink_font(after.split(","), []))?
+            let left: i64 = if after.contains("75") { 25 } else { 50 }
+            let right = left + (if after.contains("75") { 50 } else { 25 })
+            let old = "(('moveTo', ((0, 0),)), ('lineTo', ((100, 0),)), ('lineTo', ((100, 150),)), ('lineTo', ((0, 150),)), ('closePath', ()))"
+            let new = "(('moveTo', (($left, 0),)), ('lineTo', (($right, 0),)), ('lineTo', (($right, 150),)), ('lineTo', (($left, 150),)), ('closePath', ()))"
+            assert ink_reading(mut f, text)? == "false false 0 (($old,), ($new,), 0)"
+            f.close()
+        }
+    }
+}
+
+test "an outline delta drops a prefix that is equal and a suffix that slid as one" {
+    provide { std.sys.Host, Harfbuzz } {
+        let f = open_ink_fonts(ink_font(["qsA 100 0-10", "qsB 100 0-20", "qsC 100 0-30"], []), ink_font(["qsA 100 0-10", "qsB 110 0-20", "qsC 100 0-30"], []))?
+        assert f.config_diff([0xE001, 0xE002, 0xE003, 0xE003], "default", false)?.repr() == "((), (), 10)"
+        f.close()
+    }
+}
+
+// ·At's third column is drawn again by ·J'ai before, and by ·J'ai alone after. ·Fee is a column shorter after. The last glyph is an ·At that stays as it is.
+test "a change that a neighbor covers stays out of the delta of the change beside it" {
+    provide { std.sys.Host, Harfbuzz } {
+        let before = ink_font(["qsFee 150 0-150", "qsAt 100 0-150", "qsJai 100 0-100", "qsAt.plain 100 0-150"], [])
+        let f = open_ink_fonts(before, ink_font(["qsFee 100 0-100", "qsAt 100 0-100", "qsJai 100 0-100", "qsAt.plain 100 0-150"], []))?
+        assert ink_reading(mut f, [0xE002, 0xE003])? == "false true 0 ((), (), 0)"
+        assert ink_reading(mut f, [0xE001, 0xE002, 0xE003])? == "false false -50 (((0, 0), (0, 1), (0, 2)), (), -1)"
+        assert f.config_diff([0xE001, 0xE004, 0xE003], "default", false)? == f.config_diff([0xE001, 0xE002, 0xE003], "default", false)?
+        f.close()
+        // The ink of ·J'ai stops short of the column that ·At gives up.
+        let hole = open_ink_fonts(before, ink_font(["qsFee 100 0-100", "qsAt 100 0-100", "qsJai 100 50-150", "qsAt.plain 100 0-150"], []))?
+        assert hole.config_diff([0xE001, 0xE002, 0xE003], "default", false)?.repr() == "(((0, 0), (0, 1), (0, 2)), (), 0)"
+        hole.close()
+    }
+}
+
+/// The names of the glyphs that changed, each with what differs.
+priv fn changes_text(changes: [GlyphChange]) -> Vec<str> {
+    let out: Vec<str> = []
+    for change in changes { for what in change.differs { out.push("${change.name} $what ${change.old.len()} ${change.new.len()}") } }
+    out
+}
+
+// The lookup of ·B's anchors moves ·A's from the first two lookups to the last two.
+test "a glyph's facts leave out the lookup its anchors are in" {
+    provide { std.sys.Host, Harfbuzz } {
+        let glyphs = ["qsA 100 0-100", "qsB 100 0-100"]
+        let entry = cursive_at(100, [1], [])
+        let exit = cursive_at(250, [], [1])
+        let f = open_ink_fonts(ink_font(glyphs, [entry, exit]), ink_font(glyphs, [cursive_at(0, [2], [2]), cursive_at(100, [1], []), cursive_at(250, [], [1])]))?
+        defer f.close()
+        assert changes_text(f.glyph_changes()?) == ["qsB anchors 64 64"]
+        assert f.facts_digest(0, "qsA")? == f.facts_digest(1, "qsA")?
+        assert f.facts_digest(0, "qsC")?.is_none()
+        for side in 0..2 {
+            let anchors: Vec<AnchorPair> = []
+            if f.sides[side].facts is .Some(facts) { for at in facts.anchor_ends[0]..facts.anchor_ends[1] { anchors.push(facts.anchors[at]) } }
+            assert anchors == [AnchorPair { entry: .Some(FontAnchor { x: 9, y: 100 }), exit: .None }, AnchorPair { entry: .None, exit: .Some(FontAnchor { x: 9, y: 250 }) }]
+        }
+    }
+}
+
+test "a glyph whose anchors alone move draws alike" {
+    provide { std.sys.Host, Harfbuzz } {
+        let glyphs = ["qsA 100 0-100", "qsB 100 0-100"]
+        let f = open_ink_fonts(ink_font(glyphs, [cursive_at(250, [2], [1])]), ink_font(glyphs, [cursive_at(300, [2], [1])]))?
+        defer f.close()
+        assert changes_text(f.glyph_changes()?) == ["qsA anchors 64 64", "qsB anchors 64 64"]
+        for change in f.glyph_changes()? { assert change.old != change.new }
+        assert f.unlike().is_empty()
+        let text: [u32; 2] = [0xE001, 0xE002]
+        let (before, after) = f.shape(text, "default", false)?
+        assert before == after && ink_reading(mut f, text)? == "true true 0 ((), (), 0)"
+    }
+}
+
+test "a glyph's changes are named in one order, and a glyph of one font is one-sided" {
+    provide { std.sys.Host, Harfbuzz } {
+        let f = open_ink_fonts(ink_font(["qsB 100 0-100", "qsA 100 0-100", "qsOld 100 0-50"], []), ink_font(["qsNew 100 0-50", "qsA 150 0-150", "qsB 100 50-150"], []))?
+        defer f.close()
+        assert changes_text(f.glyph_changes()?) == ["qsA outline 64 64", "qsA metrics 64 64", "qsB outline 64 64", "qsB metrics 64 64"]
+        assert changes_text(f.one_sided()?) == ["qsNew added 0 64", "qsOld removed 64 0"]
+        let unlike: Vec<str> = []
+        for name in f.unlike() { unlike.push(f.name(name).to_owned()) }
+        assert unlike == ["qsA", "qsB"]
+    }
+}
+
+test "the character maps name each code point's glyph" {
+    provide { std.sys.Host, Harfbuzz } {
+        let f = open_ink_fonts(ink_font(["qsB 100 0-100", "space 100"], []), ink_font(["qsA 100 0-100", "qsB 100 0-100"], []))?
+        defer f.close()
+        let points = f.characters(0)?.points
+        assert points.len() == 2 && points[0].code == 0x20 && f.name(points[1].name) == "qsB"
+        assert f.character_maps(0)? == [InkCharacterMap { platform: 3, encoding: 10, points }]
+        let lines: Vec<str> = []
+        for one in f.cmap_texts()? { lines.push("${f.name(one.name)} ${spelled_points(one.codes)}") }
+        assert lines == ["qsA E001", "qsB E001 E002", "space 0020"]
+    }
+}
+
+/// A font with other bytes for one of its tables.
+priv fn with_table(font: [u8], tag: str, bytes: [u8]) -> Vec<u8> {
+    let tables: Vec<(str, Vec<u8>)> = []
+    for name in ["CFF ", "cmap", "head", "hhea", "hmtx", "maxp"] {
+        let record: u64 = 12
+        while be32(font, record) != tag_number(name) { record += 16 }
+        let start = be32(font, record + 8)
+        let held: Vec<u8> = []
+        held.push_bytes(if name == tag { bytes } else { font[start..start + be32(font, record + 12)] })
+        tables.push((name.clone(), move held))
+    }
+    font_bytes(tables)
+}
+
+test "variation sequences come by base and selector, and the later of two counts" {
+    provide { std.sys.Host, Harfbuzz } {
+        // A format 14 map of two selectors before the map of the code points: U+E002 with VS1 names the first glyph and then the second, and with VS2 it keeps its own, as U+E001 does.
+        let map = hex_bytes("0000 0002 0000 0005 00000014 0003 000A 0000004A 000E 00000036 00000002 00FE00 00000000 00000020 00FE01 0000002E 00000000 00000002 00E002 0001 00E002 0002 00000001 00E001 01")
+        map.push_bytes(hex_bytes("000C 0000 0000001C 00000000 00000001 0000E001 0000E002 00000001"))
+        let font = ink_font(["qsA 100 0-100", "qsB 100 0-100"], [])
+        let f = open_ink_fonts(with_table(font, "cmap", map), font)?
+        defer f.close()
+        let said: Vec<str> = []
+        for one in f.characters(0)?.sequences { said.push("${one.base} ${one.selector} ${if one.name is .Some(name) { f.name(name).to_owned() } else { "-" }}") }
+        assert said == ["57345 65025 -", "57346 65024 qsB", "57346 65025 -"]
+        assert f.characters(1)?.sequences.is_empty()
+    }
+}
+
+test "fonts that cannot be compared are refused with their path" {
+    provide { std.sys.Host, Harfbuzz } {
+        let missing = try InkFonts.open("no-such-font.otf", "no-such-font.otf")
+        assert missing is .Err(error) && error.message == "no-such-font.otf: No such file or directory (os error 2)"
+        let good = ink_font(["qsA 100 0-100"], [])
+        let twice = try open_ink_fonts(good, ink_font(["qsA 100 0-100", "qsA 100 0-50"], []))
+        assert twice is .Err(error) && error.message.ends_with("after.otf: the glyph order names qsA twice")
+    }
+}
+
+/// A GPOS table whose features, by ascending tag, each reference its one lookup.
+priv fn shared_gpos(tags: [str], lookup: LookupRecipe) -> Vec<u8> {
+    let out = hex_bytes("00010000 0000 000A")
+    let features = 2 + 6 * tags.len()
+    out.push_u16_be((10 + features + 6).to_u16())
+    out.push_u16_be(tags.len().to_u16())
+    for tag in tags {
+        out.push_u32_be(tag_number(tag).to_u32())
+        out.push_u16_be(features.to_u16())
+    }
+    for byte in hex_bytes("0000 0001 0000") { out.push(byte) }
+    // `gpos_bytes` puts the lookup list of one lookup 24 bytes in.
+    let whole = gpos_bytes([lookup.clone()])
+    for at in 24..whole.len() { out.push(whole[at]) }
+    out
+}
+
+/// How many cursive records a font of one GPOS table gives to its glyphs' facts.
+priv fn cursive_count(gpos: Vec<u8>) -> u64 fails { SweepError, FontFault } {
+    let font = FontFile.open(font_bytes([("GPOS", gpos.clone())]))?
+    cursive_pairs(font, 5)?.len()
+}
+
+test "only a cursive lookup that kern alone reaches is left out of the facts" {
+    let lookup = cursive_at(250, [2], [1])
+    assert cursive_count(shared_gpos(["curs"], lookup))? == 2
+    assert cursive_count(shared_gpos(["kern"], lookup))? == 0
+    assert cursive_count(shared_gpos(["curs", "kern"], lookup))? == 2
+}
+
+test "an anchor pair that two lookups hold is one fact" {
+    provide { std.sys.Host, Harfbuzz } {
+        let once = cursive_at(250, [1], [1])
+        let twice = cursive_at(250, [1], [1])
+        let f = open_ink_fonts(ink_font(["qsA 100 0-100"], [once.clone()]), ink_font(["qsA 100 0-100"], [once, twice]))?
+        defer f.close()
+        assert f.glyph_changes()?.is_empty()
+    }
+}
+
+// The cursive lookup lists a glyph the font does not have, so the facts do not read.
+test "two files with the same bytes have no changed glyph, whatever their facts hold" {
+    provide { std.sys.Host, Harfbuzz } {
+        let font = ink_font(["qsA 100 0-100"], [cursive_at(250, [9], [])])
+        let same = open_ink_fonts(font, font)?
+        defer same.close()
+        assert same.glyph_changes()?.is_empty()
+        let read = try same.one_sided()
+        assert read is .Err(error) && error.message.ends_with("before.otf: a cursive coverage lists glyph 9, past the glyph order")
+    }
+}
+
+/// The review fixtures' two builds of the font: the one before, and the mini bundle's.
+priv const REAL_FONTS: [str; 2] = ["../review/fixtures/ink/before.otf", "../review/fixtures/mini/Senior-Regular.otf"]
+
+priv fn open_real_fonts(before: u64, after: u64) -> InkFonts needs { std.sys.Host, Harfbuzz } fails { SweepError } { InkFonts.open(sweep_package_file(REAL_FONTS[before]), sweep_package_file(REAL_FONTS[after]))? }
+
+/// Whether two runs have the same glyphs, and whether each stands where it did.
+priv fn runs_alike(one: [InkGlyph], other: [InkGlyph]) -> (bool, bool) { (same_glyphs(one, other), one == other) }
+
+test "kerning moves a run of a real font only where it is on" {
+    provide { std.sys.Host, Harfbuzz } {
+        let f = open_real_fonts(0, 1)?
+        // ◊ZWNJ ·May·Oy·Pea, and ␣·Pea·Pea.
+        let text: [u32; 4] = [0x200C, 0xE665, 0xE679, 0xE650]
+        assert f.ink_identical(text, ["default"], false)? && f.ink_identical([0x20, 0xE650, 0xE650], ["default"], false)?
+        let kerned = f.shape(text, "default", true)?.0
+        let neutral = f.shape(text, "default", false)?.0
+        assert runs_alike(kerned, neutral) == (true, false)
+        let day_pea: [u32; 2] = [0xE653, 0xE650]
+        let on = f.shape(day_pea, "ss03", true)?.0
+        let off = f.shape(day_pea, "ss03", false)?.0
+        assert runs_alike(on, off) == (true, false)
+        assert f.shape(day_pea, "ss03+kern", true)?.0 == on && f.shape(day_pea, "ss03+kern", false)?.0 == off
+        f.close()
+    }
+}
+
+// ·Pea·May has a pixel less in the second font, and what comes after it only moves.
+test "the delta of a real change stays the same whatever comes after it" {
+    provide { std.sys.Host, Harfbuzz } {
+        let f = open_real_fonts(0, 1)?
+        let pair = f.config_diff([0xE650, 0xE665], "default", false)?
+        let one = f.config_diff([0xE650, 0xE665, 0xE667], "default", false)?
+        let two = f.config_diff([0xE650, 0xE665, 0xE667, 0xE658], "default", false)?
+        assert two == one && two.lost == pair.lost && two.gained == pair.gained
+        assert two.lost != "()" && two.gained != "()" && pair.shift == 0 && two.shift == -1
+        // ·Pea·Tea·Eight·Roe differs by one pixel that no neighbor draws.
+        assert !f.picture_identical([0xE650, 0xE652, 0xE673, 0xE668], ["default"], false)?
+        f.close()
+    }
+}
+
+/// The cells that one side's run of a text fills, or none where a piece has no picture.
+priv fn run_cells(mut f: InkFonts, side: u64, text: [u32], config: str) -> Option<Vec<u64>> needs { Harfbuzz } fails { SweepError } {
+    let pair = f.runs(text, config, false)?
+    let cells: Vec<u64> = []
+    for piece in f.run_ink(side, f.run(pair, side)) {
+        if !f.shapes.pictured[piece.shape] || piece.x % INK_PIXEL != 0 || piece.y % INK_PIXEL != 0 { return .None }
+        let start: u64 = if piece.shape == 0 { 0 } else { f.shapes.cell_ends[piece.shape - 1] }
+        for cell in f.shapes.cells[start..f.shapes.cell_ends[piece.shape]] { cells.push(moved_cell(cell, cell_move(piece.x / INK_PIXEL, piece.y / INK_PIXEL))) }
+    }
+    cells.sort_unstable()
+    cells.dedup()
+    .Some(cells)
+}
+
+/// Texts of two to four of ·Pea, ·Tea, ·Day, ·Roe, the space, ZWNJ and the namer dot, every one after `step` others, less those with no letter.
+priv fn real_texts(step: u64) -> Vec<Vec<u32>> {
+    let symbols: [u32; 7] = [0xE650, 0xE652, 0xE653, 0xE668, 0x20, 0x200C, 0xB7]
+    let out: Vec<Vec<u32>> = []
+    let met: u64 = 0
+    for length in 2u64..5 {
+        let count: u64 = 1
+        for _ in 0..length { count *= 7 }
+        for number in 0..count {
+            let text: Vec<u32> = Vec.filled(length, 0)
+            let rest = number
+            let has_letter = false
+            for place in 0..length {
+                text[length - 1 - place] = symbols[rest % 7]
+                has_letter = has_letter || rest % 7 < 4
+                rest /= 7
+            }
+            if !has_letter { continue }
+            if met % step == 0 { out.push(move text) }
+            met += 1
+        }
+    }
+    out
+}
+
+test "a real text has the identity delta exactly where both fonts fill the same cells, whichever fonts are open" {
+    provide { std.sys.Host, Harfbuzz } {
+        let f = open_real_fonts(0, 1)?
+        let again = open_real_fonts(0, 1)?
+        let configs: [str; 9] = ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07", "ss10", "ss06", "ss06+ss07"]
+        let texts = real_texts(5)
+        let identities: u64 = 0
+        let changes: u64 = 0
+        for at in 0..texts.len() {
+            let text = texts[at].clone()
+            for place in 0..2 {
+                let config = configs[if place == 0 { 0 } else { at % 8 + 1 }]
+                let same = f.ink_identical(text, [config.clone()], false)?
+                let before = run_cells(mut f, 0, text, config)?
+                let identity = f.config_diff(text, config, false)?.is_identity()
+                assert identity == (same || before.is_some() && before == run_cells(mut f, 1, text, config)?)
+                if at % 5 == 0 { assert again.ink_identical(text, [config.clone()], false)? == same }
+                if identity { identities += 1 } else { changes += 1 }
+            }
+        }
+        assert identities > 0 && changes > 0
+        f.close()
+        again.close()
+    }
+}

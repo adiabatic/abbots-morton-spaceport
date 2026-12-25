@@ -1,0 +1,1218 @@
+=== window 0020 ===
+
+[default]
+  cells : space.boundary/en=None/ex=None/
+  junctions : 
+
+[ss03]
+  cells : space.boundary/en=None/ex=None/
+  junctions : 
+
+[ss05]
+  cells : space.boundary/en=None/ex=None/
+  junctions : 
+
+[ss03+ss05]
+  cells : space.boundary/en=None/ex=None/
+  junctions : 
+
+[ss04]
+  cells : space.boundary/en=None/ex=None/
+  junctions : 
+
+[ss07]
+  cells : space.boundary/en=None/ex=None/
+  junctions : 
+
+[ss10]
+  cells : space.boundary/en=None/ex=None/
+  junctions : 
+=== window 200C ===
+
+[default]
+  cells : zwnj.boundary/en=None/ex=None/
+  junctions : 
+
+[ss03]
+  cells : zwnj.boundary/en=None/ex=None/
+  junctions : 
+
+[ss05]
+  cells : zwnj.boundary/en=None/ex=None/
+  junctions : 
+
+[ss03+ss05]
+  cells : zwnj.boundary/en=None/ex=None/
+  junctions : 
+
+[ss04]
+  cells : zwnj.boundary/en=None/ex=None/
+  junctions : 
+
+[ss07]
+  cells : zwnj.boundary/en=None/ex=None/
+  junctions : 
+
+[ss10]
+  cells : zwnj.boundary/en=None/ex=None/
+  junctions : 
+=== window E650 ===
+
+[default]
+  cells : qsPea.half/en=None/ex=None/
+  junctions : 
+
+[ss03]
+  cells : qsPea.half/en=None/ex=None/
+  junctions : 
+
+[ss05]
+  cells : qsPea.half/en=None/ex=None/
+  junctions : 
+
+[ss03+ss05]
+  cells : qsPea.half/en=None/ex=None/
+  junctions : 
+
+[ss04]
+  cells : qsPea.half/en=None/ex=None/
+  junctions : 
+
+[ss07]
+  cells : qsPea.half/en=None/ex=None/
+  junctions : 
+
+[ss10]
+  cells : qsPea.half/en=None/ex=None/
+  junctions : 
+=== window E652 ===
+
+[default]
+  cells : qsTea.full/en=None/ex=None/
+  junctions : 
+
+[ss03]
+  cells : qsTea.full/en=None/ex=None/
+  junctions : 
+
+[ss05]
+  cells : qsTea.full/en=None/ex=None/
+  junctions : 
+
+[ss03+ss05]
+  cells : qsTea.full/en=None/ex=None/
+  junctions : 
+
+[ss04]
+  cells : qsTea.full/en=None/ex=None/
+  junctions : 
+
+[ss07]
+  cells : qsTea.full/en=None/ex=None/
+  junctions : 
+
+[ss10]
+  cells : qsTea.ghost/en=None/ex=None/
+  junctions : 
+=== window E665 ===
+
+[default]
+  cells : qsMay.bare/en=None/ex=None/
+  junctions : 
+
+[ss03]
+  cells : qsMay.bare/en=None/ex=None/
+  junctions : 
+
+[ss05]
+  cells : qsMay.bare/en=None/ex=None/
+  junctions : 
+
+[ss03+ss05]
+  cells : qsMay.bare/en=None/ex=None/
+  junctions : 
+
+[ss04]
+  cells : qsMay.bare/en=None/ex=None/
+  junctions : 
+
+[ss07]
+  cells : qsMay.bare/en=None/ex=None/
+  junctions : 
+
+[ss10]
+  cells : qsMay.bare/en=None/ex=None/
+  junctions : 
+=== window E670 ===
+
+[default]
+  cells : qsIt.solo/en=None/ex=None/
+  junctions : 
+
+[ss03]
+  cells : qsIt.solo/en=None/ex=None/
+  junctions : 
+
+[ss05]
+  cells : qsIt.solo/en=None/ex=None/
+  junctions : 
+
+[ss03+ss05]
+  cells : qsIt.solo/en=None/ex=None/
+  junctions : 
+
+[ss04]
+  cells : qsIt.solo/en=None/ex=None/
+  junctions : 
+
+[ss07]
+  cells : qsIt.solo/en=None/ex=None/
+  junctions : 
+
+[ss10]
+  cells : qsIt.solo/en=None/ex=None/
+  junctions : 
+=== window 0020:0020 ===
+
+[default]
+  cells : space.boundary/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : space.boundary/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : space.boundary/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : space.boundary/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : space.boundary/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : space.boundary/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : space.boundary/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+=== window 0020:200C ===
+
+[default]
+  cells : space.boundary/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : space.boundary/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : space.boundary/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : space.boundary/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : space.boundary/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : space.boundary/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : space.boundary/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+=== window 0020:E650 ===
+
+[default]
+  cells : space.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : space.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : space.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : space.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : space.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : space.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : space.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+=== window 0020:E652 ===
+
+[default]
+  cells : space.boundary/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : space.boundary/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : space.boundary/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : space.boundary/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : space.boundary/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : space.boundary/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : space.boundary/en=None/ex=None/ | qsTea.ghost/en=None/ex=None/
+  junctions : break
+=== window 0020:E665 ===
+
+[default]
+  cells : space.boundary/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : space.boundary/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : space.boundary/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : space.boundary/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : space.boundary/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : space.boundary/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : space.boundary/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+=== window 0020:E670 ===
+
+[default]
+  cells : space.boundary/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : space.boundary/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : space.boundary/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : space.boundary/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : space.boundary/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : space.boundary/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : space.boundary/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+=== window 200C:0020 ===
+
+[default]
+  cells : zwnj.boundary/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : zwnj.boundary/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : zwnj.boundary/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : zwnj.boundary/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : zwnj.boundary/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : zwnj.boundary/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : zwnj.boundary/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+=== window 200C:200C ===
+
+[default]
+  cells : zwnj.boundary/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : zwnj.boundary/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : zwnj.boundary/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : zwnj.boundary/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : zwnj.boundary/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : zwnj.boundary/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : zwnj.boundary/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+=== window 200C:E650 ===
+
+[default]
+  cells : zwnj.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/locked
+  junctions : break
+
+[ss03]
+  cells : zwnj.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/locked
+  junctions : break
+
+[ss05]
+  cells : zwnj.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/locked
+  junctions : break
+
+[ss03+ss05]
+  cells : zwnj.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/locked
+  junctions : break
+
+[ss04]
+  cells : zwnj.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/locked
+  junctions : break
+
+[ss07]
+  cells : zwnj.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/locked
+  junctions : break
+
+[ss10]
+  cells : zwnj.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+=== window 200C:E652 ===
+
+[default]
+  cells : zwnj.boundary/en=None/ex=None/ | qsTea.full/en=None/ex=None/locked
+  junctions : break
+
+[ss03]
+  cells : zwnj.boundary/en=None/ex=None/ | qsTea.full/en=None/ex=None/locked
+  junctions : break
+
+[ss05]
+  cells : zwnj.boundary/en=None/ex=None/ | qsTea.full/en=None/ex=None/locked
+  junctions : break
+
+[ss03+ss05]
+  cells : zwnj.boundary/en=None/ex=None/ | qsTea.full/en=None/ex=None/locked
+  junctions : break
+
+[ss04]
+  cells : zwnj.boundary/en=None/ex=None/ | qsTea.full/en=None/ex=None/locked
+  junctions : break
+
+[ss07]
+  cells : zwnj.boundary/en=None/ex=None/ | qsTea.full/en=None/ex=None/locked
+  junctions : break
+
+[ss10]
+  cells : zwnj.boundary/en=None/ex=None/ | qsTea.ghost/en=None/ex=None/
+  junctions : break
+=== window 200C:E665 ===
+
+[default]
+  cells : zwnj.boundary/en=None/ex=None/ | qsMay.bare/en=None/ex=None/locked
+  junctions : break
+
+[ss03]
+  cells : zwnj.boundary/en=None/ex=None/ | qsMay.bare/en=None/ex=None/locked
+  junctions : break
+
+[ss05]
+  cells : zwnj.boundary/en=None/ex=None/ | qsMay.bare/en=None/ex=None/locked
+  junctions : break
+
+[ss03+ss05]
+  cells : zwnj.boundary/en=None/ex=None/ | qsMay.bare/en=None/ex=None/locked
+  junctions : break
+
+[ss04]
+  cells : zwnj.boundary/en=None/ex=None/ | qsMay.bare/en=None/ex=None/locked
+  junctions : break
+
+[ss07]
+  cells : zwnj.boundary/en=None/ex=None/ | qsMay.bare/en=None/ex=None/locked
+  junctions : break
+
+[ss10]
+  cells : zwnj.boundary/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+=== window 200C:E670 ===
+
+[default]
+  cells : zwnj.boundary/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : zwnj.boundary/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : zwnj.boundary/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : zwnj.boundary/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : zwnj.boundary/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : zwnj.boundary/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : zwnj.boundary/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+=== window E650:0020 ===
+
+[default]
+  cells : qsPea.half/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsPea.half/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsPea.half/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsPea.half/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsPea.half/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsPea.half/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsPea.half/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+=== window E650:200C ===
+
+[default]
+  cells : qsPea.half/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsPea.half/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsPea.half/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsPea.half/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsPea.half/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsPea.half/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsPea.half/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+=== window E650:E650 ===
+
+[default]
+  cells : qsPea.half/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsPea.half/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsPea.half/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsPea.half/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsPea.half/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsPea.half/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsPea.half/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+=== window E650:E652 ===
+
+[default]
+  cells : qsPea.half/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsPea.half/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsPea.half/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsPea.half/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsPea.half/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsPea.half/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsPea.half/en=None/ex=None/ | qsTea.ghost/en=None/ex=None/
+  junctions : break
+=== window E650:E665 ===
+
+[default]
+  cells : qsPea.half/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsPea.half/en=None/ex=x-height/ | qsMay.alt/en=x-height/ex=None/
+  junctions : y5
+
+[ss05]
+  cells : qsPea.half/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsPea.half/en=None/ex=x-height/ | qsMay.alt/en=x-height/ex=None/
+  junctions : y5
+
+[ss04]
+  cells : qsPea.half/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsPea.half/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsPea.half/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+=== window E650:E670 ===
+
+[default]
+  cells : qsPea.half/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsPea.half/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsPea.half/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsPea.half/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsPea.half/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsPea.half/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsPea.half/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+=== window E652:0020 ===
+
+[default]
+  cells : qsTea.full/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsTea.full/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsTea.full/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsTea.full/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsTea.full/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsTea.full/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsTea.ghost/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+=== window E652:200C ===
+
+[default]
+  cells : qsTea.full/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsTea.full/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsTea.full/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsTea.full/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsTea.full/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsTea.full/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsTea.ghost/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+=== window E652:E650 ===
+
+[default]
+  cells : qsTea.full/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsTea.full/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsTea.full/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsTea.full/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsTea.full/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsTea.full/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsTea.ghost/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+=== window E652:E652 ===
+
+[default]
+  cells : qsTea.full/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsTea.full/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsTea.full/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsTea.full/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsTea.full/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsTea.full/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsTea.ghost/en=None/ex=None/ | qsTea.ghost/en=None/ex=None/
+  junctions : break
+=== window E652:E665 ===
+
+[default]
+  cells : qsTea.full/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsTea.full/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsTea.full/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsTea.full/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsTea.full/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsTea.full/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsTea.ghost/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+=== window E652:E670 ===
+
+[default]
+  cells : qsTea.full/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsTea.full/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsTea.full/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsTea.full/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsTea.full/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsTea.full/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsTea.ghost/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+=== window E665:0020 ===
+
+[default]
+  cells : qsMay.bare/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsMay.bare/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsMay.bare/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsMay.bare/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsMay.bare/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsMay.bare/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsMay.bare/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+=== window E665:200C ===
+
+[default]
+  cells : qsMay.bare/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsMay.bare/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsMay.bare/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsMay.bare/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsMay.bare/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsMay.bare/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsMay.bare/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+=== window E665:E650 ===
+
+[default]
+  cells : qsMay.bare/en=None/ex=baseline/ | qsPea.half/en=baseline/ex=None/
+  junctions : y0
+
+[ss03]
+  cells : qsMay.bare/en=None/ex=baseline/ | qsPea.half/en=baseline/ex=None/
+  junctions : y0
+
+[ss05]
+  cells : qsMay.bare/en=None/ex=baseline/ | qsPea.half/en=baseline/ex=None/
+  junctions : y0
+
+[ss03+ss05]
+  cells : qsMay.bare/en=None/ex=baseline/ | qsPea.half/en=baseline/ex=None/
+  junctions : y0
+
+[ss04]
+  cells : qsMay.bare/en=None/ex=baseline/ | qsPea.half/en=baseline/ex=None/
+  junctions : y0
+
+[ss07]
+  cells : qsMay.bare/en=None/ex=baseline/ | qsPea.half/en=baseline/ex=None/
+  junctions : y0
+
+[ss10]
+  cells : qsMay.bare/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+=== window E665:E652 ===
+
+[default]
+  cells : qsMay.bare/en=None/ex=baseline/ | qsTea.half/en=baseline/ex=None/
+  junctions : y0
+
+[ss03]
+  cells : qsMay.bare/en=None/ex=baseline/ | qsTea.half/en=baseline/ex=None/
+  junctions : y0
+
+[ss05]
+  cells : qsMay.bare/en=None/ex=baseline/ | qsTea.half/en=baseline/ex=None/
+  junctions : y0
+
+[ss03+ss05]
+  cells : qsMay.bare/en=None/ex=baseline/ | qsTea.half/en=baseline/ex=None/
+  junctions : y0
+
+[ss04]
+  cells : qsMay.bare/en=None/ex=baseline/ | qsTea.half/en=baseline/ex=None/
+  junctions : y0
+
+[ss07]
+  cells : qsMay.bare/en=None/ex=baseline/ | qsTea.half/en=baseline/ex=None/
+  junctions : y0
+
+[ss10]
+  cells : qsMay.bare/en=None/ex=None/ | qsTea.ghost/en=None/ex=None/
+  junctions : break
+=== window E665:E665 ===
+
+[default]
+  cells : qsMay.bare/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsMay.bare/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsMay.bare/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsMay.bare/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsMay.bare/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsMay.bare/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsMay.bare/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+=== window E665:E670 ===
+
+[default]
+  cells : qsMay.bare/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsMay.bare/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsMay.bare/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsMay.bare/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsMay.bare/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsMay.bare/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsMay.bare/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+=== window E670:0020 ===
+
+[default]
+  cells : qsIt.solo/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsIt.solo/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsIt.solo/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsIt.solo/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsIt.solo/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsIt.solo/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsIt.solo/en=None/ex=None/ | space.boundary/en=None/ex=None/
+  junctions : break
+=== window E670:200C ===
+
+[default]
+  cells : qsIt.solo/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsIt.solo/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsIt.solo/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsIt.solo/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsIt.solo/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsIt.solo/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsIt.solo/en=None/ex=None/ | zwnj.boundary/en=None/ex=None/
+  junctions : break
+=== window E670:E650 ===
+
+[default]
+  cells : qsIt.solo/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsIt.solo/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsIt.solo/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsIt.solo/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsIt.solo/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsIt.solo/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsIt.solo/en=None/ex=None/ | qsPea.half/en=None/ex=None/
+  junctions : break
+=== window E670:E652 ===
+
+[default]
+  cells : qsIt.solo/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsIt.solo/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsIt.solo/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsIt.solo/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsIt.solo/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsIt.solo/en=None/ex=None/ | qsTea.full/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsIt.solo/en=None/ex=None/ | qsTea.ghost/en=None/ex=None/
+  junctions : break
+=== window E670:E665 ===
+
+[default]
+  cells : qsIt.solo/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsIt.solo/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsIt.solo/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsIt.solo/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsIt.solo/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsIt.solo/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsIt.solo/en=None/ex=None/ | qsMay.bare/en=None/ex=None/
+  junctions : break
+=== window E670:E670 ===
+
+[default]
+  cells : qsIt.solo/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss03]
+  cells : qsIt.solo/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss05]
+  cells : qsIt.solo/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss03+ss05]
+  cells : qsIt.solo/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss04]
+  cells : qsIt.solo/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss07]
+  cells : qsIt.solo/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break
+
+[ss10]
+  cells : qsIt.solo/en=None/ex=None/ | qsIt.solo/en=None/ex=None/
+  junctions : break

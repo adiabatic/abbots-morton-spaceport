@@ -1,0 +1,18 @@
+Package {
+    name: "ams_sweep"
+    version: "0.1.0"
+    entry: "ams_sweep.main"
+    deps: [
+        Dep { name: "ams_kernel", source: .Path { path: "../kernel-blood" } }
+    ]
+    ffi: Ffi {
+        symbols: ["hb_*", "memcpy", "strlen", "_NSGetEnviron", "_NSGetExecutablePath", "_exit", "chmod", "close", "dlsym", "fcntl", "flock", "fstat", "fsync", "getrusage", "kevent64", "kill", "kqueue", "localtime_r", "mkdir", "open", "pipe", "poll", "posix_spawn_file_actions_adddup2", "posix_spawn_file_actions_addopen", "posix_spawn_file_actions_destroy", "posix_spawn_file_actions_init", "posix_spawnattr_destroy", "posix_spawnattr_init", "posix_spawnattr_setflags", "posix_spawnattr_setsigdefault", "posix_spawnattr_setsigmask", "posix_spawnp", "pread", "proc_pid_rusage", "pthread_sigmask", "read", "readlink", "rename", "renameat2", "renamex_np", "sigaction", "signal", "signalfd", "sigpending", "sysctlbyname", "tzset", "unlink", "wait4", "waitid", "write"]
+        common: Link {
+            c_sources: ["harfbuzz/src/harfbuzz.cc"]
+            include_dirs: ["harfbuzz/src"]
+            c_flags: ["-std=c++11", "-DHB_EXPERIMENTAL_API=1", "-DHAVE_MMAP=1", "-DHAVE_UNISTD_H=1", "-DHAVE_SYS_MMAN_H=1", "-O3", "-w"]
+        }
+        macos: Link { libs: ["c++"] }
+        linux: Link { libs: ["stdc++"] }
+    }
+}

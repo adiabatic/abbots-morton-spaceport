@@ -1,0 +1,143 @@
+// The tests of what `sweep-facts` reads of its arguments, its request and a kern assignment, and of how it writes its file.
+namespace ams_build
+
+/// The plan of these arguments, or what refuses them.
+priv fn facts_plan_read(rest: [str]) -> str {
+    let plan = plan_facts(rest) catch { BadUsage { line } => { return line ?? "bad usage" } }
+    "${plan.spec} ${plan.request} ${plan.timings}"
+}
+
+test "the arguments are the spec, the request and the timings flag" {
+    assert facts_plan_read(["spec.json", "request.json", "--timings", "--timings"]) == "spec.json request.json true" && facts_plan_read(["a", "b"]) == "a b false"
+    assert facts_plan_read(["spec.json"]) == "bad usage" && facts_plan_read(["a", "b", "c"]) == "bad usage" && facts_plan_read(["a", "b", "--help"]) == "unknown flag --help"
+}
+
+priv const FACTS_TABLE: str = "{\"config\":\"default\",\"head\":\"h\",\"head_file\":\"f\",\"joins\":\"j\"}"
+
+/// A request with one part of its text replaced.
+priv fn facts_request_text(from: str, to: str) -> str {
+    let text = "{\"format\":\"$SWEEP_FACTS_REQUEST_FORMAT\",\"inputs\":\"stamp\",\"tables\":[$FACTS_TABLE],\"cosmetic\":{\"qsOwe\":[{\"feature\":\"ss06\",\"stance\":\"sole\",\"bitmap\":[\"#\"],\"y_offset\":0}]},\"font\":\"Senior-Regular.otf\",\"kern_classes\":null,\"output\":\"facts.json\"}"
+    assert text.contains(from)
+    text.replace(from, to)
+}
+
+priv fn facts_request_refusal(text: str) -> str {
+    let _request = read_facts_request(text) catch { BuildError { message } => { return message.clone() } }
+    "it reads"
+}
+
+test "a facts request reads into its fields" {
+    let read = read_facts_request(facts_request_text("null", "null"))?
+    assert read.inputs == "stamp" && read.font == "Senior-Regular.otf" && read.output == "facts.json" && read.kern_classes == .None
+    assert read.tables.len() == 1 && read.tables[0].head == "h" && read.tables[0].head_file == "f" && read.tables[0].joins == "j"
+    assert read.cosmetic.len() == 1 && read.cosmetic[0].0 == "qsOwe" && read.cosmetic[0].1.len() == 1
+    let record: view RequestCosmetic = read.cosmetic[0].1[0]
+    assert record.feature == "ss06" && record.stance == "sole" && record.bitmap == ["#"] && record.y_offset == 0
+    assert read_facts_request(facts_request_text("null", "\"kern-classes.json\""))?.kern_classes == .Some("kern-classes.json")
+}
+
+test "a request of another shape is refused" {
+    let refused: [(str, str, str)] = [
+        (",\"output\":\"facts.json\"", "", "the request holds the fields [\"cosmetic\", \"font\", \"format\", \"inputs\", \"kern_classes\", \"tables\"], where it holds exactly [\"cosmetic\", \"font\", \"format\", \"inputs\", \"kern_classes\", \"output\", \"tables\"]"),
+        (SWEEP_FACTS_REQUEST_FORMAT, "x", "not an ams-sweep-facts-request/1 request: its format is \"x\""),
+        ("Senior-Regular.otf", "", "font is empty"),
+        ("null", "3", "kern_classes is a number, not a string"),
+        ("[{\"feature\":\"ss06\",\"stance\":\"sole\",\"bitmap\":[\"#\"],\"y_offset\":0}]", "[]", "cosmetic.qsOwe lists no record, where a rune with none is left out"),
+        ("[$FACTS_TABLE]", "[$FACTS_TABLE,$FACTS_TABLE]", "tables[1] lists the configuration default a second time"),
+    ]
+    for (from, to, message) in refused { std.test.assert_eq_str(message, facts_request_refusal(facts_request_text(from, to)), message) }
+    assert facts_request_refusal("{\"format\": 1, \"format\": 2}") == "not an ams-sweep-facts-request/1 request: an object holds \"format\" twice at line 1 column 22"
+}
+
+test "tables and cosmetic records are refused by the entry and the field that are wrong" {
+    let record = "{\"feature\":\"ss06\",\"stance\":\"sole\",\"bitmap\":[\"#\"],\"y_offset\":0}"
+    let refused: [(str, str, str)] = [
+        ("[$FACTS_TABLE]", "{}", "tables is an object, not a list"),
+        (",\"joins\":\"j\"", "", "tables[0] holds the fields [\"config\", \"head\", \"head_file\"], where it holds exactly [\"config\", \"head\", \"head_file\", \"joins\"]"),
+        ("\"config\":\"default\"", "\"config\":\"\"", "tables[0].config is empty"),
+        ("[$record]", "{}", "cosmetic.qsOwe is an object, not a list"),
+        ("\"y_offset\":0", "\"y_offset\":1.5", "cosmetic.qsOwe[0].y_offset is 1.5, not an integer within 64 bits"),
+        ("[\"#\"]", "[1]", "cosmetic.qsOwe[0].bitmap[0] is a number, not a string"),
+        ("[\"#\"]", "\"#\"", "cosmetic.qsOwe[0].bitmap is a string, not a list"),
+        ("\"ss06\"", "\"\"", "cosmetic.qsOwe[0].feature is empty"),
+        ("\"feature\":\"ss06\",", "", "cosmetic.qsOwe[0] holds the fields [\"bitmap\", \"stance\", \"y_offset\"], where it holds exactly [\"bitmap\", \"feature\", \"stance\", \"y_offset\"]"),
+    ]
+    for (from, to, message) in refused { std.test.assert_eq_str(message, facts_request_refusal(facts_request_text(from, to)), message) }
+    let several = read_facts_request(facts_request_text("\"qsOwe\":[$record]", "\"qsIt\":[$record],\"qsPea\":[$record,$record]"))?
+    assert several.cosmetic.len() == 2 && several.cosmetic[0].0 == "qsIt" && several.cosmetic[1].0 == "qsPea" && several.cosmetic[1].1.len() == 2
+    let two = read_facts_request(facts_request_text("[$FACTS_TABLE]", "[$FACTS_TABLE,${FACTS_TABLE.replace("default", "ss03")}]"))?
+    assert two.tables.len() == 2 && two.tables[0].config == "default" && two.tables[1].config == "ss03"
+}
+
+test "a kern assignment reads in its order with its values in font units" {
+    let kern = read_facts_kern("{\"format\": \"ams-kern-classes/2\", \"leading\": {\"b\": \"L2\", \"a\": \"L1\"}, \"following\": {\"a\": \"F1\"}, \"values\": [[\"L2\", \"F1\", -1], [\"L1\", \"F1\", 0]]}")?
+    assert kern.leading == [("b", "L2"), ("a", "L1")] && kern.following == [("a", "F1")]
+    assert kern.values == [FactsKernValue { leading: "L2", following: "F1", value: -50 }, FactsKernValue { leading: "L1", following: "F1", value: 0 }]
+}
+
+priv fn facts_kern_refusal(text: str) -> str {
+    let _kern = read_facts_kern(text) catch { BuildError { message } => { return message.clone() } }
+    "it reads"
+}
+
+test "a kern assignment of another shape is refused" {
+    let head = "{\"format\": \"ams-kern-classes/2\", \"leading\": {}, \"following\": {}"
+    assert facts_kern_refusal("$head, \"values\": []}") == "it reads"
+    for text in ["{\"format\": \"ams-kern-classes/1\", \"leading\": {}, \"following\": {}, \"values\": []}", "[1]"] { assert facts_kern_refusal(text) == "not a ams-kern-classes/2 document" }
+    let refused: [(str, str)] = [
+        ("$head}", "the document holds the fields [\"following\", \"format\", \"leading\"], where it holds exactly [\"following\", \"format\", \"leading\", \"values\"]"),
+        ("{\"format\": \"ams-kern-classes/2\", \"leading\": {\"a\": 1}, \"following\": {}, \"values\": []}", "leading.a is a number, not a string"),
+        ("$head, \"values\": [[\"L\", \"F\"]]}", "values[0] holds 2 items, where it holds a leading side, a following side and a value"),
+        ("$head, \"values\": [[\"L\", \"F\", 1.5]]}", "values[0][2] is 1.5, not an integer within 64 bits"),
+        ("$head, \"values\": [[\"L\", \"F\", 1], [\"L\", \"F\", 2]]}", "values[1] gives the pair of values[0] a second time"),
+    ]
+    for (text, message) in refused { std.test.assert_eq_str(text, facts_kern_refusal(text), "not a ams-kern-classes/2 document: $message") }
+}
+
+/// An anchor in font units, or its refusal.
+priv fn facts_anchor_read(x: i64, y: i64) -> str {
+    let read = facts_anchor(.Some((x, y)), "qsTea.full", "exit") catch { BuildError { message } => { return message.clone() } }
+    let (across, up) = read ?? (0, 0)
+    "$across $up"
+}
+
+test "an anchor past 64 bits in font units is refused" {
+    assert facts_anchor_read(2, -3) == "150 -150" && facts_anchor(.None, "c", "exit")? == .None
+    assert facts_anchor_read(9223372036854775807, 0) == "the settled cell qsTea.full's exit anchor (9223372036854775807, 0) is past the 64-bit integers the facts hold in font units"
+    assert facts_anchor_read(0, -4611686018427387904).contains("is past the 64-bit integers")
+    let last = 9223372036854775807i64 / 50
+    assert facts_anchor_read(last - 1, 0) == "${last * 50} 0" && facts_anchor_read(last, 0).contains("is past the 64-bit integers")
+}
+
+priv fn facts_write_refusal(path: str, text: str) -> str needs { ams_sweep.Posix, std.sys.Fs } {
+    write_facts_file(path, text) catch { BuildError { message } => { return message.clone() } }
+    "it is written"
+}
+
+test "the facts are written through a staging file" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-sweep-facts")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let output = "${dir.path()}/facts.json"
+        let staging = "$output.partial"
+        write_facts_file(output, "one\n")?
+        assert std.sys.Fs.read_text(output)? == "one\n" && !std.sys.Fs.exists(staging)?
+        // What a stopped run left is overwritten.
+        put_text(staging, "left behind")?
+        write_facts_file(output, "two\n")?
+        assert std.sys.Fs.read_text(output)? == "two\n" && !std.sys.Fs.exists(staging)?
+        // A symbolic link at the staging path is refused, and neither the file it names nor the output is touched.
+        let other = "${dir.path()}/other"
+        put_text(other, "kept")?
+        std.sys.Fs.symlink(other, staging)?
+        assert facts_write_refusal(output, "three\n") == "$staging is not a regular file" && std.sys.Fs.read_text(other)? == "kept" && std.sys.Fs.read_text(output)? == "two\n"
+        // So is a directory.
+        std.sys.Fs.remove(staging)?
+        std.sys.Fs.make_dir_all(staging)?
+        assert facts_write_refusal(output, "three\n") == "$staging is not a regular file" && std.sys.Fs.read_text(output)? == "two\n"
+        // A write that cannot take the output's name leaves no staging file.
+        let taken = "${dir.path()}/taken"
+        std.sys.Fs.make_dir_all("$taken/inside")?
+        assert facts_write_refusal(taken, "x").starts_with("$taken: ") && !std.sys.Fs.exists("$taken.partial")?
+    }
+}

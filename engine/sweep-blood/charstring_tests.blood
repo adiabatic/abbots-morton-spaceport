@@ -1,0 +1,129 @@
+// The drawings of single charstrings, as drawn and cleaned up.
+namespace ams_sweep
+
+/// The one glyph's drawing as its charstring draws it, or the fault.
+priv fn drawn_text(charstring: str) -> str {
+    let f = drawn_font(charstring, ["8BEF050B"], ["EF8B050B"]) catch { FontFault { message } => { return message.clone() } }
+    font_drawing(f, 1, false)
+}
+
+/// A glyph's drawing, cleaned up or not, or the fault.
+priv fn font_drawing(f: FontFile, glyph: u64, clean: bool) -> str {
+    let drawing = GlyphDrawing.new()
+    let read = try {
+        let .Some(outlines) = f.strict_outlines()? else { fail font_fault("no outlines") }
+        let raw = GlyphDrawing.new()
+        let reader = CharstringReader.new()
+        reader.draw(f, outlines, glyph, mut raw)?
+        if clean { clean_drawing(outlines, f.units_per_em()?, raw, mut drawing) } else { drawing = raw }
+        true
+    }
+    match read {
+        .Ok(_done) => drawing_text(drawing),
+        .Err(fault) => fault.message.clone(),
+    }
+}
+
+test "each path operator moves by its own operands" {
+    let shapes: Vec<(str, str)> = [
+        ("8C8D158E16 8F04 0E", "M1,2 Z M4,2 Z M4,6 Z"),
+        ("8C8D8E06 8C8D07 0E", "M0,0 L1,0 L1,2 L4,2 L4,3 L6,3 Z"),
+        ("8C8D8E8F9091 9293 18 0E", "M0,0 C1,2,4,6,9,12 L16,20 Z"),
+        ("8C8D 8C8D8E8F9091 19 0E", "M0,0 L1,2 C2,4,5,8,10,14 Z"),
+        ("95 8C8D8E8F 1B 0E", "M0,0 C1,10,3,13,7,13 Z"),
+        ("95 8C8D8E8F 1A 0E", "M0,0 C10,1,12,4,12,8 Z"),
+        ("8C8D8E8F 8C8D8E8F95 1F 0E", "M0,0 C1,0,3,3,3,7 C3,8,5,11,9,21 Z"),
+        ("8C8D8E8F95 1E 0E", "M0,0 C0,1,2,4,6,14 Z"),
+    ]
+    for shape in shapes { assert drawn_text(shape.0) == shape.1 }
+}
+
+test "each flex draws two curves" {
+    let shapes: Vec<(str, str)> = [
+        ("8C8C8C8C8C8C8C8C8C8C8C8CBD 0C23 0E", "M0,0 C1,1,2,2,3,3 C4,4,5,5,6,6 Z"),
+        ("8C8C8D8C8C8C8C 0C22 0E", "M0,0 C1,0,2,2,3,2 C4,2,5,0,6,0 Z"),
+        ("8C8C8C8D8C8C8C8E8C 0C24 0E", "M0,0 C1,1,2,3,3,3 C4,3,5,6,6,0 Z"),
+        ("8C8B8C8C8C8B8C8B8C8C8D 0C25 0E", "M0,0 C1,0,2,1,3,1 C4,1,5,2,7,0 Z"),
+    ]
+    for shape in shapes { assert drawn_text(shape.0) == shape.1 }
+}
+
+test "a gathered flex draws its curves one at a time, and leaves the second one's operands above its end point" {
+    let numbers: str = ""
+    for value in 1..18 { numbers.push(std.text.fmt_hex_u64_upper(0x8B + value, 2)) }
+    let gathered = "M0,0 C4,6,9,12,16,20 C25,30,36,42,49,56"
+    assert drawn_text("$numbers 8E8B0C10 0C12 0C12 0E") == "$gathered Z"
+    assert drawn_text("$numbers 8E8B0C10 0C23 0E") == "$gathered C65,73,76,85,89,99 C96,107,105,117,116,129 Z"
+}
+
+test "arithmetic leaves its answer for the next operator" {
+    let sums: Vec<(str, str)> = [
+        ("8D8E0C0A", "5"),
+        ("8D8E0C0B", "-1"),
+        ("8D8E0C18", "6"),
+        ("8C8D0C0C", "0.5"),
+        ("880C09", "3"),
+        ("8E0C0E", "-3"),
+        ("940C1A", "3"),
+        ("8C8D8E8E0C16", "1"),
+        ("8C8D8F8E0C16", "2"),
+        ("8C8D8E 8E8C0C1E 0C120C12", "3"),
+        ("908B0C14 8B0C15", "5"),
+        ("90918C0C1D", "5"),
+        ("90910C1C", "5"),
+        ("8C8B0C03 8C0C04", "1"),
+        ("8C0C05", "0"),
+        ("9090 0C0F", "1"),
+    ]
+    for sum in sums { assert drawn_text("${sum.0} 16 0E") == "M${sum.1},0 Z" }
+}
+
+test "a charstring that does not run is refused in the reader's words" {
+    let faults: Vec<(str, str)> = [
+        ("8C0F", "a required part of the font was missing"),
+        ("0C1C", "a program in the font did something invalid"),
+        ("FF00010000 0A", "a program in the font did something invalid"),
+        ("210A", "font data was malformed"),
+        ("1C00", "font data was malformed"),
+    ]
+    for fault in faults { assert drawn_text(fault.0) == fault.1 }
+    assert font_drawing(drawn_font("200A", [], ["200A"])?, 1, false) == "the font exceeded a processing limit"
+    // An operator the format does not define drops its operands.
+    assert drawn_text("8C8D8E 02 8C16 0E") == "M1,0 Z"
+}
+
+test "four operands at the end place an accent on a base" {
+    let recipe = CffRecipe { names: [".notdef", "x"], charstrings: ["0E", "0E"], globals: [], locals: [], top: "" }
+    let cff = cff_bytes(recipe)
+    let tables: Vec<(str, Vec<u8>)> = [("CFF ", cff)]
+    for table in metric_tables(1000) { tables.push(table.clone()) }
+    let f = FontFile.open(font_bytes(tables))?
+    assert font_drawing(f, 1, false) == ""
+    // The codes of A and of a letter the font lacks.
+    assert drawn_text("8C8D CCCD 0E") == "a program in the font did something invalid"
+}
+
+test "a clean drawing leaves out what draws nothing" {
+    let shapes: Vec<(str, str)> = [
+        ("BD8B15 EF8B058BEF05278B058B2705 0E", "M50,0 L150,0 L150,100 L50,100 Z"),
+        ("EFEF15 BD8B158BBD05 0E", "M150,100 L150,150 Z"),
+        ("8B8B15 EF8B058B8B058BEF05 0E", "M0,0 L100,0 L100,100 Z"),
+        ("8B8B15 FF0032800006 8C07 0E", "M0,0 L50,0 L50,1 Z"),
+        ("8C16 0E", ""),
+    ]
+    for shape in shapes { assert font_drawing(drawn_font(shape.0, [], [])?, 1, true) == shape.1 }
+}
+
+test "a font matrix scales a clean drawing to the font's own units" {
+    // 0.0005 for both scales.
+    let half = "1E0A0005FF 8B8B 1E0A0005FF 8B8B 0C07"
+    let whole = "1EA001FF 8B8B 1EA001FF 8B8B 0C07"
+    let slanted = "1EA001FF 8B 1EA0002F 1EA001FF 8B8B 0C07"
+    let shapes: Vec<(str, str)> = [(half, "M50,0 L50,50 Z"), (whole, "M100,0 L100,100 Z"), (slanted, "M100,0 L120,100 Z"), ("8B8B8B8B8B8B 0C07", "M100,0 L100,100 Z")]
+    for shape in shapes {
+        let recipe = CffRecipe { names: [".notdef", "drawn"], charstrings: ["0E", "EF16EF070E"], globals: [], locals: [], top: shape.0.clone() }
+        let tables: Vec<(str, Vec<u8>)> = [("CFF ", cff_bytes(recipe))]
+        for table in metric_tables(1000) { tables.push(table.clone()) }
+        assert font_drawing(FontFile.open(font_bytes(tables))?, 1, true) == shape.1
+    }
+}

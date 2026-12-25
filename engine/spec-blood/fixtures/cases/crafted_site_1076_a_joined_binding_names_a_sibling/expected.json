@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:12 at stances.sole.surface.entries.baseline.joined: joined binding 'wide' names no bitmaps: sibling",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.surface.entries.baseline.joined",
+    "line": 12,
+    "message": "joined binding 'wide' names no bitmaps: sibling"
+   }
+  ]
+ }
+}

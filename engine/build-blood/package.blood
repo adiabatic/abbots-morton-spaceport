@@ -1,0 +1,12 @@
+Package {
+    name: "ams_build"
+    version: "0.1.0"
+    entry: "ams_build.main"
+    deps: [
+        Dep { name: "ams_kernel", source: .Path { path: "../kernel-blood" } }
+        Dep { name: "ams_spec", source: .Path { path: "../spec-blood" } }
+        Dep { name: "ams_sweep", source: .Path { path: "../sweep-blood" } }
+    ]
+    ffi: Ffi { symbols: ["memcpy", "strlen", "_NSGetEnviron", "_NSGetExecutablePath", "_exit", "chmod", "close", "dlsym", "fcntl", "flock", "fsync", "getrlimit", "getrusage", "kevent64", "kill", "kqueue", "localtime_r", "lstat", "mkdir", "open", "pipe", "pipe2", "poll", "posix_spawn_file_actions_adddup2", "posix_spawn_file_actions_addinherit_np", "posix_spawn_file_actions_addopen", "posix_spawn_file_actions_destroy", "posix_spawn_file_actions_init", "posix_spawnattr_destroy", "posix_spawnattr_init", "posix_spawnattr_setflags", "posix_spawnattr_setsigdefault", "posix_spawnattr_setsigmask", "posix_spawnp", "pread", "proc_pid_rusage", "pthread_sigmask", "read", "readlink", "realpath", "rename", "renameat2", "renamex_np", "sigaction", "setrlimit", "signal", "signalfd", "sigpending", "sysctlbyname", "tzset", "unlink", "wait4", "waitid", "write"]
+ }
+}

@@ -1,0 +1,145 @@
+// The table directory, the metrics, the character maps and the layout tables of small fonts.
+namespace ams_sweep
+
+/// A reading's failure, or `read` for one that gives an answer.
+priv fn fault_of<T>(read: Result<T, FontFault>) -> str {
+    match read {
+        .Ok(_value) => "read",
+        .Err(fault) => fault.message.clone(),
+    }
+}
+
+test "a font is known by its version, and a table past the file's end is missing" {
+    assert fault_of(try FontFile.open(hex_bytes("4F54544F 0000"))) == "An offset was out of bounds"
+    assert fault_of(try FontFile.open(hex_bytes("74746366 00000000 00000000"))) == "Invalid sfnt version 0x74746366"
+    assert fault_of(try FontFile.open(hex_bytes("0000FFAB 00000000 00000000"))) == "Invalid sfnt version 0x0000FFAB"
+    assert fault_of(try FontFile.open(hex_bytes("00010000 00000000 00000000"))) == "read"
+    let whole = font_bytes([("cmap", hex_bytes("0000 0000")), ("post", hex_bytes("0102"))])
+    let f = FontFile.open(whole.clone())?
+    let post = f.find_table("post") ?? TableSpan { start: 0, end: 0 }
+    assert post.end == whole.len() && post.end - post.start == 2
+    let _ = whole.pop()?
+    let cut = FontFile.open(move whole)?
+    assert cut.find_table("post").is_none() && cut.find_table("cmap").is_some()
+    assert fault_of(try f.units_per_em()) == "the head table is missing"
+}
+
+test "a glyph past the last advance has that advance and a side bearing of its own" {
+    let f = FontFile.open(font_bytes(metric_tables(2048)))?
+    assert f.units_per_em()? == 2048
+    let m = f.horizontal_metrics()?
+    let found: Vec<(Option<i64>, Option<i64>)> = []
+    for glyph in 0..4 { found.push((f.advance_width(m, glyph), f.side_bearing(m, glyph))) }
+    assert found == [(.Some(600), .Some(-5)), (.Some(600), .Some(7)), (.Some(600), .Some(8)), (.Some(600), .None)]
+}
+
+/// A font of one character map.
+priv fn cmap_font(map: str) -> FontFile fails { FontFault } { FontFile.open(font_bytes([("cmap", hex_bytes("0000 0001 0003 000A 0000000C $map"))]))? }
+
+/// The pairs of the one character map, each `code:glyph` in decimal, or its refusal.
+priv fn cmap_text(f: FontFile, glyphs: u64) -> str fails { FontFault } {
+    let cmap = f.cmap()?
+    let map = f.cmap_subtable(cmap, f.cmap_records(cmap)[0])?
+    let read = try f.cmap_pairs(map, glyphs)
+    match read {
+        .Ok(pairs) => {
+            let words: Vec<str> = []
+            for pair in pairs { words.push("${pair.code}:${pair.glyph}") }
+            std.text.join(words, " ")
+        },
+        .Err(fault) => fault.message.clone(),
+    }
+}
+
+test "a format 4 map gives every segment's pairs but the last one's" {
+    let map = "0004 0028 0000 0006 0000 0000 0000 0042 0051 FFFF 0000 0041 0050 FFFF FFC0 0001 0001 0000 0004 0000 0003 0000"
+    let f = cmap_font(map)?
+    assert cmap_text(f, 5)? == "65:1 66:2 80:4 81:0"
+    assert cmap_text(f, 4)? == "the cmap maps U+0050 to glyph 4, past the glyph order"
+    assert cmap_text(cmap_font(map.replace("0000 0004 0000", "0000 0006 0000"))?, 5)? == "a format 4 cmap segment reads past its glyph index array"
+}
+
+test "a format 12 map's pairs come by code point, and a later group's count" {
+    let map = "000C 0000 00000034 00000000 00000003 00010380 00010380 00000001 00000050 00000051 00000003 00000051 00000051 00000009"
+    assert cmap_text(cmap_font(map)?, 10)? == "80:3 81:9 66432:1"
+    assert cmap_text(cmap_font("0006 000C 0000 0041 0001 0001")?, 10)? == "a cmap subtable the review corpus reads is in a format it does not read"
+    assert fault_of(try cmap_text(cmap_font("0005 000C 0000 0041 0001 0001")?, 10)) == "Invalid format '5'"
+}
+
+test "a variation sequence keeps its base's glyph or names another" {
+    let map = "000E 00000027 00000001 00FE00 00000015 0000001D 00000001 00E650 01 00000001 00E655 0004"
+    let f = cmap_font(map)?
+    let kept = VariationSequence { base: 0xE650, selector: 0xFE00, glyph: .None }
+    let found = f.variation_sequences(f.cmap()?, 5)?
+    assert found == [kept, VariationSequence { base: 0xE651, selector: 0xFE00, glyph: .None }, VariationSequence { base: 0xE655, selector: 0xFE00, glyph: .Some(4) }]
+    assert fault_of(try f.variation_sequences(f.cmap()?, 4)) == "a variation sequence names glyph 4, past the glyph order"
+}
+
+/// The lookups a GPOS lookup of these bytes invokes, or its refusal.
+priv fn invoked_text(lookup: str) -> str {
+    let data = hex_bytes(lookup)
+    let span = TableSpan { start: 0, end: data.len() }
+    let f = FontFile { data, records: 0 }
+    let out: Vec<u64> = []
+    let read = try f.push_invoked_lookups(span, mut out)
+    match read {
+        .Ok(_done) => std.text.show(out),
+        .Err(fault) => fault.message.clone(),
+    }
+}
+
+test "a contextual lookup invokes its records' lookups" {
+    let chained = "0008 0000 0001 0008 0001 0000 0002 0000 000A 0001 0004 0001 0005 0002 0006 0000 0002 0000 0003 0001 0004"
+    assert invoked_text(chained) == "[3, 4]"
+    assert invoked_text("0009 0000 0001 0008 0001 0008 00000008${chained[19..]}") == "[3, 4]"
+    let context = "0007 0000 0001 0008 0003 0002 0001 0000 0000 0000 0009"
+    assert invoked_text(context) == "[9]"
+    assert invoked_text(context.replace("0003 0002", "0004 0002")) == "a contextual GPOS subtable is in a format past 3, which fontTools and this reader do not read"
+    assert invoked_text(context.replace("0003 0002", "0007 0002")) == "Invalid format '7'"
+    assert invoked_text(context.replace("0007 0000", "0002 0000")) == "[]"
+}
+
+test "a contextual rule's records come after the glyphs it reads" {
+    // Two rules, of three glyphs with one record and of one glyph with two.
+    let rules = "0002 0006 0012 0003 0001 0005 0006 0000 0003 0001 0002 0000 0004 0000 0007"
+    assert invoked_text("0007 0000 0001 0008 0001 0000 0001 0008 $rules") == "[3, 4, 7]"
+    assert invoked_text("0007 0000 0001 0008 0002 0000 0000 0001 000A $rules") == "[3, 4, 7]"
+}
+
+test "a list that does not fit is empty, and a null offset is told apart from one past the end" {
+    let gpos = gpos_bytes([cursive_at(0, [1], [2])])
+    let f = FontFile.open(font_bytes([("GPOS", gpos.clone())]))?
+    let table = f.layout(.Gpos)?
+    let lookups = f.position_lookups(table)?
+    assert lookups.count == 1 && fault_of(try f.position_lookup(lookups, 1)) == "Invalid index 1 for font collection"
+    let list = f.feature_list(table)?
+    assert f.feature_count(list) == 1 && tag_text(f.feature_tag(list, 0)) == "curs"
+    // A count of 0xFF00 features.
+    gpos[10] = 0xFF
+    let long = FontFile.open(font_bytes([("GPOS", gpos.clone())]))?
+    assert long.feature_count(long.feature_list(long.layout(.Gpos)?)?) == 0
+    gpos.put_u16_be(6, 0)
+    let null = FontFile.open(font_bytes([("GPOS", gpos.clone())]))?
+    assert fault_of(try null.feature_list(null.layout(.Gpos)?)) == "An offset was unexpectedly null"
+    gpos.put_u16_be(6, 0x7000)
+    let past = FontFile.open(font_bytes([("GPOS", gpos.clone())]))?
+    assert fault_of(try past.feature_list(past.layout(.Gpos)?)) == "An offset was out of bounds"
+}
+
+test "of two segments or groups with one code point the later counts" {
+    // U+0041 to U+0050 from glyph 1 on, U+0042 from glyph 7 on, and the segment that ends a map.
+    assert cmap_text(cmap_font("0004 0028 0000 0006 0000 0000 0000 0043 0042 FFFF 0000 0041 0042 FFFF FFC0 FFC5 0001 0000 0000 0000")?, 10)? == "65:1 66:7 67:3"
+    let groups = "000C 0000 00000040 00000000 00000004 0000000A 00000014 00000001 00000000 0000000C 00000028 00000010 00000012 0000003C 0000000E 0000000E 00000000"
+    assert cmap_text(cmap_font(groups)?, 100)? == "0:40 1:41 2:42 3:43 4:44 5:45 6:46 7:47 8:48 9:49 10:50 11:51 12:52 13:4 14:0 15:6 16:60 17:61 18:62 19:10 20:11"
+    // A group that ends before it starts names nothing.
+    assert cmap_text(cmap_font("000C 0000 00000028 00000000 00000002 00000009 00000003 00000005 00000004 00000004 00000001")?, 10)? == "4:1"
+}
+
+/// The same as [`cmap_text`], in a number of steps that a map's own size bounds.
+@budget(max_steps: 200000)
+priv fn cmap_text_soon(f: FontFile, glyphs: u64) -> str fails { FontFault } { cmap_text(f, glyphs)? }
+
+test "a group of billions of code points is refused at the first past the glyph order" {
+    let wide = "000C 0000 00000028 00000000 00000002 0000E650 FFFFFF50 00000009 00000020 00000020 00000001"
+    assert cmap_text_soon(cmap_font(wide)?, 12)? == "the cmap maps U+E653 to glyph 12, past the glyph order"
+}

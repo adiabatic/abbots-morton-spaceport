@@ -1,0 +1,440 @@
+// Splitting the positioning subtables that no order can save, since their own parts lie further apart than a 16-bit offset reaches: pair positioning between its pair sets or first classes, mark-to-base positioning between its mark classes. A subtable of an extension lookup is split behind its extension subtable, and each piece gets one of its own. The pieces, where they are cut and in what order they are added are those of write-fonts.
+namespace ams_build
+
+priv const OT_PAIR_POSITIONING: u16 = 2
+priv const OT_MARK_TO_BASE: u16 = 4
+
+/// An object being composed.
+pub struct OtDraft {
+    bytes: std.bytes.Bytes
+    links: Vec<OtLink>
+}
+
+pub fn OtDraft.new() -> OtDraft { OtDraft { bytes: std.bytes.Bytes.new(), links: [] } }
+
+pub fn OtDraft.word(mut d: OtDraft, word: u16) { d.bytes.push_u16_be(word) }
+
+pub fn OtDraft.link(mut d: OtDraft, child: u32) {
+    d.links.push(OtLink { pos: ot_index(d.bytes.len()), child, wide: false })
+    d.bytes.push_u16_be(0xFFFF)
+}
+
+pub fn OtGraph.add_draft(mut g: OtGraph, draft: OtDraft) -> u32 { g.add(draft.bytes, draft.links, OT_KIND_OTHER) }
+
+/// The object that the link at place `at` of `object`'s links points to.
+pub fn OtGraph.child(g: OtGraph, object: u32, at: u64) -> u32 { g.links_of(object)[at].child }
+
+pub fn OtGraph.size_of(g: OtGraph, object: u32) -> u64 { g.sizes[object.to_u64()].to_u64() }
+
+/// Splits the subtables of each lookup that can be split.
+pub fn OtGraph.split_subtables(mut g: OtGraph) {
+    let any = false
+    let counted = OtCounted.new()
+    for i in 0..g.len() {
+        let kind = g.kinds[i]
+        if kind != OT_KIND_GPOS + OT_PAIR_POSITIONING && kind != OT_KIND_GPOS + OT_MARK_TO_BASE && kind != OT_KIND_GPOS + OT_GPOS_EXTENSION { continue }
+        any = true
+        g.split_lookup(i.to_u32(), mut counted)
+    }
+    if any { g.drop_orphans() }
+}
+
+pub fn OtGraph.split_lookup(mut g: OtGraph, lookup: u32, mut counted: OtCounted) {
+    let subtables: Vec<u32> = []
+    for link in g.links_of(lookup) { subtables.push(link.child) }
+    if subtables.is_empty() { return }
+    let extension = ot_kind_type(g.kinds[lookup.to_u64()]) == OT_GPOS_EXTENSION
+    // An extension subtable's second word is the lookup type of what it wraps.
+    let kind = if extension { g.word(subtables[0], 2) } else { ot_kind_type(g.kinds[lookup.to_u64()]) }
+    if kind != OT_PAIR_POSITIONING && kind != OT_MARK_TO_BASE { return }
+    // A subtable that stands in the lookup twice is split twice, and the later pieces stand in both places.
+    let pieces: std.Map<u32, Vec<u32>> = std.Map.new()
+    for subtable in subtables {
+        let target = if extension { g.child(subtable, 0) } else { subtable }
+        let split = if kind == OT_PAIR_POSITIONING { g.split_pairs(target, mut counted) } else { g.split_marks(target, mut counted) }
+        if split.is_empty() { continue }
+        if extension {
+            for i in 0..split.len() { split[i] = g.add_extension(g.word(subtable, 2), split[i]) }
+        }
+        pieces.insert(subtable, move split)
+    }
+    if pieces.is_empty() { return }
+    // The count write-fonts writes: a subtable that stands in the lookup twice adds its pieces to it once.
+    let count = subtables.len()
+    pieces.for_each() { _, split => count += split.len() - 1 }
+    let draft = OtDraft.new()
+    draft.word(g.word(lookup, 0))
+    let flag = g.word(lookup, 2)
+    draft.word(flag)
+    draft.word(ot_short(count))
+    for subtable in subtables {
+        if pieces.get_view(subtable) is .Some(split) {
+            for i in 0..split.len() { draft.link(split[i]) }
+        } else {
+            draft.link(subtable)
+        }
+    }
+    if flag & OT_USE_MARK_FILTERING_SET != 0 { draft.word(g.word(lookup, 6 + 2 * subtables.len())) }
+    g.replace(lookup, draft.bytes, draft.links)
+}
+
+/// Splits a pair positioning subtable, and answers the pieces, none when it fits.
+pub fn OtGraph.split_pairs(mut g: OtGraph, subtable: u32, mut counted: OtCounted) -> Vec<u32> {
+    let format = g.word(subtable, 0)
+    if format == 1 { return g.split_glyph_pairs(subtable, mut counted) }
+    if format == 2 { return g.split_class_pairs(subtable, mut counted) }
+    []
+}
+
+/// The objects counted since the last cut: an object counts once in each piece. One stands for all the subtables of a table, so that a subtable costs what it reaches, not the graph.
+pub struct OtCounted {
+    marks: Vec<u32>
+    round: u32
+}
+
+pub fn OtCounted.new() -> OtCounted { OtCounted { marks: [], round: 1 } }
+
+/// Whether an object is new in this piece, which it then is no more.
+pub fn OtCounted.take(mut c: OtCounted, object: u32) -> bool {
+    while c.marks.len() <= object.to_u64() { c.marks.push(0) }
+    if c.marks[object.to_u64()] == c.round { return false }
+    c.marks[object.to_u64()] = c.round
+    true
+}
+
+pub fn OtCounted.clear(mut c: OtCounted) { c.round += 1 }
+
+pub fn OtGraph.split_glyph_pairs(mut g: OtGraph, subtable: u32, mut counted: OtCounted) -> Vec<u32> {
+    // The five words before the pair sets' offsets.
+    let base: u64 = 10
+    let coverage_size = g.size_of(g.child(subtable, 0))
+    let sets = g.links_of(subtable).len() - 1
+    counted.clear()
+    let partial: u64 = 4
+    let accumulated = base
+    let cuts: Vec<u64> = []
+    for i in 0..sets {
+        let set = g.child(subtable, i + 1)
+        let added: u64 = 2
+        if counted.take(set) {
+            added += g.size_of(set)
+            for link in g.links_of(set) { added += g.size_of(link.child) }
+        }
+        partial += 2
+        accumulated += added
+        if accumulated + std.num.min(coverage_size, partial) > OT_REACH {
+            cuts.push(i)
+            accumulated = base + added
+            partial = 6
+            counted.clear()
+        }
+    }
+    if cuts.is_empty() { return [] }
+    cuts.push(sets)
+    let pieces: Vec<u32> = []
+    let start: u64 = 0
+    for end in cuts {
+        let coverage = g.cut_coverage(g.child(subtable, 0), start, end)
+        let draft = OtDraft.new()
+        draft.word(1)
+        draft.link(coverage)
+        draft.word(g.word(subtable, 4))
+        draft.word(g.word(subtable, 6))
+        draft.word(ot_short(end - start))
+        for i in start..end { draft.link(g.child(subtable, i + 1)) }
+        pieces.push(g.add_draft(draft))
+        start = end
+    }
+    pieces
+}
+
+/// Adds the Coverage of the glyphs from coverage index `start` to before `end`, in the format of the whole. write-fonts cuts ranges at `end - 1` in 16 bits, which is 65,535 when `end` is 0, so the empty first piece of a subtable whose first set alone is past the reach keeps every range.
+pub fn OtGraph.cut_coverage(mut g: OtGraph, coverage: u32, start: u64, end: u64) -> u32 {
+    let draft = OtDraft.new()
+    let format = g.word(coverage, 0)
+    draft.word(format)
+    if format == 1 {
+        // A Coverage that a font gives fewer glyphs than its pair sets ends the process, as in write-fonts.
+        assert end <= g.word(coverage, 2).to_u64()
+        draft.word(ot_short(end - start))
+        for i in start..end { draft.word(g.word(coverage, 4 + 2 * i)) }
+        return g.add_draft(draft)
+    }
+    let limit: u64 = if end == 0 { 65536 } else { end }
+    let ranges: Vec<u16> = []
+    for r in 0..g.word(coverage, 2).to_u64() {
+        let first = g.word(coverage, 4 + 6 * r).to_u64()
+        let last = g.word(coverage, 6 + 6 * r).to_u64()
+        let index = g.word(coverage, 8 + 6 * r).to_u64()
+        let low = std.num.max(index, start)
+        let high = std.num.min(index + last - first + 1, limit)
+        if low >= high { continue }
+        ranges.push(ot_short(first + low - index))
+        ranges.push(ot_short(first + high - 1 - index))
+        ranges.push(ot_short(low - start))
+    }
+    draft.word(ot_short(ranges.len() / 3))
+    for word in ranges { draft.word(word) }
+    g.add_draft(draft)
+}
+
+/// The glyphs of a Coverage object.
+pub fn OtGraph.glyphs_covered(g: OtGraph, coverage: u32) -> Vec<u16> {
+    let glyphs: Vec<u16> = []
+    let count = g.word(coverage, 2).to_u64()
+    if g.word(coverage, 0) == 1 {
+        for i in 0..count { glyphs.push(g.word(coverage, 4 + 2 * i)) }
+        return glyphs
+    }
+    for r in 0..count {
+        for glyph in g.word(coverage, 4 + 6 * r).to_u64()..g.word(coverage, 6 + 6 * r).to_u64() + 1 { glyphs.push(glyph.to_u16()) }
+    }
+    glyphs
+}
+
+/// The class of every glyph id by a ClassDef object.
+pub fn OtGraph.classes_by_glyph(g: OtGraph, class_def: u32) -> Vec<u16> {
+    let classes: Vec<u16> = Vec.filled(65536, 0)
+    if g.word(class_def, 0) == 1 {
+        let start = g.word(class_def, 2).to_u64()
+        for i in 0..g.word(class_def, 4).to_u64() {
+            if start + i < classes.len() { classes[start + i] = g.word(class_def, 6 + 2 * i) }
+        }
+        return classes
+    }
+    for r in 0..g.word(class_def, 2).to_u64() {
+        let class = g.word(class_def, 8 + 6 * r)
+        for glyph in g.word(class_def, 4 + 6 * r).to_u64()..g.word(class_def, 6 + 6 * r).to_u64() + 1 { classes[glyph] = class }
+    }
+    classes
+}
+
+/// What one more class adds to the bytes of a Coverage and of a ClassDef, as the cut estimates them.
+pub struct OtClassSizes {
+    coverage: Vec<u32>
+    class_def: Vec<u32>
+}
+
+priv fn ot_class_sizes(glyphs: Vec<u16>, classes: Vec<u16>, count: u64) -> OtClassSizes {
+    let members: Vec<u32> = Vec.filled(count, 0)
+    let ranges: Vec<u32> = Vec.filled(count, 0)
+    let last: Vec<u32> = Vec.filled(count, OT_NONE)
+    let consecutive = true
+    for i in 0..glyphs.len() {
+        let glyph = glyphs[i].to_u32()
+        if i > 0 && glyphs[i - 1].to_u32() + 1 != glyph { consecutive = false }
+        let class = classes[glyph.to_u64()].to_u64()
+        if class >= count { continue }
+        members[class] += 1
+        if last[class] == OT_NONE || last[class] + 1 != glyph { ranges[class] += 1 }
+        last[class] = glyph
+    }
+    let sizes = OtClassSizes { coverage: [], class_def: [] }
+    for class in 0..count {
+        let array = 2 * members[class]
+        let ranged = if class == 0 { 0 } else { 6 * ranges[class] }
+        sizes.coverage.push(array)
+        sizes.class_def.push(if consecutive { std.num.min(ranged, array) } else { ranged })
+    }
+    sizes
+}
+
+pub fn OtGraph.split_class_pairs(mut g: OtGraph, subtable: u32, mut counted: OtCounted) -> Vec<u32> {
+    // The eight words before the values.
+    let base: u64 = 16
+    let first_format = g.word(subtable, 4)
+    let second_format = g.word(subtable, 6)
+    let rows = g.word(subtable, 12).to_u64()
+    let row_size = 2 * g.word(subtable, 14).to_u64() * (ot_value_fields(first_format) + ot_value_fields(second_format))
+    let glyphs = g.glyphs_covered(g.child(subtable, 0))
+    let classes = g.classes_by_glyph(g.child(subtable, 1))
+    let second_size = g.size_of(g.child(subtable, 2))
+    let sizes = ot_class_sizes(glyphs, classes, rows)
+    let links = g.links_of(subtable).len()
+    counted.clear()
+    let accumulated = base
+    let coverage_size: u64 = 4
+    let first_size: u64 = 4
+    let cuts: Vec<u64> = []
+    // The devices' links come after those of the coverage and the two class definitions, in the order of their places.
+    let device: u64 = 3
+    for row in 0..rows {
+        let added = row_size
+        coverage_size += sizes.coverage[row].to_u64()
+        first_size += sizes.class_def[row].to_u64()
+        while device < links && g.links_of(subtable)[device].pos.to_u64() < base + (row + 1) * row_size {
+            let child = g.child(subtable, device)
+            if counted.take(child) { added += g.size_of(child) }
+            device += 1
+        }
+        accumulated += added
+        // The largest of the three is packed last, and only its start must be in reach.
+        let largest = std.num.max(std.num.max(coverage_size, first_size), second_size)
+        if accumulated + coverage_size + first_size + second_size - largest > OT_REACH {
+            cuts.push(row)
+            accumulated = base + added
+            coverage_size = 4 + sizes.coverage[row].to_u64()
+            first_size = 4 + sizes.class_def[row].to_u64()
+            counted.clear()
+        }
+    }
+    if cuts.is_empty() { return [] }
+    cuts.push(rows)
+    let pieces: Vec<u32> = []
+    let start: u64 = 0
+    device = 3
+    let pool = OtPool.new()
+    for end in cuts {
+        let covered: Vec<u16> = []
+        let covered_classes: Vec<u16> = []
+        for glyph in glyphs {
+            let class = classes[glyph.to_u64()].to_u64()
+            if class >= start && class < end {
+                covered.push(glyph)
+                covered_classes.push(ot_short(class - start))
+            }
+        }
+        let coverage = g.add_coverage(pool, pool.add_coverage(covered))
+        let class_def = g.add_class_def(pool, pool.add_class_def(covered, covered_classes))
+        let draft = OtDraft.new()
+        draft.word(2)
+        draft.link(coverage)
+        draft.word(first_format)
+        draft.word(second_format)
+        draft.link(class_def)
+        draft.link(g.child(subtable, 2))
+        draft.word(ot_short(end - start))
+        draft.word(g.word(subtable, 14))
+        let from = base + start * row_size
+        let to = base + end * row_size
+        while device < links {
+            let link = g.links_of(subtable)[device]
+            if link.pos.to_u64() >= to { break }
+            draft.links.push(OtLink { pos: (base + link.pos.to_u64() - from).to_u32(), ..link })
+            device += 1
+        }
+        draft.bytes.push_bytes(g.bytes_of(subtable)[from..to])
+        pieces.push(g.add_draft(draft))
+        start = end
+    }
+    pieces
+}
+
+/// Adds the object of a pool's Coverage.
+pub fn OtGraph.add_coverage(mut g: OtGraph, pool: OtPool, index: u32) -> u32 {
+    let coverage = pool.coverages[index.to_u64()]
+    let words = pool.words_of(coverage.words)
+    let draft = OtDraft.new()
+    draft.word(if coverage.ranges { 2 } else { 1 })
+    draft.word(ot_short(if coverage.ranges { words.len() / 3 } else { words.len() }))
+    for word in words { draft.word(word) }
+    g.add_draft(draft)
+}
+
+/// Adds the object of a pool's ClassDef.
+pub fn OtGraph.add_class_def(mut g: OtGraph, pool: OtPool, index: u32) -> u32 {
+    let class_def = pool.class_defs[index.to_u64()]
+    let words = pool.words_of(class_def.words)
+    let draft = OtDraft.new()
+    if class_def.ranges {
+        draft.word(2)
+        draft.word(ot_short(words.len() / 3))
+    } else {
+        draft.word(1)
+        draft.word(class_def.start)
+        draft.word(ot_short(words.len()))
+    }
+    for word in words { draft.word(word) }
+    g.add_draft(draft)
+}
+
+/// Splits a mark-to-base subtable, and answers the pieces, none when it fits.
+pub fn OtGraph.split_marks(mut g: OtGraph, subtable: u32, mut counted: OtCounted) -> Vec<u32> {
+    if g.word(subtable, 0) != 1 { return [] }
+    let classes = g.word(subtable, 6).to_u64()
+    if classes == 0 { return [] }
+    let mark_array = g.child(subtable, 2)
+    let base_array = g.child(subtable, 3)
+    let marks = g.word(mark_array, 0).to_u64()
+    let bases = g.word(base_array, 0).to_u64()
+    // Six words of the subtable and the counts of its two arrays.
+    let base = 16 + g.size_of(g.child(subtable, 1))
+    let members: Vec<u64> = Vec.filled(classes, 0)
+    let anchors: Vec<Vec<u32>> = []
+    for _ in 0..classes { anchors.push([]) }
+    for i in 0..marks {
+        let class = g.word(mark_array, 2 + 4 * i).to_u64()
+        if class >= classes { continue }
+        members[class] += 1
+        anchors[class].push(g.child(mark_array, i))
+    }
+    for link in g.links_of(base_array) { anchors[((link.pos - 2) / 2).to_u64() % classes].push(link.child) }
+    counted.clear()
+    let partial: u64 = 4
+    let accumulated = base
+    let cuts: Vec<u64> = []
+    for class in 0..classes {
+        partial += 2 * members[class]
+        let added = 4 * members[class] + 2 * bases
+        for a in 0..anchors[class].len() {
+            let anchor = anchors[class][a]
+            if !counted.take(anchor) { continue }
+            added += g.size_of(anchor)
+            for link in g.links_of(anchor) {
+                if counted.take(link.child) { added += g.size_of(link.child) }
+            }
+        }
+        accumulated += added
+        if accumulated + partial > OT_REACH {
+            cuts.push(class)
+            accumulated = base + added
+            partial = 4 + 2 * members[class]
+            counted.clear()
+        }
+    }
+    if cuts.is_empty() { return [] }
+    cuts.push(classes)
+    let glyphs = g.glyphs_covered(g.child(subtable, 0))
+    let pool = OtPool.new()
+    let pieces: Vec<u32> = []
+    let start: u64 = 0
+    for end in cuts {
+        let covered: Vec<u16> = []
+        let mark_draft = OtDraft.new()
+        let kept: u64 = 0
+        for class in start..end { kept += members[class] }
+        mark_draft.word(ot_short(kept))
+        for i in 0..marks {
+            let class = g.word(mark_array, 2 + 4 * i).to_u64()
+            if class < start || class >= end { continue }
+            if i < glyphs.len() { covered.push(glyphs[i]) }
+            mark_draft.word(ot_short(class - start))
+            mark_draft.link(g.child(mark_array, i))
+        }
+        let base_draft = OtDraft.new()
+        base_draft.word(ot_short(bases))
+        let at: u64 = 0
+        let links = g.links_of(base_array)
+        for i in 0..bases * classes {
+            let class = i % classes
+            let there = at < links.len() && links[at].pos.to_u64() == 2 + 2 * i
+            if class >= start && class < end {
+                if there { base_draft.link(links[at].child) } else { base_draft.word(0) }
+            }
+            if there { at += 1 }
+        }
+        let new_coverage = g.add_coverage(pool, pool.add_coverage(covered))
+        let new_marks = g.add_draft(mark_draft)
+        let new_bases = g.add_draft(base_draft)
+        let draft = OtDraft.new()
+        draft.word(1)
+        draft.link(new_coverage)
+        draft.link(g.child(subtable, 1))
+        draft.word(ot_short(end - start))
+        draft.link(new_marks)
+        draft.link(new_bases)
+        pieces.push(g.add_draft(draft))
+        start = end
+    }
+    pieces
+}

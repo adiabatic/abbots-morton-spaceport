@@ -1,0 +1,311 @@
+// One font as the pin checker reads it ([`CheckFont`]): a shaper at HarfBuzz's default cluster level, the glyph order, the joins of its `curs` lookups, its GSUB feature tags, its outlines, drawn as asked, and the glyph-facts sidecar the build writes beside it.
+//
+// The default cluster level leaves a variation selector in its letter's cluster. A character's glyph is one of the cluster that covers it: the first as the right side of a junction and as a token's glyph, and the last as the left side.
+namespace ams_sweep
+
+/// The `format` of a glyph-facts sidecar, which `engine/pipeline/glyph_facts.py` writes.
+priv const GLYPH_FACTS_FORMAT: str = "ams-glyph-facts/1"
+
+/// Why a check stops short of an answer.
+@derive(Copy, Eq)
+pub enum StopKind {
+    /// A modifier outside the vocabulary, or a fact the font has no sidecar for.
+    Unknown,
+    /// Tokens that do not fit their text.
+    Structural,
+    /// A shaping or a drawing the checker refuses.
+    Refused,
+}
+
+pub struct CheckStop {
+    pub kind: StopKind,
+    pub message: str,
+}
+
+/// What a glyph's name does not say.
+pub struct GlyphFacts {
+    /// The traits of its stance, in order, each once.
+    pub traits: Vec<str>,
+    /// The bound bitmap it draws.
+    pub bitmap: Option<str>,
+    /// Whether it draws the isolated cell.
+    pub isolated: bool,
+}
+
+/// A glyph-facts sidecar, by glyph name.
+pub struct FactSheet {
+    priv places: Map<str, u32>,
+    priv facts: Vec<GlyphFacts>,
+}
+
+pub fn FactSheet.find(s: FactSheet, name: str) -> Option<view GlyphFacts> from { s } {
+    let .Some(place) = s.places.lookup(name) else { return .None }
+    s.facts.get_view(place.to_u64())
+}
+
+/// Reads one glyph's facts, or None for a value that is no object of `traits`, `bitmap` and `isolated`.
+priv fn read_glyph_facts(doc: ams_kernel.Json, entry: u32) -> Option<GlyphFacts> {
+    let out = GlyphFacts { traits: [], bitmap: .None, isolated: false }
+    if doc.kind(entry) != .Object { return .None }
+    for at in 0..doc.len(entry) {
+        let key = doc.key(entry, at)
+        let value = doc.value(entry, at)
+        let kind = doc.kind(value)
+        if key == "traits" && kind == .Array {
+            for place in 0..doc.len(value) {
+                let item = doc.item(value, place)
+                if doc.kind(item) != .String { return .None }
+                out.traits.push(doc.text(item).to_owned())
+            }
+            out.traits.sort()
+            out.traits.dedup()
+        } else if key == "bitmap" && kind == .String {
+            out.bitmap = .Some(doc.text(value).to_owned())
+        } else if key == "isolated" && (kind == .True || kind == .False) {
+            out.isolated = kind == .True
+        } else {
+            return .None
+        }
+    }
+    .Some(out)
+}
+
+/// Reads a text file whose error message names it.
+pub fn read_named_text(path: str) -> str needs { std.sys.Fs } fails { SweepError } {
+    ams_kernel.read_file(path) catch { ams_kernel.RunError { message, .. } => fail sweep_failure(message) }
+}
+
+/// Reads a JSON file. Its error messages name it.
+pub fn read_named_json(path: str) -> ams_kernel.Json needs { std.sys.Fs } fails { SweepError } {
+    let text = read_named_text(path)?
+    ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail sweep_failure("$path: not JSON: $message") }
+}
+
+/// Reads a glyph-facts sidecar: an object of `format` and `glyphs`, each glyph's entry an object of the optional keys `traits`, `bitmap` and `isolated`.
+pub fn read_fact_sheet(path: str) -> FactSheet needs { std.sys.Fs } fails { SweepError } {
+    let doc = read_named_json(path)?
+    let glyphs: Option<u32> = .None
+    if doc.kind(doc.root) == .Object && doc.len(doc.root) == 2 && doc.field(doc.root, "format") is .Some(format) && doc.kind(format) == .String && doc.text(format) == GLYPH_FACTS_FORMAT { glyphs = doc.field(doc.root, "glyphs") }
+    let .Some(listed) = glyphs else { fail sweep_failure("$path is not an $GLYPH_FACTS_FORMAT document") }
+    if doc.kind(listed) != .Object { fail sweep_failure("$path is not an $GLYPH_FACTS_FORMAT document") }
+    let out = FactSheet { places: Map.new(), facts: Vec.with_capacity(doc.len(listed)) }
+    for at in 0..doc.len(listed) {
+        let .Some(facts) = read_glyph_facts(doc, doc.value(listed, at)) else { fail sweep_failure("$path: the facts of ${doc.key(listed, at)} are not an object of traits, bitmap and isolated") }
+        out.places.insert(doc.key(listed, at).to_owned(), at.to_u32())
+        out.facts.push(facts)
+    }
+    out
+}
+
+/// The junction inside one glyph. Any other junction is the bits [`JunctionClassifier.joins`] gives, 0 for a break.
+pub const LIGATURE_JUNCTION: u8 = 255
+
+/// A font the checker reads. The caller closes it.
+pub struct CheckFont {
+    pub file_name: str,
+    priv file: FontFile,
+    priv shaper: Shaper,
+    priv glyph_names: Vec<str>,
+    /// The joins, for a font checked for them.
+    priv classifier: Option<JunctionClassifier>,
+    priv feature_tags: Set<str>,
+    /// Whether the font has a glyph-facts sidecar, and what it says.
+    pub has_sidecar: bool,
+    priv facts: FactSheet,
+    /// The traits every font knows and the sidecar's.
+    priv traits: Set<str>,
+    /// The bitmaps the sidecar names.
+    priv bitmaps: Set<str>,
+    /// What the glyphs draw from: None for a font whose every glyph draws nothing.
+    priv outlines: Result<Option<CffOutlines>, FontFault>,
+    priv reader: CharstringReader,
+    priv drawings: Map<u32, GlyphDrawing>,
+}
+
+/// The last component of a path.
+priv fn file_name_of(path: str) -> str {
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) == '/' { end -= 1 }
+    let start = end
+    while start > 0 && path.byte(start - 1) != '/' { start -= 1 }
+    path[start..end].clone()
+}
+
+/// Reads a file's bytes. The error message names it.
+pub fn read_font_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { SweepError } {
+    std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail sweep_failure("$path: ${ams_kernel.io_text(kind)}") }
+}
+
+/// Opens a font, with the joins of its `curs` lookups where `cursive` asks for them, and the sidecar at `glyph_facts`.
+pub fn CheckFont.open(path: str, glyph_facts: Option<str>, cursive: bool) -> CheckFont needs { std.sys.Fs, Harfbuzz } fails { SweepError } {
+    let bytes = read_font_bytes(path)?
+    let file = FontFile.open(move bytes) catch { FontFault { message } => fail sweep_failure("$path: not a font: $message") }
+    let glyph_names = glyph_order(file) catch { SweepError { message } => fail sweep_failure("$path: $message") }
+    let classifier: Option<JunctionClassifier> = .None
+    if cursive { classifier = .Some(JunctionClassifier.of(file) catch { SweepError { message } => fail sweep_failure("$path: $message") }) }
+    let tags = feature_tags(file, .Gsub) catch { SweepError { message } => fail sweep_failure("$path: $message") }
+    let feature_tags: Set<str> = Set.new()
+    for tag in tags { let _ = feature_tags.insert(tag.clone()) }
+    let shaper = Shaper.open(path, .MonotoneGraphemes)?
+    if shaper.glyph_count.to_u64() != glyph_names.len() { fail sweep_failure("$path: HarfBuzz counts ${shaper.glyph_count} glyphs where the CFF charset names ${glyph_names.len()}") }
+    let traits: Set<str> = Set.new()
+    let bitmaps: Set<str> = Set.new()
+    for name in ["half", "alt"] { let _ = traits.insert(name.clone()) }
+    let facts = FactSheet { places: Map.new(), facts: [] }
+    if glyph_facts is .Some(sidecar) {
+        facts = read_fact_sheet(sidecar)?
+        for held in facts.facts {
+            for name in held.traits { if !traits.contains(name) { let _ = traits.insert(name.clone()) } }
+            if held.bitmap is .Some(bitmap) && !bitmap.is_empty() && !bitmaps.contains(bitmap) { let _ = bitmaps.insert(bitmap.clone()) }
+        }
+    }
+    let outlines = try file.strict_outlines()
+    CheckFont { file_name: file_name_of(path), file, shaper, glyph_names, classifier, feature_tags, has_sidecar: glyph_facts.is_some(), facts, traits, bitmaps, outlines, reader: CharstringReader.new(), drawings: Map.new() }
+}
+
+pub fn CheckFont.close(move f: CheckFont) needs { Harfbuzz } { f.shaper.close() }
+
+/// Whether the checker reads this font's joins.
+pub fn CheckFont.cursive(f: CheckFont) -> bool { f.classifier.is_some() }
+
+pub fn CheckFont.has_feature(f: CheckFont, tag: str) -> bool { f.feature_tags.contains(tag) }
+
+/// The name of a glyph, or an empty text for an id past the glyph order.
+pub fn CheckFont.name(f: CheckFont, id: u32) -> str { if id.to_u64() < f.glyph_names.len() { f.glyph_names[id].clone() } else { "" } }
+
+/// The sidecar's facts of a glyph, or None where there is no sidecar or it has no entry for the glyph.
+pub fn CheckFont.facts_of(f: CheckFont, name: str) -> Option<view GlyphFacts> from { f } {
+    f.facts.find(name)
+}
+
+/// Shapes a text with the features `on` turned on, and `kern` off where `kern_off` says so. A shaping that moves a slot vertically or gives clusters out of order is refused.
+pub fn CheckFont.shape(mut f: CheckFont, text: [u32], on: [str], kern_off: bool) -> Vec<Glyph> needs { Harfbuzz } fails { CheckStop } {
+    let off: Vec<str> = if kern_off { ["kern"] } else { [] }
+    let out: Vec<Glyph> = []
+    try {
+        let features = features_of(on, off)?
+        f.shaper.shape(text, features, mut out)?
+    } catch { SweepError { message } => fail CheckStop { kind: .Refused, message } }
+    check_slots(text, out)?
+    out
+}
+
+/// Refuses the slots of a text when one moves vertically, and then when the clusters run backward.
+pub fn check_slots(text: [u32], slots: [Glyph]) fails { CheckStop } {
+    for slot in slots { if slot.y_advance != 0 { fail CheckStop { kind: .Refused, message: "nonzero y_advance shaping ${repr(text_of_points(text))}" } } }
+    for at in 1..slots.len() {
+        if slots[at].cluster < slots[at - 1].cluster { fail CheckStop { kind: .Refused, message: "non-monotonic clusters shaping ${repr(text_of_points(text))}: ${clusters_repr(slots)}" } }
+    }
+}
+
+priv fn clusters_repr(slots: [Glyph]) -> str {
+    let clusters: Vec<i64> = []
+    for slot in slots { clusters.push(slot.cluster.to_i64()) }
+    repr_int_tuple(clusters)
+}
+
+/// The last slot of the cluster that covers a character. A character before every cluster is refused.
+pub fn last_covering(slots: [Glyph], position: u64) -> u64 fails { CheckStop } {
+    let at: u64 = 0
+    while at < slots.len() && slots[at].cluster.to_u64() <= position { at += 1 }
+    if at == 0 { fail CheckStop { kind: .Structural, message: "no glyph covers input position $position (clusters=${clusters_repr(slots)})" } }
+    at - 1
+}
+
+/// The first slot of the cluster that covers a character.
+pub fn first_covering(slots: [Glyph], position: u64) -> u64 fails { CheckStop } {
+    let at = last_covering(slots, position)?
+    while at > 0 && slots[at - 1].cluster == slots[at].cluster { at -= 1 }
+    at
+}
+
+/// The junction between each two adjacent characters of a text of `length`. A font whose joins the checker does not read has a break between any two glyphs.
+pub fn CheckFont.junctions(f: CheckFont, slots: [Glyph], length: u64) -> Vec<u8> fails { CheckStop } {
+    let out: Vec<u8> = []
+    for at in 1..length {
+        let left = last_covering(slots, at - 1)?
+        if left == last_covering(slots, at)? {
+            out.push(LIGATURE_JUNCTION)
+        } else if f.classifier is .Some(classifier) {
+            out.push(classifier.joins(slots[left].id.to_u64(), slots[first_covering(slots, at)?].id.to_u64()))
+        } else {
+            out.push(0)
+        }
+    }
+    out
+}
+
+/// A junction as text: `lig`, `break`, or the heights joined at (`y0+y5`).
+pub fn CheckFont.junction_text(f: CheckFont, junction: u8) -> str {
+    if junction == LIGATURE_JUNCTION { return "lig" }
+    if f.classifier is .Some(classifier) { return classifier.join_text(junction) }
+    "break"
+}
+
+/// Whether a junction joins, and at the height `y` where one is given.
+pub fn CheckFont.joins_at(f: CheckFont, junction: u8, y: Option<i64>) -> bool {
+    if junction == LIGATURE_JUNCTION || junction == 0 { return false }
+    let .Some(height) = y else { return true }
+    let .Some(classifier) = f.classifier else { return false }
+    for at in 0..classifier.heights.len() { if classifier.heights[at] == height { return (junction >> at.to_u8()) & 1 == 1 } }
+    false
+}
+
+/// Draws a glyph, once, so that `drawings` has it.
+priv fn CheckFont.draw(mut f: CheckFont, id: u32) fails { CheckStop } {
+    if f.drawings.contains(id) { return }
+    let drawing = GlyphDrawing.new()
+    try {
+        let raw = GlyphDrawing.new()
+        match f.outlines {
+            .Ok(held) => {
+                if held is .Some(font) {
+                    let outlines = f.file.glyph_outlines(font, id.to_u64())?
+                    f.reader.draw(f.file, outlines, id.to_u64(), mut raw)?
+                    clean_drawing(outlines, f.file.units_per_em()?, raw, mut drawing)
+                }
+            },
+            .Err(fault) => { fail font_fault(fault.message) },
+        }
+    } catch { FontFault { message } => fail CheckStop { kind: .Refused, message: "${f.file_name}: glyph ${f.name(id)} does not draw: $message" } }
+    f.drawings.insert(id, drawing)
+}
+
+/// A glyph's outline as skrifa's pen draws it.
+pub fn CheckFont.outline(mut f: CheckFont, id: u32) -> GlyphDrawing fails { CheckStop } {
+    f.draw(id)?
+    f.drawings.get(id) catch { std.NotFound {} => GlyphDrawing.new() }
+}
+
+/// Whether two glyphs draw the same outline.
+pub fn CheckFont.same_outline(mut f: CheckFont, a: u32, b: u32) -> bool fails { CheckStop } {
+    f.draw(a)?
+    f.draw(b)?
+    let .Some(first) = f.drawings.get_view(a) else { return false }
+    let .Some(second) = f.drawings.get_view(b) else { return false }
+    first.ops == second.ops && first.points == second.points
+}
+
+/// Whether a modifier, without its `!`, holds of a shaped glyph. The vocabulary, in the order it is read: a trait, `half`, `alt` or one the sidecar names; `entry` and `exit`; `en-yN` and `ex-yN`; `extended`; an adjustment that extends, contracts or trims by a number of pixels; `locked`; and a bound bitmap the sidecar names. A modifier outside it is refused, and so is a trait of a font with no sidecar.
+pub fn CheckFont.modifier_holds(f: CheckFont, glyph: GlyphName, modifier: str) -> bool fails { CheckStop } {
+    if f.traits.contains(modifier) {
+        if !f.has_sidecar { fail CheckStop { kind: .Unknown, message: "modifier .$modifier is read from the glyph-facts sidecar, and ${f.file_name} has none" } }
+        if f.facts_of(glyph.name) is .Some(facts) { return facts.traits.contains(modifier) }
+        return false
+    }
+    if modifier == "entry" { return glyph.entry.is_some() }
+    if modifier == "exit" { return glyph.exit.is_some() }
+    if height_part(modifier, "en") is .Some(height) { return glyph.entry is .Some(held) && held == height }
+    if height_part(modifier, "ex") is .Some(height) { return glyph.exit is .Some(held) && held == height }
+    if modifier == "extended" {
+        for part in glyph.adjustments { if is_extension(part) { return true } }
+        return false
+    }
+    if is_adjustment(modifier) { return glyph.adjustments.contains(modifier) }
+    if modifier == LOCKED_ADJUSTMENT { return glyph.locked }
+    if f.bitmaps.contains(modifier) {
+        if f.facts_of(glyph.name) is .Some(facts) { return facts.bitmap is .Some(bitmap) && bitmap == modifier }
+        return false
+    }
+    fail CheckStop { kind: .Unknown, message: "unknown modifier .$modifier: doc/data-expect.md lists the vocabulary (`pin_check::modifier_holds`)" }
+}

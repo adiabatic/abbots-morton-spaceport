@@ -1,0 +1,206 @@
+// One configuration's windows output on disk, in the segment format of `engine/pipeline/row_delta.py` with the windows rows of `engine/pipeline/table.py`.
+//
+// The head, `windows-<config>.tsv.gz.head`, is one JSON object that lists the output's parts, a base and segments, and holds its stamps. The head file, `windows-<config>.head.json.gz`, is the one the head's `head_file` stamp names, and unpacks to one line, the marker and then the payload's head line. The rows are the base's, past its own head line and column line, merged by key with the segments', each past its header line.
+//
+// Every part is opened as the output is ([`WindowsOutput.open`]), so no later build's deletes can reach it, and is checked as it is read: the key order of its rows, their number against the head's, and each row's form.
+namespace ams_sweep
+
+pub const HEAD_FORMAT: str = "ams-row-delta-head/1"
+pub const SEGMENT_FORMAT: str = "ams-row-delta-segment/1"
+
+/// How an output's parts merge, as its head and each segment's header say it.
+pub const MERGE_KEY: str = "key"
+
+/// The head line's opening: the format and a tab.
+pub const WINDOWS_MARKER: str = "# ams-windows/3\t"
+
+/// The keys that every reader of a head line may count on.
+pub const HEAD_LINE_KEYS: [str; 8] = ["config", "inputs", "cells", "rules", "identity_guard_rules", "cited_provenance", "deep_classes", "certificates"]
+
+pub const COLUMN_LINE: str = "input\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\n"
+
+/// The stamp that names the sources an output was built from.
+pub const INPUTS_STAMP: str = "inputs"
+
+/// The inputs stamp of tables built from sources that no fingerprint names.
+pub const UNNAMED_INPUTS: str = "unnamed-sources"
+
+pub const TABLE_DIGEST_STAMP: str = "table_digest"
+pub const HEAD_FILE_STAMP: str = "head_file"
+
+priv const HEAD_FIELDS: [str; 8] = ["format", "output", "generation", "content", "stamps", "base", "segments", "merge"]
+priv const PART_FIELDS: [str; 5] = ["name", "size", "sha256", "rows", "rows_bytes"]
+priv const HEAD_FILE_FIELDS: [str; 3] = ["name", "size", "sha256"]
+
+/// A configuration's windows output's name.
+pub fn windows_name(config: str) -> str { "windows-$config.tsv.gz" }
+
+/// Its head's name.
+pub fn windows_head_name(config: str) -> str { "windows-$config.tsv.gz.head" }
+
+/// Its head file's name.
+pub fn windows_head_file_name(config: str) -> str { "windows-$config.head.json.gz" }
+
+/// A part as a head lists it: its file's name and size, and how many rows it holds.
+@derive(Eq)
+pub struct WindowsPart {
+    pub name: str,
+    pub size: u64,
+    pub rows: u64,
+}
+
+/// A head that has been checked.
+pub struct WindowsHead {
+    pub output: str,
+    pub generation: u64,
+    /// The `inputs` stamp.
+    pub inputs: str,
+    /// The base, and then each segment in order.
+    pub parts: Vec<WindowsPart>,
+    /// The head's own document.
+    pub doc: ams_kernel.Json,
+    /// The stamps' object in the document.
+    pub stamps: u32,
+}
+
+/// The string a stamp holds, or none.
+pub fn WindowsHead.stamp(head: WindowsHead, name: str) -> Option<str> {
+    let .Some(node) = head.doc.field(head.stamps, name) else { return .None }
+    if head.doc.kind(node) == .String { .Some(head.doc.text(node).to_owned()) } else { .None }
+}
+
+/// A part of a head, which must be named `name`.
+priv fn part_of(doc: ams_kernel.Json, node: u32, what: str, name: str) -> WindowsPart fails { SweepError } {
+    check_record(doc, node, what, PART_FIELDS)?
+    if string_of(doc, field_of(doc, node, "name"), "$what.name")? != name { fail sweep_failure("$what is not named $name") }
+    let size = count_of(doc, field_of(doc, node, "size"), "$what.size")?
+    let _ = string_of(doc, field_of(doc, node, "sha256"), "$what.sha256")?
+    let rows = count_of(doc, field_of(doc, node, "rows"), "$what.rows")?
+    let _ = count_of(doc, field_of(doc, node, "rows_bytes"), "$what.rows_bytes")?
+    WindowsPart { name: name.clone(), size, rows }
+}
+
+/// Reads and checks the head at a path.
+pub fn read_windows_head(path: str) -> WindowsHead needs { std.sys.Fs } fails { SweepError } { parse_windows_head(path, utf8_text(path, unpacked(path)?)?)? }
+
+/// Checks a head's text, read from `path`: exactly the fields the writer writes, with their kinds, its output the one its file is named for, its parts named for the output and the generation, and an `inputs` stamp.
+pub fn parse_windows_head(path: str, text: str) -> WindowsHead fails { SweepError } {
+    let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail sweep_failure("$path: not JSON: $message") }
+    checked_windows_head(path, move doc) catch { SweepError { message } => fail sweep_failure("$path: $message") }
+}
+
+priv fn checked_windows_head(path: str, move doc: ams_kernel.Json) -> WindowsHead fails { SweepError } {
+    let top = doc.root
+    check_record(doc, top, "the head", HEAD_FIELDS)?
+    if !is_the_text(doc, field_of(doc, top, "format"), HEAD_FORMAT) { fail sweep_failure("not an $HEAD_FORMAT head") }
+    let name = file_name(path)
+    if !name.ends_with(".head") { fail sweep_failure("a head's name ends in .head") }
+    let output: str = name[0..name.len() - ".head".len()].clone()
+    let named = field_of(doc, top, "output")
+    if !is_the_text(doc, named, output) { fail sweep_failure("the head names the output ${json_value_text(doc, named)}, not $output") }
+    let generation = count_of(doc, field_of(doc, top, "generation"), "generation")?
+    let _ = count_of(doc, field_of(doc, top, "content"), "content")?
+    let merge = field_of(doc, top, "merge")
+    if !is_the_text(doc, merge, MERGE_KEY) { fail sweep_failure("the head merges its parts by ${json_value_text(doc, merge)}") }
+    let parts: Vec<WindowsPart> = []
+    parts.push(part_of(doc, field_of(doc, top, "base"), "base", "$output.$generation.base")?)
+    let segments = field_of(doc, top, "segments")
+    check_list(doc, segments, "segments")?
+    for at in 0..doc.len(segments) { parts.push(part_of(doc, doc.item(segments, at), "segment ${at + 1}", "$output.$generation.${at + 1}.delta")?) }
+    let stamps = field_of(doc, top, "stamps")
+    if doc.kind(stamps) != .Object { fail sweep_failure("the head's stamps are not an object") }
+    let head = WindowsHead { output: move output, generation, inputs: "", parts: move parts, doc: move doc, stamps }
+    let .Some(inputs) = head.stamp(INPUTS_STAMP) else { fail sweep_failure("the head records no $INPUTS_STAMP stamp") }
+    head.inputs = move inputs
+    head
+}
+
+/// Why a head file is not the one its head's `head_file` stamp records.
+pub enum HeadFileFault {
+    /// The stamp is not a name, a size and a SHA-256.
+    Stamp { message: str },
+    /// The stamp names another file.
+    Unnamed,
+    /// The file does not read.
+    Unread { message: str },
+    /// Its size or SHA-256 is not the stamp's, so the build that wrote it never committed a head over it.
+    Uncommitted,
+}
+
+/// The raw bytes of the head file at a path, once their name, size and SHA-256 are the ones its head's stamp records.
+pub fn checked_head_file(head: WindowsHead, path: str) -> Vec<u8> needs { std.sys.Fs } fails { HeadFileFault } {
+    let what = "the $HEAD_FILE_STAMP stamp"
+    let .Some(recorded) = head.doc.field(head.stamps, HEAD_FILE_STAMP) else { fail .Stamp { message: "$what is null, not an object" } }
+    check_record(head.doc, recorded, what, HEAD_FILE_FIELDS) catch { SweepError { message } => fail .Stamp { message } }
+    if !is_the_text(head.doc, field_of(head.doc, recorded, "name"), file_name(path)) { fail .Unnamed }
+    let raw = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail .Unread { message: "$path: ${ams_kernel.io_text(kind)}" } }
+    let size = as_count(head.doc, field_of(head.doc, recorded, "size"))
+    let sized = if size is .Some(count) { count == raw.len() } else { false }
+    if !sized || !is_the_text(head.doc, field_of(head.doc, recorded, "sha256"), ams_kernel.sha256_hex(raw)) { fail .Uncommitted }
+    raw
+}
+
+/// The raw bytes of a configuration's head file in a directory, checked as [`checked_head_file`] checks them.
+pub fn read_head_file(directory: str, config: str, head: WindowsHead) -> Vec<u8> needs { std.sys.Fs } fails { SweepError } {
+    let name = windows_head_file_name(config)
+    checked_head_file(head, path_in(directory, name)) catch {
+        HeadFileFault.Stamp { .. } | HeadFileFault.Unnamed => fail sweep_failure("${windows_head_name(config)} names no head file $name"),
+        HeadFileFault.Unread { message } => fail sweep_failure(message),
+        HeadFileFault.Uncommitted => fail sweep_failure("$name is not the head file its head records: the build that wrote it never committed"),
+    }
+}
+
+/// A head file's line, unpacked from its raw bytes: the marker and the head line, whose end is the file's.
+pub fn head_line_of(name: str, raw: [u8]) -> Vec<u8> fails { SweepError } {
+    let line = gunzip(raw) catch { SweepError { message } => fail sweep_failure("$name: $message") }
+    if line.is_empty() || std.bytes.find_byte(line, 0, line.len(), '\n') != line.len() - 1 { fail sweep_failure("$name is not one line") }
+    if !std.bytes.starts_with(line, std.bytes.of_str(WINDOWS_MARKER)) { fail sweep_failure("$name is not an ams-windows/3 head line") }
+    line
+}
+
+/// A configuration's windows output with its parts open.
+pub linear struct WindowsOutput {
+    pub directory: str,
+    pub config: str,
+    pub head: WindowsHead,
+    /// The head file's raw bytes.
+    pub head_file: Vec<u8>,
+    priv base: std.os.Fd,
+    /// The segments' files, in the head's order.
+    priv segments: Vec<std.os.Fd>,
+}
+
+priv fn close_files(move files: Vec<std.os.Fd>) needs { std.sys.Fs } { files.drain_with { move file => std.sys.Fs.close_quiet(move file) } }
+
+/// Reads a configuration's head in a directory and its head file, and opens every part the head lists, each of which must be there at the size the head records.
+pub fn WindowsOutput.open(directory: str, config: str) -> WindowsOutput needs { std.sys.Fs } fails { SweepError } {
+    let head = read_windows_head(path_in(directory, windows_head_name(config)))?
+    let head_file = read_head_file(directory, config, head)?
+    let base = open_part(directory, head.parts[0])?
+    errdefer std.sys.Fs.close_quiet(move base)
+    let segments: Vec<std.os.Fd> = Vec.new_linear()
+    errdefer close_files(move segments)
+    for at in 1..head.parts.len() { segments.push_linear(open_part(directory, head.parts[at])?) }
+    WindowsOutput { directory: directory.clone(), config: config.clone(), head: move head, head_file: move head_file, base: move base, segments: move segments }
+}
+
+priv fn open_part(directory: str, part: WindowsPart) -> std.os.Fd needs { std.sys.Fs } fails { SweepError } {
+    let path = path_in(directory, part.name)
+    let file = std.sys.Fs.open(path, .Read) catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail sweep_failure("${part.name} is missing"),
+        std.sys.IoError { kind, .. } => fail sweep_failure("$path: ${ams_kernel.io_text(kind)}"),
+    }
+    errdefer std.sys.Fs.close_quiet(move file)
+    let stat = std.sys.Fs.stat_fd(file) catch { std.sys.IoError { kind, .. } => fail sweep_failure("$path: ${ams_kernel.io_text(kind)}") }
+    if stat.len != part.size { fail sweep_failure("${part.name} is not the ${part.size} bytes its head records") }
+    file
+}
+
+pub fn WindowsOutput.close(move output: WindowsOutput) needs { std.sys.Fs } {
+    let WindowsOutput { base, segments, .. } = move output
+    std.sys.Fs.close_quiet(move base)
+    close_files(move segments)
+}
+
+/// The head file's line, as [`head_line_of`] answers it.
+pub fn WindowsOutput.head_line(output: WindowsOutput) -> Vec<u8> fails { SweepError } { head_line_of(windows_head_file_name(output.config), output.head_file)? }

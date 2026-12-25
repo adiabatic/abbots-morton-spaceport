@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_ledger_entry_that_matches_no_omission_is_refused[rune: qsIt\\n-is a YAML list of entries]",
+ "omissions": true
+}

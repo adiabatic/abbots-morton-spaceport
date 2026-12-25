@@ -1,0 +1,44 @@
+rune: qsNo
+codepoint: 58982
+ductus:
+  loop: The loop motion.
+  flipped: The flipped motion.
+stances:
+  loop:
+    bitmap:
+    - '###'
+    - '  #'
+    - '  #'
+    - '  #'
+    - '  #'
+    - '  #'
+    surface:
+      entries:
+        baseline:
+          x: 2
+      exits:
+        baseline:
+          x: 3
+          unjoined: safe
+    motion: loop
+  flipped:
+    bitmap:
+    - '###'
+    - '#  '
+    - '#  '
+    - '#  '
+    - '#  '
+    - '#  '
+    surface:
+      entries:
+        baseline:
+          x: 0
+      exits:
+        x-height:
+          x: 3
+          unjoined: safe
+    motion: flipped
+kern:
+- right:
+    glyph: comma
+  by: -1

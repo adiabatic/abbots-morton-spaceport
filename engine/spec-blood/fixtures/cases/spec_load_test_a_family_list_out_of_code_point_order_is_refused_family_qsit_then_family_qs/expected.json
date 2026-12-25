@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:23 at policy.prefer[0].when.right.then.family: family list out of code-point order: qsMay belongs before qsIt; write [qsMay, qsIt], each ligature right after its lead letter",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.prefer[0].when.right.then.family",
+    "line": 23,
+    "message": "family list out of code-point order: qsMay belongs before qsIt; write [qsMay, qsIt], each ligature right after its lead letter"
+   }
+  ]
+ }
+}

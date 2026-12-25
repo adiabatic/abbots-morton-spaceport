@@ -1,0 +1,293 @@
+// A command's `--lifeline=<path>`: the read end of a pipe whose write end the caller holds open for as long as it waits for this process. When the last write end closes, by the caller's end of any kind, the process stops at once with [`LIFELINE_EXIT`], and nothing is finished for a caller that is gone. SIGINT, SIGTERM and SIGHUP stop it the same way. Nothing is meant to be written to the pipe, and what is there is passed over.
+//
+// A command takes its watch like this, before anything else, since the signals must be taken over before the process starts any thread:
+//
+//     let life = Lifeline.open(path, words)?
+//     defer life.close()
+//     scope {
+//         let watcher = fork { life.keep_watch() }
+//         defer std.tasks.Task.cancel(move watcher)
+//         life.wait_for_watch()
+//         the_command(life)?
+//     }
+//
+// Everything the command writes, its answer included, belongs inside `the_command`. The watch sleeps in the kernel, so it takes no thread's share of the work, and it ends with the command. A command that was given no lifeline runs the same way with nothing watching it.
+//
+// A command whose output must land whole or not at all makes that change inside [`Lifeline.commit`], which the watch never cuts short, and marks it done there with [`Commit.done`]. A command that writes into a staging directory first names it with [`Lifeline.stage`], and a stop before the commit deletes it and the lock file beside it. A command with more to write after its commit says so beforehand with [`Lifeline.finish_after_commit`]: a stop that finds the commit done then ends nothing, and the process ends as the command ends it.
+//
+// The lock a commit holds is the only one here, and nothing that holds it waits for another thread. A commit inside a commit is a mistake that stops the program.
+namespace ams_sweep
+
+/// How the process exits when its lifeline closes or a stop signal arrives.
+pub const LIFELINE_EXIT: i32 = 3
+
+/// What the line of a stop that the command outlives begins with, in place of `ams-sweep: `, since it is no error. `engine/review/snapshot_exec.py` waits longer for a process that says it.
+priv const FINISHING: str = "finishing: "
+
+/// How often a staging directory's deletion is tried, ten milliseconds apart: a file the command was creating as the directory was renamed can still land in it, and the deletion that meets it fails.
+priv const DELETE_ATTEMPTS: u64 = 100
+
+/// How long the watch sleeps at a time where the kernel cannot wake it.
+priv const ASK_AGAIN_NS: u64 = 10000000
+
+priv const SIGNALS_TOKEN: std.sys.Token = std.sys.Token { raw: 0 }
+priv const LIFELINE_TOKEN: std.sys.Token = std.sys.Token { raw: 1 }
+
+/// What stops a command.
+@derive(Copy, Eq)
+pub enum StopCause {
+    /// Every write end of the lifeline has closed.
+    Lifeline,
+    Signal { number: i32 },
+}
+
+/// The lifeline and the stop signals, waited for together. Each of the two is told of once, and when both are there the one that came first is told of first.
+pub linear struct StopWatch {
+    priv signals: StopSignals,
+    /// The lifeline's descriptor, or -1 for a command that was given none.
+    priv lifeline: i32,
+    priv queue: std.sys.Poller,
+    priv events: Vec<std.sys.PollEvent>,
+    priv signal_told: bool,
+    priv lifeline_told: bool,
+    /// Whether the kernel wakes the watch for the lifeline.
+    priv lifeline_queued: bool,
+    /// Whether only a read tells that the lifeline has closed. Nothing on macOS wakes for the end of a named pipe or tells of it, so one is read without waiting, time and again.
+    priv lifeline_silent: bool,
+}
+
+/// How many names the pipe has that a descriptor reads from, or None when it reads from no pipe and on Linux. Only a named pipe has any.
+priv fn pipe_names(fd: i32) -> Option<u64> needs { Posix } {
+    if std.os.linux() { return .None }
+    // `struct stat`: the mode is in bytes 4 and 5, the number of links in bytes 6 and 7.
+    let about: [u64; 18] = [0; 18]
+    let asked = try Posix.fstat(fd, mut about)
+    if asked.is_ok() && (about[0] >> 32) & 0o170000 == 0o010000 { .Some(about[0] >> 48) } else { .None }
+}
+
+/// Takes the stop signals over and opens the lifeline. It must run before the process starts any thread.
+pub fn StopWatch.open(path: Option<str>) -> StopWatch needs { Posix, std.sys.Host } fails { SweepError } {
+    let signals = StopSignals.block()?
+    let lifeline: i32 = -1
+    let silent = false
+    if path is .Some(named) {
+        lifeline = open_file(named, std.os.O_RDONLY, 0) catch { std.os.Errno { code } => fail sweep_failure("--lifeline=$named: ${errno_text(std.os.Errno { code })}") }
+        // A read that does not wait is a property of the open file, which a path under `/dev/fd` shares with the caller, so it is asked for only where nothing else tells of the end.
+        let asks = match pipe_names(lifeline) {
+            .Some(names) => names > 0,
+            .None => !named.starts_with("/dev/fd/"),
+        }
+        if asks {
+            let flags = Posix.fcntl(lifeline, std.os.F_GETFL, 0) ?? 0
+            silent = (try Posix.fcntl(lifeline, std.os.F_SETFL, flags | std.os.O_NONBLOCK)).is_ok()
+        }
+    }
+    let woken = false
+    let queued = try {
+        let queue = std.sys.Poll.open()?
+        std.sys.Poll.register(mut queue, signals.fd, SIGNALS_TOKEN, std.sys.Interest.of(.Readable))?
+        if lifeline >= 0 && !silent { woken = (try std.sys.Poll.register(mut queue, lifeline, LIFELINE_TOKEN, std.sys.Interest.of(.Readable))).is_ok() }
+        queue
+    }
+    match move queued {
+        .Ok(queue) => StopWatch { signals, lifeline, queue, events: [], signal_told: false, lifeline_told: false, lifeline_queued: woken, lifeline_silent: silent },
+        .Err(error) => fail sweep_failure("the stop signals cannot be waited for: ${ams_kernel.io_text(error.kind)}"),
+    }
+}
+
+/// What the kernel says of a descriptor now, as `poll` tells it.
+priv fn poll_now(fd: i32) -> i16 needs { Posix } {
+    let asked: [std.os.PollFd; 1] = [std.os.PollFd { fd, events: std.os.POLLIN, revents: 0 }]
+    let ready = Posix.poll(mut asked, std.ffi.CNfds.from_u64(1), 0) ?? 0
+    if ready > 0 { asked[0].revents } else { 0 }
+}
+
+/// Whether every write end of the pipe a descriptor reads from has closed.
+pub fn hung_up(fd: i32) -> bool needs { Posix } { poll_now(fd) & std.os.POLLHUP != 0 }
+
+/// The descriptors that are readable once there is something to take: the stop signals', and the lifeline's, or -1 for none. A signal that had arrived before the watch was opened makes neither readable, so whoever waits for them takes first.
+pub fn StopWatch.descriptors(watch: StopWatch) -> (i32, i32) { (watch.signals.fd, watch.lifeline) }
+
+/// Whether the lifeline has closed, though the watch may not have told of it yet.
+pub fn StopWatch.is_cut(watch: StopWatch) -> bool needs { Posix } {
+    if !watch.lifeline_silent { return watch.lifeline >= 0 && hung_up(watch.lifeline) }
+    let passed: [u8; 64] = [0; 64]
+    (Posix.read(watch.lifeline, mut passed) ?? 1) == 0
+}
+
+/// The next cause to stop that is there already, or None. It never waits.
+pub fn StopWatch.take(mut watch: StopWatch) -> Option<StopCause> needs { Posix, std.sys.Poll } {
+    let _ = try std.sys.Poll.wait(mut watch.queue, mut watch.events, .Some(0))
+    // The kernel lists what is ready in the order it became so. Where it does not tell of the lifeline, the end counts as the first.
+    if !watch.lifeline_silent && !watch.events.is_empty() && watch.events[0].token == SIGNALS_TOKEN && watch.take_signal() is .Some(cause) { return .Some(cause) }
+    if watch.take_end() is .Some(cause) { return .Some(cause) }
+    watch.take_signal()
+}
+
+/// The stop signal that has arrived, the first time it is asked for.
+priv fn StopWatch.take_signal(mut watch: StopWatch) -> Option<StopCause> needs { Posix, std.sys.Poll } {
+    if watch.signal_told { return .None }
+    let .Some(number) = watch.signals.take() else { return .None }
+    watch.signal_told = true
+    let _ = try std.sys.Poll.deregister(mut watch.queue, watch.signals.fd)
+    .Some(.Signal { number })
+}
+
+/// The lifeline's end once it has come, the first time it is asked for.
+priv fn StopWatch.take_end(mut watch: StopWatch) -> Option<StopCause> needs { Posix, std.sys.Poll } {
+    while watch.lifeline >= 0 && !watch.lifeline_told && (watch.lifeline_silent || poll_now(watch.lifeline) != 0) {
+        let passed: [u8; 64] = [0; 64]
+        let read = try Posix.read(watch.lifeline, mut passed)
+        if read is .Ok(count) && count > 0 { continue }
+        if watch.lifeline_silent && read is .Err(error) && (error.code == std.os.EAGAIN || error.code == std.os.EINTR) { break }
+        watch.lifeline_told = true
+        if watch.lifeline_queued { let _ = try std.sys.Poll.deregister(mut watch.queue, watch.lifeline) }
+        return .Some(.Lifeline)
+    }
+    .None
+}
+
+/// How long to wait for [`StopWatch.descriptors`] before taking again, where a wait on them does not tell of everything: a named pipe's end is found only by a read.
+pub fn StopWatch.asks_again(watch: StopWatch) -> Option<u64> { if watch.lifeline_silent && !watch.lifeline_told { .Some(ASK_AGAIN_NS) } else { .None } }
+
+/// Waits for the next cause to stop. None once the scope of the task that waits is cancelled.
+pub fn StopWatch.next(mut watch: StopWatch) -> Option<StopCause> needs { Posix, std.sys.Poll, std.sys.Clock } {
+    loop {
+        if watch.take() is .Some(cause) { return .Some(cause) }
+        if std.tasks.scope_cancelled() { return .None }
+        let asleep: Option<u64> = if watch.lifeline >= 0 && !watch.lifeline_told && !watch.lifeline_queued { .Some(ASK_AGAIN_NS) } else { .None }
+        let woke = try std.sys.Poll.wait(mut watch.queue, mut watch.events, asleep)
+        if woke.is_err() { std.sys.Clock.sleep(std.time.millis(10)) }
+        continue
+    }
+}
+
+pub fn StopWatch.close(move watch: StopWatch) needs { Posix, std.sys.Poll } {
+    let StopWatch { signals, lifeline, queue, .. } = watch
+    let _ = try std.sys.Poll.close(mut queue)
+    let _ = Posix.close(signals.fd)
+    if lifeline >= 0 { let _ = Posix.close(lifeline) }
+}
+
+/// Where a command stands with its commit.
+pub struct Commit {
+    priv staged: Option<str>,
+    priv is_done: bool,
+    priv finishes: bool,
+}
+
+/// Marks the commit done, so that a stop after it says the output landed.
+pub fn Commit.done(mut commit: Commit) { commit.is_done = true }
+
+/// Takes the staging directory's name back, once the directory has another or is deleted.
+pub fn Commit.unstage(mut commit: Commit) { commit.staged = .None }
+
+/// What the last line of a stopped process says: the command, and what a stop before its commit and one after it leave.
+pub struct StopWords {
+    pub command: str,
+    pub before: str,
+    pub after: str,
+}
+
+/// What a command shares with the watch over it.
+pub struct Lifeline {
+    priv commit: Mutex<Commit>,
+    priv words: StopWords,
+    /// Hands the watch to the task that keeps it. A command that nothing watches puts nothing in it.
+    priv hand: std.sync.Channel<StopWatch>,
+    priv kept: std.sync.Latch,
+}
+
+priv fn bare_lifeline(words: StopWords) -> Lifeline {
+    Lifeline { commit: Mutex.new(Commit { staged: .None, is_done: false, finishes: false }), words: words.clone(), hand: std.sync.Channel.new(1), kept: std.sync.Latch.new(1) }
+}
+
+/// Takes the stop signals over and opens the lifeline at `path`, or, without one, makes the lifeline of a command that nothing watches.
+pub fn Lifeline.open(path: Option<str>, words: StopWords) -> Lifeline needs { Posix, std.sys.Host, std.tasks.Tasks } fails { SweepError } {
+    let life = bare_lifeline(words)
+    if path.is_some() {
+        errdefer life.close()
+        if std.tasks.Tasks.carrier_limit() < 2 { fail sweep_failure("no thread can be started to watch the lifeline") }
+        hand_over(life.hand, StopWatch.open(path)?)
+    }
+    std.sync.Channel.close(life.hand)
+    life
+}
+
+/// The lifeline of a command that nothing watches.
+pub fn Lifeline.unwatched() -> Lifeline {
+    let life = bare_lifeline(StopWords { command: "", before: "", after: "" })
+    std.sync.Channel.close(life.hand)
+    life
+}
+
+pub fn Lifeline.close(move life: Lifeline) needs { Posix, std.sys.Poll } {
+    let Lifeline { commit, hand, .. } = life
+    let _ = Mutex.into_inner(move commit)
+    hand.close_drain() { move left => StopWatch.close(move left) }
+}
+
+priv fn hand_over(hand: std.sync.Channel<StopWatch>, move watch: StopWatch) needs { Posix, std.sys.Poll } {
+    match move hand.send(move watch) {
+        .Ok(_) => {},
+        .Err(refused) => match move refused {
+            .Closed { item } => item.close(),
+            .Full { item } => item.close(),
+        },
+    }
+}
+
+/// Keeps the watch until the scope of its task is cancelled. It returns at once for a command that nothing watches.
+pub fn Lifeline.keep_watch(life: Lifeline) needs { Posix, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
+    let handed = try life.hand.recv()
+    life.kept.count_down()
+    match move handed {
+        .Ok(watch) => {
+            while watch.next() is .Some(cause) { life.stop_for(cause) }
+            watch.close()
+        },
+        .Err(_) => {},
+    }
+}
+
+/// Waits until the watch is kept. A command that starts before that could keep every thread busy and leave none to watch it.
+pub fn Lifeline.wait_for_watch(life: Lifeline) { life.kept.wait() }
+
+/// Names the staging directory a stop before the commit deletes.
+pub fn Lifeline.stage(life: Lifeline, directory: str) { life.commit.with { mut commit => commit.staged = .Some(directory.clone()) } }
+
+/// Says, before the commit, that the command has work to finish after it.
+pub fn Lifeline.finish_after_commit(life: Lifeline) { life.commit.with { mut commit => commit.finishes = true } }
+
+/// Runs a step that no stop cuts short, and answers what it does: a stop that arrives meanwhile waits for its end. A step that can fail answers a `Result`.
+pub fn Lifeline.commit<R: ?Discard>(life: Lifeline, step: (mut Commit) -> R from { step }) -> R { life.commit.with(step) }
+
+/// The lock file beside a staging directory, which the process that made the directory holds locked for its life.
+pub fn staging_lock_path(directory: str) -> str { "$directory.lock" }
+
+/// Deletes a staging directory and the lock file beside it. The directory is renamed first, so that the command, which names each file by its path, starts no more in it.
+priv fn delete_staged(directory: str) needs { Posix, std.sys.Fs, std.sys.Clock } {
+    let gone = "$directory.gone"
+    let doomed = if (try rename_file(directory, gone)).is_ok() { gone } else { directory.clone() }
+    for _ in 0..DELETE_ATTEMPTS {
+        if (try std.sys.Fs.remove_tree(doomed)).is_ok() { break }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    remove_file_quietly(staging_lock_path(directory))
+}
+
+/// Stops the process for a cause, or, once the commit of a command that finishes after it is done, only says that the command finishes first.
+priv fn Lifeline.stop_for(life: Lifeline, cause: StopCause) needs { Posix, std.sys.Fs, std.sys.Clock } {
+    let what = match cause {
+        .Lifeline => "the lifeline closed, so the caller is gone",
+        .Signal { number } => "${signal_name(number)} arrived",
+    }
+    life.commit.with { mut commit =>
+        if !(commit.is_done && commit.finishes) {
+            if commit.staged is .Some(directory) { delete_staged(directory) }
+            write_err("ams-sweep: ${life.words.command}: $what; ${if commit.is_done { life.words.after } else { life.words.before }}\n")
+            Posix.exit_now(LIFELINE_EXIT)
+        }
+    }
+    write_err("$FINISHING${life.words.command}: $what; ${life.words.after}\n")
+}

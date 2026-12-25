@@ -1,0 +1,524 @@
+namespace ams_sweep
+
+/// A stand-in that answers as `sweep-font` does for a run whose every unit shapes one text a symbol.
+priv const ANSWERER: str = "config=default; n=2\nfor a; do case \"$$a\" in --config=*) config=\"$${a#--config=}\";; --last=*) n=1;; esac; done\necho \"[p] shaped $$n\" >&2\nprintf '{\"config\":\"%s\",\"sequences\":%s,\"shaping_runs\":%s,\"divergences_by_kind\":{},\"first_seen\":{},\"exemplars\":[],\"modes\":[]}' \"$$config\" \"$$n\" \"$$n\"\n"
+
+/// A stand-in that records its process id and sleeps.
+priv const SLEEPER: str = "echo $$$$ >> \"$${0%/*}/pids\"\nexec sleep 60\n"
+
+/// Writes the request of a run over the symbols a and b, whose every unit is the shell script `body`.
+priv fn write_run(directory: str, body: str, jobs: u64) -> str needs { std.sys.Host, Posix } fails { SweepError } {
+    write_script("$directory/unit", "#!/bin/sh\n$body")?
+    write_script("$directory/facts.json", "{\"format\": \"ams-sweep-facts/2\", \"alphabet\": [97, 98]}")?
+    "{\"format\": \"ams-sweep-run-request/2\", \"driver\": \"conform\", \"spec\": \"unread.json\", \"facts\": \"$directory/facts.json\", \"font\": \"f.otf\", \"summary\": \"$directory/summary.json\", \"jobs\": $jobs, \"memo_windows\": null, \"settlement_flags\": [], \"report_seconds\": null, \"relink_lock\": \"$directory/relink.lock\", \"unit_program\": \"$directory/unit\", \"configs\": ${configs_text("")}, \"overlay_max_length\": 1, \"cosmetic_max_length\": 1, \"combined_max_length\": 5, \"texts\": ${exhaustive_text(1, "")}}"
+}
+
+/// Whether a file is there.
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } {
+    let found: Option<std.sys.Stat> = try std.sys.Fs.lstat(path)
+    found.is_some()
+}
+
+/// Whether every process whose id a file lists has ended.
+priv fn all_ended(path: str) -> bool needs { std.sys.Host, Posix } fails { SweepError } {
+    let every = true
+    for line in read_text_input(path)?.trim().split("\n") {
+        let pid: Option<i64> = try std.num.parse_i64(line)
+        every = every && Posix.kill((pid ?? 1).to_i32(), 0) != 0
+    }
+    every
+}
+
+/// Writes a file that can be run.
+priv fn write_script(path: str, text: str) needs { std.sys.Host, Posix } fails { SweepError } {
+    replace_bytes(path, "$path.new", false, std.bytes.of_str(text))?
+    let marked = start_unit("/bin/chmod", ["755", path.clone()], false)?
+    close_unit(marked)
+    wait_exit(marked.pid)?
+    let _ = reap(marked.pid)?
+}
+
+/// Runs a request to its answer. `lifeline` is the caller's, if it has one.
+priv fn ending_of(source: str, lifeline: Option<str>) -> str needs { std.sys.Host, Posix } fails { SweepError } {
+    let watch = StopWatch.open(lifeline)?
+    let ran = try run_watched(source, mut watch)
+    watch.close()
+    match ran {
+        .Ok(answer) => answer,
+        .Err(RunEnd.Failed { message }) => message,
+        .Err(RunEnd.Stopped { cause }) => stop_line(cause, false),
+    }
+}
+
+priv fn run_watched(source: str, mut watch: StopWatch) -> str needs { std.sys.Host, Posix } fails { RunEnd } {
+    let request = parse_run_request(source) catch { SweepError { message } => fail RunEnd.Failed { message } }
+    let work = cut_request(request) catch { SweepError { message } => fail RunEnd.Failed { message } }
+    run_units_and_publish(request, work, mut watch)?
+}
+
+test "a run whose units answer writes its summary and gives each configuration's counts and peaks" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let answer = ending_of(write_run(scratch.path().clone(), ANSWERER, 3)?, .None)?
+        let doc = ams_kernel.parse_json(answer) catch { ams_kernel.JsonError { .. } => fail sweep_failure(answer) }
+        assert doc.text(field_of(doc, doc.root, "units")) == "15" && doc.text(field_of(doc, doc.root, "width")) == "3"
+        assert json_line(doc, field_of(doc, doc.root, "summary")) == "{\"sequences\":2,\"shaping_runs\":18,\"divergences\":0,\"pass\":true,\"notes\":[]}"
+        let peaks = field_of(doc, doc.root, "peaks")
+        assert doc.len(peaks) == 9 && doc.key(peaks, 6) == "ss10"
+        for at in 0..9 { assert doc.text(doc.value(peaks, at)) != "0" }
+        assert read_text_input("${scratch.path()}/summary.json")?.starts_with("{\n  \"font\": \"f.otf\",\n  \"sequences\": 2,")
+    }
+}
+
+test "a unit that fails ends the others and is named with its lines" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let body = "case \"$$*\" in *--config=ss06+ss07*) while ! [ -s \"$${0%/*}/pids\" ]; do sleep 0.01; done; echo boom >&2; echo again >&2; exit 4;; esac\n$SLEEPER"
+        assert ending_of(write_run(at, body, 3)?, .None)? == "unit 3 of 15 (ss06+ss07, swept whole): the sweep binary exited 4 on sweep-font: boom\nagain"
+        assert all_ended("$at/pids")?
+        assert !is_there("$at/summary.json")
+    }
+}
+
+test "a unit that complains, answers too few texts or cannot start fails the run" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        assert ending_of(write_run(at, "echo a complaint >&2\n$ANSWERER", 1)?, .None)? == "unit 1 of 15 (ss10, swept whole): the sweep binary wrote to stderr on a clean exit: a complaint"
+        assert ending_of(write_run(at, ANSWERER.replace("n=2", "n=1"), 2)?, .None)? == "conformance sweep[ss10]: its units shaped 1 texts, not the 2 of every length it sweeps"
+        let missing = write_run(at, ANSWERER, 1)?.replace("$at/unit", "$at/none")
+        assert ending_of(missing, .None)? == "unit 1 of 15 (ss10, swept whole): $at/none: No such file or directory (os error 2)"
+        assert !is_there("$at/summary.json")
+    }
+}
+
+test "a closed lifeline ends a run with its units, before a failure and before the summary" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let stopped = "ams-sweep: sweep-run: the lifeline closed, so the caller is gone, every unit's process killed — nothing written\n"
+        let source = write_run(at, SLEEPER, 3)?
+        let line = UnitLifeline.open()?
+        let watched = line.path()
+        let ending = scope {
+            let caller = fork { close_once_listed(line.write, "$at/pids", 6) }
+            let told = try ending_of(source, .Some(watched.clone()))
+            caller.join_ok()
+            told
+        }
+        assert ending? == stopped
+        assert all_ended("$at/pids")?
+        // The null device reads as a lifeline that has closed.
+        let watch = StopWatch.open(.Some("/dev/null"))?
+        let failed = failed_or_stopped(mut watch, "the request is not JSON")
+        assert failed is .Stopped { cause: .Lifeline } && failed_or_stopped(mut watch, "boom") is .Failed { message: "boom" }
+        watch.close()
+        let late = StopWatch.open(.Some("/dev/null"))?
+        let published = try publish_summary("$at/summary.json", "{}\n", mut late)
+        late.close()
+        assert published is .Err(RunEnd.Stopped { cause: .Lifeline }) && !is_there("$at/summary.json")
+    }
+}
+
+/// Closes a descriptor once a file is at least so long.
+priv fn close_once_listed(fd: i32, path: str, length: u64) needs { std.sys.Fs, std.sys.Clock, Posix } {
+    loop {
+        let found: Option<std.sys.Stat> = try std.sys.Fs.lstat(path)
+        if found is .Some(entry) && entry.len >= length { break }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    let _ = Posix.close(fd)
+}
+
+test "a build that holds the relink lock keeps every unit from starting" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let source = write_run(at, "echo x >> \"$${0%/*}/began\"\n$ANSWERER", 3)?
+        let kept = std.sync.Latch.new(1)
+        let early = std.sync.Atomic.new(false)
+        let answer = scope {
+            let build = fork { hold_a_while("$at/relink.lock", "$at/began", kept, early) }
+            kept.wait()
+            let told = try ending_of(source, .None)
+            build.join_ok()
+            told
+        }
+        assert answer?.starts_with("{\"format\":\"ams-sweep-run/1\"")
+        assert !early.load(.SeqCst) && read_text_input("$at/began")?.len() == 30
+    }
+}
+
+/// Holds the relink lock as a build does, and notes whether a unit began meanwhile.
+priv fn hold_a_while(lock: str, began: str, kept: std.sync.Latch, early: Atomic<bool>) needs { std.sys.Fs, std.sys.Clock, Posix } {
+    let taken = try hold_lock(lock) { => {} }
+    kept.count_down()
+    match move taken {
+        .Ok(held) => {
+            std.sys.Clock.sleep(std.time.millis(150))
+            early.store(is_there(began), .SeqCst)
+            held.release()
+        },
+        .Err(_) => early.store(true, .SeqCst),
+    }
+}
+
+test "a summary that holds the same bytes is kept as it was" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let path = "${scratch.path()}/summary.json"
+        write_unless_equal(path, "{}\n")?
+        let first = std.sys.Fs.lstat(path)?
+        write_unless_equal(path, "{}\n")?
+        assert std.sys.Fs.lstat(path)?.inode == first.inode
+        write_unless_equal(path, "[]\n")?
+        assert std.sys.Fs.lstat(path)?.inode != first.inode && read_text_input(path)? == "[]\n" && std.sys.Fs.list(scratch.path())?.len() == 1
+    }
+}
+
+test "the command line takes a request, a lifeline and a plan" {
+    let command = plan_sweep_run(["-", "--lifeline=/dev/fd/5", "--plan"])
+    assert command is .Some(asked) && asked.request == "-" && asked.lifeline == .Some("/dev/fd/5") && asked.plan
+    let refused: Vec<Vec<str>> = [[], ["a", "b"], ["a", "--lifeline="], ["a", "--plan", "--plan"], ["a", "--jobs=4"]]
+    for line in refused { assert plan_sweep_run(line).is_none() }
+}
+
+test "a stop is told with what it left undone and ends the process with its own status" {
+    assert stop_line(.Signal { number: 15 }, false) == "ams-sweep: sweep-run: stopped by signal 15, every unit's process killed — nothing written\n"
+    assert stop_line(.Lifeline, true) == "ams-sweep: sweep-run --plan: the lifeline closed, so the caller is gone — nothing planned\n"
+    assert stop_status(.Signal { number: 2 }) == 130 && stop_status(.Lifeline) == 3
+}
+
+test "a unit's lines are read across its writes, and a long one is cut with what was left out" {
+    let output = UnitOutput.new()
+    output.take_errors(b"[p] shaped 3\n[p] sha")
+    assert output.shaped == 3
+    output.take_errors(b"ped 12\n\nlast")
+    assert output.shaped == 12 && output.errors.joined() == ""
+    output.finish_errors()
+    assert output.errors.joined() == "\nlast"
+    let long = UnitOutput.new()
+    for _ in 0..3 { long.take_errors(Vec.filled(2000, b"x"[0])) }
+    long.take_errors(b"\n")
+    assert long.errors.joined().ends_with("x [… 1904 bytes left out]") && long.errors.joined().len() == 4096 + " [… 1904 bytes left out]".len()
+}
+
+test "a failure keeps its first and its last lines and counts those between" {
+    let errors = ErrorLines.new()
+    assert errors.is_empty()
+    for at in 0..138 { errors.push("line $at") }
+    let lines: Vec<str> = []
+    for line in errors.joined().split("\n") { lines.push(line.clone()) }
+    assert lines.len() == 129 && lines[0] == "line 0" && lines[63] == "line 63" && lines[64] == "[… 10 lines left out …]" && lines[65] == "line 74" && lines[128] == "line 137"
+}
+
+test "an answer is kept to its ceiling" {
+    let output = UnitOutput.new()
+    let piece: Vec<u8> = Vec.filled(1 << 20, 'a')
+    for _ in 0..16 { output.take_answer(piece) }
+    assert output.answer.len() == 16777216 && !output.past_ceiling
+    output.take_answer(b"b")
+    assert output.answer.len() == 16777216 && output.past_ceiling
+}
+
+/// Forgets a stop signal that is held back, so that the next watch does not find it, and gives the signal its usual effect, which a shell takes from a job it starts in the background.
+priv fn forget_signal(number: i32) needs { Posix } {
+    let _ = Posix.signal(number, std.os.SIG_IGN)
+    let _ = Posix.signal(number, std.os.SIG_DFL)
+}
+
+/// The number of lines in a file, 0 when it is not there.
+priv fn line_count(path: str) -> u64 needs { std.sys.Fs } {
+    let read: Option<str> = try std.sys.Fs.read_text(path)
+    let count: u64 = 0
+    if read is .Some(text) { for byte in std.bytes.of_str(text) { if byte == '\n' { count += 1 } } }
+    count
+}
+
+test "a unit that a signal kills fails the run with the signal's number" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let body = "case \"$$* \" in *'--config=ss06 '*) while ! [ -s \"$${0%/*}/pids\" ]; do sleep 0.01; done; kill -9 $$$$;; esac\n$SLEEPER"
+        assert ending_of(write_run(at, body, 2)?, .None)? == "unit 2 of 15 (ss06, swept whole): the sweep binary exited -9 on sweep-font: "
+        assert all_ended("$at/pids")? && line_count("$at/pids") == 1 && !is_there("$at/summary.json")
+    }
+}
+
+test "each stop signal ends a run with its units, and the run tells its number" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        for (name, number) in [("HUP", std.os.SIGHUP), ("INT", std.os.SIGINT), ("TERM", std.os.SIGTERM)] {
+            let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+            defer scratch.close()?
+            let at = scratch.path().clone()
+            forget_signal(number)
+            // The third unit sends the signal once all three are listed.
+            let body = "echo $$$$ >> \"$${0%/*}/pids\"\ncase \"$$*\" in *--config=ss06+ss07*) while [ \"$$(wc -l < \"$${0%/*}/pids\")\" -lt 3 ]; do sleep 0.01; done; kill -$name $$PPID;; esac\nexec sleep 60\n"
+            assert ending_of(write_run(at, body, 3)?, .None)? == "ams-sweep: sweep-run: stopped by signal $number, every unit's process killed — nothing written\n"
+            assert line_count("$at/pids") == 3 && all_ended("$at/pids")? && !is_there("$at/summary.json")
+            forget_signal(number)
+        }
+    }
+}
+
+test "a unit's failure waits for the stop that ended the unit too" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        // As when a whole process group is sent the signal: the units end first, and the signal reaches the driver after them.
+        let source = write_run(scratch.path().clone(), "(sleep 0.15; kill -TERM $$PPID) > /dev/null 2>&1 &\nexit 1\n", 1)?
+        assert ending_of(source, .None)? == "ams-sweep: sweep-run: stopped by signal 15, every unit's process killed — nothing written\n"
+        // A signal that is there by the time a step fails is what the step yields to.
+        forget_signal(std.os.SIGTERM)
+        let _ = Posix.kill(std.sys.Process.pid().to_i32(), std.os.SIGTERM)
+        let watch = StopWatch.open(.None)?
+        assert failed_or_stopped(mut watch, "boom") is .Stopped { cause: .Signal { number: 15 } }
+        watch.close()
+        forget_signal(std.os.SIGTERM)
+        let quiet = StopWatch.open(.None)?
+        assert failed_or_stopped(mut quiet, "boom") is .Failed { message: "boom" }
+        quiet.close()
+    }
+}
+
+test "a request that does not read yields to a lifeline that has closed, in a run and in a plan" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let short = "${scratch.path()}/short.json"
+        replace_bytes(short, "$short.new", false, b"{\"format\": \"ams-sweep-run-request/2\", ")?
+        for path in [short, "${scratch.path()}/none.json"] {
+            for plan in [false, true] {
+                let command = RunCommand { request: path.clone(), lifeline: .None, plan }
+                let cut = StopWatch.open(.Some("/dev/null"))?
+                let stopped = try finish_command(command, try read_and_cut(command), mut cut)
+                cut.close()
+                assert stopped is .Err(RunEnd.Stopped { cause: .Lifeline })
+                let open = StopWatch.open(.None)?
+                let failed = try finish_command(command, try read_and_cut(command), mut open)
+                open.close()
+                assert failed is .Err(RunEnd.Failed { .. })
+            }
+        }
+    }
+}
+
+test "a stop after the summary is written leaves the run its answer" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        forget_signal(std.os.SIGTERM)
+        let maker = start_unit("mkfifo", ["$at/counts"], false)?
+        close_unit(maker)
+        wait_exit(maker.pid)?
+        assert reap(maker.pid)? is .Some(made) && made.returncode == 0
+        let request = "$at/request.json"
+        replace_bytes(request, "$request.new", false, std.bytes.of_str(write_run(at, ANSWERER, 3)?))?
+        // The run waits at the counts file, a named pipe, from the summary's write until this reads it, which is once the signal is sent.
+        let sender = start_unit("sh", ["-c", "while ! [ -e \"$$0/summary.json\" ]; do sleep 0.01; done; kill -TERM $$PPID; sleep 0.05; cat \"$$0/counts\"", at.clone()], false)?
+        let (status, printed, _) = provide { std.sys.Stdio.Capture, std.sys.Env.Fixed(std.sys.Env.snapshot().set(OUTPUT_COUNTS_ENV, "$at/counts")?) } { captured_run(["sweep-run", request.clone()], b"") }
+        let counted = drain_pipe(sender.stdout)?
+        assert drain_pipe(sender.stderr)? == ""
+        wait_exit(sender.pid)?
+        assert reap(sender.pid)? is .Some(sent) && sent.returncode == 0
+        // The signal did come.
+        let watch = StopWatch.open(.None)?
+        assert watch.take() == .Some(.Signal { number: std.os.SIGTERM })
+        watch.close()
+        forget_signal(std.os.SIGTERM)
+        assert status == 0 && std.text.from_utf8(printed)?.starts_with("{\"format\":\"ams-sweep-run/1\"") && counted == "changed\t${read_text_input("$at/summary.json")?.len()}\n"
+    }
+}
+
+test "a stop while a build holds the relink lock ends a run that has started nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        forget_signal(std.os.SIGTERM)
+        let source = write_run(at, SLEEPER, 3)?
+        let build = hold_lock("$at/relink.lock") { => {} }?
+        let sender = start_unit("sh", ["-c", "sleep 0.2; kill -TERM $$PPID"], false)?
+        let ending = try ending_of(source, .None)
+        build.release()
+        close_unit(sender)
+        wait_exit(sender.pid)?
+        let _ = reap(sender.pid)?
+        forget_signal(std.os.SIGTERM)
+        assert ending? == "ams-sweep: sweep-run: stopped by signal 15, every unit's process killed — nothing written\n"
+        assert !is_there("$at/pids") && !is_there("$at/summary.json")
+    }
+}
+
+/// Once `count` units are listed, notes whether a build could take the relink lock at once, and closes a descriptor.
+priv fn build_while_listed(fd: i32, at: str, count: u64, free: Atomic<bool>) needs { std.sys.Fs, std.sys.Clock, Posix } {
+    while line_count("$at/pids") < count { std.sys.Clock.sleep(std.time.millis(5)) }
+    let waited = std.sync.Atomic.new(false)
+    let taken = try hold_lock("$at/relink.lock") { => waited.store(true, .SeqCst) }
+    if move taken is .Ok(held) {
+        free.store(!waited.load(.SeqCst), .SeqCst)
+        held.release()
+    }
+    let _ = Posix.close(fd)
+}
+
+test "a build can take the relink lock while units run" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let source = write_run(at, "echo $$$$ >> \"$${0%/*}/pids\"\nexec sleep 2\n", 3)?
+        let line = UnitLifeline.open()?
+        let watched = line.path()
+        let free = std.sync.Atomic.new(false)
+        let ending = scope {
+            let build = fork { build_while_listed(line.write, at, 3, free) }
+            // A lock that the units held would be free only once they had ended.
+            let told = try ending_of(source, .Some(watched.clone()))
+            build.join_ok()
+            told
+        }
+        assert ending?.starts_with("ams-sweep: sweep-run: the lifeline closed") && free.load(.SeqCst)
+        let _ = Posix.close(line.read)
+    }
+}
+
+test "a request for a driver that is neither conform nor deep is refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let source = write_run(scratch.path().clone(), ANSWERER, 1)?.replace("\"driver\": \"conform\"", "\"driver\": \"other\"")
+        assert ending_of(source, .None)? == "the request's driver is neither conform nor deep"
+    }
+}
+
+/// A stand-in that lists the descriptors it was started with, and says whether its lifeline is one of them.
+priv const LISTER: str = "fds=''\nfor f in /dev/fd/*; do fds=\"$$fds $${f##*/}\"; done\nfor a; do case \"$$a\" in --lifeline=/dev/fd/*) case \"$$fds \" in *\" $${a##*/} \"*) fds=\"$$fds held\";; esac;; esac; done\necho \"$$fds\" >> \"$${0%/*}/fds\"\n"
+
+test "no unit holds another unit's pipes, and each holds the lifeline it is told of" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let answer = ending_of(write_run(at, "$LISTER$ANSWERER", 1)?, .None)?
+        assert answer.starts_with("{\"format\":\"ams-sweep-run/1\"")
+        for _ in 0..4 { let _ = ending_of(write_run(at, "$LISTER$ANSWERER", 6)?, .None)? }
+        let sets: Vec<str> = []
+        for set in read_text_input("$at/fds")?.trim_end().split("\n") { sets.push(set.clone()) }
+        // The streams, the lifeline, the script as the shell reads it and the listed folder, whose numbers and order are the platform's.
+        assert sets.len() == 75 && sets[0].ends_with(" held") && sets[0].trim().split(" ").len() == 7
+        for stream in [" 0 ", " 1 ", " 2 "] { assert sets[0].contains(stream) }
+        for set in sets { assert set == sets[0] }
+    }
+}
+
+test "a unit that writes without end fails the run with its first and its last words" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let named = "unit 1 of 15 (ss10, swept whole): the sweep binary"
+        let lines: Vec<str> = []
+        for line in ending_of(write_run(at, "yes 'a line of the flood' | head -n 200000 >&2\nexit 1\n", 1)?, .None)?.split("\n") { lines.push(line.clone()) }
+        assert lines.len() == 129 && lines[0] == "$named exited 1 on sweep-font: a line of the flood" && lines[64] == "[… 199872 lines left out …]" && lines[128] == "a line of the flood"
+        let long = ending_of(write_run(at, "head -c 5000000 /dev/zero | tr '\\0' x >&2\nexit 1\n", 1)?, .None)?
+        assert long == "$named exited 1 on sweep-font: ${"x".repeat(4096)} [… 4995904 bytes left out]"
+        assert ending_of(write_run(at, "head -c 20000000 /dev/zero\n", 1)?, .None)? == "$named's answer on sweep-font passed 16777216 bytes, more than any answer holds"
+        assert !is_there("$at/summary.json")
+    }
+}
+
+test "a run whose process was started with SIGCHLD ignored reads how its units end" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let request = "${scratch.path()}/request.json"
+        replace_bytes(request, "$request.new", false, std.bytes.of_str(write_run(scratch.path().clone(), ANSWERER, 3)?))?
+        let _ = Posix.signal(std.os.SIGCHLD, std.os.SIG_IGN)
+        let (status, printed, _) = provide { std.sys.Stdio.Capture } { captured_run(["sweep-run", request], b"") }
+        assert Posix.signal(std.os.SIGCHLD, std.os.SIG_DFL) == std.os.SIG_DFL
+        assert status == 0 && std.text.from_utf8(printed)?.starts_with("{\"format\":\"ams-sweep-run/1\"")
+    }
+}
+
+test "each write of a summary is counted on the pass's counts file, which is never made" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let summary = "$at/summary.json"
+        assert OUTPUT_COUNTS_ENV == CORPUS_COUNTS_ENV
+        provide { std.sys.Env.Fixed(std.sys.Env.snapshot().set(OUTPUT_COUNTS_ENV, "$at/counts")?) } {
+            write_unless_equal(summary, "{}\n")?
+            assert !is_there("$at/counts")
+            unlink_file(summary)?
+            std.sys.write_text("$at/counts", "")?
+            write_unless_equal(summary, "{}\n")?
+            write_unless_equal(summary, "{}\n")?
+            write_unless_equal(summary, "[1]\n")?
+            unlink_file(summary)?
+            let linker = start_unit("ln", ["-s", "$at/elsewhere", summary.clone()], false)?
+            close_unit(linker)
+            wait_exit(linker.pid)?
+            let _ = reap(linker.pid)?
+            assert std.sys.Fs.lstat(summary)?.kind == .Symlink
+            write_unless_equal(summary, "[1]\n")?
+        }
+        assert read_text_input("$at/counts")? == "changed\t3\nkept\t3\nchanged\t4\nwritten\t4\n"
+        assert std.sys.Fs.lstat(summary)?.kind == .File && read_text_input(summary)? == "[1]\n" && !is_there("$at/elsewhere")
+    }
+}
+
+/// A stand-in whose units find something of their own by the last symbol, the first two at one rank, and of which the unit of the symbol a, which starts before that of b, ends after it.
+priv const FINDER: str = "config=default; n=2; last=0\nfor a; do case \"$$a\" in --config=*) config=\"$${a#--config=}\";; --last=*) n=1; last=\"$${a#--last=U+}\";; esac; done\nkinds=; first=; at=\ncase \"$$last\" in\n0061) sleep 0.15; kinds='\"gap\":2,\"kern\":1'; first='\"gap\":[1,0,1],\"kern\":[1,0,2]'; at=0;;\n0062) kinds='\"kern\":3'; first='\"kern\":[1,0,0]'; at=1;;\n*) sleep 0.05;;\nesac\necho \"$$config $$last\" >> \"$${0%/*}/order\"\n[ -z \"$$at\" ] || at=\"{\\\"text\\\":\\\"$$last\\\",\\\"position\\\":$$at,\\\"expected\\\":\\\"\\\",\\\"got\\\":\\\"\\\",\\\"kind\\\":\\\"kern\\\",\\\"length\\\":1,\\\"rank\\\":0}\"\nprintf '{\"config\":\"%s\",\"sequences\":%s,\"shaping_runs\":%s,\"divergences_by_kind\":{%s},\"first_seen\":{%s},\"exemplars\":[%s],\"modes\":[]}' \"$$config\" \"$$n\" \"$$n\" \"$$kinds\" \"$$first\" \"$$at\"\n"
+
+test "a run's results and summary are the same whichever unit ends first" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let told: Vec<str> = []
+        let summaries: Vec<str> = []
+        let orders: Vec<str> = []
+        for jobs in [1u64, 6] {
+            let at = "${scratch.path()}/$jobs"
+            make_directories(at)?
+            let answer = ending_of(write_run(at, FINDER, jobs)?, .None)?
+            let doc = ams_kernel.parse_json(answer) catch { ams_kernel.JsonError { .. } => fail sweep_failure(answer) }
+            told.push(json_line(doc, field_of(doc, doc.root, "results")))
+            summaries.push(read_text_input("$at/summary.json")?)
+            orders.push(read_text_input("$at/order")?)
+        }
+        assert orders[0] != orders[1] && told[0] == told[1] && summaries[0] == summaries[1]
+        assert told[0].contains("\"divergences_by_kind\":{\"kern\":4,\"gap\":2}")
+    }
+}
+
+test "a configuration whose units shape fewer or more texts than it has fails the run, in the words of its mode" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let conform = write_run(at, ANSWERER, 3)?
+        let triggered = conform.replace("\"driver\": \"conform\"", "\"driver\": \"deep\"").replace("\"triggers\": {}", "\"triggers\": {\"ss03\": [[98]]}")
+        assert ending_of(triggered, .None)? == "deep sweep[ss03]: its units shaped 2 texts, not the 1 of every length it sweeps that contain one of its trigger letters"
+        let pair = config_text("ss03+ss04", "combined", "\"ss03\", \"ss04\"", "\"ss03\", \"ss04\"")
+        let grouped = triggered.replace("\"ss03\": [[98]]", "\"ss03+ss04\": [[97], [98]]").replace(configs_text(""), configs_text(", $pair"))
+        assert ending_of(grouped, .None)? == "deep sweep[ss03+ss04]: its units shaped 2 texts, not the 0 of every length it sweeps that contain a letter of each of its trigger groups"
+        // A targeted unit is given its texts, and a stand-in answers one fewer than it is given.
+        lay_case("sweep-runs", at)?
+        write_script("$at/listed", "#!/bin/sh\nconfig=default\nfor a; do case \"$$a\" in --config=*) config=\"$${a#--config=}\";; esac; done\nn=$$(wc -l | tr -d ' ')\n[ \"$$config\" != ss03 ] || n=$$((n - 1))\nprintf '{\"config\":\"%s\",\"sequences\":%s,\"shaping_runs\":%s,\"divergences_by_kind\":{},\"first_seen\":{},\"exemplars\":[],\"modes\":[]}' \"$$config\" \"$$n\" \"$$n\"\n")?
+        let targeted = triggered.replace("unread.json", "$at/spec.json").replace("$at/unit", "$at/listed").replace(exhaustive_text(1, "\"ss03\": [[98]]"), "{\"kind\": \"targeted\", \"build\": \"$at/heads\", \"unit_texts\": 60}")
+        let told = ending_of(targeted, .None)?
+        assert told.starts_with("deep sweep[ss03]: its targeted units shaped ") && told.ends_with(" planned for it")
+        assert !is_there("$at/summary.json")
+    }
+}

@@ -1,0 +1,877 @@
+// Tests of the exchange between configurations: how each spells the letters a set changes, which rows a configuration sends, what a receiver takes in and refuses, and small exchanges run to their end.
+namespace ams_kernel
+
+/// A letter with an entry unlock for each of some sets, as a dump holds it, and with refuse records gated on other sets.
+priv fn letter_with(name: str, unlocked: [str], gated: [str]) -> (str, str) {
+    let rows: Vec<str> = []
+    for set in unlocked { rows.push(mapping([("feature", json_str(set)), ("entry", "\"x-height\""), ("exit", "null"), ("pairing", "null"), ("when", "null"), ("why", "null"), ("provenance", "null")])) }
+    let records: Vec<str> = []
+    for set in gated { records.push(record_json([("kind", "\"refuse\""), ("when", when_json([("feature", json_str(set))]))])) }
+    let unlocks = "[${std.text.join(rows, ",")}]"
+    let refuses = "[${std.text.join(records, ",")}]"
+    rune_json(name, [stance_json("sole", [("unlocks", unlocks)], [])], [("policy", policy_json([("refuse", refuses)]))])
+}
+
+/// A letter that settles differently at the start of a word, so that its rules keep the kinds of boundary on its left apart.
+priv fn letter_telling_boundaries(name: str) -> (str, str) {
+    let record = record_json([("kind", "\"prefer\""), ("mode", "\"absolute\""), ("cell", mapping([("exit", "\"none\"")])), ("when", when_json([("word", "\"initial\"")]))])
+    rune_json(name, [stance_json("sole", [], [])], [("policy", policy_json([("prefer", "[$record]")]))])
+}
+
+/// ·Pea, ·Tea, ·May and ·It, of which `ss03` changes ·May.
+priv fn may_index() -> Index {
+    index_of_dump(dump_json([letter_with("qsPea", [], []), letter_with("qsTea", [], []), letter_with("qsMay", ["ss03"], []), letter_with("qsIt", [], [])], true, []))
+}
+
+/// Configurations with these tokens.
+priv fn under(index: Index, tokens: [str]) -> Vec<Configuration> {
+    let out: Vec<Configuration> = []
+    for token in tokens {
+        let features: Vec<Sym> = []
+        if token != "default" { for name in token.split("+") { features.push(known_sym(index, name)) } }
+        out.push(Configuration { token: token.clone(), features })
+    }
+    out
+}
+
+/// A row as its six labels and its outcome, from a text of the labels it names and the outcome after an arrow. The slots past the last label are open.
+priv fn window(text: str) -> Vec<str> {
+    let parts = text.split(" -> ")
+    let out = parts[0].split(" ")
+    while out.len() < 6 { out.push(NA_LABEL.clone()) }
+    out.push(parts[1].clone())
+    assert out.len() == 7
+    out
+}
+
+/// The rows of one left before the edge of the text and each glyph a boundary there stands for.
+priv fn at_the_edge(input: str, left: str, before: [str], outcome: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for boundary in [EDGE_LABEL, SPACE_LABEL, NAMER_DOT_LABEL, ZWNJ_LABEL] {
+        let row: Vec<str> = [input.clone(), left.clone()]
+        for label in before { row.push(label.clone()) }
+        row.push(boundary.clone())
+        while row.len() < 6 { row.push(NA_LABEL.clone()) }
+        row.push(outcome.clone())
+        out.push(row)
+    }
+    out
+}
+
+priv fn add_rows(mut out: Vec<Vec<str>>, move more: Vec<Vec<str>>) { for row in move more { out.push(row) } }
+
+priv const BOUNDARY_LEFTS: [str; 4] = ["#EDGE", "space", "periodcentered", "uni200C"]
+
+/// Rows that settle one way before a letter, and as the bare input at the edge of the text, after every boundary: the default block a table needs beside its committed ones.
+priv fn boundary_block(input: str, near: str, outcome: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for left in BOUNDARY_LEFTS {
+        out.push(window("$input $left $near -> $outcome"))
+        add_rows(mut out, at_the_edge(input, left, [], input))
+    }
+    out
+}
+
+/// One configuration's rows as an enumeration hands them over, in key order.
+priv fn hand_product(config: str, rows: [Vec<str>], classes: [(str, Vec<str>)]) -> Product {
+    let labels = LabelPool.new()
+    for row in rows { for text in row { labels.intern(text) } }
+    let deep: Vec<DeepClass> = []
+    for class in classes {
+        let members: Vec<u16> = []
+        for text in class.1 { members.push(labels.intern(text)) }
+        deep.push(DeepClass { label: labels.intern(class.0), members })
+    }
+    let order = LabelOrder.of(mut labels)
+    let keyed: Vec<(Vec<u16>, u16)> = []
+    for row in rows {
+        let ranks: Vec<u16> = []
+        for at in 0u64..6 { ranks.push(order.rank_of(labels.intern(row[at]))) }
+        keyed.push((ranks, labels.intern(row[6])))
+    }
+    keyed.sort_by() { a, b =>
+        let answer: std.Ordering = .Equal
+        for at in 0u64..6 { if a.0[at] != b.0[at] && answer == .Equal { answer = a.0[at].cmp(b.0[at]) } }
+        answer
+    }
+    let out = Product { config: config.clone(), rows: [], bases: [], labels: LabelPool.new(), outcomes: [0], classes: deep, fired: [], settled: ListPool.new(), notes: ListPool.new(), reached: [], passed_over: [], other_lefts: [] }
+    let none: Vec<Note> = []
+    let notes = out.notes.intern(none)
+    for item in keyed {
+        let key: Vec<u16> = []
+        for rank in item.0 { key.push(order.label[rank.to_u64()]) }
+        let settled = out.settled.intern([0u64, item.1.to_u64()])
+        if settled.to_u64() == out.outcomes.len() { out.outcomes.push(item.1) }
+        let count = out.bases.len()
+        let at = out.rows.len().to_u32()
+        if count > 0 && out.bases[count - 1].input == key[0] && out.bases[count - 1].left == key[1] && out.bases[count - 1].right1 == key[2] {
+            out.bases[count - 1].to = at + 1
+        } else {
+            out.bases.push(Base { input: key[0], left: key[1], right1: key[2], left_settled: 0, from: at, to: at + 1 })
+        }
+        out.rows.push(Row { right2: key[3], right3: key[4], right4: key[5], settled: settled.to_u16(), notes: notes.to_u16(), flags: 0 })
+    }
+    out.labels = move labels
+    out
+}
+
+/// One configuration folded alone.
+priv fn hand_folding(index: Index, config: str, rows: [Vec<str>]) -> Folding fails { SettleError } {
+    Folding.of(index, Enumeration { product: hand_product(config, rows, []), options: Options.new(index)?, unsettled: [] })?
+}
+
+/// A configuration's rules in order.
+priv fn Folding.table(f: Folding) -> RuleTable {
+    let rules: Vec<Rule> = []
+    for fold in f.folds { for rule in fold.rules { rules.push(rule.clone()) } }
+    RuleTable { labels: f.grain.product.labels.clone(), rules }
+}
+
+/// The rule that answers a window, as its slots joined by commas with a dash for an open one, an arrow and its outcome.
+priv fn shown_rule(table: RuleTable, rule: Rule) -> str {
+    let slots: Vec<str> = []
+    for slot in rule.slots { slots.push(if slot.constrained { std.text.join(table.labels.rule_spelled(slot.members), " ") } else { "-" }) }
+    "${std.text.join(slots, ", ")} -> ${table.labels.rule_text(rule.outcome)}"
+}
+
+priv fn answering(table: RuleTable, texts: [str]) -> str {
+    let key: Vec<u32> = []
+    for at in 0u64..6 {
+        let .Some(label) = table.labels.find(if texts[at].is_empty() { NA_LABEL } else { texts[at].clone() }) else { assert false }
+        key.push(rule_label(label))
+    }
+    let .Some(rule) = table.first_match(table.by_input(), key) else { return "none" }
+    shown_rule(table, table.rules[rule])
+}
+
+/// The windows a configuration imports, each as its labels without the open ones, its outcome, and the place of its source.
+priv fn Folding.taken(f: Folding) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in f.imports.rows {
+        let texts: Vec<str> = []
+        for text in f.grain.product.labels.spelled(row.key.list()) { if text != NA_LABEL { texts.push(text.clone()) } }
+        out.push("${std.text.join(texts, " ")} -> ${f.grain.product.labels.text(row.outcome)} from ${row.source}")
+    }
+    out
+}
+
+/// The error an exchange ends with, or an empty text.
+priv fn exchange_error(index: Index, s: Spellings, mut foldings: Vec<Folding>) -> str needs { std.tasks.Tasks } {
+    let tried = try exchange(index, s, mut foldings, 1)
+    match tried {
+        .Ok(counts) => "",
+        .Err(error) => error.message.clone(),
+    }
+}
+
+/// The rows of each configuration that one lookup made of all the tables answers otherwise than the configuration does. The lookup holds every configuration's rules in canonical labels, each key once, by bucket, then by the configurations' ranks, then in table order. A key with two outcomes is among the answers too.
+priv fn shipped_misses(s: Spellings, foldings: [Folding]) -> Vec<str> {
+    let out: Vec<str> = []
+    let shipped: Vec<(str, Vec<Vec<str>>, str, i64)> = []
+    for rank in 0..foldings.len() {
+        for config in 0..foldings.len() {
+            if s.ranks[config] != rank.to_u32() { continue }
+            let table = foldings[config].table()
+            let buckets = rule_buckets(s, config, table)
+            for at in 0..table.rules.len() {
+                let rule: view Rule = table.rules[at]
+                let slots: Vec<Vec<str>> = [[s.canonical(config, table.labels.rule_text(rule.input).to_owned())]]
+                for slot in rule.slots {
+                    let members: Vec<str> = []
+                    for text in table.labels.rule_spelled(slot.members) { members.push(s.canonical(config, text)) }
+                    slots.push(members)
+                }
+                let key = ""
+                for members in slots { key.push("${std.text.join(members, " ")}\t") }
+                let outcome = table.labels.rule_text(rule.outcome).to_owned()
+                if rule.outcome == rule.input { outcome = s.canonical(config, outcome) }
+                let known = false
+                for held in shipped {
+                    if held.0 != key { continue }
+                    known = true
+                    if held.2 != outcome { out.push("key $key") }
+                }
+                if !known { shipped.push((key, slots, outcome, buckets[at])) }
+            }
+        }
+    }
+    for config in 0..foldings.len() {
+        let g: view Grain = foldings[config].grain
+        for row in 0u32..g.len().to_u32() {
+            let key: Vec<str> = []
+            for text in g.spelled(row) { key.push(s.canonical(config, text)) }
+            let wanted = g.product.labels.text(g.outcome(row)).to_owned()
+            if wanted == g.spelled(row)[0] { wanted = s.canonical(config, wanted) }
+            let fired = key[0].clone()
+            let bucket: i64 = 4
+            for rule in shipped {
+                let matches = rule.3 < bucket
+                for slot in 0u64..6 { if !rule.1[slot].is_empty() && !rule.1[slot].contains(key[slot]) { matches = false } }
+                if rule.1[0][0] != key[0] { matches = false }
+                if matches {
+                    bucket = rule.3
+                    fired = rule.2.clone()
+                }
+            }
+            if fired != wanted { out.push("${s.tokens[config]}: ${std.text.join(key, " ")} settles to $wanted, shipped $fired") }
+        }
+    }
+    out
+}
+
+test "each configuration names its own copy of a letter plainly and another's by its sets" {
+    let index = index_of_dump(dump_json([letter_with("qsPea", [], []), letter_with("qsTea", ["ss03", "ss05"], []), letter_with("qsMay", ["ss03"], []), letter_with("qsIt", ["ss05"], [])], true, []))
+    let s = Spellings.new(index, under(index, ["default", "ss03", "ss05", "ss03+ss05"]))
+    assert s.ranks == [0, 1, 3, 2]
+    assert s.fold_order() == ["default", "ss03", "ss03+ss05", "ss05"]
+    assert s.canonical(0, "qsTea") == "qsTea@" && s.canonical(3, "qsTea") == "qsTea@ss03_ss05" && s.canonical(1, "qsTea.noentry") == "qsTea.noentry@ss03"
+    assert s.canonical(1, "qsPea") == "qsPea" && s.canonical(1, "qsTea.full.en-y0") == "qsTea.full.en-y0"
+    assert s.translate(0, 2, "qsMay") == "qsMay" && s.translate(0, 1, "qsMay") == "qsMay@" && s.translate(1, 3, "qsMay") == "qsMay"
+    assert s.translate(2, 0, "qsIt") == "qsIt@ss05" && s.translate(0, 3, "qsTea.noentry") == "qsTea.noentry@" && s.translate(3, 0, "qsTea") == "qsTea@ss03_ss05"
+    assert s.translate(0, 3, s.translate(3, 0, "qsTea")) == "qsTea"
+}
+
+test "a set no unlock names renames the letters whose own records it gates" {
+    let index = index_of_dump(dump_json([letter_with("qsPea", [], ["ss08"]), letter_with("qsTea", [], ["ss03"]), letter_with("qsMay", ["ss03"], []), letter_with("qsIt", [], [])], true, []))
+    let s = Spellings.new(index, under(index, ["default", "ss03", "ss08"]))
+    assert s.canonical(2, "qsPea") == "qsPea@ss08" && s.canonical(0, "qsPea.noentry") == "qsPea.noentry@"
+    assert s.canonical(1, "qsMay") == "qsMay@ss03" && s.canonical(2, "qsMay") == "qsMay@" && s.canonical(1, "qsTea") == "qsTea"
+}
+
+/// The bucket of a rule with these classes in canonical labels, the backtrack first.
+priv fn bucket_of(backtrack: [str], look1: [str], look2: [str]) -> u8 {
+    let early = false
+    for text in look1 { early = early || ships_early(text) }
+    for text in look2 { early = early || ships_early(text) }
+    rule_bucket(!backtrack.is_empty(), early)
+}
+
+test "a rule ships by its backtrack and then by the copies its lookahead names" {
+    assert bucket_of(["qsTea.full"], ["qsTea@ss03", "qsAt"], []) == 0
+    assert bucket_of(["qsTea.full"], ["uni200C", "space"], []) == 0
+    // A tag without a set is the letter's own glyph, and a ZWNJ in the backtrack moves nothing.
+    assert bucket_of(["qsTea.full"], ["qsTea@", "qsAt"], []) == 1
+    assert bucket_of(["uni200C"], ["qsTea@", "qsAt"], []) == 1
+    assert bucket_of([], [], ["qsTea@ss03", "qsAt"]) == 2
+    assert bucket_of([], ["qsTea@", "qsAt"], []) == 3
+}
+
+/// Some rules of three configurations as the search reads them. The labels are codes: 1 for `a`, 2 for `b`, 3 for `z`.
+priv fn tried(config: u32, looks: [u32], outcome: u16, bucket: u32, collides: u64) -> Tried {
+    let out = Tried { config, reads: 0, looks: [NO_BITS; 4], outcome, shipped: (bucket << 16) | config, own: (bucket << 16) | config, collides }
+    for at in 0..looks.len() {
+        out.reads |= 1u64 << at
+        out.looks[at].add(looks[at])
+    }
+    out
+}
+
+/// The configurations that answer a row wrongly, from the codes it carries.
+priv fn wrong_for(rules: [Tried], carried: [u8], open: bool, outcome: u16) -> u64 {
+    let list: Vec<u32> = []
+    for at in 0..rules.len() { list.push(at.to_u32()) }
+    let next: Vec<u32> = []
+    for look in 0..carried.len() {
+        narrow_rules(rules, list, look, carried[look], mut next)
+        list = next.clone()
+    }
+    if open { continued(rules, list, carried.len(), 0, outcome) } else { answers(rules, list, 0, outcome) }
+}
+
+test "an open slot tries every continuation against the shipped order" {
+    let source = tried(0, [1], 7, 3, 0)
+    let fallback = tried(1, [1], 7, 3, 0)
+    let late = tried(2, [1], 9, 7, 0)
+    // The second configuration ships after the source's right rule in the same bucket.
+    assert wrong_for([source, tried(1, [1, 2, 3], 8, 3, 0), fallback], [1, 2], true, 7) == 0
+    let early = tried(1, [1, 2, 3], 8, 2, 0)
+    assert wrong_for([source, early, fallback, late], [1, 2], true, 7) == 0b10
+    // A slot the row carries is read as it stands.
+    assert wrong_for([source, early, fallback], [1, 2, NAMELESS, NAMELESS], false, 7) == 0
+    // Without a rule that gives the outcome, any wrong rule fires.
+    assert wrong_for([tried(1, [1], 9, 7, 0)], [1, 2], true, 5) == 0b10
+}
+
+test "a rule whose key another configuration publishes with another outcome sends its row" {
+    let theirs = tried(1, [1], 9, 3, 0)
+    assert wrong_for([tried(0, [1], 7, 3, 0b10), theirs], [1, 2], true, 7) == 0b10
+    assert wrong_for([tried(0, [1], 7, 3, 0), theirs], [1, 2], true, 7) == 0
+    // The wrong rule's key is a third configuration's with another outcome.
+    let own = tried(0, [1, 2], 7, 3, 0)
+    let right = tried(2, [1], 7, 3, 0)
+    assert wrong_for([own, tried(1, [1], 9, 3, 0b100), right], [1, 2], true, 7) == 0b10
+    assert wrong_for([own, tried(1, [1], 9, 3, 0), right], [1, 2], true, 7) == 0
+}
+
+/// `default`, `ss03`, `ss04` and `ss05`, of which `ss03` and `ss05` change ·May, each to a glyph of its own, with their rows and the labels they share. The rows of `ss03` are given, and each other configuration has the two rows `ss04` and `ss05` leave open and `default` carries further.
+priv struct FourSets {
+    index: Index,
+    s: Spellings,
+    labels: CommonLabels,
+    from: Senders,
+}
+
+priv const RECEIVER: u64 = 1
+
+priv fn four_sets(own: [Vec<str>], more: [str]) -> FourSets fails { SettleError } {
+    let index = index_of_dump(dump_json([letter_with("qsPea", [], []), letter_with("qsTea", [], []), letter_with("qsMay", ["ss03", "ss05"], []), letter_with("qsIt", [], [])], true, []))
+    // `ss04` changes no letter here, so it needs no features.
+    let configs = under(index, ["default", "ss03", "default", "ss05"])
+    configs[2].token = "ss04"
+    let s = Spellings.new(index, configs)
+    let from = Senders { grains: [], chains: [], texts: [] }
+    let pools: Vec<LabelPool> = []
+    for config in 0u64..4 {
+        let rows: Vec<Vec<str>> = if config == RECEIVER { own.to_vec() } else if config == 0 { [window("qsIt L a b qsMay -> X")] } else { [window("qsIt L a b -> Y")] }
+        let grain = Grain.of(hand_product(s.tokens[config], rows, []))
+        for text in more { grain.product.labels.intern(text) }
+        from.chains.push(Chains.over(grain)?)
+        pools.push(std.mem.replace(mut grain.product.labels, LabelPool.new()))
+        from.grains.push(move grain)
+    }
+    let labels = CommonLabels.of(s, mut pools)
+    pools.reverse()
+    for grain in mut from.grains {
+        grain.product.labels = pools.pop() catch { std.NotFound {} => { assert false } }
+        grain.order = LabelOrder.of(mut grain.product.labels)
+        from.texts.push(Texts.new(index, grain.product.labels))
+    }
+    FourSets { index, s, labels, from }
+}
+
+/// The key of a window in the receiver's labels.
+priv fn FourSets.key(f: FourSets, texts: [str]) -> Key {
+    let ids: Vec<u16> = []
+    for at in 0u64..6 {
+        let .Some(label) = f.from.grains[RECEIVER].product.labels.find(if at < texts.len() { texts[at].clone() } else { NA_LABEL }) else { assert false }
+        ids.push(label)
+    }
+    Key { input: ids[0], left: ids[1], right1: ids[2], right2: ids[3], right3: ids[4], right4: ids[5] }
+}
+
+/// The two configurations that share a window, one live through each key, or None. Asserts that the other order answers alike.
+priv fn FourSets.meet(f: FourSets, one: [str], configs: u64, other: [str], others: u64) -> Option<(u64, u64)> {
+    let a = LiveKey { key: f.key(one), configs }
+    let b = LiveKey { key: f.key(other), configs: others }
+    let n: view LabelOrder = f.from.grains[RECEIVER].order
+    let found = overlapping(f.labels, RECEIVER, n, a, b)
+    match overlapping(f.labels, RECEIVER, n, b, a) {
+        .Some(pair) => { assert found == .Some((pair.1, pair.0)) },
+        .None => { assert found.is_none() },
+    }
+    found
+}
+
+test "two windows overlap through an open slot and not past a difference" {
+    let f = four_sets([window("qsIt L c -> Z")], ["d"])?
+    let shallow = ["qsIt", "L", "a", "b"]
+    assert f.meet(shallow, 0b10, ["qsIt", "L", "a", "b", "c"], 1).is_some()
+    assert f.meet(shallow, 0b10, ["qsIt", "L", "a", "c"], 1).is_none()
+    assert f.meet(shallow, 0b10, ["qsIt", "L", "a", "#EDGE"], 1).is_none()
+    assert f.meet(["qsIt", "L", "#EDGE"], 0b10, ["qsIt", "L", "#EDGE"], 1).is_some()
+}
+
+test "an open slot meets no glyph its configurations never spell" {
+    let f = four_sets([window("qsIt L qsMay -> Z")], ["d", "c", "qsMay.noentry", "qsMay"])?
+    let open = ["qsIt", "L", "a"]
+    let bare = ["qsIt", "L", "a", "b", "qsMay@"]
+    assert f.meet(open, 0b0010, bare, 1) == .None
+    assert f.meet(open, 0b0100, bare, 1) == .Some((2, 0))
+    assert f.meet(open, 0b1110, bare, 1) == .Some((2, 0))
+    assert f.meet(open, 0b1010, bare, 1) == .None
+    let own = ["qsIt", "L", "a", "qsMay", "space"]
+    assert f.meet(open, 0b0101, own, 0b10) == .None
+    assert f.meet(open, 0b0010, own, 0b10) == .Some((1, 1))
+    let locked = ["qsIt", "L", "a", "qsMay.noentry@ss05", "#EDGE"]
+    assert f.meet(open, 0b0111, locked, 0b1000) == .None
+    assert f.meet(open, 0b1000, locked, 0b1000) == .Some((3, 3))
+    assert f.meet(open, 0b0010, ["qsIt", "L", "a", "b", "c", "d"], 1) == .Some((1, 0))
+}
+
+/// How many rows `ss03` holds after some rounds, each the configurations that send their one row in it, and the error that stopped it, or an empty text.
+priv fn taken_after(own: [Vec<str>], rounds: [Vec<u64>]) -> (u64, str) fails { SettleError } {
+    let f = four_sets(own, [])?
+    let held = Imports.new()
+    for round in rounds {
+        let sent: Vec<Vec<u32>> = [[], [], [], []]
+        for source in round { sent[source].push(0) }
+        let tried = try held.absorb(f.index, f.s, f.labels, f.from, RECEIVER, sent)
+        match tried {
+            .Ok(gained) => {},
+            .Err(error) => { return (0, error.message.clone()) },
+        }
+    }
+    (held.rows.len(), "")
+}
+
+test "a row is read by every configuration that sent it" {
+    let elsewhere = window("qsIt L c -> Y")
+    let open = window("qsIt L a b -> Y")
+    // The open row is the receiver's own, or one it takes in.
+    for item in [(elsewhere, 1u64), (open, 0u64)] {
+        let own: Vec<Vec<str>> = [item.0.clone()]
+        assert taken_after(own, [[3], [0]])? == (1 + item.1, "")
+        let together_rounds: Vec<Vec<Vec<u64>>> = [[[0, 2, 3]], [[3], [2], [0]], [[0, 3], [2]]]
+        for together in together_rounds {
+            let error = taken_after(own, together)?.1
+            assert error.contains("under ss04") && error.contains("under default") && error.contains("the two overlap")
+        }
+    }
+}
+
+test "one window two configurations send with two outcomes is refused" {
+    provide { std.tasks.PoolTasks } {
+        let index = may_index()
+        let s = Spellings.new(index, under(index, ["default", "ss03"]))
+        let rows: Vec<Vec<Vec<str>>> = []
+        for end in [("z", "qsPea.x"), ("z", "qsPea.q")] {
+            let block = boundary_block("qsPea", "a", "qsPea.n")
+            block.push(window("qsPea qsMay.x a b ${end.0} -> ${end.1}"))
+            rows.push(block)
+        }
+        rows[0].push(window("qsPea qsMay.x a b w -> qsPea.y"))
+        let same: Vec<Folding> = [hand_folding(index, "default", rows[0])?, hand_folding(index, "ss03", rows[1])?]
+        let error = exchange_error(index, s, mut same)
+        assert error.contains("one shipped lookup cannot give both") && error.contains("under ss03") && error.contains("under default")
+        let shallow_rows = boundary_block("qsPea", "a", "qsPea.n")
+        shallow_rows.push(window("qsPea qsMay.x a b -> qsPea.y"))
+        let shallow: Vec<Folding> = [hand_folding(index, "default", rows[0])?, hand_folding(index, "ss03", shallow_rows)?]
+        let overlap = exchange_error(index, s, mut shallow)
+        assert overlap.contains("the two overlap") && overlap.contains("'z'")
+    }
+}
+
+test "one window two configurations send a third with two outcomes is refused" {
+    provide { std.tasks.PoolTasks } {
+        let index = may_index()
+        let configs = under(index, ["default", "ss03", "default"])
+        configs[2].token = "ss04"
+        let s = Spellings.new(index, configs)
+        let foldings: Vec<Folding> = []
+        for outcome in ["", "qsPea.y", "qsPea.z"] {
+            let rows = boundary_block("qsPea", "a", "qsPea.n")
+            rows.push(window("qsPea qsMay.x a b -> qsPea.x"))
+            if !outcome.is_empty() { rows.push(window("qsPea qsMay.x a c -> $outcome")) }
+            foldings.push(hand_folding(index, s.tokens[foldings.len()], rows)?)
+        }
+        assert exchange_error(index, s, mut foldings) == "default: default: the window ('qsPea', 'qsMay.x', 'a', 'c', '#NA', '#NA') settles to qsPea.y under ss03 and to qsPea.z under ss04; one shipped lookup cannot give both"
+    }
+}
+
+/// Whether two lefts whose rows differ only in one class of the third slot are told apart. Each class has a label and members, and only the rows of the class `apart` settle otherwise.
+priv fn told_apart(apart: str, classes: [(str, Vec<str>)]) -> bool {
+    let rows: Vec<Vec<str>> = []
+    for left in [("qsMay.x", "one"), ("qsTea.x", "other")] {
+        for class in classes {
+            let settled = class.0 == apart
+            rows.push(window("qsIt ${left.0} qsMay qsTea ${class.0} -> ${if settled { left.1 } else { "shared" }}"))
+        }
+    }
+    let g = Grain.of(hand_product("default", rows, classes))
+    let lefts = g.lefts(g.inputs()[0])
+    assert lefts.len() == 2
+    !g.same_left(lefts[0], lefts[1])
+}
+
+test "two lefts are told apart by any class row, however the classes' members sort" {
+    assert told_apart("#Cb", [("#Ca", ["qsIt", "qsTea"]), ("#Cb", ["qsMay"])])
+    assert told_apart("#Ca", [("#Ca", ["qsTea"]), ("#Cb", ["qsMay"])])
+    assert !told_apart("none", [("#Ca", ["qsTea"]), ("#Cb", ["qsMay"])])
+}
+
+/// What two configurations publish that each hold one ·Pea rule over one left.
+priv fn published_pair(s: Spellings, lefts: [str], outcomes: [str]) -> (Published, CommonLabels) {
+    let pools: Vec<LabelPool> = []
+    let rules: Vec<Rule> = []
+    for config in 0u64..2 {
+        let pool = LabelPool.new()
+        let slots: Vec<RuleSlot> = [RuleSlot { constrained: true, members: [pool.intern_rule(lefts[config])] }]
+        for _ in 0u64..4 { slots.push(RuleSlot { constrained: false, members: [] }) }
+        rules.push(Rule { input: pool.intern_rule("qsPea"), slots, outcome: pool.intern_rule(outcomes[config]), provenance: [], joint: false })
+        pools.push(move pool)
+    }
+    let labels = CommonLabels.of(s, mut pools)
+    let p = Published.new(2, labels)
+    for config in 0u64..2 { p.publish(labels, config, row_label(rules[config].input), [rules[config].clone()]) }
+    (move p, move labels)
+}
+
+test "a left that settled to its raw letter is another left in each configuration" {
+    let index = may_index()
+    let s = Spellings.new(index, under(index, ["default", "ss03"]))
+    let raw = published_pair(s, ["qsMay", "qsMay"], ["qsPea.half", "qsPea.half"])
+    let input = raw.1.pool.find("qsPea") ?? NO_LABEL
+    assert raw.0.rules[0][input.to_u64()][0].key != raw.0.rules[1][input.to_u64()][0].key
+    let settled = published_pair(s, ["qsMay.full", "qsMay.full"], ["qsPea.half", "qsPea.half"])
+    let place = settled.1.pool.find("qsPea") ?? NO_LABEL
+    assert settled.0.rules[0][place.to_u64()][0].key == settled.0.rules[1][place.to_u64()][0].key
+}
+
+test "a key two configurations publish with two outcomes is refused" {
+    let index = may_index()
+    let s = Spellings.new(index, under(index, ["default", "ss03"]))
+    let pair = published_pair(s, ["qsMay.full", "qsMay.full"], ["qsPea.x", "qsPea.y"])
+    let input = pair.1.pool.find("qsPea") ?? NO_LABEL
+    let key = pair.0.rules[0][input.to_u64()][0].key
+    assert pair.0.contested()[input.to_u64()] && pair.0.collisions(0, key) == 0b10 && pair.0.collisions(1, key) == 0b01
+    let messages: Vec<str> = []
+    for config in 0u64..2 {
+        let tried = try pair.0.check_one_outcome(s, pair.1, config)
+        match tried {
+            .Ok(done) => { assert false },
+            .Err(error) => { messages.push(error.message.clone()) },
+        }
+    }
+    assert messages[0] == "default: the rule (qsPea, qsMay.full, -, -, -, -) gives qsPea.x here and qsPea.y under ss03; the emitter folds the rules two tables share into one, so one shipped lookup cannot give both"
+    assert messages[1].starts_with("ss03: the rule (qsPea, qsMay.full, -, -, -, -) gives qsPea.y here and qsPea.x under default;")
+    let same = published_pair(s, ["qsMay.full", "qsMay.full"], ["qsPea.x", "qsPea.x"])
+    assert !same.0.contested().contains(true)
+    for config in 0u64..2 { same.0.check_one_outcome(s, same.1, config)? }
+}
+
+/// The rows of one left that settle ·Pea to `qsPea.f` at the edge of the text, to `qsPea.n` before `a`, and before ·May to an outcome of its own, if one is given.
+priv fn pea_rows(left: str, may: str) -> Vec<Vec<str>> {
+    let out = at_the_edge("qsPea", left, [], "qsPea.f")
+    out.push(window("qsPea $left a -> qsPea.n"))
+    if !may.is_empty() { out.push(window("qsPea $left qsMay -> $may")) }
+    out
+}
+
+test "a left one configuration reaches only before some letters takes the other's window" {
+    provide { std.tasks.PoolTasks } {
+        // `default` has the left `qsTea.y` in its default block, and `ss03` has a fallback for it that would ship first and answer the window before ·May wrongly.
+        let index = may_index()
+        let s = Spellings.new(index, under(index, ["default", "ss03"]))
+        let rows: Vec<Vec<Vec<str>>> = [[], []]
+        for left in BOUNDARY_LEFTS {
+            add_rows(mut rows[0], pea_rows(left, "qsPea.m"))
+            add_rows(mut rows[1], pea_rows(left, "qsPea.k"))
+        }
+        add_rows(mut rows[0], pea_rows("qsTea.y", "qsPea.m"))
+        add_rows(mut rows[1], pea_rows("qsTea.y", ""))
+        let foldings: Vec<Folding> = [hand_folding(index, "default", rows[0])?, hand_folding(index, "ss03", rows[1])?]
+        let counts = exchange(index, s, mut foldings, 1)?
+        assert counts.splitting_rounds == 0
+        assert foldings[0].imports.rows.is_empty()
+        assert foldings[1].taken() == ["qsPea qsTea.y qsMay@ -> qsPea.m from 0"]
+        let table = foldings[1].table()
+        assert answering(table, ["qsPea", "qsTea.y", "qsMay@", "", "", ""]) == "qsTea.y, qsMay@, -, -, - -> qsPea.m"
+        let named = false
+        for rule in table.rules { if rule.provenance.contains("window live in default") { named = true } }
+        assert named
+        assert shipped_misses(s, foldings) == []
+    }
+}
+
+test "a window another configuration keeps live splits a block of lefts" {
+    provide { std.tasks.PoolTasks } {
+        let index = may_index()
+        let s = Spellings.new(index, under(index, ["default", "ss03"]))
+        let rows: Vec<Vec<Vec<str>>> = [boundary_block("qsPea", "a", "qsPea.n"), boundary_block("qsPea", "a", "qsPea.n")]
+        rows[0].push(window("qsPea qsMay.x a b -> qsPea.x"))
+        rows[0].push(window("qsPea qsTea.y a b -> qsPea.x"))
+        rows[1].push(window("qsPea qsMay.x a b -> qsPea.x"))
+        rows[1].push(window("qsPea qsMay.x a c -> qsPea.y"))
+        let foldings: Vec<Folding> = [hand_folding(index, "default", rows[0])?, hand_folding(index, "ss03", rows[1])?]
+        assert answering(foldings[0].table(), ["qsPea", "qsTea.y", "a", "b", "", ""]).starts_with("qsMay.x qsTea.y,")
+        exchange(index, s, mut foldings, 1)?
+        assert foldings[1].imports.rows.is_empty()
+        assert foldings[0].taken() == ["qsPea qsMay.x a c -> qsPea.y from 1"]
+        assert answering(foldings[0].table(), ["qsPea", "qsMay.x", "a", "c", "", ""]).ends_with("-> qsPea.y")
+        assert answering(foldings[0].table(), ["qsPea", "qsTea.y", "a", "b", "", ""]).starts_with("qsTea.y,")
+        assert shipped_misses(s, foldings) == []
+    }
+}
+
+/// The rows of ·Pea after one boundary: before `a` with one outcome, or with one for each letter after it.
+priv fn after_boundary(left: str, plain: str, deeper: [(str, str)]) -> Vec<Vec<str>> {
+    let out = at_the_edge("qsPea", left, [], "qsPea")
+    if !plain.is_empty() { out.push(window("qsPea $left a -> $plain")) }
+    if !deeper.is_empty() { add_rows(mut out, at_the_edge("qsPea", left, ["a"], "qsPea.n")) }
+    for item in deeper { out.push(window("qsPea $left a ${item.0} -> ${item.1}")) }
+    out
+}
+
+test "a window after one kind of boundary crosses alone" {
+    provide { std.tasks.PoolTasks } {
+        let index = index_of_dump(dump_json([letter_telling_boundaries("qsPea"), letter_with("qsTea", [], []), letter_with("qsMay", ["ss03"], []), letter_with("qsIt", [], [])], true, []))
+        let s = Spellings.new(index, under(index, ["default", "ss03"]))
+        let foldings: Vec<Folding> = []
+        for config in 0u64..2 {
+            let rows = after_boundary("#EDGE", "qsPea.n", [])
+            add_rows(mut rows, after_boundary("space", "qsPea.n", []))
+            let deeper: Vec<(str, str)> = [("b", "qsPea.x")]
+            if config == 1 { deeper.push(("c", "qsPea.y")) }
+            add_rows(mut rows, after_boundary("periodcentered", "", deeper))
+            foldings.push(hand_folding(index, s.tokens[config], rows)?)
+        }
+        exchange(index, s, mut foldings, 1)?
+        assert foldings[0].taken() == ["qsPea periodcentered a c -> qsPea.y from 1"]
+        assert answering(foldings[0].table(), ["qsPea", "periodcentered", "a", "c", "", ""]).ends_with("-> qsPea.y")
+        assert shipped_misses(s, foldings) == []
+    }
+}
+
+test "a rule folded from imported windows takes another configuration's key only with its outcome" {
+    provide { std.tasks.PoolTasks } {
+        // `ss03` puts `b` and its own ·May in one class, whose rule ships ahead of `default`'s and answers the windows before `b qsMay x` wrongly. With only those windows, it would fold a rule with the key of `default`'s fallback and another outcome, so the windows of that fallback cross too.
+        let index = may_index()
+        let s = Spellings.new(index, under(index, ["default", "ss03"]))
+        let rows: Vec<Vec<Vec<str>>> = [boundary_block("qsPea", "z", "qsPea.z"), boundary_block("qsPea", "z", "qsPea.z")]
+        let wanted: Vec<str> = []
+        for left in BOUNDARY_LEFTS {
+            rows[0].push(window("qsPea $left b qsMay x -> qsPea.n"))
+            rows[0].push(window("qsPea $left b qsMay y -> qsPea.m"))
+            add_rows(mut rows[0], at_the_edge("qsPea", left, ["b", "qsMay"], "qsPea.m"))
+            rows[0].push(window("qsPea $left b c -> qsPea.m"))
+            for pair in [("b", "qsMay"), ("b", "c"), ("qsMay", "qsMay"), ("qsMay", "c")] { rows[1].push(window("qsPea $left ${pair.0} ${pair.1} -> qsPea.m")) }
+            wanted.push("qsPea $left b qsMay@ x -> qsPea.n from 0")
+            for end in ["y", "#EDGE", "space", "uni200C", "periodcentered"] { wanted.push("qsPea $left b qsMay@ $end -> qsPea.m from 0") }
+        }
+        let foldings: Vec<Folding> = [hand_folding(index, "default", rows[0])?, hand_folding(index, "ss03", rows[1])?]
+        exchange(index, s, mut foldings, 1)?
+        assert foldings[0].imports.rows.is_empty()
+        let taken = foldings[1].taken()
+        taken.sort()
+        wanted.sort()
+        assert taken == wanted
+        assert shipped_misses(s, foldings) == []
+    }
+}
+
+/// One row of ·Pea before some letters.
+priv fn pea_before(left: str, carried: [str], past: [str], outcome: str) -> Vec<str> {
+    let row: Vec<str> = ["qsPea", left.clone()]
+    for text in carried { row.push(text.clone()) }
+    for text in past { row.push(text.clone()) }
+    while row.len() < 6 { row.push(NA_LABEL.clone()) }
+    row.push(outcome.clone())
+    row
+}
+
+test "an open slot and a glyph its configuration never spells share one lookup" {
+    provide { std.tasks.PoolTasks } {
+        let index = may_index()
+        let s = Spellings.new(index, under(index, ["default", "ss03"]))
+        // The slots both configurations carry, and whether a letter stands between them and ·May.
+        let shapes: Vec<(Vec<str>, bool)> = [(["a", "b"], false), (["a", "b"], true), (["a"], true)]
+        for shape in shapes {
+            let carried: view Vec<str> = shape.0
+            let default = boundary_block("qsPea", "c", "qsPea.n")
+            for left in ["#EDGE", "space", "periodcentered", "uni200C", "qsTea.y"] {
+                add_rows(mut default, at_the_edge("qsPea", left, carried[..], "qsPea.y"))
+                if shape.1 {
+                    default.push(pea_before(left, carried[..], ["qsMay"], "qsPea.y"))
+                    default.push(pea_before(left, carried[..], ["a", "a"], "qsPea.y"))
+                    let further: Vec<str> = shape.0.clone()
+                    further.push("a")
+                    add_rows(mut default, at_the_edge("qsPea", left, further, "qsPea.y"))
+                    default.push(pea_before(left, carried[..], ["a", "qsMay"], "qsPea.x"))
+                } else {
+                    default.push(pea_before(left, carried[..], ["a"], "qsPea.y"))
+                    default.push(pea_before(left, carried[..], ["qsMay"], "qsPea.x"))
+                }
+            }
+            default.push(window("qsPea qsTea.y c -> qsPea.n"))
+            add_rows(mut default, at_the_edge("qsPea", "qsTea.y", [], "qsPea"))
+            let other = boundary_block("qsPea", "c", "qsPea.n")
+            other.push(pea_before("qsTea.y", carried[..], [], "qsPea.y"))
+            let foldings: Vec<Folding> = [hand_folding(index, "default", default)?, hand_folding(index, "ss03", other)?]
+            exchange(index, s, mut foldings, 1)?
+            assert !foldings[1].imports.rows.is_empty()
+            assert shipped_misses(s, foldings) == []
+            let table = foldings[1].table()
+            let committed: Vec<str> = []
+            for rule in table.rules { if rule.slots[0].constrained { committed.push(shown_rule(table, rule)) } }
+            let named: Vec<str> = ["qsTea.y"]
+            for text in shape.0 { named.push(text.clone()) }
+            let fallback = named.clone()
+            while fallback.len() < 5 { fallback.push("-") }
+            if shape.1 { named.push("a") }
+            named.push("qsMay@")
+            while named.len() < 5 { named.push("-") }
+            assert committed == ["${std.text.join(named, ", ")} -> qsPea.x", "${std.text.join(fallback, ", ")} -> qsPea.y"]
+        }
+    }
+}
+
+test "an imported row that falls through a block without a fallback gets an identity catch-all" {
+    provide { std.tasks.PoolTasks } {
+        let index = may_index()
+        let s = Spellings.new(index, under(index, ["default", "ss03"]))
+        let own = boundary_block("qsPea", "b", "qsPea.n")
+        own.push(window("qsPea qsMay.x a -> qsPea.x"))
+        let other = own.clone()
+        other.push(window("qsPea qsMay.x b -> qsPea"))
+        let foldings: Vec<Folding> = [hand_folding(index, "default", own)?, hand_folding(index, "ss03", other)?]
+        let alone = foldings[0].table().rules.len()
+        exchange(index, s, mut foldings, 1)?
+        assert foldings[0].taken() == ["qsPea qsMay.x b -> qsPea from 1"]
+        let table = foldings[0].table()
+        assert answering(table, ["qsPea", "qsMay.x", "b", "", "", ""]) == "qsMay.x, -, -, -, - -> qsPea"
+        assert table.rules.len() == alone + 1
+        for rule in table.rules { if rule.slots[0].constrained && rule.outcome == rule.input { assert rule.provenance == ["window live in ss03", "identity catch-all"] } }
+    }
+}
+
+test "the exchange gives the same imports and rules at every number of threads" {
+    provide { std.tasks.PoolTasks } {
+        let index = may_index()
+        let s = Spellings.new(index, under(index, ["default", "ss03"]))
+        let seen: Vec<Vec<str>> = []
+        for workers in 1u64..4 {
+            let own = boundary_block("qsPea", "b", "qsPea.n")
+            own.push(window("qsPea qsMay.x a -> qsPea.x"))
+            let other = own.clone()
+            other.push(window("qsPea qsMay.x b -> qsPea"))
+            let foldings: Vec<Folding> = [hand_folding(index, "default", own)?, hand_folding(index, "ss03", other)?]
+            exchange(index, s, mut foldings, workers)?
+            let shown = foldings[0].taken()
+            for folding in foldings {
+                let table = folding.table()
+                for rule in table.rules { shown.push(shown_rule(table, rule)) }
+            }
+            seen.push(move shown)
+        }
+        assert seen[0] == seen[1] && seen[1] == seen[2]
+    }
+}
+
+test "an imported window the rules answer otherwise is named with the configuration it is live in" {
+    let labels = LabelPool.new()
+    let order = LabelOrder.of(mut labels)
+    let input = labels.intern("qsPea")
+    let left = labels.intern("qsMay.x")
+    let slots: Vec<RuleSlot> = [RuleSlot { constrained: true, members: [rule_label(left)] }]
+    for _ in 0u64..4 { slots.push(RuleSlot { constrained: false, members: [] }) }
+    let rule = Rule { input: rule_label(input), slots, outcome: labels.intern_rule("qsPea.x"), provenance: [], joint: false }
+    let key = Key { input, left, right1: labels.intern("a"), right2: order.na, right3: order.na, right4: order.na }
+    let row = ImportedRow { key, outcome: labels.intern("qsPea.x"), source: 1, live: 0b10, provenance: [], joint: false, chain: .None }
+    let wrong = ImportedRow { key, outcome: labels.intern("qsPea.y"), source: 1, live: 0b10, provenance: [], joint: false, chain: .None }
+    let table = RuleTable { labels, rules: [rule] }
+    assert imported_first_rows(table, [row], ["default", "ss03"])? == [[0u32]]
+    let message = ""
+    let tried = try imported_first_rows(table, [wrong], ["default", "ss03"])
+    match tried {
+        .Ok(found) => {},
+        .Err(error) => { message = error.message.clone() },
+    }
+    assert message == "1 first-match-wins replay mismatches on imported windows: ('qsPea', 'qsMay.x', 'a', '#NA', '#NA', '#NA'): live in ss03, which settles it to qsPea.y, rules say qsPea.x"
+}
+
+/// The rows of `default` and of `ss03` over the lefts `qsMay.x` and `qsTea.y` before `a` and then `b` or `c`. `ss03` has both lefts before both letters, and `default` has only `lending` before `c`.
+priv fn lefts_before_two(lending: str) -> Vec<Vec<Vec<str>>> {
+    let out: Vec<Vec<Vec<str>>> = [boundary_block("qsPea", "a", "qsPea.n"), boundary_block("qsPea", "a", "qsPea.n")]
+    for left in ["qsMay.x", "qsTea.y"] {
+        for config in 0u64..2 {
+            out[config].push(window("qsPea $left a b -> qsPea.x"))
+            if config == 1 || left == lending { out[config].push(window("qsPea $left a c -> qsPea.y")) }
+        }
+    }
+    out
+}
+
+test "a block an imported window merges has its rule from another left's own row" {
+    provide { std.tasks.PoolTasks } {
+        let index = may_index()
+        let s = Spellings.new(index, under(index, ["default", "ss03"]))
+        let rows = lefts_before_two("qsTea.y")
+        let foldings: Vec<Folding> = [hand_folding(index, "default", rows[0])?, hand_folding(index, "ss03", rows[1])?]
+        exchange(index, s, mut foldings, 1)?
+        assert foldings[0].taken() == ["qsPea qsMay.x a c -> qsPea.y from 1"]
+        let table = foldings[0].table()
+        let answer = answering(table, ["qsPea", "qsMay.x", "a", "c", "", ""])
+        assert answer.starts_with("qsMay.x qsTea.y,") && answer.ends_with("-> qsPea.y")
+        for rule in table.rules {
+            if shown_rule(table, rule) != answer { continue }
+            for note in rule.provenance { assert !note.starts_with("window live in") }
+        }
+        // The left that lends its row is replayed, and that row is one the rule matches first.
+        let g: view Grain = foldings[0].grain
+        let .Some(lender) = table.labels.find("qsTea.y") else { assert false }
+        let replayed = false
+        for fold in foldings[0].folds { replayed = replayed || fold.replay_lefts.contains(lender) }
+        assert replayed
+        let reached = false
+        for row in 0u32..g.len().to_u32() {
+            if g.key(row).left != lender { continue }
+            if plain_match(table, g.key(row)) is .Some(at) { reached = reached || shown_rule(table, table.rules[at]) == answer }
+        }
+        assert reached
+    }
+}
+
+/// The rows of two configurations of which one lookup made of their tables would answer some wrongly.
+priv fn parted_rows() -> Vec<Vec<Vec<Vec<str>>>> {
+    let near: Vec<Vec<Vec<str>>> = [[], []]
+    let keyed: Vec<Vec<Vec<str>>> = [boundary_block("qsPea", "z", "qsPea.z"), boundary_block("qsPea", "z", "qsPea.z")]
+    for left in BOUNDARY_LEFTS {
+        add_rows(mut near[0], pea_rows(left, "qsPea.m"))
+        add_rows(mut near[1], pea_rows(left, "qsPea.k"))
+        keyed[0].push(window("qsPea $left b qsMay x -> qsPea.n"))
+        keyed[0].push(window("qsPea $left b qsMay y -> qsPea.m"))
+        add_rows(mut keyed[0], at_the_edge("qsPea", left, ["b", "qsMay"], "qsPea.m"))
+        keyed[0].push(window("qsPea $left b c -> qsPea.m"))
+        for pair in [("b", "qsMay"), ("b", "c"), ("qsMay", "qsMay"), ("qsMay", "c")] { keyed[1].push(window("qsPea $left ${pair.0} ${pair.1} -> qsPea.m")) }
+    }
+    add_rows(mut near[0], pea_rows("qsTea.y", "qsPea.m"))
+    add_rows(mut near[1], pea_rows("qsTea.y", ""))
+    let split: Vec<Vec<Vec<str>>> = [boundary_block("qsPea", "a", "qsPea.n"), boundary_block("qsPea", "a", "qsPea.n")]
+    for left in ["qsMay.x", "qsTea.y"] { split[0].push(window("qsPea $left a b -> qsPea.x")) }
+    split[1].push(window("qsPea qsMay.x a b -> qsPea.x"))
+    split[1].push(window("qsPea qsMay.x a c -> qsPea.y"))
+    [near, split, lefts_before_two("qsTea.y"), keyed]
+}
+
+test "one lookup made of two tables answers every row once they exchange, and not before" {
+    provide { std.tasks.PoolTasks } {
+        let index = may_index()
+        let s = Spellings.new(index, under(index, ["default", "ss03"]))
+        for rows in parted_rows() {
+            let foldings: Vec<Folding> = [hand_folding(index, "default", rows[0])?, hand_folding(index, "ss03", rows[1])?]
+            assert !shipped_misses(s, foldings).is_empty()
+            exchange(index, s, mut foldings, 1)?
+            assert shipped_misses(s, foldings) == []
+        }
+    }
+}
+
+test "a row two configurations send in one round is held as live in both" {
+    let f = four_sets([window("qsIt L c -> Y")], [])?
+    let held = Imports.new()
+    held.absorb(f.index, f.s, f.labels, f.from, RECEIVER, [[], [], [0], [0]])?
+    assert held.rows.len() == 1
+    assert held.rows[0].source == 2 && held.rows[0].live == 0b1100
+}
+
+test "an imported row's joint flag reaches no rule of a block with a row of its own" {
+    provide { std.tasks.PoolTasks } {
+        let index = may_index()
+        let s = Spellings.new(index, under(index, ["default", "ss03"]))
+        for item in [("a c", true), ("a b", false)] {
+            // Only the row before these two letters has the flag.
+            let foldings: Vec<Folding> = []
+            for config in 0u64..2 {
+                let rows = boundary_block("qsPea", "c", "qsPea.y")
+                rows.push(window("qsPea qsMay.x a b -> qsPea.x"))
+                if config == 1 { rows.push(window("qsPea qsMay.x a c -> qsPea.y")) }
+                let product = hand_product(s.tokens[config], rows, [])
+                for base in product.bases.clone() {
+                    for at in base.from..base.to {
+                        let texts = product.labels.spelled([base.left, base.right1, product.rows[at.to_u64()].right2])
+                        if texts[0] == "qsMay.x" && "${texts[1]} ${texts[2]}" == item.0 { product.rows[at.to_u64()].flags |= 2 }
+                    }
+                }
+                foldings.push(Folding.of(index, Enumeration { product: move product, options: Options.new(index)?, unsettled: [] })?)
+            }
+            exchange(index, s, mut foldings, 1)?
+            assert foldings[0].taken() == ["qsPea qsMay.x a c -> qsPea.y from 1"]
+            assert foldings[0].imports.rows[0].joint == item.1
+            let table = foldings[0].table()
+            let shown: Vec<str> = []
+            for rule in table.rules { shown.push("${shown_rule(table, rule)} ${rule.joint}") }
+            let own = !item.1
+            assert shown == ["qsMay.x, a, b, -, - -> qsPea.x $own", "qsMay.x, a, c, -, - -> qsPea.y $own", "-, c, -, -, - -> qsPea.y false"]
+        }
+    }
+}

@@ -1,0 +1,514 @@
+// The tests of what a writer of the windows files leaves when it is stopped. A pass runs over a filesystem that closes the pass's directories to every change from one of the pass's questions on, so that they stay as a writer killed there leaves them, its clean-up undone too. The tests then read the directory as a reader and as the next pass would.
+namespace ams_build
+
+/// A table's rows, each a key with its outcome, in the order of the keys.
+pub struct WindowRows { rows: Vec<(str, str)> }
+
+/// The rows from `start` to `end`, each with this outcome.
+priv fn rows_between(start: u64, end: u64, outcome: str) -> WindowRows {
+    let rows: Vec<(str, str)> = []
+    for number in start..end { rows.push((row_key(number), "out.$outcome")) }
+    WindowRows { rows }
+}
+
+priv fn row_key(number: u64) -> str { "qs${if number < 10 { "0" } else { "" }}$number\t#EDGE\tqsIt\t-\t-\t-" }
+
+/// Nine rows with one moved, one gone and one more.
+priv fn grown_rows() -> WindowRows {
+    let grown = rows_between(0, 9, "a")
+    grown.rows[3] = (row_key(3), "out.c")
+    let _ = grown.rows.remove(5) catch { std.NotFound { .. } => assert false }
+    grown.rows.push((row_key(12), "out.c"))
+    grown
+}
+
+pub fn WindowRows.head_line(table: WindowRows, inputs: str) -> str { "$WINDOWS_LINE_MARKER{\"config\":\"default\",\"inputs\":\"$inputs\",\"cells\":[],\"rows\":${table.rows.len()}}\n" }
+
+/// What a reader of the parts finds: a line for each row, after the stamp.
+pub fn WindowRows.told(table: WindowRows, inputs: str) -> str {
+    let out = "$inputs\n"
+    for row in table.rows { out.push("${row.0}\t${row.1}\n") }
+    out
+}
+
+/// The rows of the default configuration as a reader merges them from the head's parts, each part held to the head's size and SHA-256 and to its own header.
+priv fn merged_rows(directory: str) -> Option<(str, WindowRows)> needs { std.sys.Host, ams_sweep.Posix } fails { PartsError } {
+    let found = read_head(directory, windows_output("default"))?
+    let .Some(head) = move found else { return .None }
+    let opened = open_parts(directory, head, true)?
+    defer opened.close()
+    let held: Map<str, str> = Map.new()
+    for number in 0..opened.handles.len() {
+        let reader = GzipPartReader.new(opened.handles[number])
+        strip_header(mut reader, head, number)?
+        loop {
+            let line = std.text.from_utf8_lossy(reader.read_line(1000) catch { BuildError { message } => fail value_fault(message) })
+            if line.is_empty() { break }
+            assert line.ends_with("\n")
+            let row = line[..line.len() - 1].clone()
+            if number > 0 {
+                assert row.starts_with("+\t") || row.starts_with("-\t")
+                let is_gone = row.starts_with("-")
+                row = row[2..].clone()
+                if is_gone {
+                    let _ = held.remove(row)
+                    continue
+                }
+            }
+            let tab = std.bytes.rfind_byte(std.bytes.of_str(row), '\t') ?? 0
+            held.insert(row[..tab].clone(), row[tab + 1..].clone())
+        }
+    }
+    let keys = held.keys_view().to_vec()
+    keys.sort()
+    let rows: Vec<(str, str)> = []
+    for key in keys { rows.push((key.clone(), held.lookup(key) ?? "")) }
+    .Some((head.stamp(WINDOWS_INPUTS_STAMP) ?? "", WindowRows { rows }))
+}
+
+/// What a reader of the rows tells, empty where there is no head, or its refusal.
+priv fn rows_read_back(directory: str) -> str needs { std.sys.Host, ams_sweep.Posix } {
+    let read = try merged_rows(directory)
+    match read {
+        .Ok(found) => if found is .Some(held) { held.1.told(held.0) } else { "" },
+        .Err(error) => "refused: ${error.message}",
+    }
+}
+
+/// What a reader of the head file tells: its line, or its refusal.
+priv fn line_told_of(directory: str) -> str needs { std.sys.Host, ams_sweep.Posix } {
+    let read = try read_head_line(directory, "default")
+    match read {
+        .Ok(found) => std.text.from_utf8_lossy(found.1),
+        .Err(error) => if error.fault == .Missing { "missing" } else { "refused: ${error.message}" },
+    }
+}
+
+/// The payload the kernel writes for a route toward `table`: the whole table for a base, and for a segment the rows that differ from the ones in the directory.
+priv fn payload_toward(route: WindowRoute, inputs: str, table: WindowRows) -> str needs { std.sys.Host, ams_sweep.Posix } fails { PartsError } {
+    let out = table.head_line(inputs)
+    if route.kind == .Base {
+        out.push(WINDOWS_COLUMN_LINE)
+        for row in table.rows { out.push("${row.0}\t${row.1}\n") }
+        return out
+    }
+    let held: Map<str, str> = Map.new()
+    let keys: Vec<str> = []
+    if merged_rows(route.directory)? is .Some(found) {
+        for row in found.1.rows {
+            held.insert(row.0.clone(), row.1.clone())
+            keys.push(row.0.clone())
+        }
+    }
+    let wanted: Map<str, str> = Map.new()
+    for row in table.rows {
+        wanted.insert(row.0.clone(), row.1.clone())
+        if !held.contains(row.0) { keys.push(row.0.clone()) }
+    }
+    keys.sort()
+    for key in keys {
+        if wanted.lookup(key) is .Some(outcome) { if held.lookup(key) != .Some(outcome.clone()) { out.push("+\t$key\t$outcome\n") } } else { out.push("-\t$key\n") }
+    }
+    out
+}
+
+/// The route of the default configuration for a pass of `run`, with its fold claimed in `<directory>-cycle` where it is due.
+priv fn planned_route(directory: str, run: str) -> WindowRoute needs { std.sys.Host, ams_sweep.Posix } fails { PartsError } {
+    let routes: Vec<WindowRoute> = [route_of(directory, "default")?]
+    let claims = FoldClaims.new("$directory-cycle", .Some(run.clone()))
+    claim_folds(mut routes, mut claims, SEGMENT_CAP, OutputCounts.none())?
+    routes.pop() catch { std.NotFound { .. } => assert false }
+}
+
+/// Takes the payload toward `table` along a route.
+priv fn take_toward(mut route: WindowRoute, inputs: str, table: WindowRows) needs { std.sys.Host, ams_sweep.Posix } fails { PartsError } {
+    let source = PipeSource.of_bytes(std.bytes.of_str(payload_toward(route, inputs, table)?))
+    let _ = take_windows(mut source, mut route, OutputCounts.none())?
+}
+
+/// One whole pass toward `table`.
+priv fn pass_toward(directory: str, inputs: str, table: WindowRows, run: str) needs { std.sys.Host, ams_sweep.Posix } fails { PartsError } {
+    let route = planned_route(directory, run)?
+    defer route.close()
+    take_toward(mut route, inputs, table)?
+    let _ = pack_config(mut route, inputs, "a digest", OutputCounts.none())?
+}
+
+/// One pass that reuses its tables and stamps them again, or a whole pass where the head file does not read.
+priv fn restamp_or_pass(directory: str, inputs: str, table: WindowRows, run: str) needs { std.sys.Host, ams_sweep.Posix } fails { PartsError } {
+    let read = try read_head_line(directory, "default")
+    let .Ok(found) = move read else {
+        pass_toward(directory, inputs, table, run)?
+        return
+    }
+    let line = restamped_head_line(found.1, "default", found.0.stamp(WINDOWS_INPUTS_STAMP) ?? "", inputs)?
+    let route = restamp_route("default", directory, found.0.clone())?
+    stage_restamp(mut route, line)?
+    let _ = pack_config(mut route, inputs, "a digest", OutputCounts.none())?
+}
+
+/// A segment of six rows over a base of three, so that the fold is due.
+priv fn prepare_due_fold(directory: str) needs { std.sys.Host, ams_sweep.Posix } fails { PartsError } {
+    pass_toward(directory, "fp-0", rows_between(0, 3, "a"), "")?
+    pass_toward(directory, "fp-1", rows_between(0, 9, "a"), "")?
+}
+
+/// Where a writer is stopped.
+priv struct StoppedWriter {
+    /// The pass's directories, and the one they stand in.
+    folders: Vec<str>,
+    /// The question of the filesystem from which on it changes nothing.
+    stops_at: u64,
+    asked: u64,
+    /// Whether it is stopped between the head file's rename and the head's instead.
+    between: bool,
+}
+
+/// Lets a directory's entries change, or closes it to every change.
+priv fn set_open(folder: str, is_open: bool) needs { ams_sweep.Posix } { let _ = try ams_sweep.set_mode(folder, if is_open { 0o755 } else { 0o555 }) }
+
+/// Counts one question, and stops the writer where it is the last.
+priv fn count_question(writer: std.sync.Shared<Mutex<StoppedWriter>>) needs { ams_sweep.Posix } {
+    let folders = writer.with_mutex { mut held =>
+        held.asked += 1
+        if held.asked == held.stops_at { held.folders.clone() } else { [] }
+    }
+    for folder in folders { set_open(folder, false) }
+}
+
+/// The filesystem of a writer that is stopped. The head and the head file take their names with no question between, so a writer that is to stop there loses its staged head at the last look at its files, and the second rename finds nothing.
+priv layer StoppedFiles(move writer: std.sync.Shared<Mutex<StoppedWriter>>): std.sys.Fs needs { std.sys.Fs, ams_sweep.Posix } {
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        count_question(writer)
+        std.sys.Fs.list(dir)?
+    }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        count_question(writer)
+        std.sys.Fs.stat(path)?
+    }
+    fn stat_fd(fd: std.os.Fd) -> std.sys.Stat fails { std.sys.IoError } {
+        count_question(writer)
+        std.sys.Fs.stat_fd(fd)?
+    }
+    fn stat_follow_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } {
+        count_question(writer)
+        let between = writer.with_mutex { mut held => held.between }
+        if between {
+            let folder = writer.with_mutex { mut held => held.folders[0].clone() }
+            ams_sweep.remove_file_quietly("$folder/windows-default.tsv.gz.head.partial")
+        }
+        std.sys.Fs.stat_follow_os(path)?
+    }
+    fn link_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        count_question(writer)
+        std.sys.Fs.link_os(from, to)?
+        // A writer killed right after its link leaves the file it was linked from too.
+        count_question(writer)
+    }
+    ..
+}
+
+/// A pass that the test stops.
+@derive(Copy, Eq)
+priv enum StopCase {
+    First,
+    Segment,
+    HeadAlone,
+    Fold,
+    Unusable,
+    Restamp,
+    GivenUp,
+}
+
+/// Makes the directory as the pass finds it.
+pub fn StopCase.prepare(case: StopCase, directory: str) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, PartsError } {
+    std.sys.Fs.make_dir_all(directory)?
+    match case {
+        .First => {},
+        .Segment => {
+            pass_toward(directory, "fp-1", rows_between(0, 9, "a"), "")?
+            // What a killed pass leaves: two staging files and two parts that no head lists.
+            for stray in ["windows-default.tsv.gz.0.1.delta.partial", "windows-default.tsv.gz.head.partial", "windows-default.tsv.gz.0.4.delta", "windows-default.tsv.gz.3.base"] { put_text("$directory/$stray", "left by a killed pass")? }
+        },
+        .HeadAlone | .GivenUp => pass_toward(directory, "fp-1", rows_between(0, 9, "a"), "")?,
+        .Fold => prepare_due_fold(directory)?,
+        .Unusable => {
+            pass_toward(directory, "fp-0", rows_between(0, 9, "a"), "")?
+            pass_toward(directory, "fp-1", grown_rows(), "")?
+            put_text("$directory/windows-default.tsv.gz.0.1.delta", "damaged")?
+        },
+        .Restamp => {
+            pass_toward(directory, "fp-0", rows_between(0, 9, "a"), "")?
+            pass_toward(directory, "fp-1", grown_rows(), "")?
+        },
+    }
+}
+
+/// The rows the pass ends at, under the stamp `fp-2`.
+pub fn StopCase.rows(case: StopCase) -> WindowRows { if case == .First || case == .HeadAlone { rows_between(0, 9, "a") } else { grown_rows() } }
+
+pub fn StopCase.pass(case: StopCase, directory: str, run: str) needs { std.sys.Host, ams_sweep.Posix } fails { PartsError } {
+    if case == .Restamp {
+        restamp_or_pass(directory, "fp-2", case.rows(), run)?
+        return
+    }
+    if case == .GivenUp {
+        let route = planned_route(directory, run)?
+        take_toward(mut route, "fp-x", rows_between(0, 4, "z"))?
+        assert route.part.is_some() && route.staged.is_some()
+        route.discard()?
+    }
+    pass_toward(directory, "fp-2", case.rows(), run)?
+}
+
+/// Runs the pass with its writer stopped at a question, or `between` the two renames, and answers whether the pass failed and how many questions it asked.
+priv fn stopped_pass(case: StopCase, directory: str, run: str, stops_at: u64, between: bool) -> (bool, u64) needs { std.sys.Host, ams_sweep.Posix } {
+    let folders: Vec<str> = [directory.clone(), "$directory-cycle", ams_sweep.parent_path(directory) ?? directory.clone()]
+    let writer = std.sync.Shared.new_mutex(StoppedWriter { folders, stops_at, asked: 0, between })
+    defer writer.release_mutex()
+    let failed = provide { StoppedFiles(writer.share()) } { (try case.pass(directory, run)).is_err() }
+    let folders = writer.with_mutex { mut held => held.folders.clone() }
+    for folder in folders { set_open(folder, true) }
+    (failed, writer.with_mutex { mut held => held.asked })
+}
+
+/// The names in the directory, in order.
+priv fn names_in_order(directory: str) -> Vec<str> needs { std.sys.Fs } fails { PartsError } {
+    let names = names_in(directory)?
+    names.sort()
+    names
+}
+
+/// The names under the directory that a finished pass leaves: the head, its head file and its parts.
+priv fn finished_names(directory: str) -> Vec<str> needs { std.sys.Host, ams_sweep.Posix } fails { PartsError } {
+    let head = windows_head(directory, "default")?
+    let names: Vec<str> = [head_name(head.output), head_file_name("default")]
+    for number in 0..head.part_count() { names.push(head.part(number).name.clone()) }
+    names.sort()
+    names
+}
+
+/// Stops the pass at each of its questions in turn and between its two renames, and holds what it leaves, and what the next pass of each of these runs makes of that, to the generation before and the one after. Answers what the directory and the cycle's held at each stop, each name between two spaces.
+priv fn stop_everywhere(root: str, case: StopCase, run: str, next_runs: [str]) -> Vec<str> needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, PartsError } {
+    let whole = "$root/whole/out"
+    case.prepare(whole)?
+    let before = rows_read_back(whole)
+    let line_before = line_told_of(whole)
+    let (failed, questions) = stopped_pass(case, whole, run, 0, false)
+    let after = rows_read_back(whole)
+    let line_after = line_told_of(whole)
+    assert !failed && after == case.rows().told("fp-2") && line_after == case.rows().head_line("fp-2") && after != before
+    let uncommitted = if before.is_empty() { "missing" } else { "refused: windows-default.head.json.gz is not the head file its head records: the build that wrote it never committed" }
+    let left: Vec<str> = []
+    let is_committed = false
+    for at in 0..questions + 1 {
+        for next in next_runs {
+            let directory = "$root/$at-$next/out"
+            case.prepare(directory)?
+            let between = at == 0
+            let (stopped, _) = stopped_pass(case, directory, run, at, between)
+            // What a reader of the rows and one of the head file find is one generation whole. A part that is damaged stays refused until the commit.
+            let rows = rows_read_back(directory)
+            let line = line_told_of(directory)
+            if between {
+                assert stopped && rows == before && line == uncommitted
+                put_text("$directory/windows-default.tsv.gz.head.partial", "left by a killed pass")?
+            } else {
+                assert (rows == before && line == line_before && stopped && !is_committed) || (rows == after && line == line_after)
+                is_committed = rows == after
+            }
+            let there = " ${std.text.join(names_in_order(directory)?, " ")} "
+            if run != "" { there.push("${std.text.join(names_in_order("$directory-cycle") ?? [], " ")} ") }
+            left.push(there)
+            // The next pass ends where an unstopped one does.
+            case.pass(directory, next)?
+            assert rows_read_back(directory) == after && line_told_of(directory) == line_after
+            assert names_in_order(directory)? == finished_names(directory)?
+            if next != "" && !is_committed {
+                assert whole_text("$directory-cycle/$FOLD_CLAIM_NAME") == claim_text(next, windows_output("default"))
+                assert names_in_order("$directory-cycle")?.contains(run_claim_name(next))
+            }
+        }
+    }
+    assert is_committed
+    left
+}
+
+/// Whether some stop left every name of `there` and none of `gone`.
+priv fn was_left(left: [str], there: [str], gone: [str]) -> bool {
+    for names in left {
+        let holds = true
+        for name in there { if !names.contains(" windows-default.$name ") { holds = false } }
+        for name in gone { if names.contains(" windows-default.$name ") { holds = false } }
+        if holds { return true }
+    }
+    false
+}
+
+test "a writer stopped anywhere in a first build, a segment or a head alone leaves one generation whole" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stops")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let first = stop_everywhere("$root/first", .First, "", [""])?
+        assert was_left(first, ["head.json.gz.tmp"], ["tsv.gz.0.base.partial", "tsv.gz.0.base"])
+        assert was_left(first, ["head.json.gz.tmp", "tsv.gz.0.base.partial"], ["tsv.gz.0.base"])
+        assert was_left(first, ["head.json.gz.tmp", "tsv.gz.0.base"], ["tsv.gz.0.base.partial", "tsv.gz.head.partial"])
+        assert was_left(first, ["head.json.gz.tmp", "tsv.gz.0.base", "tsv.gz.head.partial"], ["head.json.gz"])
+        let segment = stop_everywhere("$root/segment", .Segment, "", [""])?
+        assert was_left(segment, ["tsv.gz.0.1.delta.partial", "tsv.gz.0.4.delta", "tsv.gz.3.base"], [])
+        assert was_left(segment, ["tsv.gz.0.4.delta", "tsv.gz.3.base"], ["tsv.gz.0.1.delta.partial", "tsv.gz.head.partial"])
+        assert was_left(segment, ["tsv.gz.0.1.delta", "tsv.gz.head.partial", "head.json.gz.tmp"], ["tsv.gz.0.4.delta", "tsv.gz.3.base"])
+        let alone = stop_everywhere("$root/alone", .HeadAlone, "", [""])?
+        assert was_left(alone, ["tsv.gz.head.partial"], []) && !was_left(alone, ["tsv.gz.0.1.delta"], []) && !was_left(alone, ["tsv.gz.0.1.delta.partial"], [])
+    }
+}
+
+test "a writer stopped anywhere in a fold or a base over a damaged part deletes nothing that the head in place lists" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stops")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        for (name, case) in [("fold", StopCase.Fold), ("unusable", StopCase.Unusable)] {
+            let left = stop_everywhere("$root/$name", case, "", [""])?
+            assert was_left(left, ["tsv.gz.1.base.partial", "tsv.gz.0.base", "tsv.gz.0.1.delta"], [])
+            // The commit is made, and what it supersedes is still there.
+            assert was_left(left, ["tsv.gz.1.base", "tsv.gz.0.base", "tsv.gz.0.1.delta"], ["tsv.gz.head.partial", "head.json.gz.tmp"])
+        }
+    }
+}
+
+test "a writer stopped anywhere in a fold of a run leaves the claim to the run's next writer, or to the next run" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stops")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let left = stop_everywhere(dir.path(), .Fold, "run-1", ["run-1", "run-2"])?
+        // One stop leaves a file offered and no claim, one the run's claim without the record, and one both.
+        let own = run_claim_name("run-1")
+        let kinds: [bool; 3] = [false; 3]
+        for names in left {
+            let is_offered = names.contains(" $own.") && names.contains(STAGING_SUFFIX)
+            let is_linked = names.contains(" $own ")
+            let is_recorded = names.contains(" $FOLD_CLAIM_NAME ")
+            if is_offered && !is_linked && !is_recorded { kinds[0] = true }
+            if is_offered && is_linked && !is_recorded { kinds[1] = true }
+            if is_linked && is_recorded { kinds[2] = true }
+        }
+        assert kinds[0] && kinds[1] && kinds[2]
+    }
+}
+
+test "a writer stopped anywhere in a re-stamp or in a pass given up leaves one generation whole" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stops")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let restamp = stop_everywhere("$root/restamp", .Restamp, "", [""])?
+        assert was_left(restamp, ["head.json.gz.tmp", "tsv.gz.head.partial", "tsv.gz.0.1.delta"], []) && !was_left(restamp, ["tsv.gz.0.2.delta"], [])
+        let given_up = stop_everywhere("$root/given-up", .GivenUp, "", [""])?
+        assert was_left(given_up, ["head.json.gz.tmp", "tsv.gz.0.1.delta"], ["tsv.gz.head.partial"]) && was_left(given_up, ["tsv.gz.0.1.delta"], ["head.json.gz.tmp"])
+    }
+}
+
+/// Another writer's claim, made whole when the writer that is asked about links the run's claim.
+priv struct RacingClaim {
+    cycle: str,
+    run: str,
+    output: str,
+    /// Whether it comes before the link, or right after.
+    comes_first: bool,
+    /// Whether that writer holds the fold.
+    holds: Option<bool>,
+}
+
+priv fn race_claim(racing: std.sync.Shared<Mutex<RacingClaim>>, is_before: bool) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Process } {
+    let (cycle, run, output, is_due) = racing.with_mutex { mut held => (held.cycle.clone(), held.run.clone(), held.output.clone(), held.comes_first == is_before && held.holds.is_none()) }
+    if !is_due { return }
+    let claims = FoldClaims.new(cycle, .Some(run))
+    let claimed = try claims.claim(output, OutputCounts.none())
+    let .Ok(holds) = claimed else { assert false }
+    racing.with_mutex { mut held => held.holds = .Some(holds) }
+}
+
+priv layer RacedLinks(move racing: std.sync.Shared<Mutex<RacingClaim>>): std.sys.Fs needs { std.sys.Fs, std.sys.Process, ams_sweep.Posix } {
+    fn link_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        race_claim(racing, true)
+        std.sys.Fs.link_os(from, to)?
+        race_claim(racing, false)
+    }
+    ..
+}
+
+/// Claims the run's fold for `output` while another writer claims it for `other`, and answers whether each holds it.
+priv fn raced_claims(cycle: str, run: str, output: str, other: str, comes_first: bool, counts: OutputCounts) -> (bool, bool) needs { std.sys.Host, ams_sweep.Posix } fails { PartsError } {
+    let racing = std.sync.Shared.new_mutex(RacingClaim { cycle: cycle.clone(), run: run.clone(), output: other.clone(), comes_first, holds: .None })
+    defer racing.release_mutex()
+    let holds = provide { RacedLinks(racing.share()) } {
+        let claims = FoldClaims.new(cycle, .Some(run.clone()))
+        claims.claim(output, counts)?
+    }
+    let others = racing.with_mutex { mut held => held.holds }
+    assert others.is_some()
+    (holds, others ?? false)
+}
+
+test "of two writers racing for a run's fold one holds it, and the record names it" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-claim")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let cycle = "${dir.path()}/cycle"
+        put_text("${dir.path()}/counts", "")?
+        let counts = OutputCounts.at("${dir.path()}/counts")
+        let earlier = FoldClaims.new(cycle, .Some("run-0"))
+        assert earlier.claim("windows-ss04.tsv.gz", counts)? && names_in(cycle)?.len() == 2
+        // The other writer makes the run's claim first, and the one that finds it made does not hold the fold, writes no record and counts nothing.
+        assert raced_claims(cycle, "run-1", "windows-default.tsv.gz", "windows-ss03.tsv.gz", true, counts)? == (false, true)
+        assert whole_text("$cycle/$FOLD_CLAIM_NAME") == claim_text("run-1", "windows-ss03.tsv.gz") && whole_text("${dir.path()}/counts") == "written\t50\n"
+        for (output, holds) in [("windows-default.tsv.gz", false), ("windows-ss03.tsv.gz", true), ("windows-ss05.tsv.gz", false)] {
+            let claims = FoldClaims.new(cycle, .Some("run-1"))
+            assert claims.claim(output, counts)? == holds
+        }
+        assert names_in_order(cycle)? == [FOLD_CLAIM_NAME.clone(), run_claim_name("run-1")]
+        // Two writers that race for one output both hold the fold.
+        assert raced_claims(cycle, "run-2", "windows-ss07.tsv.gz", "windows-ss07.tsv.gz", true, counts)? == (true, true)
+        // Here the claim is made and its record not written when the other comes, which writes the record for the holder.
+        assert raced_claims(cycle, "run-3", "windows-default.tsv.gz", "windows-ss03.tsv.gz", false, counts)? == (true, false)
+        assert whole_text("$cycle/$FOLD_CLAIM_NAME") == claim_text("run-3", "windows-default.tsv.gz") && names_in_order(cycle)? == [FOLD_CLAIM_NAME.clone(), run_claim_name("run-3")]
+    }
+}
+
+test "the writers of a claim's record share no staging file, and never write the record in place" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-claim")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let cycle = dir.path().clone()
+        let holder = "windows-default.tsv.gz"
+        let record = "$cycle/$FOLD_CLAIM_NAME"
+        let none = OutputCounts.none()
+        let own = run_claim_name("run-1")
+        let text = claim_text("run-1", holder)
+        let earlier = FoldClaims.new(cycle, .Some("run-0"))
+        assert earlier.claim("windows-ss07.tsv.gz", none)?
+        // Whoever holds the record open keeps reading the earlier run's.
+        std.sys.Fs.link_os(std.path.OsPath.from_str(record), std.path.OsPath.from_str("$cycle/held"))?
+        // The holder is stopped once its claim is made, still linked to its offer, and has staged its record too.
+        let offered = "$cycle/$own.${std.sys.Process.pid()}.0$STAGING_SUFFIX"
+        let staged = "$cycle/$own.${std.sys.Process.pid()}.1$STAGING_SUFFIX"
+        put_text(offered, text)?
+        put_text(staged, text)?
+        std.sys.Fs.link_os(std.path.OsPath.from_str(offered), std.path.OsPath.from_str("$cycle/$own"))?
+        // Another writer of the same process number counts its offers from the first too, and takes neither name.
+        let second = FoldClaims.new(cycle, .Some("run-1"))
+        assert !second.claim("windows-ss03.tsv.gz", none)?
+        assert whole_text(record) == text && whole_text("$cycle/held") == claim_text("run-0", "windows-ss07.tsv.gz")
+        assert whole_text(offered) == text && whole_text(staged) == text && whole_text("$cycle/$own") == text
+        rename_staged(staged, record)?
+        assert whole_text(record) == text
+        let third = FoldClaims.new(cycle, .Some("run-1"))
+        assert third.claim(holder, none)?
+        // The next run's holder deletes what the stopped one left.
+        assert names_in(cycle)?.contains(ams_sweep.file_name(offered))
+        let next = FoldClaims.new(cycle, .Some("run-2"))
+        assert next.claim("windows-ss05.tsv.gz", none)? && names_in_order(cycle)? == [FOLD_CLAIM_NAME.clone(), run_claim_name("run-2"), "held"]
+    }
+}

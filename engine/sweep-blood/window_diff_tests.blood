@@ -1,0 +1,147 @@
+namespace ams_sweep
+
+/// The changed slots of a group whose rows have these rests on the two sides, `|` standing for a tab, over a class `#Cab` of `a` and `b`.
+priv fn compared(old: str, new: str) -> str fails { SweepError } {
+    let classes = TokenClasses.new()
+    classes.define("#Cab", ["a", "b"])
+    let before = window_group_rows(std.bytes.of_str(old.replace("|", "\t")), mut classes.names)?
+    let after = window_group_rows(std.bytes.of_str(new.replace("|", "\t")), mut classes.names)?
+    let out = ""
+    for change in compare_group(mut classes, before, after)? {
+        for name in [change.right3, change.right4, change.before, change.after] {
+            out.push(std.text.from_utf8_lossy(classes.names.label(name)))
+            out.push(" ")
+        }
+    }
+    out
+}
+
+test "a group is compared at every token that either side splits by, and at one that neither names" {
+    assert compared("#NA|#NA|x\n", "#Cab|#NA|y\nc|#NA|z\n#NA|#NA|x\n")? == "a * x y b * x y c * x z "
+    let unsplit = "a|#NA|w\n#NA|#NA|v\n"
+    let split = "a|#EDGE|x\na|#NA|w\n#NA|#NA|v\n"
+    assert compared(unsplit, split)? == "a #EDGE w x " && compared(split, split)? == ""
+    // Behind an edge, or a token that no row names, no other token is told apart.
+    assert compared("#EDGE|#NA|x\na|b|w\n#NA|#NA|v\n", "#EDGE|#NA|y\na|b|w\n#NA|#NA|u\n")? == "#EDGE * x y * * v u "
+}
+
+test "a class that neither head defines and a row without seven fields are refused" {
+    let undefined = try compared("#Cgone|#NA|x\n", "#NA|#NA|x\n")
+    assert undefined is .Err(error) && error.message == "the windows rows name the deep class #Cgone, which neither head defines"
+    let short = try compared("a|b\n", "a|b|c\n")
+    assert short is .Err(error) && error.message == "a windows row is not seven fields: \"a\\tb\\n\""
+    assert (try compared("a|b|c\n", "a|b|c|d\n")).is_err()
+}
+
+/// A graph of edges, each a left, input, right1 and outcome, that is not solved yet.
+priv fn graph_of(edges: [[str; 4]]) -> WitnessGraph fails { SweepError } {
+    let graph = WitnessGraph.new()
+    for edge in edges { graph.add(std.bytes.of_str(edge[0]), std.bytes.of_str(edge[1]), std.bytes.of_str(edge[2]), std.bytes.of_str(edge[3]), [edge[3].len().to_u32()])? }
+    graph
+}
+
+/// The cost and labels of the cheapest path to `input` after `left`, or `none`.
+priv fn path_to(mut graph: WitnessGraph, left: str, input: str) -> str {
+    let path: Vec<u32> = []
+    let from = graph.labels.id(std.bytes.of_str(left))
+    let to = graph.labels.id(std.bytes.of_str(input))
+    let .Some(cost) = graph.prefix(from, to, mut path) else { return "none" }
+    let out = "$cost"
+    for label in path { out.push(" ${std.text.from_utf8_lossy(graph.labels.label(label))}") }
+    out
+}
+
+test "a path reaches a cell only through the edges that settle to it, from the edge or a boundary" {
+    let graph = graph_of([["#EDGE", "A", "B", "A.x"], ["space", "A", "B", "A.x"], ["A.x", "B", "C", "B.x"], ["#EDGE", "B", "C", "B.y"], ["A.x", "B", "space", "B.z"], ["space", "B", "D", "B.w"]])?
+    graph.solve(TokenClasses.new())
+    assert path_to(mut graph, "B.x", "C") == "2 A B" && path_to(mut graph, "B.y", "C") == "1 B"
+    assert path_to(mut graph, "B.w", "D") == "2 space B" && path_to(mut graph, "space", "C") == "1 space" && path_to(mut graph, "#EDGE", "C") == "0"
+    assert path_to(mut graph, "B.x", "D") == "none" && path_to(mut graph, "B.z", "space") == "none"
+}
+
+test "a tie goes to the state that settles first, and a cheaper path wins" {
+    let graph = graph_of([["#EDGE", "P", "Q", "P.a"], ["#EDGE", "R", "Q", "R.a"], ["R.a", "Q", "Z", "Q.x"], ["P.a", "Q", "Z", "Q.x"], ["#EDGE", "S_T", "Z", "Q.x"], ["R.a", "Q", "Y", "Q.y"], ["P.a", "Q", "Y", "Q.y"], ["#EDGE", "U_V_W", "X", "Q.w"], ["P.a", "Q", "X", "Q.w"]])?
+    graph.solve(TokenClasses.new())
+    assert path_to(mut graph, "Q.x", "Z") == "2 S_T" && path_to(mut graph, "Q.y", "Y") == "2 P Q" && path_to(mut graph, "Q.w", "X") == "2 P Q"
+}
+
+test "a label spells the letters of its components, and a class the fewest of its members'" {
+    let classes = TokenClasses.new()
+    classes.define("#Cab", ["qsDay_qsUtter.full", "qsA_qsB_qsC"])
+    classes.define("#Cnone", [])
+    let cases: Vec<(str, u64)> = [("#EDGE", 0), ("#NA", 0), ("*", 0), ("space", 1), ("uni200C", 1), ("qsTea.half.en-y5", 1), ("qsDay_qsUtter.full.ex-y5", 2), ("qsA_qsB_qsC", 3), ("qsTea@ss03_ss05", 1), ("qsTea@ss03_ss05.half", 1), ("qsDay_qsUtter@ss03_ss05", 2), ("#Cab", 2), ("#Cnone", 1), ("#Cundefined", 1)]
+    for case in cases { assert classes.letters(std.bytes.of_str(case.0)) == case.1 }
+}
+
+test "a head line gives its deep classes, and one that names a key twice is refused" {
+    let classes = TokenClasses.new()
+    classes.read_line(b"{\"config\":\"default\",\"cells\":[[1,2]],\"deep_classes\":[[\"#Cab\",[\"b\",\"a\"]]]}\n".to_vec())?
+    let named = classes.names.id(b"#Cab")
+    let a = classes.names.id(b"a")
+    let c = classes.names.id(b"c")
+    assert classes.names_token(named, a) && !classes.names_token(named, c)
+    classes.read_line(b"{\"deep_classes\":null}\n".to_vec())?
+    let twice = try classes.read_line(b"{\"config\":\"x\",\"config\":\"y\"}\n".to_vec())
+    assert twice is .Err(error) && error.message.starts_with("holds \"config\" twice")
+    assert (try classes.read_line(b"{\"deep_classes\":{\"#C\":[]}}\n".to_vec())).is_err()
+}
+
+priv const HEAD_LINE: str = "{\"config\":\"default\",\"inputs\":\"fp\",\"rules\":[],\"certificates\":[],\"deep_classes\":[[\"#Cmt\",[\"qsMay\",\"qsTea\"]]]}\n"
+
+test "two outputs diff to their cell changes, each with its witnesses" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-window-diff")?
+        defer scratch.close()?
+        let old = "${scratch.path()}/old"
+        let new = "${scratch.path()}/new"
+        make_directories(old)?
+        make_directories(new)?
+        let kept = "qsMay|#EDGE|qsTea|#NA|#NA|#NA|qsMay.a\nqsMay|qsTea.x|#EDGE|#NA|#NA|#NA|qsMay.a\nqsTea|#EDGE|qsTea|#NA|#NA|#NA|qsTea.x\n"
+        write_windows(old, HEAD_LINE, "${kept}qsTea|qsMay.a|qsTea|qsMay|#NA|#NA|qsTea.x\nqsTea|space|qsTea|#NA|#NA|#NA|qsTea.x\n", "")?
+        write_windows(new, HEAD_LINE, "${kept}qsTea|qsMay.a|qsTea|qsMay|#Cmt|#NA|qsTea.y\nqsTea|qsMay.a|qsTea|qsMay|#NA|#NA|qsTea.x\n", "")?
+        let found = diff_windows(old, new, "default")?
+        assert found.groups == 4 && found.differing == 1 && found.one_sided == 1 && found.windows == 2 && found.cells.len() == 1
+        let cell = found.cells[0]
+        assert cell.input == "qsTea" && cell.old == "qsTea.x" && cell.new == "qsTea.y" && cell.windows == 2
+        assert std.text.join(cell.example, " ") == "qsTea qsMay.a qsTea qsMay qsMay *"
+        assert cell.witnesses.len() == 2 && std.text.join(cell.witnesses[0], " ") == "qsMay qsTea qsTea qsMay qsMay" && std.text.join(cell.witnesses[1], " ") == "qsMay qsTea qsTea qsMay qsTea"
+        assert (try diff_windows(old, "$new/none", "default")).is_err() && diff_windows(old, old, "default")?.cells.is_empty()
+    }
+}
+
+/// A windows diff as its counts and a line for each cell change.
+priv fn diff_said(found: WindowDiff) -> Vec<str> {
+    let out: Vec<str> = ["${found.config}: ${found.groups} ${found.differing} ${found.one_sided} ${found.windows}"]
+    for cell in found.cells {
+        out.push("${cell.input} ${cell.old} ${cell.new} ${cell.windows}: ${std.text.join(cell.example, " ")}")
+        for witness in cell.witnesses { out.push(std.text.join(witness, " ")) }
+    }
+    out
+}
+
+// Under every configuration but ss03, the kept build after gives ·Tea after ·Day·Utter another cell. Its outputs hold the change in a segment of their own.
+test "two kept builds diff to their cell changes under every configuration, and a segment that is gone is named" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-window-builds")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let doc = ams_kernel.parse_json(std.text.from_utf8(gunzip(std.sys.Fs.read(sweep_package_file("fixtures/kept/snapshots.json.gz"))?)?)?)?
+        lay_files(doc, field_of(doc, doc.root, "files"), at)?
+        for config in SETTLED_CONFIGS {
+            let expected: Vec<str> = if config == "ss03" { ["ss03: 9 0 0 0"] } else {
+                [
+                    "$config: 8 1 1 5",
+                    "qsTea qsTea.full qsTea.half 5: qsTea qsDay_qsUtter.full qsMay qsTea qsMay *",
+                    "qsDay_qsUtter qsTea qsMay qsTea qsMay",
+                    "qsDay_qsUtter qsTea qsMay qsTea qsTea",
+                    "qsDay_qsUtter qsTea qsMay qsTea qsMay qsTea",
+                    "qsDay_qsUtter qsTea qsMay qsTea qsTea qsTea",
+                ]
+            }
+            assert diff_said(diff_windows("$at/before", "$at/after", config)?) == expected
+        }
+        std.sys.Fs.remove("$at/after/windows-ss07.tsv.gz.1.1.delta")?
+        let cut = try diff_windows("$at/before", "$at/after", "ss07")
+        assert cut is .Err(error) && error.message == "windows-ss07.tsv.gz.1.1.delta is missing"
+    }
+}

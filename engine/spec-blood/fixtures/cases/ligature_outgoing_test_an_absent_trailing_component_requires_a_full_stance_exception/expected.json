@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay_qsIt.yaml:7 at stances.sole.outgoing: the trailing component has no rune in the spec, so the stance must declare an outgoing exception",
+  "issues": [
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "stances.sole.outgoing",
+    "line": 7,
+    "message": "the trailing component has no rune in the spec, so the stance must declare an outgoing exception"
+   }
+  ]
+ }
+}

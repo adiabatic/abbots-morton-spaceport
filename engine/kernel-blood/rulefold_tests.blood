@@ -1,0 +1,325 @@
+// The rules folded from one input's rows, held to a plain first-match loop over every row and to the order and the classes the rules have.
+namespace ams_kernel
+
+/// Every input's rules in one table, over the same labels as the rows, with how many are identity guards and which lefts a replay needs.
+priv struct FoldedRules {
+    table: RuleTable,
+    guards: i64,
+    covered: Vec<ReplayLefts>,
+}
+
+priv fn rules_of(index: Index, g: Grain) -> FoldedRules fails { SettleError } {
+    let out = FoldedRules { table: RuleTable { labels: g.product.labels.clone(), rules: [] }, guards: 0, covered: [] }
+    for run in g.inputs() {
+        let fold = g.fold_input(index, run, [])?
+        out.guards += fold.identity_guards
+        for rule in fold.rules { out.table.rules.push(rule.clone()) }
+        out.covered.push(ReplayLefts { input: run.input, lefts: fold.replay_lefts.clone(), first: run.first, last: run.last })
+    }
+    out
+}
+
+priv fn rules_of_rows(index: Index, rows: Vec<HandRow>) -> FoldedRules fails { SettleError } {
+    let g = Grain.of(product_of(index, rows))
+    let folded = rules_of(index, g)?
+    check_answers(g, folded.table)
+    folded
+}
+
+/// The first rule of a window's input that admits its labels.
+priv fn plain_match(table: RuleTable, key: Key) -> Option<u64> {
+    for at in 0..table.rules.len() { if table.rules[at].input == rule_label(key.input) && table.rules[at].admits(key.rule_list()) { return .Some(at) } }
+    .None
+}
+
+/// Checks that the rules give every row the label it settles to, where a row no rule matches is left as it is.
+priv fn check_answers(g: Grain, table: RuleTable) {
+    for row in 0..g.len().to_u32() {
+        let key = g.key(row)
+        let outcome = if plain_match(table, key) is .Some(at) { row_label(table.rules[at].outcome) } else { key.input }
+        if outcome != g.outcome(row) { dbg("${row_line(g, row)}, and the rules say ${table.labels.text(outcome)}") }
+        assert outcome == g.outcome(row)
+    }
+}
+
+/// A rule's class at a slot as one text, or `-` where it has none.
+priv fn class_text(table: RuleTable, slot: RuleSlot) -> str { if slot.constrained { std.text.join(table.labels.rule_spelled(slot.members), " ") } else { "-" } }
+
+/// A rule as one line: its five classes and its outcome.
+priv fn rule_line(table: RuleTable, rule: Rule) -> str {
+    let parts: Vec<str> = []
+    for slot in rule.slots { parts.push(class_text(table, slot)) }
+    "${std.text.join(parts, " | ")} > ${table.labels.rule_text(rule.outcome)}"
+}
+
+/// The lines of the rules with a backtrack, or of those without one.
+priv fn lines_where(table: RuleTable, backtracked: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for rule in table.rules { if rule.slots[0].constrained == backtracked { out.push(rule_line(table, rule)) } }
+    out
+}
+
+/// Every table the tests below read as a whole: the small spec's and the deep ones', and one configuration's of the letters the sets rename.
+priv fn folding_specs() -> Vec<str> {
+    let out: Vec<str> = [busy_dump()]
+    for item in deep_dumps() { out.push(item.1.clone()) }
+    out
+}
+
+test "the rules answer every row, whichever left it has" {
+    let index = mini_index()
+    for modes in mode_sets() {
+        let g = Grain.of(enumerated(index, modes))
+        check_answers(g, rules_of(index, g)?.table)
+    }
+    for text in folding_specs() {
+        let spec = index_of_dump(text)
+        let g = Grain.of(enumerated(spec, TABLE_MODES))
+        check_answers(g, rules_of(spec, g)?.table)
+    }
+}
+
+test "each rule is the first to match some row, and has the notes of a row it answers or stands beside" {
+    for text in folding_specs() {
+        let index = index_of_dump(text)
+        let g = Grain.of(enumerated(index, TABLE_MODES))
+        let table = rules_of(index, g)?.table
+        let matched = Vec.filled(table.rules.len(), false)
+        for row in 0..g.len().to_u32() { if plain_match(table, g.key(row)) is .Some(at) { matched[at] = true } }
+        for at in 0..matched.len() { assert matched[at] }
+        for rule in table.rules {
+            let known = false
+            for row in 0..g.len().to_u32() { if g.key(row).input == rule.input && g.outcome(row) == rule.outcome && g.provenance(index, row) == rule.provenance { known = true } }
+            assert known
+        }
+    }
+}
+
+test "in a group the boundary rule comes before every letter rule, and the fallback last" {
+    let led: u64 = 0
+    for text in folding_specs() {
+        let index = index_of_dump(text)
+        let g = Grain.of(enumerated(index, TABLE_MODES))
+        let table = rules_of(index, g)?.table
+        let boundary = std.text.join(BOUNDARY_LOOKAHEAD.to_vec(), " ")
+        for at in 0..table.rules.len() {
+            let rule: view Rule = table.rules[at]
+            // A rule names a slot only when it names every slot before it.
+            for slot in 2..5 { assert rule.slots[slot - 1].constrained || !rule.slots[slot].constrained }
+            let follows = at + 1 < table.rules.len() && table.rules[at + 1].input == rule.input && class_text(table, table.rules[at + 1].slots[0]) == class_text(table, rule.slots[0])
+            if !rule.slots[1].constrained { assert !follows }
+            if class_text(table, rule.slots[1]) != boundary { continue }
+            let before = at > 0 && table.rules[at - 1].input == rule.input && class_text(table, table.rules[at - 1].slots[0]) == class_text(table, rule.slots[0])
+            assert !before
+            if follows { led += 1 }
+        }
+    }
+    assert led > 0
+}
+
+test "blocks part the rows by what they read and settle to, in the order of their first members" {
+    // Six lefts of two rows each. The keys differ below the mask at the third, and the outcomes at the fourth and the sixth.
+    let keys: Vec<u64> = [0x10, 0x20, 0x10, 0x20, 0x11, 0x21, 0x10, 0x20, 0x10, 0x30, 0x10, 0x20]
+    let outcomes: Vec<u16> = [1, 2, 1, 2, 1, 2, 1, 3, 1, 2, 1, 3]
+    let parts: Vec<Part> = []
+    for at in 0u32..6 { parts.push(Part { value: at.to_u16(), from: at * 2, to: at * 2 + 2 }) }
+    // One more left has a single row, which is the first of another's two.
+    parts.push(Part { value: 6, from: 0, to: 1 })
+    let whole: Vec<Vec<u16>> = [[0, 1], [2], [3, 5], [4], [6]]
+    let masked: Vec<Vec<u16>> = [[0, 1, 2], [3, 5], [4], [6]]
+    for case in [(0xFFFF_FFFFu64, whole), (0xFFFF_FFF0u64, masked)] {
+        let found: Vec<Vec<u16>> = []
+        for block in blocks_of(keys, outcomes, parts, case.0) {
+            let members: Vec<u16> = []
+            for part in block { members.push(part.value) }
+            found.push(members)
+        }
+        assert found == case.1
+    }
+}
+
+/// The rows of ·Pea after a left that carry `before` and then a boundary, one for each of `at`.
+priv fn boundary_rows(left: str, before: [str], at: [(str, str)]) -> Vec<HandRow> {
+    let out: Vec<HandRow> = []
+    for item in at {
+        let labels: [str; 7] = ["qsPea", left.clone(), "#NA", "#NA", "#NA", "#NA", item.1.clone()]
+        for slot in 0..before.len() { labels[2 + slot] = before[slot].clone() }
+        labels[2 + before.len()] = item.0.clone()
+        out.push(hand_row(labels))
+    }
+    out
+}
+
+test "boundaries that settle apart in a slot have a rule for each run of them, at each slot" {
+    let index = mini_index()
+    // The boundaries' outcomes, and the rules they leave: how many boundary glyphs each one's class names, or none for the fallback.
+    let cases: Vec<(Vec<(str, str)>, Vec<(u64, str)>)> = [
+        ([("#EDGE", "a"), ("space", "a"), ("uni200C", "a"), ("periodcentered", "b")], [(2, "a"), (3, "b"), (0, "a")]),
+        ([("#EDGE", "a"), ("space", "b"), ("uni200C", "c"), ("periodcentered", "a")], [(1, "c"), (2, "b"), (3, "a"), (0, "a")]),
+        // An outcome that is the input itself has a rule only where one behind it would answer the glyph.
+        ([("#EDGE", "qsPea"), ("space", "qsPea"), ("uni200C", "qsPea"), ("periodcentered", "b")], [(2, "qsPea"), (3, "b")]),
+        ([("#EDGE", "a"), ("space", "a"), ("uni200C", "a"), ("periodcentered", "qsPea")], [(2, "a"), (3, "qsPea"), (0, "a")]),
+        ([("periodcentered", "b")], [(3, "b")]),
+        ([("#EDGE", "a"), ("space", "a"), ("uni200C", "a")], [(3, "a"), (0, "a")]),
+    ]
+    let letters = ["a", "b", "c"]
+    for depth in 0..4 {
+        for case in cases {
+            let rows = boundary_rows("qsMay.x", letters[0..depth], case.0)
+            let letter: [str; 7] = ["qsPea", "qsMay.x", "#NA", "#NA", "#NA", "#NA", "n"]
+            for slot in 0..depth { letter[2 + slot] = letters[slot].clone() }
+            letter[2 + depth] = "d"
+            rows.push(hand_row(letter))
+            rows.push(hand_row(["qsPea", "#EDGE", "z", "#NA", "#NA", "#NA", "far"]))
+            let table = rules_of_rows(index, rows)?.table
+            let got: Vec<str> = []
+            for rule in table.rules {
+                let named = class_text(table, rule.slots[depth + 1])
+                if rule.slots[0].constrained && named != "d" { got.push("$named > ${table.labels.rule_text(rule.outcome)}") }
+            }
+            let wanted: Vec<str> = []
+            for item in case.1 { wanted.push("${if item.0 == 0 { "-" } else { std.text.join(BOUNDARY_LOOKAHEAD[0..item.0].to_vec(), " ") }} > ${item.1}") }
+            assert got == wanted
+        }
+    }
+}
+
+test "where boundaries settle apart in the first slot, each rule is joint as its own row is" {
+    for edge_joint in [false, true] {
+        let rows = boundary_rows("qsMay.x", [], [("#EDGE", "a"), ("space", "a"), ("uni200C", "a"), ("periodcentered", "b")])
+        for row in mut rows { row.joint = (row.labels[2] == NAMER_DOT_LABEL) != edge_joint }
+        rows.push(hand_row(["qsPea", "#EDGE", "z", "#NA", "#NA", "#NA", "far"]))
+        let table = rules_of_rows(mini_index(), rows)?.table
+        let got: Vec<bool> = []
+        for rule in table.rules { if rule.slots[0].constrained { got.push(rule.joint) } }
+        assert got == [edge_joint, !edge_joint, edge_joint]
+    }
+}
+
+/// A row and the rows a boundary glyph makes of it in place of the edge.
+priv fn with_glyphs(labels: [str; 7]) -> Vec<HandRow> {
+    let out: Vec<HandRow> = [hand_row(labels)]
+    for slot in 2..6 {
+        if labels[slot] != EDGE_LABEL { continue }
+        for glyph in BOUNDARY_LOOKAHEAD {
+            let kin = labels.clone()
+            kin[slot] = glyph.clone()
+            out.push(hand_row(kin))
+        }
+    }
+    out
+}
+
+/// ·Pea after a boundary: `qsPea.e` before another one, and `outcome` before `a`.
+priv fn after_a_boundary(left: str, outcome: str) -> Vec<HandRow> {
+    let out = with_glyphs(["qsPea", left.clone(), "#EDGE", "#NA", "#NA", "#NA", "qsPea.e"])
+    out.push(hand_row(["qsPea", left.clone(), "a", "#NA", "#NA", "#NA", outcome.clone()]))
+    out
+}
+
+/// A spec where ·Pea has a record that reads which kind of boundary is on its left.
+priv fn telling_index() -> Index {
+    let first = prefer_json("qsPea", 0, [("mode", "\"absolute\""), ("cell", mapping([("exit", "\"none\"")])), ("when", when_json([("word", "\"initial\"")]))])
+    index_of_dump(dump_json([
+        inclined("qsPea", [shape("half", [], ["x-height"], [])], [first]), inclined("qsTea", [shape("half", ["x-height"], [], [])], []),
+        inclined("qsMay", [shape("half", [], [], [])], []), inclined("qsIt", [shape("half", [], [], [])], []),
+    ], true, []))
+}
+
+test "a boundary on the left that settles apart from the edge has rules of its own, which name the ZWNJ too" {
+    let rows = after_a_boundary("#EDGE", "qsPea.n")
+    for row in after_a_boundary("space", "qsPea.n") { rows.push(row.clone()) }
+    for row in after_a_boundary("periodcentered", "qsPea.d") { rows.push(row.clone()) }
+    let table = rules_of_rows(telling_index(), rows.clone())?.table
+    let named = std.text.join(BOUNDARY_LOOKAHEAD.to_vec(), " ")
+    assert lines_where(table, true) == [
+        "periodcentered uni200C | $named | - | - | - > qsPea.e", "periodcentered uni200C | a | - | - | - > qsPea.d", "periodcentered uni200C | - | - | - | - > qsPea.e",
+    ]
+    assert lines_where(table, false) == ["- | $named | - | - | - > qsPea.e", "- | a | - | - | - > qsPea.n", "- | - | - | - | - > qsPea.e"]
+    // Where no record tells the kinds apart, rows that do are a mistake of the enumeration.
+    assert refused(try rules_of_rows(mini_index(), rows)) == "qsPea: boundary left contexts split across outcome blocks: [('#EDGE', 'space'), ('periodcentered',)] \u{2014} no record tells one kind of boundary on the letter's left from another, so the fault is in the crate's listing of the rows, not in the rune files"
+}
+
+test "a ZWNJ on the left that settles apart from another boundary is refused" {
+    let rows: Vec<HandRow> = [hand_row(["qsIt", "#EDGE", "qsMay", "#NA", "#NA", "#NA", "qsIt.x"]), hand_row(["qsIt", "uni200C", "qsMay", "#NA", "#NA", "#NA", "qsIt.y"])]
+    assert refused(try rules_of_rows(mini_index(), rows)) == "qsIt: boundary left contexts split across outcome blocks: [('#EDGE',), ('uni200C',)] \u{2014} a letter after a ZWNJ has a label of its own, so the fault is in the crate's listing of the rows, not in the rune files"
+}
+
+test "boundaries that settle alike only past a slot they do not have are refused" {
+    let far = hand_row(["qsIt", "qsMay.x", "qsTea", "#NA", "#NA", "#NA", "qsIt.b"])
+    let edge = hand_row(["qsIt", "#EDGE", "#EDGE", "#NA", "#NA", "#NA", "qsIt.a"])
+    // No row of the block ends at the boundary, so there is no outcome to give it.
+    assert refused(try rules_of_rows(mini_index(), [hand_row(["qsIt", "qsMay.x", "#EDGE", "qsTea", "#NA", "#NA", "qsIt.a"]), far.clone(), edge.clone()])) == "qsIt: boundary lookaheads disagree: set()"
+    let split: Vec<HandRow> = [
+        hand_row(["qsIt", "qsMay.x", "qsTea", "#EDGE", "qsPea", "#NA", "qsIt.a"]), hand_row(["qsIt", "qsMay.x", "qsTea", "#EDGE", "qsTea", "#NA", "qsIt.b"]),
+        hand_row(["qsIt", "qsMay.x", "qsTea", "qsTea", "#NA", "#NA", "qsIt.c"]), edge.clone(),
+    ]
+    assert refused(try rules_of_rows(mini_index(), split)) == "qsIt: boundary second-slot block ('#EDGE',) splits by the third slot"
+}
+
+test "a letter the spec does not have is refused" {
+    assert refused(try rules_of_rows(mini_index(), [hand_row(["qsOoze", "#EDGE", "qsMay", "#NA", "#NA", "#NA", "qsOoze.x"])])) == "qsOoze: the spec models no rune 'qsOoze'"
+}
+
+test "a ZWNJ on the left is a boundary like the others, and no rule names it alone" {
+    for name in ["qsIt", "qsPea"] {
+        let input = name.clone()
+        let rows: Vec<HandRow> = [hand_row([input.clone(), "qsMay.x", "qsTea", "#NA", "#NA", "#NA", "qsIt.a"])]
+        for boundary in ["#EDGE", "space", "periodcentered", "uni200C"] {
+            let left = boundary.clone()
+            rows.push(hand_row([input.clone(), left.clone(), "qsTea", "#NA", "#NA", "#NA", "qsIt.e"]))
+            for row in with_glyphs([input.clone(), left.clone(), "#EDGE", "#NA", "#NA", "#NA", input.clone()]) { rows.push(row.clone()) }
+        }
+        let folded = rules_of_rows(mini_index(), rows)?
+        assert lines_where(folded.table, true) == ["qsMay.x | qsTea | - | - | - > qsIt.a"] && lines_where(folded.table, false) == ["- | qsTea | - | - | - > qsIt.e"]
+        assert folded.guards == 0
+        // The copy after a ZWNJ has no other left.
+        let locked = locked_name(input)
+        let after: Vec<HandRow> = with_glyphs([locked.clone(), "uni200C", "#EDGE", "#NA", "#NA", "#NA", "qsIt.f"])
+        after.push(hand_row([locked.clone(), "uni200C", "qsTea", "#NA", "#NA", "#NA", "qsIt.e"]))
+        let table = rules_of_rows(mini_index(), after)?.table
+        assert lines_where(table, true).is_empty() && !table.rules.is_empty()
+    }
+}
+
+/// ·Pea after `qsMay.x`, settling as itself before a boundary in the slot after `depth - 1` letters and to `qsPea.x` before a letter there, with `outcome` at the end of the text.
+priv fn identity_boundary_rows(depth: u64, outcome: str) -> Vec<HandRow> {
+    let letters = ["a", "b", "c", "d"]
+    let rows: Vec<HandRow> = with_glyphs(["qsPea", "qsMay.x", "#EDGE", "#NA", "#NA", "#NA", outcome.clone()])
+    let boundary: [str; 7] = ["qsPea", "qsMay.x", "#NA", "#NA", "#NA", "#NA", "qsPea"]
+    for slot in 0..depth - 1 { boundary[2 + slot] = letters[slot].clone() }
+    let letter = boundary.clone()
+    boundary[depth + 1] = "#EDGE"
+    letter[depth + 1] = letters[depth - 1].clone()
+    letter[6] = "qsPea.x"
+    for row in with_glyphs(boundary) { rows.push(row.clone()) }
+    rows.push(hand_row(letter))
+    rows.push(hand_row(["qsPea", "#EDGE", "z", "#NA", "#NA", "#NA", "qsPea.n"]))
+    rows
+}
+
+test "a letter that stays itself before a boundary has a rule only under a fallback that would change it" {
+    for depth in 2u64..5 {
+        let guarded = rules_of_rows(mini_index(), identity_boundary_rows(depth, "qsPea.f"))?
+        let open = rules_of_rows(mini_index(), identity_boundary_rows(depth, "qsPea"))?
+        let kept: Vec<str> = []
+        for rule in guarded.table.rules { if class_text(guarded.table, rule.slots[depth]) == std.text.join(BOUNDARY_LOOKAHEAD.to_vec(), " ") { kept.push(guarded.table.labels.rule_text(rule.outcome).to_owned()) } }
+        assert kept == ["qsPea"]
+        for rule in open.table.rules { assert open.table.labels.rule_text(rule.outcome) != "qsPea" }
+        // The boundary rule and the slot's own fallback are the guards.
+        assert guarded.guards == 2 && open.guards == 0
+    }
+}
+
+test "a rule names one slot more where a row open there settles otherwise" {
+    let far = hand_row(["qsPea", "#EDGE", "z", "#NA", "#NA", "#NA", "far"])
+    let deep = hand_row(["qsPea", "qsMay.x", "a", "b", "c", "#NA", "deep"])
+    // The row open at its second slot stands for every letter there, so the deeper row's letters are all named.
+    let table = rules_of_rows(mini_index(), [hand_row(["qsPea", "qsMay.x", "a", "#NA", "#NA", "#NA", "open"]), deep.clone(), far.clone()])?.table
+    assert lines_where(table, true) == ["qsMay.x | a | b | c | - > deep", "qsMay.x | a | - | - | - > open"]
+    // A row that says the same of every third letter needs no more than the second.
+    let whole: Vec<HandRow> = [
+        hand_row(["qsPea", "qsMay.x", "a", "#NA", "#NA", "#NA", "open"]), hand_row(["qsPea", "qsMay.x", "a", "b", "#NA", "#NA", "deep"]), deep.clone(), far.clone(),
+    ]
+    assert lines_where(rules_of_rows(mini_index(), whole)?.table, true) == ["qsMay.x | a | b | - | - > deep", "qsMay.x | a | - | - | - > open"]
+}

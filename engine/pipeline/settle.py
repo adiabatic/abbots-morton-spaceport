@@ -1,10 +1,10 @@
-"""The settlement vocabulary: the types a window and its trace are stated in, boundary semantics, the tokenizer from codepoints to tokens, and ligature formation, which runs before settlement. Settlement itself runs in the crate under `engine/kernel-rs`, reached through `engine.pipeline.kernel_exec`. This module does not import `kernel_exec`.
+"""The settlement vocabulary: the types a window and its trace are stated in, boundary semantics, the tokenizer from codepoints to tokens, and ligature formation, which runs before settlement. Settlement itself runs in the kernel, `engine/kernel-blood`, reached through `engine.pipeline.kernel_exec`. This module does not import `kernel_exec`.
 
-A `RightToken` is one raw lookahead slot. A `LeftContext` is the settled neighbor to the left. A `Candidate` is one option ranked at a position: a stance of the rune there, with its entry and the junction toward the next letter. `RankedCandidate` and `Elimination` are the ranked and eliminated candidates a trace lists, and a `TransitionTrace` is the full result for one position. `kernel_exec` decodes the crate's `settle-cases` results into these types, for the tests.
+A `RightToken` is one raw lookahead slot. A `LeftContext` is the settled neighbor to the left. A `Candidate` is one option ranked at a position: a stance of the rune there, with its entry and the junction toward the next letter. `RankedCandidate` and `Elimination` are the ranked and eliminated candidates a trace lists, and a `TransitionTrace` is the full result for one position. `kernel_exec` decodes the kernel's `settle-cases` results into these types, for the tests.
 
 Space and ZWNJ split runs and determine word position. The namer dot does not split runs. A condition can address it as `is: namer-dot`, and because it has no join surface it breaks adjacency. A boundary position settles to `boundary_settled`, which this module computes without asking the kernel.
 
-`form_ligatures` runs before every other stage, the stylistic-set markers included. It matches the modeled ligature runes greedily left to right, longest sequence first, and each match is subject to the late-formation guard (`engine/kernel-rs/src/guard.rs`) over the two raw tokens after the sequence. The guard verdicts come from the crate through `kernel_exec.guard_sweep`, are passed in as an argument, and are read only in `guard_blocks`. The tokenizer and formation serve the texts the tests settle (`kernel_exec.settle_sequences`); what ships reads and forms its texts in the crates (`engine/build-rs/src/text.rs`, `engine/kernel-rs/src/walk.rs`).
+`form_ligatures` runs before every other stage, the stylistic-set markers included. It matches the modeled ligature runes greedily left to right, longest sequence first, and each match is subject to the late-formation guard (`engine/kernel-blood/guard.blood`) over the two raw tokens after the sequence. The guard verdicts come from the kernel through `kernel_exec.guard_sweep`, are passed in as an argument, and are read only in `guard_blocks`. The tokenizer and formation serve the texts the tests settle (`kernel_exec.settle_sequences`); what ships reads and forms its texts in the programs (`engine/build-blood/text.blood`, `engine/kernel-blood/walk.blood`).
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ _NO_EXIT_INDEX = 9999
 
 
 class SettleError(Exception):
-    """A window that could not settle. `bucket` is the crate's error code (`E-INCOMPARABLE`, `E-AMBIGUOUS`, or `E-UNREACHABLE`), passed through from the crate's answer so a caller can sort refusals without parsing the message, which is the crate's message verbatim, or for the ligature outgoing check that message after the stance, the settlement, the configuration and the window it refused. The errors this module raises are for codepoints the registry or the spec does not model, and have no bucket."""
+    """A window that could not settle. `bucket` is the kernel's error code (`E-INCOMPARABLE`, `E-AMBIGUOUS`, or `E-UNREACHABLE`), passed through from the kernel's answer so a caller can sort refusals without parsing the message, which is the kernel's message verbatim, or for the ligature outgoing check that message after the stance, the settlement, the configuration and the window it refused. The errors this module raises are for codepoints the registry or the spec does not model, and have no bucket."""
 
     def __init__(self, message: str, bucket: str | None = None) -> None:
         super().__init__(message)
@@ -99,7 +99,7 @@ def boundary_settled(kind: str) -> Settled:
 
 
 def cell_label(spec: ResolvedSpec, cell: CellId) -> str:
-    """Return a deterministic text form of a CellId, used in the diff-stable TSV artifacts; `ams-build` labels cells the same way (`ams_kernel::types::cell_label`). The glyph chain also names each settled cell's compiled glyph with it and fails on a label over `geometry.MAX_GLYPH_NAME_BYTES`: the build crate's (`engine/build-rs/src/mint.rs`) for the build, and `minting.mint_cell_glyphs` for the callers that mint in Python. `geometry.display_name` is a different form, which `geometry.realize` uses only when no name is passed. A kern glyph's cell (`model.kern_glyph_cell`) is labeled with its glyph name."""
+    """Return a deterministic text form of a CellId, used in the diff-stable TSV artifacts; `ams-build` labels cells the same way (`cell_label` in `engine/kernel-blood/say.blood`). The glyph chain also names each settled cell's compiled glyph with it and fails on a label over `geometry.MAX_GLYPH_NAME_BYTES`: `ams-build`'s (`engine/build-blood/mint.blood`) for the build, and `minting.mint_cell_glyphs` for the callers that mint in Python. `geometry.display_name` is a different form, which `geometry.realize` uses only when no name is passed. A kern glyph's cell (`model.kern_glyph_cell`) is labeled with its glyph name."""
     if cell.stance == BOUNDARY_STANCE:
         return {"space": "space", "zwnj": "uni200C", "namer-dot": "periodcentered"}[cell.rune]
     if cell.stance == KERN_GLYPH_STANCE:
@@ -134,7 +134,7 @@ def tokens_from_codepoints(spec: ResolvedSpec, codepoints: Sequence[int]) -> lis
 
 
 def guard_blocks(verdicts: FormationGuard, liga: str, right1: RightToken, right2: RightToken) -> bool:
-    """Whether the late-formation guard blocks `liga` where the two raw slots after its sequence are `right1` and `right2`. A non-letter first slot never blocks, because the guard keeps formation from costing the following letter a join, and a boundary is not a letter. Every other case is looked up in the crate's verdicts, so a window the verdicts do not cover raises `KeyError` instead of reading as unblocked."""
+    """Whether the late-formation guard blocks `liga` where the two raw slots after its sequence are `right1` and `right2`. A non-letter first slot never blocks, because the guard keeps formation from costing the following letter a join, and a boundary is not a letter. Every other case is looked up in the kernel's verdicts, so a window the verdicts do not cover raises `KeyError` instead of reading as unblocked."""
     if right1.kind != "letter":
         return False
     return verdicts[(liga, right1, right2)]
@@ -165,7 +165,7 @@ def _ligature_order(spec: ResolvedSpec) -> dict[str, list[tuple[Sequence[str], s
 def form_ligatures(
     spec: ResolvedSpec, tokens: list[RightToken], guard_verdicts: FormationGuard
 ) -> list[RightToken]:
-    """Apply type-4 formation over the modeled ligature runes, greedy left to right, longest sequence first. Each match is subject to the late-formation guard over the two raw tokens after the sequence. `guard_verdicts` is the crate's full verdict map for this spec, from one `kernel_exec.guard_sweep` call. It is required because a caller without it would form, with no error, every ligature the emitted lookup blocks."""
+    """Apply type-4 formation over the modeled ligature runes, greedy left to right, longest sequence first. Each match is subject to the late-formation guard over the two raw tokens after the sequence. `guard_verdicts` is the kernel's full verdict map for this spec, from one `kernel_exec.guard_sweep` call. It is required because a caller without it would form, with no error, every ligature the emitted lookup blocks."""
     by_lead = _ligature_order(spec)
     formed: list[RightToken] = []
     i = 0

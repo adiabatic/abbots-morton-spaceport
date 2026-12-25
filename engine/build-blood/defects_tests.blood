@@ -1,0 +1,436 @@
+// The tests of the defect gates.
+namespace ams_build
+
+priv const LEFT: str = "qsMay.loop.en-y0.ex-y5"
+priv const RIGHT: str = "qsMay.loop.en-y5"
+priv const LEFT_CELL: str = "CellId(rune='qsMay', stance='loop', entry='baseline', exit='x-height', adjustments=())"
+priv const RIGHT_CELL: str = "CellId(rune='qsMay', stance='loop', entry='x-height', exit=None, adjustments=())"
+
+/// What one test gives the gates, over the fixture.
+priv struct Gated {
+    chain: Chain,
+    configs: Vec<str>,
+    cited: Set<str>,
+    joins: Vec<ams_kernel.JoinTable>,
+    glyphs: Vec<ChainGlyph>,
+    allow: Set<str>,
+    kern_cells: Vec<ams_kernel.KernCell>,
+    member_values: Vec<MemberValue>,
+    extra_records: Vec<ChainGlyph>,
+    cosmetic: Vec<ChainGlyph>,
+}
+
+priv fn gated(move c: Chain) -> Gated { Gated { chain: c, configs: [], cited: Set.new(), joins: [], glyphs: [], allow: Set.new(), kern_cells: [], member_values: [], extra_records: [], cosmetic: [] } }
+
+/// A glyph of a cell with these rows, its bottom row at the baseline, and these anchors.
+priv fn Gated.glyph(mut t: Gated, cell: ams_kernel.KernCell, name: str, rows: [str], entry: Option<(i64, i64)>, exit: Option<(i64, i64)>) -> ChainGlyph {
+    let record = rows_record(mut t.chain.pool, rows)
+    record.name = t.chain.pool.intern(name)
+    record.entry = entry
+    record.exit = exit
+    ChainGlyph { cell: cell.clone(), record }
+}
+
+/// Adds a table of join rows, each its two labels, its junction and its extension, separated by spaces.
+priv fn Gated.table(mut t: Gated, config: str, rows: [str]) {
+    let out: Vec<ams_kernel.JoinRow> = []
+    for row in rows {
+        let fields = row.split(" ")
+        let extension = std.num.parse_i64(fields[3]) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+        out.push(ams_kernel.JoinRow { left: fields[0].clone(), right: fields[1].clone(), junction: fields[2].clone(), extension })
+    }
+    t.configs.push(config.clone())
+    t.joins.push(ams_kernel.JoinTable { config: config.clone(), rows: out })
+}
+
+priv fn Gated.bless(mut t: Gated, signatures: [str]) {
+    t.allow = Set.new()
+    for signature in signatures { t.allow.insert(signature.clone()) }
+}
+
+priv fn Gated.run(mut t: Gated) -> DefectReport fails { BuildError } {
+    let pool = t.chain.pool.clone()
+    let inputs = GateInputs {
+        index: t.chain.index, configs: t.configs, cited: t.cited, joins: t.joins, glyphs: t.glyphs, allow: t.allow, kern_cells: t.kern_cells, member_values: t.member_values, extra_records: t.extra_records,
+        cosmetic: t.cosmetic,
+    }
+    run_gates(inputs, mut pool)?
+}
+
+/// ·May exiting at the x-height beside ·May entering there, the second drawn open, and a third glyph whose declined baseline exit reaches out and whose entry anchor is off its ink.
+priv fn three_glyphs() -> Gated {
+    let t = gated(move chain())
+    let one = t.chain.cell("qsMay", "loop", "b", "x", [])
+    let two = t.chain.cell("qsMay", "loop", "x", "-", [])
+    let three = t.chain.cell("qsMay", "flat", "b", "-", [])
+    t.glyphs.push(t.glyph(one, LEFT, ["###", "# #", "# #", "# #", "# #", "###"], .Some((0, 0)), .Some((3, 5))))
+    t.glyphs.push(t.glyph(two, RIGHT, [" ##", "# #", "# #", "# #", "# #", "###"], .Some((1, 5)), .None))
+    let dangling = t.glyph(three, "qsMay.flat.en-y0", ["   ", "   ", "   ", "   ", "   ", "## "], .Some((1, 0)), .None)
+    let side = t.chain.pool.intern("exit")
+    dangling.record.safety_checks = [(side, t.chain.pool.intern("baseline"))]
+    t.glyphs.push(dangling)
+    t.kern_cells = [one, two, three]
+    t
+}
+
+test "each gate reports its findings in order" {
+    let t = three_glyphs()
+    t.table("default", ["$LEFT $RIGHT x-height 1", "$RIGHT $LEFT break 0", "#EDGE $LEFT break 0"])
+    t.bless(["contact:$LEFT:$RIGHT:y0"])
+    t.member_values = [MemberValue { left: 1, right: 0, by: -2 }, MemberValue { left: 2, right: 1, by: -3 }]
+    let report = t.run()?
+    let flat = "CellId(rune='qsMay', stance='flat', entry='baseline', exit=None, adjustments=())"
+    let told = report.summary()
+    assert told.errors == [
+        "E-DANGLE dangle:qsMay.flat.en-y0:exit:baseline:reach2: $flat: declined exit at baseline has reaching ink and no unjoined binding",
+        "E-ANCHOR anchor:qsMay.flat.en-y0:entry:off+1: $flat: entry anchor x=1 but leftmost ink at y=0 is 0",
+        "E-ANCHOR anchor:qsNo.bare.en-baseline:coverage-only:off+1: qsNo.bare entry baseline (selectable: false) anchor x=1 but leftmost ink at y=0 is 0",
+        "E-EXTENSION-BAND band:$LEFT_CELL:$RIGHT_CELL:x-height:1: $LEFT_CELL -> $RIGHT_CELL: junction carries extension 1 but neither rune declares an extend at that side and height",
+        "E-CONTACT contact:$LEFT:$RIGHT:overlap:px5: $LEFT + $RIGHT: ink overlap at [(2, 0), (2, 1), (2, 2), (2, 3)]",
+        "E-CONTACT contact:$RIGHT:$LEFT:overlap:px6:kern-2: $RIGHT + $LEFT: ink overlap at [(2, 0), (2, 1), (2, 2), (2, 3)]",
+        "E-CONTACT contact:qsMay.flat.en-y0:$RIGHT:overlap:px1:kern-3: qsMay.flat.en-y0 + $RIGHT: ink overlap at [(1, 0)]",
+    ]
+    assert defect_lines(report.blessed) == ["E-CONTACT contact:$LEFT:$RIGHT:y0: $LEFT + $RIGHT: off-anchor ink contact at y=0 (junction is y=5)"]
+    assert told.flags.is_empty() && told.unmatched_allows.is_empty() && told.unused_records == ["unit-fixture.yaml:unlocks[0]", "unit-fixture.yaml:unlocks[0]", "unit-fixture.yaml:unlocks[0]"]
+    assert told.notes == ["gates ran over 3 glyphs and 1 configurations; 7 errors, 0 flags, 1 blessed"]
+}
+
+/// The contact findings' signatures, or their whole lines.
+priv fn contacts(defects: Vec<Defect>, whole_lines: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for defect in defects { if defect.code == "E-CONTACT" { out.push(if whole_lines { "${defect.signature}: ${defect.message}" } else { defect.signature.clone() }) } }
+    out
+}
+
+test "a finding that only the table for every set has says whether a text holds its row" {
+    let t = gated(move chain())
+    let no = t.chain.cell("qsNo", "bare", "-", "x", [])
+    let may = t.chain.cell("qsMay", "loop", "x", "-", [])
+    t.glyphs.push(t.glyph(no, "qsNo.bare.ex-y5", ["###", "# #", "# #", "# #", "# #", "###"], .None, .Some((3, 5))))
+    t.glyphs.push(t.glyph(may, RIGHT, [" ##", "# #", "# #", "# #", "# #", "###"], .Some((1, 5)), .None))
+    t.kern_cells = [no, may]
+    t.member_values = [MemberValue { left: 0, right: 1, by: -2 }]
+    let rows: Vec<str> = ["qsNo.bare.ex-y5 $RIGHT x-height 0", "qsNo.bare.ex-y5 $RIGHT break 0"]
+    t.table("default", rows)
+    let known = contacts(t.run()?.errors, true)
+    assert !known.is_empty() && !known[0].contains("(in ")
+    t.table(ams_kernel.EVERY_SET, rows)
+    assert contacts(t.run()?.errors, true) == known
+    t.joins[0].rows = []
+    let report = t.run()?
+    assert report.notes[0].starts_with("gates ran over 2 glyphs and 1 configurations and the table for every combination of the stylistic sets; ")
+    let marked: Vec<str> = []
+    for line in known { marked.push("$line (${if line.contains(":kern-2:") { "in a window no text holds, as far as texts with up to one letter before these two and one after show" } else { "in qsNo qsMay with ss04 on" }})") }
+    assert contacts(report.errors, true) == marked && marked[0].ends_with("on)") && marked[marked.len() - 1].ends_with("show)")
+}
+
+/// The adjustment gate's finding for ·May's loop between the baseline and the x-height, under the name that `tokens` give it and drawn with `other`.
+priv fn fault_told(tokens: [str], other: [str]) -> str {
+    let t = gated(move chain())
+    let cell = t.chain.cell("qsMay", "loop", "b", "x", tokens)
+    let drawn = t.chain.cell("qsMay", "loop", "b", "x", other)
+    let plan = resolve_cell(t.chain.index, t.chain.pool, drawn) catch { BuildError { message } => { return message.clone() } }
+    let label = chain_label(t.chain.index, t.chain.pool, cell) catch { BuildError { message } => { return message.clone() } }
+    let name = t.chain.pool.intern(label)
+    let record = realize(t.chain.index, mut t.chain.pool, drawn, plan, name) catch { BuildError { message } => { return message.clone() } }
+    t.glyphs.push(ChainGlyph { cell, record })
+    adjustment_told(mut t)
+}
+
+/// The one adjustment finding's signature and message after the glyph's name, or nothing. Blessing every token's signature does not take it away.
+priv fn adjustment_told(mut t: Gated) -> str {
+    let name = t.chain.pool.resolve(t.glyphs[0].record.name).to_owned()
+    let tokens = pool_texts(t.chain.pool, t.glyphs[0].cell.adjustments)
+    for token in tokens { t.allow.insert("adjustment:$name:$token") }
+    let report = t.run() catch { BuildError { message } => { return message.clone() } }
+    for defect in report.errors { if defect.code == "E-ADJUSTMENT" { return "${defect.signature.replace("adjustment:$name:", "")}: ${defect.message.replace("$name: ", "")}" } }
+    ""
+}
+
+test "a glyph draws every adjustment its name carries" {
+    for tokens in ["", "en-ext-1", "ex-ext-2", "en-con-1", "ex-con-1", "en-trim-1", "en-ext-1 ex-con-1", "en-trim-1 ex-bind-cut"] {
+        let names: Vec<str> = if tokens.is_empty() { [] } else { tokens.split(" ") }
+        assert fault_told(names, names) == ""
+    }
+    for token in ["en-ext-1", "ex-ext-2", "en-con-1", "ex-con-1", "en-trim-1"] { assert fault_told([token.clone()], []) == "$token: draws the same as $LEFT, so '$token' is lost" }
+    assert fault_told(["en-ext-1", "ex-con-1"], ["en-ext-1"]) == "ex-con-1: draws the same as $LEFT.en-ext-1, so 'ex-con-1' is lost"
+    assert fault_told(["en-ext-1", "ex-con-1"], []) == "en-ext-1+ex-con-1: draws the same as $LEFT, so 'en-ext-1' and 'ex-con-1' are lost"
+    assert fault_told(["en-ext-1", "ex-con-1"], ["en-ext-1", "ex-con-2"]) == "ex-con-1: draws 'ex-con-1' as 2 pixels" && fault_told(["ex-ext-2"], ["ex-ext-1"]) == "ex-ext-2: draws 'ex-ext-2' as 1 pixel"
+    assert fault_told(["en-ext-1", "ex-con-1"], ["en-ext-2", "ex-con-2"]) == "en-ext-1+ex-con-1: is not $LEFT with 'en-ext-1' and 'ex-con-1' and nothing else changed"
+    assert fault_told(["ex-con-1", "ex-con-2"], ["ex-con-2"]) == "ex-con-1+ex-con-2: is not $LEFT with 'ex-con-1' and 'ex-con-2' and nothing else changed"
+    assert fault_told(["en-con-1"], ["en-trim-1"]) == "en-con-1: is not $LEFT with 'en-con-1' and nothing else changed"
+}
+
+test "a glyph that differs from its name in more than its adjustments is refused" {
+    for change in ["exit", "ink", "width", "coverage"] {
+        let t = gated(move chain())
+        let cell = t.chain.cell("qsMay", "loop", "b", "x", ["ex-ext-2"])
+        let glyph = t.glyph(cell, "glyph", ["#####", "# #  ", "# #  ", "# #  ", "# #  ", if change == "ink" { "#### " } else { "###  " }], .Some((0, 0)), .Some((if change == "exit" { 3 } else { 5 }, 5)))
+        if change == "width" { for at in 0..6 { glyph.record.bitmap[at] = t.chain.pool.intern("${t.chain.pool.resolve(glyph.record.bitmap[at]).to_owned()} ") } }
+        if change == "coverage" { glyph.record.entry_curs_only = .Some((0, 5)) }
+        t.glyphs.push(glyph)
+        assert adjustment_told(mut t) == "ex-ext-2: is not $LEFT with 'ex-ext-2' and nothing else changed"
+    }
+}
+
+test "a coverage-only anchor moves with an entry extension alone" {
+    let row = ams_kernel.row_json("y3", [("selectable", "false")])
+    let dump = chain_dump("[]", "baseline")
+    let entries = "\"entries\":{\"baseline\":"
+    let at = dump.find(entries)?
+    let more = "${dump[..at]}\"entries\":{\"${row.0}\":${row.1},\"baseline\":${dump[at + entries.len()..]}".replace("\"heights\":{", "\"heights\":{\"y3\":3,")
+    for token in ["en-ext-2", "ex-ext-2", "en-con-1"] {
+        let x: i64 = if token == "en-ext-2" { 2 } else { 0 }
+        let t = gated(move chain_of(move ams_kernel.index_of_dump(more)))
+        let cell = t.chain.cell("qsMay", "loop", "b", "x", [token.clone()])
+        let plan = resolve_cell(t.chain.index, t.chain.pool, cell)?
+        let name = t.chain.pool.intern("glyph")
+        let record = realize(t.chain.index, mut t.chain.pool, cell, plan, name)?
+        assert record.entry_curs_only == .Some((x, 3))
+        t.glyphs.push(ChainGlyph { cell, record })
+        assert adjustment_told(mut t) == ""
+        t.glyphs[0].record.entry_curs_only = .Some((x + 1, 3))
+        assert adjustment_told(mut t) == "$token: is not $LEFT with '$token' and nothing else changed"
+    }
+}
+
+/// ·May's flat stance between two x-height joins, with its top row drawn as `top`, under `tokens`.
+priv fn meeting_told(top: str, tokens: [str]) -> str {
+    let plain = chain_dump("[]", "baseline")
+    let row = "[\"## \",\"   \""
+    assert plain.contains(row)
+    let t = gated(move chain_of(move ams_kernel.index_of_dump(plain.replace(row, "[\"$top\",\"   \""))))
+    let cell = t.chain.cell("qsMay", "flat", "x", "x", tokens)
+    let plan = resolve_cell(t.chain.index, t.chain.pool, cell) catch { BuildError { message } => { return message.clone() } }
+    let name = t.chain.pool.intern("glyph")
+    let record = realize(t.chain.index, mut t.chain.pool, cell, plan, name) catch { BuildError { message } => { return message.clone() } }
+    t.glyphs.push(ChainGlyph { cell, record })
+    adjustment_told(mut t)
+}
+
+test "adjustments that meet on one row are held in their order" {
+    for top in ["# #", "#  "] {
+        for tokens in [
+            "ex-ext-1 ex-con-1", "ex-ext-2 ex-con-1", "ex-ext-2 ex-con-2", "ex-ext-1 ex-trim-1", "ex-ext-2 ex-trim-2", "en-ext-1 en-con-1", "en-ext-2 en-con-2", "en-ext-2 en-trim-2", "en-ext-1 ex-con-1",
+            "en-ext-1 ex-trim-1",
+        ] {
+            assert meeting_told(top, tokens.split(" ")) == ""
+        }
+    }
+    assert meeting_told("# #", ["en-con-1", "ex-ext-1"]) == ""
+}
+
+test "an adjustment that cannot be applied is an error that names the glyph" {
+    for (exit, token) in [("x", "ex-con-4"), ("-", "ex-ext-1"), ("x", "ex-ext-18446744073709551615")] {
+        let t = gated(move chain())
+        let bare = t.chain.cell("qsMay", "loop", "b", exit, [])
+        let cell = t.chain.cell("qsMay", "loop", "b", exit, [token.clone()])
+        let glyph = t.glyph(bare, "glyph", ["###", "# #", "# #", "# #", "# #", "###"], .Some((0, 0)), if exit == "x" { .Some((3, 5)) } else { .None })
+        glyph.cell = cell
+        t.glyphs.push(glyph)
+        assert adjustment_told(mut t) == "$token: cannot be held to its name: '$token' finds no anchor on its side or too little ink on the anchor's row"
+    }
+}
+
+test "a gap is read at the join's height, and a cited record is not unused" {
+    let t = three_glyphs()
+    t.glyphs[0].record.exit = .Some((4, 5))
+    t.cited.insert("unit-fixture.yaml:unlocks[0]")
+    t.table("default", ["$LEFT $RIGHT x-height 0", "$RIGHT $LEFT x-height 0"])
+    let report = t.run()?
+    let told: Vec<str> = []
+    for defect in report.errors { if defect.code == "E-UNREALIZED" || defect.signature.starts_with("anchor:$LEFT") { told.push("${defect.signature}: ${defect.message}") } }
+    assert told == [
+        "anchor:$LEFT:exit:off+1: $LEFT_CELL: exit anchor x=4 but rightmost ink + 1 at y=5 is 3",
+        "unrealized:$LEFT:$RIGHT:x-height:gap+1: $LEFT_CELL -> $RIGHT_CELL at x-height: gap 1, want 0",
+        "unrealized:$RIGHT:$LEFT:x-height:unread: $RIGHT_CELL -> $LEFT_CELL: junction_gap needs a live exit on the left and a live entry on the right",
+    ]
+    assert report.unused_records.is_empty()
+}
+
+/// The signatures of the errors over two glyphs that join at the baseline, `l` with these top and bottom rows and this exit, and of the blessed findings.
+priv fn sized(dangle: str, bar: str, exit: i64, allow: [str]) -> (Vec<str>, Vec<str>) {
+    let t = gated(move chain())
+    let one = t.chain.cell("qsMay", "loop", "-", "b", [])
+    let two = t.chain.cell("qsMay", "loop", "b", "-", [])
+    let left = t.glyph(one, "l", [dangle.clone(), "#  ", "#  ", "#  ", "#  ", bar.clone()], .None, .Some((exit, 0)))
+    let side = t.chain.pool.intern("exit")
+    left.record.safety_checks = [(side, t.chain.pool.intern("x-height"))]
+    t.glyphs.push(left)
+    t.glyphs.push(t.glyph(two, "r", ["#", "#"], .Some((0, 0)), .None))
+    t.table("default", ["l r baseline 0"])
+    t.bless(allow)
+    let report = t.run() catch { BuildError { .. } => { return ([], []) } }
+    let errors: Vec<str> = []
+    let blessed: Vec<str> = []
+    for defect in report.errors { if !defect.signature.starts_with("anchor:qsNo") { errors.push(defect.signature.clone()) } }
+    for defect in report.blessed { blessed.push(defect.signature.clone()) }
+    (errors, blessed)
+}
+
+test "a blessed fault is asked about again when its size changes" {
+    let allow = sized("## ", "## ", 1, []).0
+    assert allow == ["dangle:l:exit:x-height:reach1", "anchor:l:exit:off-1", "unrealized:l:r:baseline:gap-1", "contact:l:r:overlap:px1", "contact:l:r:y1"]
+    assert sized("## ", "## ", 1, allow).0.is_empty()
+    let worse = sized("###", "###", 1, allow)
+    assert worse.0 == ["dangle:l:exit:x-height:reach2", "anchor:l:exit:off-2", "unrealized:l:r:baseline:gap-2"] && worse.1 == ["contact:l:r:overlap:px1", "contact:l:r:y1"]
+    assert sized("## ", "## ", 0, allow).0 == ["anchor:l:exit:off-2", "unrealized:l:r:baseline:gap-2", "contact:l:r:overlap:px2"]
+    let dry = sized("#  ", "   ", 1, allow).0
+    assert dry == ["anchor:l:exit:no-ink", "unrealized:l:r:baseline:unread:gap+0"]
+    for signature in dry { allow.push(signature.clone()) }
+    assert sized("# #", "   ", 2, allow).0 == ["dangle:l:exit:x-height:reach1:apart1", "unrealized:l:r:baseline:unread:gap+1"]
+}
+
+test "an extension short of every band is an error and one past them a flag" {
+    let t = three_glyphs()
+    t.chain.index = ams_kernel.index_of_dump(chain_dump(chain_bands(), "baseline"))
+    t.table("default", ["$LEFT $RIGHT x-height 1", "$LEFT $RIGHT x-height 3", "$LEFT $RIGHT x-height 5"])
+    let report = t.run()?
+    let told: Vec<str> = []
+    for defect in report.errors { if defect.code == "E-EXTENSION-BAND" { told.push(defect.message.clone()) } }
+    assert told == ["$LEFT_CELL -> $RIGHT_CELL: extension 1 outside every authored band [(2, 3), (3, 4)]"]
+    assert defect_lines(report.flags) == ["E-EXTENSION-BAND band:$LEFT_CELL:$RIGHT_CELL:x-height:5: $LEFT_CELL -> $RIGHT_CELL: extension 5 outside every authored band [(2, 3), (3, 4)]"]
+}
+
+test "a coverage-only entry at an undeclared height is refused" {
+    let t = gated(move chain_of(move ams_kernel.index_of_dump(chain_dump("[]", "top"))))
+    let tried = try t.run()
+    match tried {
+        .Ok(_) => { assert false },
+        .Err(e) => { assert e.message == "qsNo.bare entry top (selectable: false) names a height the registry does not declare" },
+    }
+}
+
+/// ·May's and ·No's unjoined cells, `may` and `no`, drawn with these rows.
+priv fn two_bars(left: [str], right: [str]) -> Gated {
+    let t = gated(move chain())
+    let may = t.chain.cell("qsMay", "loop", "-", "-", [])
+    let no = t.chain.cell("qsNo", "bare", "-", "-", [])
+    t.glyphs.push(t.glyph(may, "may", left, .None, .None))
+    t.glyphs.push(t.glyph(no, "no", right, .None, .None))
+    t.kern_cells = [may, no]
+    t
+}
+
+test "a kerned break of a cell that is not settled reads the kern stage's records" {
+    let t = two_bars(["#"], ["#"])
+    let overlay = t.glyphs[1].clone()
+    let stale = t.glyphs[0].clone()
+    stale.record.bitmap = [t.chain.pool.intern(" ")]
+    t.glyphs = [t.glyphs[0].clone()]
+    t.kern_cells.push(t.chain.cell("qsNo", "bare", "b", "-", []))
+    t.member_values = [MemberValue { left: 0, right: 1, by: -2 }, MemberValue { left: 1, right: 0, by: -3 }, MemberValue { left: 1, right: 2, by: -2 }, MemberValue { left: 1, right: 1, by: -1 }]
+    assert contacts(t.run()?.errors, false).is_empty()
+    t.extra_records = [stale, overlay]
+    assert contacts(t.run()?.errors, false) == ["contact:may:no:overlap:px1:kern-2", "contact:no:may:touch:edges1:kern-3", "contact:no:may:past:px1:kern-3", "contact:no:no:touch:edges1:kern-1"]
+}
+
+/// The contact findings of a kern between two drawings, the left one's advance as given or its own.
+priv fn kern_told(left: [str], right: [str], advance: Option<i64>, by: i64) -> Vec<str> {
+    let t = two_bars(left, right)
+    t.glyphs[0].record.advance_width = advance
+    t.table("default", ["may no break 0"])
+    if by != 0 { t.member_values.push(MemberValue { left: 0, right: 1, by }) }
+    let report = t.run() catch { BuildError { message } => { return [message.clone()] } }
+    contacts(report.errors, true)
+}
+
+priv fn touch_line(edges: i64, by: str, rows: str) -> str { "contact:may:no:touch:edges$edges:kern$by: may + no: a kern of $by makes the ink touch at rows $rows, pixel edges shared: $edges" }
+
+priv fn past_line(px: i64, by: str, rows: str) -> str { "contact:may:no:past:px$px:kern$by: may + no: a kern of $by carries the right glyph's ink past the left's at rows $rows, pixels past: $px" }
+
+test "a kern that makes unjoined letters touch or pass is an error" {
+    let bar = ["#", "#", "#"]
+    let middle = [" ", "#", " "]
+    assert kern_told(bar, bar, .None, -1) == [touch_line(3, "-1", "[0, 1, 2]")] && kern_told(bar, ["#", " ", "#"], .None, -1) == [touch_line(2, "-1", "[0, 2]")]
+    assert kern_told(middle, ["#", " ", " "], .None, -1).is_empty() && kern_told(middle, ["#", " ", " "], .Some(1), -1) == [touch_line(1, "-1", "[1, 2]")]
+    assert kern_told(middle, [" ", " ", "#"], .None, -1).is_empty() && kern_told(middle, [" ", " ", "#"], .Some(1), -1) == [touch_line(1, "-1", "[0, 1]")]
+    assert kern_told(["#", "#"], [" #", "##"], .Some(1), -1) == ["contact:may:no:overlap:px1:kern-1: may + no: ink overlap at [(0, 0)]", touch_line(1, "-1", "[1]")]
+    assert kern_told(["##", " #"], [" ", "#"], .Some(1), -1) == [touch_line(2, "-1", "[0, 1]"), past_line(1, "-1", "[0]")]
+    assert kern_told(bar, bar, .None, -3) == [touch_line(3, "-3", "[0, 1, 2]"), past_line(3, "-3", "[0, 1, 2]")] && kern_told(bar, bar, .None, -4) == [past_line(6, "-4", "[0, 1, 2]")]
+    assert kern_told(["##", "# "], ["#", "#"], .None, -5) == [past_line(5, "-5", "[0, 1]")] && kern_told(["#", " "], [" ", "#"], .None, -4).is_empty()
+    assert kern_told(bar, bar, .Some(0), 1) == [touch_line(3, "+1", "[0, 1, 2]")] && kern_told(["  #"], ["#"], .Some(2), -2) == [past_line(2, "-2", "[0]")]
+    assert kern_told(["  #"], ["#"], .Some(1), -2).is_empty() && kern_told(bar, bar, .Some(1), 0).is_empty()
+    // The left letter's ink on both sides of the right letter's first pixel, which it touches and does not cover.
+    assert kern_told(["#"], ["# #"], .None, -3) == [touch_line(2, "-3", "[0]"), past_line(1, "-3", "[0]")]
+    // Numbers wrap at the ends of 64 bits, which carries this glyph far to the right.
+    assert kern_told(bar, bar, .Some(-1), std.i64.MIN).is_empty() && first_moved([1, 3], std.i64.MAX - 1) == std.i64.MIN + 1
+}
+
+test "a cosmetic copy is overlaid at its cell's kerned breaks" {
+    let t = two_bars(["#  "], ["  #"])
+    t.cosmetic.push(t.glyph(t.kern_cells[0].clone(), "may.ss06", ["###"], .None, .None))
+    t.cosmetic.push(t.glyph(t.kern_cells[1].clone(), "no.ss06", ["###"], .None, .None))
+    assert contacts(t.run()?.errors, false).is_empty()
+    t.member_values = [MemberValue { left: 0, right: 1, by: -4 }]
+    assert contacts(t.run()?.errors, false) == ["contact:may.ss06:no:overlap:px1:kern-4", "contact:may:no.ss06:overlap:px1:kern-4", "contact:may.ss06:no.ss06:overlap:px3:kern-4"]
+    t.member_values[0].by = -3
+    assert contacts(t.run()?.errors, false) == ["contact:may.ss06:no:touch:edges1:kern-3", "contact:may:no.ss06:touch:edges1:kern-3", "contact:may.ss06:no.ss06:overlap:px2:kern-3"]
+    t.member_values[0].by = -2
+    let both = "contact:may.ss06:no.ss06:overlap:px1:kern-2"
+    assert contacts(t.run()?.errors, false) == [both.clone()]
+    t.bless([both.clone()])
+    let blessed = t.run()?
+    assert contacts(blessed.blessed, false) == [both] && contacts(blessed.errors, false).is_empty()
+    t.cosmetic = []
+    assert contacts(t.run()?.blessed, false).is_empty()
+}
+
+test "an exit anchor is held to the row its ink is on" {
+    let t = gated(move chain())
+    let cell = t.chain.cell("qsMay", "loop", "-", "b", [])
+    t.glyphs.push(t.glyph(cell, "lifted", ["## ", "###"], .None, .Some((2, 0))))
+    assert t.run()?.errors[0].signature == "anchor:lifted:exit:off-1"
+    t.glyphs[0].record.exit_ink_y = .Some(1)
+    assert t.run()?.errors[0].signature.starts_with("anchor:qsNo")
+    t.glyphs[0].record.exit = .Some((3, 0))
+    assert t.run()?.errors[0].message.ends_with("exit anchor x=3 but rightmost ink + 1 at y=1 is 2")
+}
+
+test "a signature that matches no finding is listed and is no error" {
+    let t = three_glyphs()
+    let bare = t.run()?
+    let found = "anchor:qsMay.flat.en-y0:entry:off+1"
+    t.bless(["contact:z:z:overlap", found.clone(), "contact:a:a:overlap"])
+    let listed = t.run()?
+    assert listed.unmatched_allows == ["contact:a:a:overlap", "contact:z:z:overlap"] && listed.notes[1] == "2 of 3 allow-list signatures match no finding"
+    assert listed.errors.len() + 1 == bare.errors.len() && bare.notes.len() == 1
+    t.bless([found])
+    assert t.run()?.notes.len() == 1
+}
+
+test "a bless of a touch or a pass holds one kern and one size" {
+    for (by, found, others) in [
+        (-1i64, "contact:may:no:touch:edges3:kern-1", ["contact:may:no:touch:edges2:kern-1", "contact:may:no:touch:edges3:kern-2"]),
+        (-4i64, "contact:may:no:past:px6:kern-4", ["contact:may:no:past:px5:kern-4", "contact:may:no:past:px6:kern-5"]),
+    ] {
+        let t = two_bars(["#", "#", "#"], ["#", "#", "#"])
+        t.table("default", ["may no break 0"])
+        t.member_values.push(MemberValue { left: 0, right: 1, by })
+        t.bless([found.clone()])
+        let blessed = t.run()?
+        assert contacts(blessed.blessed, false) == [found.clone()] && contacts(blessed.errors, false).is_empty()
+        for other in others {
+            t.bless([other.clone()])
+            assert contacts(t.run()?.errors, false) == [found.clone()]
+        }
+    }
+}
+
+test "a cosmetic copy of one cell alone is overlaid, and an unkerned break or a break of no copies is not" {
+    let t = two_bars(["#  "], ["  #"])
+    let copy = t.glyph(t.kern_cells[1].clone(), "no.ss06", ["###"], .None, .None)
+    t.member_values = [MemberValue { left: 0, right: 1, by: -4 }]
+    assert contacts(t.run()?.errors, false).is_empty()
+    t.cosmetic.push(copy)
+    assert contacts(t.run()?.errors, false) == ["contact:may:no.ss06:overlap:px1:kern-4"]
+    t.member_values = []
+    assert contacts(t.run()?.errors, false).is_empty()
+}
+
+test "the summary lists the allow-list's signatures that match no finding" {
+    let t = three_glyphs()
+    t.bless(["contact:z:z:overlap", "contact:a:a:overlap"])
+    let told = t.run()?.summary()
+    assert told.unmatched_allows == ["contact:a:a:overlap", "contact:z:z:overlap"] && told.notes[1] == "2 of 2 allow-list signatures match no finding"
+}

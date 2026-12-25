@@ -1,0 +1,141 @@
+// The contract check, held to a fragment that passes and to one broken field at a time.
+namespace ams_sweep
+
+priv const STAMP: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+/// A human join unit that passes every predicate, as JSON, with some fields given another value, or left out for an empty one.
+priv fn unit_json(changes: [(str, str)]) -> str fails { SweepError } {
+    let fields: Vec<(str, str)> = [
+        ("id", "\"${unit_id_for(STAMP)?}\""), ("content_key", "\"$STAMP\""), ("ink_identical", "false"), ("picture_identical", "false"), ("no_verdict", "false"),
+        ("class", "\"joins\""), ("group", "\"qsUtter:qsTea\""), ("notation", "\"·Day·Utter·Tea\""), ("summary", "\"a summary\""),
+        ("row_key", "\"join qsDay_qsUtter.full.ex-y5 + qsTea.half.en-y5: none -> x-height+0\""), ("explain", "\"an explanation\""), ("configs", "[\"default\", \"ss04\"]"),
+        ("config_note", "\"only when ss03 is off\""), ("config_gate", r#"[{"feature": "ss03", "state": "off", "text": "only when ss03 is off"}]"#),
+        ("render_groups", r#"[{"configs": ["ss04", "default"]}]"#), ("kinds", "[\"added\"]"), ("provenance", "[]"), ("boundary_marks", r#"[{"index": 0, "kind": "space", "x": 0}]"#),
+        ("codepoints", "\"E653:E67A:E652\""), ("text_entities", "\"&#xE653;&#xE67A;&#xE652;\""), ("notation_tokens", "[\"·Day\", \"·Utter\", \"·Tea\"]"),
+        ("pair", r#"{"left": 0, "right": 1}"#), ("pair_codepoints", "[0, 2]"),
+        ("highlight", r#"{"before": {"x_min": 0, "x_max": 300, "advance_total": 400}, "after": {"x_min": 0, "x_max": 250, "advance_total": 400}}"#),
+        ("before", r#"{"glyphs": ["a", "b"], "junctions": ["y5"]}"#), ("after", r#"{"cells": ["a", "c"], "junctions": ["break"], "extensions": []}"#),
+        ("diff_positions", "[1]"), ("cluster", "\"c-0123abcd\""), ("kerning", "false"), ("batch", ""),
+    ]
+    let out: str = "{"
+    for (key, value) in fields {
+        let held = value.clone()
+        for (changed, other) in changes { if changed == key { held = other.clone() } }
+        if held.is_empty() { continue }
+        if out.len() > 1 { out.push(", ") }
+        out.push("\"$key\": $held")
+    }
+    out.push_scalar('}')
+    out
+}
+
+priv fn check_doc(text: str) -> JsonDoc fails { SweepError } { parse_py(std.bytes.of_str(text), .Refuse)? }
+
+/// The note of a unit with some fields changed, its badge glossed.
+priv fn changed_note(changes: [(str, str)]) -> UnitNote fails { SweepError } { note_unit(check_doc(unit_json(changes)?)?, 0, check_doc("{\"ss03\": \"a set\"}")?) }
+
+priv fn finds(errors: [str], phrase: str) -> bool {
+    for error in errors { if error.contains(phrase) { return true } }
+    false
+}
+
+test "each predicate of a fragment fails on its own" {
+    let good = changed_note([])?
+    assert good.faults.is_empty() && good.codepoints == [0xE653, 0xE67A, 0xE652] && !good.needs_no_verdict()
+    let cases: [(str, str, str); 36] = [
+        ("id", "\"u-jpXCZedGfVQ\"", "the content key's own"), ("id", "\"u-0OIl\"", "u- and 11 base58 symbols"), ("content_key", "\"XYZ\"", "sha256 hex stamp"), ("batch", "0", "carries no batch"),
+        ("ink_identical", "true", "must carry cluster null"), ("ink_identical", "\"no\"", "ink_identical must be a bool"), ("picture_identical", "", "picture_identical must be a bool"),
+        ("class", "\"changed\"", "table-diff class"), ("class", "\"settlement\"", "a unit that shows a join row is in joins"), ("class", "\"glyphs\"", "names only glyph changes"),
+        ("no_verdict", "true", "no_verdict must be true exactly"), ("summary", "\"\"", "summary must be a nonempty string"),
+        ("config_note", "\"only when ss04 is on\"", "the config_gate clause texts joined"), ("config_gate", "[]", "null or a nonempty clause list"), ("config_gate", "[{}]", "must carry a feature"), ("config_note", "", "config_note must be present"),
+        ("render_groups", r#"[{"configs": ["default"]}]"#, "partition configs exactly"), ("kinds", "[\"moved\"]", "kinds must name"), ("boundary_marks", "[{}]", "index/kind/x"),
+        ("codepoints", "\"e653\"", "uppercase hex"), ("codepoints", "\"E653::E652\"", "uppercase hex"), ("text_entities", "\"E653\"", "numeric character references"), ("notation_tokens", "[\"·Day\"]", "align one-to-one"),
+        ("pair", r#"{"left": 1, "right": 1}"#, "left < right"), ("pair_codepoints", "[2, 1]", "0 <= start <= end"), ("pair_codepoints", "[0, 3]", "stay within the codepoint positions"),
+        ("highlight", "null", "carries its pair_codepoints and highlight"), ("highlight", r#"{"before": {}}"#, "highlight.before must carry integer"),
+        ("before", r#"{"glyphs": [], "junctions": ["y5+y0"]}"#, "before.junctions must be break/lig/absent/yN tokens"), ("after", "{}", "after.cells must be a list"),
+        ("diff_positions", "", "diff_positions must be a list"), ("cluster", "\"x\"", "c-XXXXXXXX"), ("cluster", "", "cluster must be present"), ("cluster", "null", "human units must carry"),
+        ("kerning", "true", "kerning must be true exactly"), ("codepoints", "null", "a unit with no text carries no"),
+    ]
+    for (key, value, phrase) in cases { assert finds(changed_note([(key.clone(), value.clone())])?.faults, phrase) }
+    let textless = changed_note([("codepoints", "null"), ("text_entities", "null"), ("notation_tokens", "null"), ("pair", "null"), ("pair_codepoints", "null"), ("highlight", "null")])?
+    assert textless.faults.is_empty()
+    for kept in ["text_entities", "notation_tokens", "pair", "pair_codepoints", "highlight"] {
+        let changes: Vec<(str, str)> = [("codepoints", "null")]
+        for key in ["text_entities", "notation_tokens", "pair", "pair_codepoints", "highlight"] { if key != kept { changes.push((key.clone(), "null")) } }
+        assert finds(changed_note(changes)?.faults, "a unit with no text carries no")
+    }
+    let unglossed = note_unit(check_doc(unit_json([])?)?, 0, check_doc("{}")?)
+    assert finds(unglossed.faults, "config_gate names 'ss03', which the manifest's feature_descriptions does not gloss")
+}
+
+/// A manifest of one class of joins, whose units are `units`, with batches and an index of its own.
+priv fn joins_manifest(batches: str, units: u64, index: [str], total: u64, pages: u64) -> str {
+    let quoted: str = ""
+    ams_kernel.push_json_strs(mut quoted, index)
+    let class = "{'id': 'joins', 'no_verdict': false, 'unit_count': $units, 'row_count': 2, 'machine_approved_count': 0, 'machine_checks': {'ink_identical': 0, 'picture_identical': 0#, 'batches': $batches#"
+    let rest = "'totals': {'units': $total, 'rows': 2, 'batches': $pages#, 'machine_approved': {'units': 0, 'by_class': {##"
+    "{'batch_size': 300, 'classes': [$class], 'human_unit_ids': $quoted, $rest#".replace("#", "\u{7D}").replace("'", "\"")
+}
+
+priv fn corpus_errors(manifest: str, move notes: Vec<UnitNote>) -> Vec<str> fails { SweepError } {
+    let shards: Vec<Vec<UnitNote>> = []
+    shards.push(move notes)
+    check_corpus(check_doc(manifest)?, shards)
+}
+
+test "each predicate of a corpus fails on its own" {
+    let id = unit_id_for(STAMP)?
+    let once: Vec<str> = [id.clone()]
+    assert corpus_errors(joins_manifest("[0]", 1, once, 1, 1), [changed_note([])?])?.is_empty()
+    let cases: [(str, str); 6] = [
+        (joins_manifest("[0]", 2, once, 1, 1), "shard joins: 1 units, manifest says 2"), (joins_manifest("[0]", 1, once, 2, 1), "totals.units 2 != 1 shard units"),
+        (joins_manifest("[0]", 1, [], 1, 0), "does not match the shards' human units"), (joins_manifest("[1]", 1, once, 1, 1), "class joins: batches [1] are not the slices of 300"),
+        (joins_manifest("[0]", 1, once, 1, 2), "totals.batches"), (joins_manifest("[0]", 1, once, 1, 1).replace("\"batch_size\": 300", "\"batch_size\": true"), "batch_size True is not a positive integer"),
+    ]
+    for (manifest, phrase) in cases { assert finds(corpus_errors(manifest, [changed_note([])?])?, phrase) }
+    assert finds(corpus_errors(joins_manifest("[0]", 1, once, 1, 1).replace("\"no_verdict\": false", "\"no_verdict\": 1"), [changed_note([])?])?, "class joins: no_verdict must be false")
+    assert finds(corpus_errors(joins_manifest("[0]", 2, [id.clone(), id.clone()], 2, 1), [changed_note([])?, changed_note([])?])?, "duplicate unit id $id")
+    let approved = corpus_errors(joins_manifest("[]", 1, [], 1, 0), [changed_note([("ink_identical", "true"), ("cluster", "null")])?])?
+    let checks = "machine_checks {'ink_identical': 0, 'picture_identical': 0# != {'ink_identical': 1, 'picture_identical': 0#".replace("#", "\u{7D}")
+    for phrase in ["1 machine-approved units, manifest says 0", "machine_approved.units 0 != 1", "by_class does not match", checks] { assert finds(approved, phrase) }
+}
+
+test "the index is held to the triage order" {
+    let other = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+    let first = unit_id_for(STAMP)?
+    let second = unit_id_for(other)?
+    let changes: [(str, str); 3] = [("content_key", "\"$other\""), ("id", "\"$second\""), ("group", "\"qsPea:qsPea\"")]
+    assert corpus_errors(joins_manifest("[0]", 2, [second.clone(), first.clone()], 2, 1), [changed_note([])?, changed_note(changes)?])?.is_empty()
+    assert corpus_errors(joins_manifest("[0]", 2, [first.clone(), second.clone()], 2, 1), [changed_note([])?, changed_note(changes)?])? == ["human_unit_ids is not the triage-ordered sequence of the shards' human units"]
+    let many: Vec<str> = Vec.filled(30, "x")
+    assert contract_failure(many).split("\n").len() == ERRORS_SHOWN + 1
+}
+
+test "a fragment's lists, records, flags and spans are each held to their form" {
+    let cases: Vec<(str, str, str)> = [
+        ("configs", "[]", "configs must be a nonempty list"), ("config_note", "\"\"", "config_note must be null or a nonempty string"), ("render_groups", "[]", "render_groups must be a nonempty list"),
+        ("render_groups", r#"[{"configs": []}, {"configs": ["ss04", "default"]}]"#, "render_groups entries must carry a nonempty configs list"), ("render_groups", r#"[{"configs": ["ss04", "default"]}, {"configs": ["ss04"]}]"#, "partition configs exactly"),
+        ("no_verdict", "0", "no_verdict must be a bool"), ("kinds", "[]", "kinds must be a nonempty list"), ("provenance", "null", "provenance must be a list"), ("boundary_marks", "null", "boundary_marks must be a list"),
+        ("before", r#"{"junctions": []}"#, "before.glyphs must be a list"), ("before", r#"{"glyphs": []}"#, "before.junctions must be a list"),
+        ("after", r#"{"cells": [], "extensions": []}"#, "after.junctions must be a list"), ("after", r#"{"cells": [], "junctions": []}"#, "after.extensions must be a list"), ("after", r#"{"cells": [], "junctions": ["y"], "extensions": []}"#, "after.junctions must be break/lig/absent/yN tokens"),
+        ("pair_codepoints", "", "pair_codepoints must be present"), ("pair_codepoints", "[0]", "0 <= start <= end"), ("pair_codepoints", "[-1, 1]", "0 <= start <= end"),
+        ("highlight", r#"{"before": {"x_min": 301, "x_max": 300, "advance_total": 400}, "after": {"x_min": 0, "x_max": 250, "advance_total": 400}}"#, "highlight.before must satisfy x_min <= x_max <= advance_total"),
+        ("highlight", r#"{"before": {"x_min": 0, "x_max": 300, "advance_total": 400}, "after": {"x_min": 0, "x_max": 401, "advance_total": 400}}"#, "highlight.after must satisfy x_min <= x_max <= advance_total"),
+        ("class", "\"kerning\"", "a unit in kerning names only kern changes in its row key"),
+    ]
+    for (key, value, phrase) in cases { assert finds(changed_note([(key.clone(), value.clone())])?.faults, phrase) }
+    assert finds(changed_note([("ink_identical", "true"), ("picture_identical", "true"), ("cluster", "null")])?.faults, "at most one machine check may approve a unit")
+}
+
+test "a class is held to its own units, and the totals to the classes" {
+    let once: Vec<str> = [unit_id_for(STAMP)?]
+    let sound = joins_manifest("[0]", 1, once, 1, 1)
+    let cases: Vec<(str, str, str)> = [
+        ("\"id\": \"joins\"", "\"id\": \"changed\"", "class changed: not a table-diff class"), ("\"id\": \"joins\"", "\"id\": \"glyphs\"", ": class joins in shard glyphs"),
+        ("\"no_verdict\": false", "\"no_verdict\": true", "class joins: a no-verdict class must carry no batches"), ("\"no_verdict\": false", "\"no_verdict\": true", ": no_verdict False in a class whose no_verdict is True"),
+        ("\"row_count\": 2", "\"row_count\": 3", "totals.rows 2 != 3 summed class rows"), ("\"batch_size\": 300", "\"batch_size\": 0", "batch_size 0 is not a positive integer"),
+    ]
+    for (from, to, phrase) in cases {
+        assert sound.contains(from) && finds(corpus_errors(sound.replace(from, to), [changed_note([])?])?, phrase)
+    }
+}

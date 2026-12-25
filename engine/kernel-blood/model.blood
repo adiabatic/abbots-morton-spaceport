@@ -1,0 +1,259 @@
+// The interned spec: the tree an `ams-spec/1` dump holds, with every vocabulary string as a `Sym` and every number as an `i64`. Prose (`ductus` values, `notes`, `why`, `description`) stays owned text because nothing keys on it.
+//
+// Order is part of the model: candidates rank by `policy.order` and then by declaration order, an exit's declaration index is the last tiebreak, and a rune's policy lists gather in declaration order. So a JSON object whose key order means something is a `Vec` of key and value pairs, never a `Map`. `Policy.groups` and `ScriptRegistry.predicate_classes` arrive with their members sorted, and are kept and written back in that order.
+//
+// The model is a lossless copy of the dump and holds nothing derived; [`Index`] (index.blood) has the lookups.
+namespace ams_kernel
+
+/// An interned string, valid only with the interner that made it. Ids count from one in the order texts are first seen, and that order is the order of symbols.
+@derive(Copy, Eq, Ord, Hash)
+pub struct Sym { pub id: u32 }
+
+/// The pool of a spec's strings: each text once, in the order first seen.
+pub struct Interner { priv texts: Map<str, u8> }
+
+pub fn Interner.new() -> Interner { Interner { texts: Map.new() } }
+
+/// The symbol of `text`, made when the pool has not seen it.
+pub fn Interner.intern(mut pool: Interner, text: str) -> Sym {
+    if pool.texts.index_of_str_opt(text) is .Some(at) { return Sym { id: at.to_u32() + 1 } }
+    let at = pool.texts.ensure_str(text, 0)
+    Sym { id: at.to_u32() + 1 }
+}
+
+/// The symbol of `text`, or None when the pool holds no such text.
+pub fn Interner.find(pool: Interner, text: str) -> Option<Sym> {
+    if pool.texts.index_of_str_opt(text) is .Some(at) { .Some(Sym { id: at.to_u32() + 1 }) } else { .None }
+}
+
+/// The text of a symbol. Traps for an id the pool never gave.
+pub fn Interner.resolve(pool: Interner, symbol: Sym) -> view str from { pool } {
+    pool.texts.keys_view()[symbol.id.to_u64() - 1]
+}
+
+/// How many texts the pool holds; the ids run from one through this.
+pub fn Interner.len(pool: Interner) -> u64 { pool.texts.len() }
+
+/// A parsed dump: the tree, and the pool its symbols belong to.
+pub struct Spec {
+    pub symbols: Interner,
+    pub root: ResolvedSpec,
+}
+
+pub struct ResolvedSpec {
+    pub runes: Vec<(Sym, Rune)>,
+    pub registry: ScriptRegistry,
+}
+
+/// One letter, or a ligature, which has a `sequence` in place of a `codepoint`.
+pub struct Rune {
+    pub name: Sym,
+    pub codepoint: Option<i64>,
+    pub sequence: Option<Vec<Sym>>,
+    pub ductus: Vec<(Sym, str)>,
+    pub notes: Option<str>,
+    pub mono: Option<Bitmap>,
+    pub stances: Vec<(Sym, Stance)>,
+    pub policy: Policy,
+}
+
+/// A rune's policy records, each list in declaration order, which is the order settlement gathers them in.
+pub struct Policy {
+    pub order: Vec<Sym>,
+    pub refuse: Vec<PolicyRecord>,
+    pub prefer: Vec<PolicyRecord>,
+    pub extend: Vec<PolicyRecord>,
+    pub contract: Vec<PolicyRecord>,
+    pub resolve: Vec<PolicyRecord>,
+    pub groups: Vec<(Sym, Vec<Sym>)>,
+}
+
+/// One policy record, in the one shape all five kinds share.
+@derive(Eq)
+pub struct PolicyRecord {
+    pub kind: Sym,
+    pub when: When,
+    pub id: Option<Sym>,
+    pub stance: Option<Sym>,
+    pub entry: Option<Sym>,
+    pub exit: Option<Sym>,
+    pub cell: Option<Vec<(Sym, Sym)>>,
+    pub over: Option<Vec<(Sym, Sym)>>,
+    pub mode: Option<Sym>,
+    pub by: Option<i64>,
+    pub ok: Option<(i64, i64)>,
+    pub bind: Option<Sym>,
+    pub trim: Option<i64>,
+    pub split: Option<(i64, i64)>,
+    pub against: Option<(Sym, Option<Sym>)>,
+    pub pick: Option<Vec<(Sym, Sym)>>,
+    pub why: Option<str>,
+    pub provenance: Option<Provenance>,
+}
+
+/// When a policy record or an unlock applies.
+@derive(Eq)
+pub struct When {
+    pub left: Option<Condition>,
+    pub right: Option<Condition>,
+    pub self_entry: Option<Sym>,
+    pub self_exit: Option<Sym>,
+    pub word: Option<Sym>,
+    pub feature: Option<Sym>,
+}
+
+/// One side of a `when:`. An empty list constrains nothing, `except_` removes what its entries match, and `then`, which only a right condition carries, tests the next raw slot.
+@derive(Eq)
+pub struct Condition {
+    pub family: Vec<Sym>,
+    pub klass: Vec<Sym>,
+    pub stance: Vec<Sym>,
+    pub joined_at: Option<Sym>,
+    pub stroke: Option<Sym>,
+    pub is_token: Option<Sym>,
+    pub except_: Vec<Condition>,
+    /// The condition on the next slot: one entry, or none.
+    pub then: Vec<Condition>,
+}
+
+/// One drawing of a rune, with the joins it offers.
+pub struct Stance {
+    pub name: Sym,
+    pub motion: Sym,
+    pub traits: Vec<Sym>,
+    pub bitmap: Bitmap,
+    pub bitmaps: Vec<(Sym, Bitmap)>,
+    pub surface: Surface,
+}
+
+/// Ink rows from top to bottom, and the glyph-space y of the bottom row. Rows are interned because the alphabet repeats many of them.
+pub struct Bitmap {
+    pub rows: Vec<Sym>,
+    pub y_offset: i64,
+}
+
+/// What a stance offers on each side, and the bindings, pairings and unlocks that qualify it.
+pub struct Surface {
+    pub entries: Vec<(Sym, SurfaceRow)>,
+    pub exits: Vec<(Sym, SurfaceRow)>,
+    pub pairings: Pairings,
+    pub cells: Vec<CellBinding>,
+    pub unlocks: Vec<Unlock>,
+    pub require: Vec<Sym>,
+}
+
+/// One entry or exit row: a height, an anchor x, and what qualifies them.
+pub struct SurfaceRow {
+    pub height: Sym,
+    pub x: i64,
+    pub stroke: Option<Sym>,
+    pub joined: Option<Sym>,
+    pub joined_x: Option<i64>,
+    pub unjoined: Option<Sym>,
+    pub stub: Option<Stub>,
+    pub scope: Vec<Condition>,
+    pub selectable: bool,
+    pub ink_y: Option<i64>,
+    pub x_off_convention: bool,
+    pub provenance: Option<Provenance>,
+}
+
+/// Attachment ink at a side's anchor row, inked in the state `inks_when` names.
+pub struct Stub {
+    pub cols: Vec<i64>,
+    pub inks_when: Sym,
+}
+
+/// One combination of an entry state and an exit state.
+@derive(Copy, Eq, Hash)
+pub struct Pairing {
+    pub entry: Sym,
+    pub exit: Sym,
+}
+
+/// The combinations a stance forbids, and the closed list of the ones it admits when it has one.
+pub struct Pairings {
+    pub never: Vec<Pairing>,
+    pub only: Option<Vec<Pairing>>,
+}
+
+/// One `cells:` row: the bitmap to use when both sides' bindings touch one cell.
+pub struct CellBinding {
+    pub entry: Sym,
+    pub exit: Sym,
+    pub bitmap: Sym,
+    pub entry_x: Option<i64>,
+    pub exit_x: Option<i64>,
+    pub provenance: Option<Provenance>,
+}
+
+/// A capability a stylistic set turns on for a stance.
+@derive(Eq)
+pub struct Unlock {
+    pub feature: Sym,
+    pub entry: Option<Sym>,
+    pub exit: Option<Sym>,
+    pub pairing: Option<Pairing>,
+    pub when: Option<When>,
+    pub why: Option<str>,
+    pub provenance: Option<Provenance>,
+}
+
+/// Where an authored fact was written: a file and a path in it, a two-entry array in the dump.
+@derive(Copy, Eq, Ord, Hash)
+pub struct Provenance {
+    pub file: Sym,
+    pub path: Sym,
+}
+
+/// The vocabulary every rune is read against.
+pub struct ScriptRegistry {
+    pub heights: Vec<(Sym, i64)>,
+    pub boundary_tokens: Vec<(Sym, BoundaryToken)>,
+    pub features: Vec<(Sym, FeatureInfo)>,
+    pub interactions: Vec<Vec<Sym>>,
+    pub predicate_classes: Vec<(Sym, Vec<Sym>)>,
+    pub families: Vec<(Sym, FamilyInfo)>,
+}
+
+/// An input that is no letter, and whether it splits a run.
+@derive(Copy, Eq)
+pub struct BoundaryToken {
+    pub codepoint: i64,
+    pub splits_runs: bool,
+}
+
+/// One stylistic set: its kind (`capability` or `taste`), its description, and the overlay it draws through.
+pub struct FeatureInfo {
+    pub kind: Sym,
+    pub description: str,
+    pub overlay: Option<Sym>,
+}
+
+/// A family the registry names, whether or not the spec models it as a rune.
+pub struct FamilyInfo {
+    pub codepoint: Option<i64>,
+    pub sequence: Option<Vec<Sym>>,
+}
+
+/// Which of a rune's lists a policy record stands in.
+@derive(Copy, Eq, Ord, Hash)
+pub enum RecordKind { Refuse, Prefer, Extend, Contract, Resolve }
+
+pub fn Policy.list(policy: Policy, kind: RecordKind) -> [PolicyRecord] from { policy } {
+    match kind {
+        .Refuse => policy.refuse.view_of(),
+        .Prefer => policy.prefer.view_of(),
+        .Extend => policy.extend.view_of(),
+        .Contract => policy.contract.view_of(),
+        .Resolve => policy.resolve.view_of(),
+    }
+}
+
+/// A policy record's place: its rune's position, its list, and its position there. Two records are the same record when their places are equal.
+@derive(Copy, Eq, Ord, Hash)
+pub struct RecordRef {
+    pub rune: u32,
+    pub kind: RecordKind,
+    pub at: u32,
+}

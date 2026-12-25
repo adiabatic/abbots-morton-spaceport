@@ -1,0 +1,18 @@
+// The test of the search for a text that holds a join row.
+namespace ams_build
+
+priv fn held_rows(tabled: [str], rows: [JoinRow]) -> Vec<Option<str>> {
+    row_holders(chain_index(), tabled, "qsNo", "qsMay", rows) catch { BuildError { .. } => { assert false } }
+}
+
+test "a row is held by the text that settles to it under a combination with no table" {
+    let joined = JoinRow { left: "qsNo.bare.ex-y5", right: "qsMay.loop.en-y5", junction: .Some("x-height"), extension: 0 }
+    let longer = joined.clone()
+    longer.extension = 1
+    let broken = joined.clone()
+    broken.junction = .None
+    let rows: Vec<JoinRow> = [joined, longer, broken]
+    let held = held_rows(["default"], rows)
+    assert held.len() == 3 && held[0] == .Some("qsNo qsMay with ss04 on") && held[1].is_none() && held[2].is_none()
+    for answer in held_rows(["default", "ss04"], rows) { assert answer.is_none() }
+}

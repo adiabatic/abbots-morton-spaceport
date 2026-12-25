@@ -1,0 +1,348 @@
+// Read-backs of whole fonts, whose cases are in `fixtures/whole-read-backs/cases.json`, which `engine/fixtures/make_readback_fixtures.py` writes: a font, the Bold beside it, a plan, a glyph-facts sidecar and the build's intent, each a file of `store/` named by its hash, and whether the read-back is refused. `golden/` holds the report of every case that is not, and the message of the coverage check where the case asks for one. `wrong-fonts.json.gz` holds fonts compiled otherwise than the sources of their request say, or edited since: the files, the runs over them with `@AT@` for the run's folder, and the answer to each.
+//
+// `wrong-fonts.json.gz` is one JSON object, edited by hand: unpack it, change it and pack it again. `files` are those every run starts from: a request, a plan that plans nothing, the glyph files under `right/`, and the Regular and the Bold compiled from them. Each run has a `name` that says what is wrong with it (`right-fonts` has nothing wrong), its own `files`, which stand over the shared ones, `ok`, whether the report says no more than that the plan plans nothing (`NOTHING_PLANNED`), and `printed`. A file is a string with one character for each byte. In the runs before `bearing-of-bold` the fonts and the glyph files say something else than the shared ones, but for `metadata-left-out`, whose glyph files alone do; in it and those after, the fonts alone are changed. A changed font has to be made with a compile or a font editor, since nothing in the repository makes these again.
+//
+// The reports, `printed` among them, are the read-back's own (`uv run python -m engine.tools.goldens whole-read-backs`), and `refused` in `cases.json`, a phrase the refusal holds, and a run's `ok` are written by hand.
+//
+// So is `expect` there, which says what a case is for, and which every case that is not refused has: `pass`; `divergences`, the whole list of the report's lines; `lines`, each a part of one line, or a list of parts that one line holds in order; `named`, for a part the whole list of the lines that hold it; and `checked`, some of the report's `checked` values. The tests that write the goldens hold the read-back's own report to it, so a report that breaks it becomes no golden. Edit an `expect` only where a change means to move what it holds.
+namespace ams_build
+
+priv const WHOLE_CASES: str = "fixtures/whole-read-backs"
+
+/// A file of the store, or nothing where the case names none.
+priv fn stored(folder: str, doc: ams_kernel.Json, node: Option<u32>, kind: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError, ams_sweep.SweepError } {
+    let .Some(named) = node else { return .None }
+    if doc.kind(named) != .String { return .None }
+    .Some(ams_sweep.gunzip(std.sys.Fs.read("$folder/store/${doc.text(named)}.$kind.gz")?)?)
+}
+
+/// The answer to a request, or `refused: ` and the refusal.
+priv fn request_told(request: str) -> str needs { std.sys.Fs } {
+    let answer = answered_request(request) catch { BuildError { message } => { return "refused: $message" } }
+    answer_text(answer)
+}
+
+/// What a case's read-back answers, or its refusal.
+priv fn whole_answer(folder: str, doc: ams_kernel.Json, case: u32) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, ams_sweep.SweepError } {
+    let at = "target/test-scratch/readback/${doc.text(ams_sweep.field_of(doc, case, "name"))}"
+    let font = stored(folder, doc, doc.field(case, "font"), "otf")? ?? []
+    let bold = stored(folder, doc, doc.field(case, "bold"), "otf")?
+    let plan = stored(folder, doc, doc.field(case, "plan"), "json")? ?? []
+    let intent = if stored(folder, doc, doc.field(case, "intent"), "json")? is .Some(bytes) { std.text.from_utf8(bytes)? } else { "null" }
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    let asked = ams_sweep.field_of(doc, case, "coverage")
+    if doc.kind(asked) == .Null { pen.null() } else {
+        let facts = std.text.from_utf8(stored(folder, doc, doc.field(asked, "facts"), "json")? ?? [])?
+        pen.begin_map()
+        pen.key("facts")
+        pen.text(facts)
+        pen.key("runes")
+        pen.raw(ams_sweep.json_line(doc, ams_sweep.field_of(doc, asked, "runes")))
+        pen.end_map()
+    }
+    let bold_path = if bold.is_some() { "\"$at/bold.otf\"" } else { "null" }
+    let sequences = ams_sweep.json_line(doc, ams_sweep.field_of(doc, case, "variation_sequences"))
+    let request = "{\"format\":\"ams-readback/2\",\"font\":\"$at/font.otf\",\"bold\":$bold_path,\"plan\":\"$at/plan.json\",\"variation_sequences\":$sequences,\"coverage\":${pen.take()},\"intent\":$intent}"
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(at)?
+        std.sys.Fs.write_atomic("$at/font.otf", font)?
+        std.sys.Fs.write_atomic("$at/plan.json", plan)?
+        if bold is .Some(bytes) { std.sys.Fs.write_atomic("$at/bold.otf", bytes)? }
+        request_told(request)
+    }
+}
+
+/// The answer the goldens give of a case.
+priv fn whole_golden(folder: str, name: str, covered: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.text(std.sys.Fs.read_text("$folder/golden/$name.json")?)
+    let message = if covered { std.sys.Fs.read_text("$folder/golden/$name.coverage")?.trim() } else { "null" }
+    "{\"format\":\"ams-readback/2\",\"summary\":${pen.take()},\"coverage\":$message}\n"
+}
+
+/// The report in an answer, and what it says of the coverage, as JSON.
+priv fn answer_parts(told: str) -> (str, str) fails { ams_kernel.JsonError } {
+    let doc = ams_kernel.parse_json(told)?
+    (text_at(doc, doc.root, "summary"), value_at(doc, doc.root, "coverage"))
+}
+
+/// Whether two JSON values are the same, in whatever order their objects hold their members.
+priv fn same_json(a: ams_kernel.Json, x: u32, b: ams_kernel.Json, y: u32) -> bool {
+    let kind = a.kind(x)
+    if kind != b.kind(y) { return false }
+    if kind == .Number || kind == .String { return a.text(x) == b.text(y) }
+    if kind != .Array && kind != .Object { return true }
+    if a.len(x) != b.len(y) { return false }
+    for at in 0..a.len(x) {
+        if kind == .Array {
+            if !same_json(a, a.item(x, at), b, b.item(y, at)) { return false }
+        } else {
+            let .Some(other) = b.field(y, a.key(x, at)) else { return false }
+            if !same_json(a, a.value(x, at), b, other) { return false }
+        }
+    }
+    true
+}
+
+/// What is wrong with the report's member `key`, which is to be `want`, or nothing where it is that.
+priv fn member_fault(report: ams_kernel.Json, node: u32, key: str, doc: ams_kernel.Json, want: u32) -> Option<str> {
+    let .Some(held) = report.field(node, key) else { return .Some("$key is missing") }
+    if same_json(report, held, doc, want) { return .None }
+    .Some("$key is ${ams_sweep.json_line(report, held)}, not ${ams_sweep.json_line(doc, want)}")
+}
+
+/// Whether a line holds every one of the parts, each after the one before it.
+priv fn holds_in_order(line: str, parts: [str]) -> bool {
+    let at: u64 = 0
+    for part in parts {
+        let found: Option<u64> = try line.find_from(part, at)
+        let .Some(place) = found else { return false }
+        at = place + part.len()
+    }
+    true
+}
+
+/// The parts of a line that a case names: one string, or a list of them. Nothing where it is neither.
+priv fn line_parts(doc: ams_kernel.Json, needle: u32) -> Option<Vec<str>> {
+    if doc.kind(needle) == .String { return .Some([doc.text(needle).to_owned()]) }
+    if doc.kind(needle) != .Array { return .None }
+    let parts: Vec<str> = []
+    for at in 0..doc.len(needle) {
+        if doc.kind(doc.item(needle, at)) != .String { return .None }
+        parts.push(doc.text(doc.item(needle, at)).to_owned())
+    }
+    .Some(parts)
+}
+
+/// What a case expects of its report and the report does not hold. A case that has no `expect`, or an `expect` that has no `pass` or that has a member of a kind not known here, is at fault too.
+priv fn unmet(doc: ams_kernel.Json, case: u32, summary: str) -> Vec<str> fails { ams_kernel.JsonError } {
+    let report = ams_kernel.parse_json(summary)?
+    let divergences = ams_sweep.field_of(report, report.root, "divergences")
+    let listed: Vec<str> = []
+    for at in 0..report.len(divergences) { listed.push(report.text(report.item(divergences, at)).to_owned()) }
+    let .Some(expect) = doc.field(case, "expect") else { return ["it has no `expect`"] }
+    let faults: Vec<str> = []
+    // A report lists fifty divergences, and then how many more there are.
+    let count = number_at(report, report.root, "divergence_count")
+    if listed.len() != std.num.min(count, 51) || (count > 50 && listed[50] != "… and ${count - 50} more") { faults.push("it counts $count divergences and lists ${listed.len()}") }
+    if doc.field(expect, "pass").is_none() { faults.push("its `expect` has no `pass`") }
+    for at in 0..doc.len(expect) {
+        let key = doc.key(expect, at).to_owned()
+        let want = doc.value(expect, at)
+        if key == "pass" || key == "divergences" {
+            if member_fault(report, report.root, key, doc, want) is .Some(fault) { faults.push(fault) }
+        } else if key == "checked" && doc.kind(want) == .Object {
+            let checked = ams_sweep.field_of(report, report.root, "checked")
+            for i in 0..doc.len(want) { if member_fault(report, checked, doc.key(want, i), doc, doc.value(want, i)) is .Some(fault) { faults.push("checked.$fault") } }
+        } else if key == "lines" && doc.kind(want) == .Array {
+            for i in 0..doc.len(want) {
+                let found = false
+                if line_parts(doc, doc.item(want, i)) is .Some(parts) { for line in listed { found = found || holds_in_order(line, parts) } }
+                if !found { faults.push("no divergence line holds ${ams_sweep.json_line(doc, doc.item(want, i))}") }
+            }
+        } else if key == "named" && doc.kind(want) == .Object {
+            for i in 0..doc.len(want) {
+                let held: Vec<str> = []
+                for line in listed { if line.contains(doc.key(want, i)) { held.push(ams_kernel.json_str(line)) } }
+                let lines = "[${std.text.join(held, ",")}]"
+                let named = ams_kernel.parse_json(lines)?
+                if !same_json(named, named.root, doc, doc.value(want, i)) { faults.push("the lines that hold ${ams_kernel.json_str(doc.key(want, i))} are $lines, not ${ams_sweep.json_line(doc, doc.value(want, i))}") }
+            }
+        } else {
+            faults.push("its `expect` holds ${ams_kernel.json_str(key)}: ${ams_sweep.json_line(doc, want)}, which this test cannot read")
+        }
+    }
+    faults
+}
+
+/// What the reports of two cases show beside their `expect`: that the settlement lookup is reached through a dispatch, and how many divergences the report counts without listing them.
+priv fn shown_besides(name: str) -> Vec<str> {
+    match name {
+        "full" => ["\"settle_dispatched\": true"],
+        "full-bold-is-regular" => ["\\u2026 and 498 more"],
+        _ => [],
+    }
+}
+
+/// Reads back every case whose name starts with `start`, and fails naming every case whose report does not hold what the case expects, or the first that is answered otherwise than its golden or refused otherwise than it says.
+priv fn assert_read_back(start: str) needs { std.sys.Env, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed, ams_sweep.SweepError, ams_kernel.JsonError } {
+    let folder = package_file(WHOLE_CASES)
+    let doc = ams_kernel.parse_json(std.sys.Fs.read_text("$folder/cases.json")?)?
+    let faults: Vec<str> = []
+    let ran: u64 = 0
+    for at in 0..doc.len(doc.root) {
+        let case = doc.item(doc.root, at)
+        let name = doc.text(ams_sweep.field_of(doc, case, "name")).to_owned()
+        if !name.starts_with(start) { continue }
+        let told = whole_answer(folder, doc, case)?
+        let refused = ams_sweep.field_of(doc, case, "refused")
+        hold_verdict("the case `$name`${if told.starts_with("refused: ") { ", $told" } else { "" }}", if told.starts_with("refused: ") { "refused" } else { "reported" }, if doc.kind(refused) == .String { "refused" } else { "reported" }, "`refused`, a phrase or null, in $WHOLE_CASES/cases.json")
+        if doc.kind(refused) == .String {
+            if !told.contains(doc.text(refused)) { std.test.assert_eq(name, told, "refused: ${doc.text(refused)}") }
+        } else {
+            let (summary, coverage) = answer_parts(told)?
+            for fault in unmet(doc, case, summary)? { faults.push("$name: $fault") }
+            for part in shown_besides(name) { if !summary.contains(part) { faults.push("$name: its report lacks $part") } }
+            let covered = doc.kind(ams_sweep.field_of(doc, case, "coverage")) != .Null
+            if leaves_goldens() {
+                let _ = leave_golden("$WHOLE_CASES/golden/$name.json", summary)
+                if covered { let _ = leave_golden("$WHOLE_CASES/golden/$name.coverage", "$coverage\n") }
+            } else if faults.is_empty() {
+                assert_kept_text(name, told, whole_golden(folder, name, covered)?)
+            }
+        }
+        ran += 1
+    }
+    assert ran > 0
+    if !faults.is_empty() { std.test.fail_msg("what `expect` says does not hold:\n${std.text.join(faults, "\n")}") }
+}
+
+@tag("golden", "golden-whole-read-backs")
+test "a whole Senior and each corruption of it are reported as their goldens say" { provide { std.sys.Host } { assert_read_back("full")? } }
+
+@tag("golden", "golden-whole-read-backs")
+test "a font whose settlement lookup holds its rules itself and each corruption of it are reported as their goldens say" { provide { std.sys.Host } { assert_read_back("undispatched")? } }
+
+@tag("golden", "golden-whole-read-backs")
+test "each font and plan kept from a fault is reported as its golden says" { provide { std.sys.Host } { assert_read_back("captured")? } }
+
+@tag("golden", "golden-whole-read-backs")
+test "each case of a whole read-back is run by a test" {
+    provide { std.sys.Host } {
+        let kinds: [str; 3] = ["full", "undispatched", "captured"]
+        assert run_by_none(kinds, "whole_read_backs_tests.blood", "assert_read_back(") == ""
+        let doc = ams_kernel.parse_json(whole_text("$WHOLE_CASES/cases.json"))?
+        for at in 0..doc.len(doc.root) {
+            let name = text_at(doc, doc.item(doc.root, at), "name")
+            let run = false
+            for kind in kinds { run = run || name.starts_with(kind) }
+            if !run { std.test.fail_msg("no test runs the case `$name` of $WHOLE_CASES/cases.json: a test takes those whose names start with `full`, `undispatched` or `captured`") }
+        }
+    }
+}
+
+test "the goldens of whole read-backs are those of the cases that are not refused" {
+    provide { std.sys.Host } {
+        let doc = ams_kernel.parse_json(whole_text("$WHOLE_CASES/cases.json"))?
+        let wanted: Vec<str> = []
+        for at in 0..doc.len(doc.root) {
+            let case = doc.item(doc.root, at)
+            if doc.kind(at_key(doc, case, "refused")) == .String { continue }
+            wanted.push("${text_at(doc, case, "name")}.json")
+            if doc.kind(at_key(doc, case, "coverage")) != .Null { wanted.push("${text_at(doc, case, "name")}.coverage") }
+        }
+        assert goldens_apart("$WHOLE_CASES/golden", wanted)? == ""
+    }
+}
+
+/// How the lines begin that every run of `wrong-fonts.json.gz` gets, since its plan plans nothing.
+priv const NOTHING_PLANNED: [str; 2] = ["feature list: GSUB registers ['ccmp'], ", "feature list: GPOS registers ['kern', 'mark'], "]
+
+/// What a run comes to: `true` where its report says no more than that the plan plans nothing, `false` where it does, or `refused`.
+priv fn wrong_font_verdict(answer: str) -> str fails { ams_kernel.JsonError } {
+    if answer.starts_with("refused: ") { return "refused" }
+    let report = ams_kernel.parse_json(answer_parts(answer)?.0)?
+    let lines = at_key(report, report.root, "divergences")
+    let ok = report.len(lines) == 2
+    for at in 0..2 { ok = ok && report.text(report.item(lines, at)).starts_with(NOTHING_PLANNED[at]) }
+    "$ok"
+}
+
+@tag("golden", "golden-whole-read-backs")
+test "a font compiled otherwise than its sources say, or edited since, diverges on what is wrong with it" {
+    provide { std.sys.Host } {
+        let packed = std.sys.Fs.read(package_file("$WHOLE_CASES/wrong-fonts.json.gz"))?
+        let doc = ams_kernel.parse_json(std.text.from_utf8(ams_sweep.gunzip(packed)?)?)?
+        let shared = ams_sweep.field_of(doc, doc.root, "files")
+        let runs = ams_sweep.field_of(doc, doc.root, "runs")
+        assert doc.len(runs) > 0
+        let answers: Vec<str> = []
+        provide { std.sys.MemFs } {
+            for at in 0..doc.len(runs) {
+                let run = doc.item(runs, at)
+                let folder = "run-$at"
+                std.sys.Fs.make_dir_all("$folder/right")?
+                for files in [shared, ams_sweep.field_of(doc, run, "files")] {
+                    for i in 0..doc.len(files) { std.sys.Fs.write_atomic("$folder/${doc.key(files, i)}", kept_input(doc.text(doc.value(files, i)).to_owned().replace("@AT@", folder)))? }
+                }
+                let told = request_told(std.sys.Fs.read_text("$folder/request.json")?)
+                answers.push(told.replace(folder, "@AT@"))
+            }
+        }
+        for at in 0..doc.len(runs) {
+            let run = doc.item(runs, at)
+            hold_verdict("the run `${text_at(doc, run, "name")}`", wrong_font_verdict(answers[at])?, value_at(doc, run, "ok"), "`ok` in wrong-fonts.json.gz")
+            if leave_members("$WHOLE_CASES/wrong-fonts.json.gz", ["runs", "$at"], [("printed", .Some(ams_kernel.json_str(answers[at])))]) { continue }
+            assert_kept_text(doc.text(ams_sweep.field_of(doc, run, "name")).to_owned(), answers[at], doc.text(ams_sweep.field_of(doc, run, "printed")).to_owned())
+        }
+    }
+}
+
+/// A font's 16-bit number at a byte.
+priv fn font_word(font: [u8], at: u64) -> u64 { std.bytes.load_u16_be(font, at).to_u64() }
+
+/// Where a font's directory names a table, and where the table is.
+priv fn font_table(font: [u8], tag: str) -> (u64, u64) {
+    for index in 0..font_word(font, 4) {
+        let record = 12 + 16 * index
+        if font[record..record + 4] == std.bytes.of_str(tag)[..] { return (record, std.bytes.load_u32_be(font, record + 8).to_u64()) }
+    }
+    (0, 0)
+}
+
+/// What a read-back of the font whose settlement lookup holds its rules itself says once some of its bytes are others, or once its file or its plan's is another.
+priv fn altered_told(files: [(str, Vec<u8>)], name: str, bytes: [u8]) -> str fails { std.sys.IoError } {
+    provide { std.sys.MemFs } {
+        for (file, held) in files { if name != file || bytes.len() > 0 { std.sys.Fs.write_atomic(file, if name == file { bytes.to_vec() } else { held.clone() })? } }
+        request_told("{\"format\":\"ams-readback/2\",\"font\":\"font.otf\",\"bold\":null,\"plan\":\"plan.json\",\"variation_sequences\":[],\"coverage\":null,\"intent\":null}")
+    }
+}
+
+test "a font that a shaper reads otherwise than the compile wrote it is refused, and so is a file that is no font or no plan" {
+    provide { std.sys.Host } {
+        let folder = package_file(WHOLE_CASES)
+        let doc = ams_kernel.parse_json(std.sys.Fs.read_text("$folder/cases.json")?)?
+        let files: Vec<(str, Vec<u8>)> = []
+        for at in 0..doc.len(doc.root) {
+            let case = doc.item(doc.root, at)
+            if doc.text(ams_sweep.field_of(doc, case, "name")) != "undispatched" { continue }
+            files.push(("font.otf", stored(folder, doc, doc.field(case, "font"), "otf")? ?? []))
+            files.push(("plan.json", stored(folder, doc, doc.field(case, "plan"), "json")? ?? []))
+        }
+        assert files.len() == 2 && !altered_told(files, "", [])?.starts_with("refused: ")
+        let font = files[0].1.clone()
+        let gsub = font_table(font, "GSUB").1
+        let features = gsub + font_word(font, gsub + 6)
+        let calt: u64 = 0
+        for index in 0..font_word(font, features) {
+            let record = features + 2 + 6 * index
+            if font[record..record + 4] == std.bytes.of_str("calt")[..] { calt = features + font_word(font, record + 4) }
+        }
+        let lookups = gsub + font_word(font, gsub + 8)
+        // An extension lookup of more than one subtable, whose second takes another type than its first.
+        let second: u64 = 0
+        for index in 0..font_word(font, lookups) {
+            let lookup = lookups + font_word(font, lookups + 2 + 2 * index)
+            if second == 0 && font_word(font, lookup) == 7 && font_word(font, lookup + 4) > 1 { second = lookup + font_word(font, lookup + 8) }
+        }
+        assert calt > 0 && second > 0
+        let edits: [(u64, [u8], str); 6] = [
+            (font_table(font, "maxp").1, [0, 1], "its maxp is of version 0x00015000"),
+            (font_table(font, "hhea").1, [0, 2], "its hhea is of version 2.0"),
+            (font_table(font, "cmap").1, [0, 1], "its cmap is of version 1"),
+            (calt, [0, 4], "its calt feature holds params"),
+            (second + 2, [0, 1], "subtables are of two types"),
+            (font_table(font, "OS/2").0 + 8, [0, 0, 0, 0], "its OS/2 table starts inside the table directory"),
+        ]
+        for (at, bytes, part) in edits {
+            let edited = font.clone()
+            for i in 0..bytes.len() { edited[at + i] = bytes[i] }
+            let told = altered_told(files, "font.otf", edited)?
+            assert told.starts_with("refused: font.otf: ") && told.contains(part)
+        }
+        for (name, bytes, part) in [("font.otf", font[..600].to_vec(), "past"), ("font.otf", std.bytes.of_str("\0\u{1}\0\0 a TrueType header"), "not a CFF-flavored OpenType font"), ("font.otf", [], "No such file"), ("plan.json", std.bytes.of_str("[]"), "not an object")] {
+            let told = altered_told(files, name, bytes)?
+            assert told.starts_with("refused: $name: ") && told.contains(part)
+        }
+    }
+}

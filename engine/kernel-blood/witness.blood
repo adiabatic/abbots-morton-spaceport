@@ -1,0 +1,142 @@
+// The witness check: every rule of a table fires on its certificate, the token stream the build wrote for it. Each certificate's text is settled from the run edge and the table's rules are first-matched at each of its letters, as the emitted lookup does, so a rule that can never fire, or one whose left state the build derived wrongly, is reported. Settling from the run edge derives the left again, so this also tests which tokens the enumeration let into each slot: a slot restricted wrongly gives another left there, and another rule fires.
+//
+// A guard rule's certificate names another configuration, which alone keeps its window live. That text is settled under the named configuration, and each window is then spelled in this one's labels.
+namespace ams_kernel
+
+/// What one table's check found: its rules, how many fired on their certificates, how many of those are guard rules, and a line for each rule that did not.
+pub struct WitnessReport {
+    pub rules: u64,
+    pub witnessed: u64,
+    pub guards: u64,
+    pub failures: Vec<str>,
+}
+
+/// The certificates of a table, a line a rule in rule order, each token between tabs. An empty line has no token.
+pub fn read_certificates(text: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let lines = LineReader { at: 0 }
+    while lines.next(text) is .Some(line) {
+        let tokens: Vec<str> = []
+        if line.1 > line.0 {
+            let fields: Vec<(u64, u64)> = []
+            split_fields(text, line.0, line.1, mut fields)
+            for field in fields { tokens.push(text[field.0..field.1].clone()) }
+        }
+        out.push(tokens)
+    }
+    out
+}
+
+/// A certificate's tokens as raw tokens: a boundary's label as the boundary, a letter as itself, and a ligature as its components.
+priv fn certificate_tokens(index: Index, tokens: [str]) -> Vec<Token> fails { WalkError } {
+    let raw: Vec<Token> = []
+    for token in tokens {
+        if token == SPACE_LABEL || token == ZWNJ_LABEL || token == NAMER_DOT_LABEL {
+            raw.push(if token == SPACE_LABEL { SPACE } else if token == ZWNJ_LABEL { ZWNJ } else { NAMER_DOT })
+            continue
+        }
+        let code = if index.sym_of(token) is .Some(name) { index.names.code(name) } else { 0 }
+        if !index.is_modeled(code) { fail WalkError { message: "${debug_str(token)} names no rune" } }
+        let parts: Vec<Sym> = index.rune_at(code).sequence.clone() ?? [index.rune_sym(code)]
+        for part in parts {
+            let spelled = index.names.code(part)
+            if !index.is_modeled(spelled) || codepoint_of(index, spelled).is_none() {
+                fail WalkError { message: "$token names ${index.resolve(part)}, which carries no code point" }
+            }
+            raw.push(Token { bits: spelled })
+        }
+    }
+    raw
+}
+
+/// The walk of one configuration certificates are settled under, with each of its labels as the table's own, spelled as the table's configuration writes it. None marks one not asked for.
+priv struct SourceWalk {
+    source: u64,
+    walk: Walk,
+    spelled: Vec<Option<u32>>,
+}
+
+/// Checks that every rule of the table of the configuration at `receiver` fires on its certificate. `configs` are the configurations a guard certificate may name. When the certificates are not one a rule, that is the one failure.
+pub fn check_witnesses(index: Index, configs: Vec<Configuration>, spellings: Spellings, receiver: u64, modes: Modes, table: RuleTable, certificates: Vec<Vec<str>>) -> WitnessReport {
+    let config = configs[receiver].token.clone()
+    let report = WitnessReport { rules: table.rules.len(), witnessed: 0, guards: 0, failures: [] }
+    if certificates.len() != table.rules.len() {
+        report.failures.push("$config: the table carries ${certificates.len()} certificate(s) for ${table.rules.len()} rule(s), so nothing vouches for its rules \u{2014} a build-tables run that folded the rules writes one certificate per rule beside them")
+        return report
+    }
+    let rules = RuleIndex.new(table)
+    let walks: Vec<SourceWalk> = []
+    let formed: Vec<Token> = []
+    let fired: Vec<Option<u64>> = []
+    for position in 0..certificates.len() {
+        let certificate: view Vec<str> = certificates[position]
+        let source = receiver
+        let from: u64 = 0
+        let guard = !certificate.is_empty() && certificate[0] == GUARD_MARKER
+        if guard {
+            let named: Option<u64> = .None
+            for at in 0..configs.len() { if certificate.len() > 1 && configs[at].token == certificate[1] { named = .Some(at) } }
+            let .Some(found) = named else {
+                let why = "its guard certificate ${debug_strs(certificate[..])} names no configuration this check was given"
+                report.failures.push(failure_text(index, config, table, position, why))
+                continue
+            }
+            source = found
+            from = 2
+        }
+        let raw = certificate_tokens(index, certificate[from..]) catch { WalkError { message } => {
+            let tokens: Vec<str> = []
+            for token in certificate[from..] { tokens.push(token.clone()) }
+            let why = "its certificate ${debug_strs(tokens)} does not render as text ($message)"
+            report.failures.push(failure_text(index, config, table, position, why))
+            continue
+        } }
+        let at: u64 = 0
+        while at < walks.len() && walks[at].source != source { at += 1 }
+        if at == walks.len() { walks.push(SourceWalk { source, walk: Walk.new(index, configs[source].features, modes), spelled: [] }) }
+        let refused: Option<str> = .None
+        walks[at].walk.walk_text(index, raw, mut formed) catch { WalkError { message } => { refused = .Some(message.clone()) } }
+        if refused is .Some(message) {
+            let why = "the engine refused its certificate ${debug_str(spell_text(index, raw))} ($message)"
+            report.failures.push(failure_text(index, config, table, position, why))
+            continue
+        }
+        fired.clear()
+        for key in walks[at].walk.rule_windows(formed) {
+            let window = walks[at].table_labels(index, table, spellings, receiver, key)
+            fired.push(if rules.first_match(window) is .Some(rule) { .Some(rule.0) } else { .None })
+        }
+        if fired.contains(.Some(position)) {
+            report.witnessed += 1
+            if guard { report.guards += 1 }
+            continue
+        }
+        let listed: Vec<str> = []
+        for rule in fired { listed.push(if rule is .Some(found) { "$found" } else { "none" }) }
+        let under = if source == receiver { "" } else { " settled under ${configs[source].token}" }
+        let why = "its certificate ${debug_str(spell_text(index, raw))}$under fires rules [${std.text.join(listed, ", ")}] and never this one"
+        report.failures.push(failure_text(index, config, table, position, why))
+    }
+    report
+}
+
+priv fn failure_text(index: Index, config: str, table: RuleTable, position: u64, why: str) -> str {
+    "$config rule $position (${spoken_in_place(index, rule_repr(table.labels, table.rules[position]))}): ${spoken(index, why)}"
+}
+
+/// The six labels of a window as ids of the table's pool, [`NO_RULE_LABEL`] for one the table never names.
+priv fn SourceWalk.table_labels(mut s: SourceWalk, index: Index, table: RuleTable, spellings: Spellings, receiver: u64, key: u64) -> [u32; 6] {
+    let labels = s.walk.window_labels(index, key)
+    let out: [u32; 6] = [0; 6]
+    for at in 0..6 {
+        let own = labels[at].to_u64()
+        while s.spelled.len() <= own { s.spelled.push(.None) }
+        if s.spelled[own].is_none() {
+            let text = s.walk.labels.text(labels[at]).to_owned()
+            if s.source != receiver { text = spellings.translate(s.source, receiver, text) }
+            s.spelled[own] = .Some(table.labels.find_rule(text))
+        }
+        out[at] = s.spelled[own] ?? NO_RULE_LABEL
+    }
+    out
+}

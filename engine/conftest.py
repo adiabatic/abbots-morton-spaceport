@@ -1,6 +1,6 @@
 """Shared fixtures for the engine suite, and the guard that keeps every test in it off live build artifacts.
 
-Every test reads only checked-in inputs and what it builds itself, so the suite runs at full xdist width. The builds check their own artifacts (the review corpus's contract check, `check_output_dir` in `engine/review/build.py`; the build crate's witness stage, `engine/build-rs/src/table_gates.rs`, for the tables' rule certificates), so no test needs to read `engine/out/`. The root conftest resolves `-n auto` to every usable core and honors `PYTEST_XDIST_AUTO_NUM_WORKERS` for every collection mode.
+Every test reads only checked-in inputs and what it builds itself, so the suite runs at full xdist width. The builds check their own artifacts (the review corpus's contract check, `check_output_dir` in `engine/review/build.py`; the build binary's witness stage, `engine/build-blood/table_gates.blood`, for the tables' rule certificates), so no test needs to read `engine/out/`. The root conftest resolves `-n auto` to every usable core and honors `PYTEST_XDIST_AUTO_NUM_WORKERS` for every collection mode.
 
 A `sys.addaudithook` guard enforces that boundary. It is installed once per process and is active only during the setup, call, and teardown of an item this conftest governs. While it is active, any audited file operation on a path under the live trees (`engine/out/`, all of `tmp/` and `var/`, the fonts published under `site/`, the gate's exempt prefixes that are not source, and the root `verdicts-*` stores) raises `ContractsLaneViolation`, naming the test and the path. A phase that catches that exception still fails through `pytest_runtest_makereport`. The guard does not see subprocess children or `Path.exists()` and `os.stat`; `_audit` describes both gaps.
 
@@ -28,7 +28,7 @@ from types import ModuleType
 
 import pytest
 
-from engine.tools import closure_record, cycle_paths, cycle_timings
+from engine.tools import closure_record, cycle_paths, cycle_timings, programs
 
 LIVE_DELETION_TARGETS = (
     *cycle_paths.BUILD_SUMMARY_FILES.values(),
@@ -46,8 +46,8 @@ GREEN_RECORDS = (
 )
 
 ENGINE_DIR = Path(__file__).resolve().parent
-# Collection skips the kernel crate, the sweep crate, the build crate and the spec crate, whose target/ trees are nearly every entry the walk would otherwise visit, and the build output; `engine/test_contracts.py` pins the list. Every visited entry costs each xdist worker a `collect_ignore_glob` lookup that misses on each conftest, since none defines it, and on CPython 3.13+ a module attribute miss formats its error through getcwd() when sys.path[0] is empty, as it is in xdist's `python -c` workers, so without these entries the walk is most of a narrowed run's fixed startup cost.
-collect_ignore = ["kernel-rs", "sweep-rs", "build-rs", "spec-rs", "out"]
+# Collection skips the kernel crate, the sweep crate, the build crate and the spec crate, whose target/ trees are nearly every entry the walk would otherwise visit, the HarfBuzz source, and the build output; `engine/test_contracts.py` pins the list. Every visited entry costs each xdist worker a `collect_ignore_glob` lookup that misses on each conftest, since none defines it, and on CPython 3.13+ a module attribute miss formats its error through getcwd() when sys.path[0] is empty, as it is in xdist's `python -c` workers, so without these entries the walk is most of a narrowed run's fixed startup cost.
+collect_ignore = ["kernel-rs", "sweep-rs", "build-rs", "spec-rs", "harfbuzz", "out"]
 # The live trees: engine/out/, all of tmp/ and var/, the fonts `engine/tools/build_fonts.py` publishes under site/ (each named `AbbotsMortonSpaceport…`), the root verdicts-* stores, and the engine gate's exempt prefixes, minus `_EXEMPT_SOURCE`. The gate exempts engine/review/jstests/ (the JS suite) and engine/contact-allow.yaml (read only by the defect gate) only because it has no reason to hash them. Those two are checked-in source, which a contracts test may read. A test that needs a scratch directory takes `tmp_path`.
 _EXEMPT_SOURCE = ("engine/review/jstests/", "engine/contact-allow.yaml")
 _FORBIDDEN = tuple(
@@ -325,6 +325,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         metavar="PATH",
         help="Deselect the items this selection file names as shown unaffected by the diff since the suite's last green run.",
     )
+    parser.addoption(
+        "--leave-goldens",
+        action="store",
+        default=None,
+        metavar="FOLDER",
+        help="Leave in this folder what a test would hold to a golden of the Blood packages, instead of comparing (engine.tools.goldens passes it).",
+    )
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -507,6 +514,32 @@ def _redirect_cycle_writes(monkeypatch, tmp_path):
     ):
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
+
+
+@pytest.fixture
+def rust_programs(monkeypatch):
+    """Have this process answer as it does while the Rust programs run (`engine/tools/programs.py`), for a test of what a key, a journal line or a command says then, in a suite run under either setting. The modules that spawn a program keep the binaries they loaded with."""
+    monkeypatch.setattr(programs, "LANGUAGE", programs.RUST)
+
+
+@pytest.fixture
+def default_programs(monkeypatch):
+    """Have this process answer as it does while the tree's default programs run, for a test of a command that refuses with the others (`programs.refusal`), in a suite run under either setting. The modules that spawn a program keep the binaries they loaded with."""
+    monkeypatch.setattr(programs, "LANGUAGE", programs.DEFAULT)
+
+
+@pytest.fixture
+def run_crates(monkeypatch, rust_programs) -> Callable[..., None]:
+    """Point the modules given that build and spawn a program at their Rust crates, as they stand once loaded under `AMS_PROGRAMS=rust`, for a test of how they build one, in a suite run under either setting."""
+
+    def point(*modules) -> None:
+        for module in modules:
+            target = module.MANIFEST.parent / "target"
+            monkeypatch.setattr(module, "BLOOD", False)
+            monkeypatch.setattr(module, "BINARY", target / "release" / module.PACKAGE)
+            monkeypatch.setattr(module, "LOCK_PATH", target / f".{module.PACKAGE}-relink.lock")
+
+    return point
 
 
 @pytest.fixture

@@ -1,0 +1,50 @@
+// The vocabulary of the review corpus, held to `doc/glyph-names.md` and to the ids of `unit_ids.unit_id_for`.
+namespace ams_sweep
+
+test "a text is written as the review app writes it" {
+    let text: [u32; 8] = [0x200C, 0xE652, 0xE679, 0x20, 0xB7, 0xE664, 0xE65D, 0x41]
+    assert notation(text) == "\u{25CA}ZWNJ ·Tea·Oy \u{2423} · ·-ing·J\u{2019}ai U+0041"
+    assert notation([0xB7, 0xE679]) == "· ·Oy" && notation([0xE650, 0x20, 0xE650]) == "·Pea \u{2423} ·Pea" && notation([]) == ""
+    assert notation_tokens(text) == ["\u{25CA}ZWNJ", "·Tea", "·Oy", "\u{2423}", "·", "·-ing", "·J\u{2019}ai", "U+0041"]
+    assert text_entities([0xE652, 0x20]) == "&#xE652;&#x0020;" && codepoints_text([0xE652, 0x20, 0x1F600]) == "E652:0020:1F600"
+}
+
+test "every letter is found from its code point and its family" {
+    for at in 0..LETTERS.len() {
+        let (point, family) = (LETTERS[at].0, LETTERS[at].1.clone())
+        assert family_of(point) == .Some(family.clone()) && code_of(family) == .Some(point)
+        if at > 0 { assert LETTERS[at - 1].0 < point }
+    }
+    for point in [0xE64Fu32, 0xE66D, 0xE66F, 0xE67F, 0x20] { assert family_of(point).is_none() }
+    assert code_of("qsNone").is_none() && code_of("space").is_none()
+}
+
+test "an id spells the first 64 bits in base58" {
+    let zeros: str = ""
+    let ones: str = ""
+    for _ in 0..64 {
+        zeros.push("0")
+        ones.push("f")
+    }
+    assert base58_64(zeros)? == "11111111111" && base58_64(ones)? == "jpXCZedGfVQ"
+    assert unit_id_for("0000000000000039ffff")? == "u-1111111111z"
+    let short = try unit_id_for("00000000000000")
+    assert (move short).err() is .Some(error) && error.message == "\"00000000000000\" is not a hexadecimal digest"
+}
+
+test "the letters are those of the glyph names document" {
+    provide { std.sys.Host } {
+        let doc = std.text.from_utf8(std.sys.Fs.read(sweep_package_file("../../doc/glyph-names.md"))?)?
+        let rows: u64 = 0
+        for line in doc.split("\n") {
+            let cells = line.split("|").map { cell => cell.trim() }
+            for at in 1..cells.len() {
+                if at + 2 >= cells.len() || !cells[at].starts_with("·") || !cells[at + 1].starts_with("U+") || !cells[at + 2].starts_with("qs") { continue }
+                let point = std.num.parse_u64_radix(cells[at + 1][2..cells[at + 1].len()], 16)?.to_u32()
+                assert family_of(point) == .Some(cells[at + 2].clone()) && notation_tokens([point]) == [cells[at].clone()]
+                rows += 1
+            }
+        }
+        assert rows == LETTERS.len()
+    }
+}

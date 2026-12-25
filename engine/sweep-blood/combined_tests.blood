@@ -1,0 +1,151 @@
+// The combinations of the stylistic sets, the names each side gives a letter, and the changed rows that belong to a combination.
+namespace ams_sweep
+
+/// A spec view of ·It, ·May, ·Oy and ·Tea.
+priv fn combined_view() -> SpecView {
+    let v = SpecView { places: Map.new(), points: [], sequences: [], boundary: [0x20] }
+    let letters: Vec<(str, i64)> = [("qsIt", 0xE670), ("qsMay", 0xE665), ("qsOy", 0xE679), ("qsTea", 0xE652)]
+    for (rune, point) in letters {
+        v.places.insert(rune.clone(), v.points.len().to_u32())
+        v.points.push(.Some(point))
+        v.sequences.push([])
+    }
+    v
+}
+
+/// Markers from words such as `qsTea ss03 ss05`.
+priv fn test_markers(letters: [str]) -> Markers {
+    let entries: Vec<(str, Vec<str>)> = []
+    for letter in letters {
+        let words = letter.split(" ")
+        entries.push((words[0].clone(), words[1..].to_vec()))
+    }
+    Markers.of(entries)
+}
+
+/// The view, and the combinations where ss02, ss03 and ss05 rename ·Tea and ss04 renames ·It on both sides.
+priv fn mini_combinations() -> (SpecView, Vec<Combination>) fails { SweepError } {
+    let view_of_runes = combined_view()
+    let markers = test_markers(["qsTea ss02 ss03 ss05", "qsIt ss04"])
+    let combinations = Combination.all(markers, markers, view_of_runes)?
+    (view_of_runes, combinations)
+}
+
+test "the combinations are the subsets that no settled configuration names" {
+    let (_, combinations) = mini_combinations()?
+    let teas: [str; 3] = ["qsTea@ss03", "qsTea@ss05", "qsTea@ss03_ss05"]
+    let names: [str; 3] = ["ss03+ss04", "ss04+ss05", "ss03+ss04+ss05"]
+    let beneath: [str; 3] = ["default ss03 ss04", "default ss04 ss05", "default ss03 ss04 ss05 ss03+ss05 ss03+ss04 ss04+ss05"]
+    assert combinations.len() == 3
+    for at in 0..3 {
+        let one: view Combination = combinations[at]
+        assert one.config == names[at] && std.text.join(one.beneath, " ") == beneath[at]
+        let picked: Vec<str> = []
+        for label in ["qsTea", "qsTea@ss03", "qsTea@ss05", "qsTea@ss03_ss05.noentry", "qsIt", "qsIt@ss04.noentry", "qsOy", "#EDGE", "space"] { if one.picks(label) { picked.push(label.clone()) } }
+        assert picked.len() == 5 && picked[0].starts_with(teas[at]) && picked[1] == "qsIt@ss04.noentry"
+        // Sets ss03 and ss05 have the same letters, so they are one group.
+        assert one.groups.len() == 2 && one.every() == 3 && one.named_alike()
+        assert (one.reads_of("qsTea") | one.reads_of("qsIt@ss04")) == 3 && (one.reads_of("qsOy") | one.reads_of("#EDGE")) == 0
+        assert one.holds([0xE670, 0xE679, 0xE652]) && !one.holds([0xE670, 0xE679])
+    }
+    assert with_smaller(combinations, [false, false, true]) == [0, 1, 2] && with_smaller(combinations, [false, true, false]) == [1]
+}
+
+test "a side without the table is named with what mends it" {
+    assert combinations_unchecked([true, true]).is_none()
+    let cases: Vec<([bool; 2], str)> = [([false, true], MEND_BY_ACCEPT.clone()), ([true, false], MEND_BY_BUILD.clone()), ([false, false], MEND_BY_BUILD.clone())]
+    for (holds, mends) in cases {
+        let line = combinations_unchecked(holds) ?? ""
+        assert line.starts_with(NOT_CHECKED) && unchecked_remedy(line) == .Some(mends.clone())
+    }
+    assert unchecked_remedy(unprojected("why")) == .Some(MEND_BY_ACCEPT.clone()) && unchecked_remedy("no command").is_none()
+}
+
+/// A settlement table with a row for each input.
+priv fn table_of_inputs(inputs: [str]) -> str {
+    let out = "# settlement table, config every-set\ninput\tbacktrack\n"
+    for input in inputs { out.push("$input\t-\t-\t-\t-\t-\tx\t-\tr\n") }
+    out
+}
+
+test "a table's rules say which sets rename its letters" {
+    let whole = markers_of_table(table_of_inputs(["qsTea", "qsTea@ss03", "qsTea@ss03.noentry", "qsTea@ss03_ss05", "qsTea@ss05", "qsIt@ss04.noentry", "qsTea_qsOy", "#EDGE"]))?
+    assert whole == test_markers(["qsIt ss04", "qsTea ss03 ss05"])
+    let refused = try markers_of_table(table_of_inputs(["qsTea@ss03", "qsTea@ss03_ss05"]))
+    assert refused is .Err(error) && error.message == "its rules name qsTea under 2 choices of sets, which are not all the ways to turn ss03, ss05 on"
+}
+
+/// What each side's label is with its letter named by its rune.
+priv fn projected_words(c: Combination, label: str) -> str { "${c.projected(0, label) ?? "none"} ${c.projected(1, label) ?? "none"}" }
+
+test "a letter that gains a set is picked by each side's name" {
+    let after = test_markers(["qsIt ss04", "qsTea ss03 ss04 ss05"])
+    let combinations = Combination.all(test_markers(["qsIt ss04", "qsTea ss03"]), after, combined_view())?
+    let first: view Combination = combinations[0]
+    let second: view Combination = combinations[1]
+    assert combinations.len() == 3 && first.config == "ss03+ss04" && second.config == "ss04+ss05" && !first.named_alike()
+    assert projected_words(first, "qsTea@ss03.noentry") == "qsTea.noentry none" && projected_words(first, "qsTea@ss03_ss04") == "none qsTea"
+    assert projected_words(second, "qsTea") == "qsTea none" && projected_words(first, "qsOy.noentry") == "qsOy.noentry qsOy.noentry"
+    assert first.picks("qsTea@ss03") && first.picks("qsTea@ss03_ss04") && !first.picks("qsTea@ss05")
+    // Set ss04's letters are ·It and ·Tea, and ss03's is ·Tea, which holds both sets by itself.
+    assert first.groups.len() == 1 && first.reads_of("qsTea") == 1 && first.reads_of("qsIt") == 0
+    assert first.renamed("qsTea.full", ["ss03", "ss04"]) == "qsTea@ss03_ss04.full" && first.renamed("qsTea@ss03", []) == "qsTea" && first.renamed("qsOy.a", ["ss03"]) == "qsOy.a"
+    for one in Combination.all(after, after, combined_view())? { assert one.named_alike() }
+}
+
+/// A changed row of an input before one lookahead, with an outcome on either side or `-` for a side without the row.
+priv fn combined_entry(bucket: DiffBucket, input: str, right: str, old: str, new: str) -> SettlementEntry {
+    let entry = SettlementEntry { bucket, key: SettlementKey { input: input.clone(), slots: ["-", right.clone(), "-", "-", "-"] }, old: .None, new: .None, paired: [] }
+    if old != "-" { entry.old = .Some(SettlementValue { outcome: old.clone(), joint: false, provenance: "" }) }
+    if new != "-" { entry.new = .Some(SettlementValue { outcome: new.clone(), joint: false, provenance: "" }) }
+    entry
+}
+
+priv fn every_set_change(move settlement: Vec<SettlementEntry>) -> TableChange { TableChange { config: ams_kernel.EVERY_SET.clone(), state: .Changed, settlement: move settlement, joins: [], old: [], new: [] } }
+
+/// How many of the rows count under ss03 and ss04, where ·Tea has gained ss04.
+priv fn counted_rows(move settlement: Vec<SettlementEntry>) -> u64 fails { SweepError } {
+    let compared = ComparedSets.of(Combination.all(test_markers(["qsIt ss04", "qsTea ss03"]), test_markers(["qsIt ss04", "qsTea ss03 ss04"]), combined_view())?)
+    compared.table = "# settlement table\ninput\tbacktrack\nqsMay\t-\tqsTea@ss03\t-\t-\t-\tqsMay.sole\t-\tr\nqsOy\t-\tqsMay\t-\t-\t-\tqsOy.sole\t-\tr\n"
+    compared.changed_rules(every_set_change(move settlement))?[0].len()
+}
+
+test "a row that only names a letter in the new way is no change" {
+    assert counted_rows([combined_entry(.Added, "qsMay", "qsTea@ss03_ss04", "-", "qsMay.sole")])? == 0
+    assert counted_rows([combined_entry(.Added, "qsMay", "qsTea@ss03_ss04", "-", "qsMay.sole.ex-y0")])? == 1
+    // ·Oy is new there.
+    assert counted_rows([combined_entry(.Added, "qsMay", "qsOy qsTea@ss03_ss04", "-", "qsMay.sole")])? == 1
+    // The wider row covers the one it replaces, and not the other way around.
+    assert counted_rows([combined_entry(.Added, "qsMay", "qsOy qsTea@ss03_ss04", "-", "qsMay.sole"), combined_entry(.Removed, "qsMay", "qsTea@ss03", "qsMay.sole", "-")])? == 1
+    assert counted_rows([combined_entry(.Removed, "qsOy", "qsMay", "qsOy.sole", "-")])? == 1
+    // A row whose credits alone changed is no change, and neither is one of another combination.
+    assert counted_rows([combined_entry(.ProvenanceOnly, "qsOy", "qsMay", "qsOy.sole", "qsOy.sole"), combined_entry(.Added, "qsMay", "qsTea@ss04", "-", "qsMay.sole.ex-y0")])? == 0
+}
+
+priv fn test_certificate(input: str, text: [u32]) -> RuleCertificate { RuleCertificate { input: input.clone(), outcome: "", text: if text.is_empty() { .None } else { .Some(text.to_vec()) } } }
+
+test "a combination is scanned for the letters of its own rows" {
+    let (view_of_runes, combinations) = mini_combinations()?
+    let change = every_set_change([
+        combined_entry(.ProvenanceOnly, "qsOy", "qsIt@ss04", "-", "-"),
+        combined_entry(.Changed, "qsMay", "qsIt qsTea@ss05", "-", "-"),
+        combined_entry(.Added, "qsIt@ss04", "qsTea@ss03 qsTea@ss05", "-", "-"),
+        combined_entry(.Removed, "qsTea@ss03.noentry", "qsOy", "-", "-"),
+    ])
+    change.old = [test_certificate("qsIt@ss04", [0xE670, 0xE679, 0xE652]), test_certificate("qsIt", [0xE670, 0xE652])]
+    change.new = [test_certificate("qsIt@ss04", [0xE670]), test_certificate("qsTea@ss03", [])]
+    let (_, same) = mini_combinations()?
+    let compared = ComparedSets.of(move same)
+    let rules = compared.changed_rules(change)?
+    let expected: [str; 3] = ["qsIt 2, qsTea 0", "qsMay 0, qsIt 2", ""]
+    for at in 0..3 {
+        let letters = letters_under(view_of_runes, change, combinations[at], rules[at])?
+        let said: Vec<str> = []
+        for letter in letters { said.push("${letter.rune} ${letter.certificates.len()}") }
+        assert std.text.join(said, ", ") == expected[at]
+        if at == 0 { assert letters[0].certificates == [[0xE670, 0xE652], [0xE670, 0xE679, 0xE652]] && letters[0].word == [0xE670] }
+        let held: Vec<u32> = []
+        for place in 0..change.settlement.len() { if combinations[at].holds_row(change.settlement[place]) && change.settlement[place].bucket != .ProvenanceOnly { held.push(place.to_u32()) } }
+        assert held == rules[at] && combinations[at].holds_row(change.settlement[0])
+    }
+}

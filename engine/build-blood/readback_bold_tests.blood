@@ -1,0 +1,91 @@
+// The tests of outlines as filled bands, and of a sidecar's coverage.
+namespace ams_build
+
+priv fn pen_to(kind: CffPen, x: i32, y: i32) -> CffOp { CffOp { kind, x1: 0, y1: 0, x2: 0, y2: 0, x, y } }
+
+priv fn push_square(mut ops: Vec<CffOp>, x: i32, y: i32, size: i32) {
+    ops.push(pen_to(.MoveTo, x, y))
+    ops.push(pen_to(.LineTo, x + size, y))
+    ops.push(pen_to(.LineTo, x + size, y + size))
+    ops.push(pen_to(.LineTo, x, y + size))
+    ops.push(CFF_CLOSE)
+}
+
+/// A line up and back, whose close retraces it.
+priv fn push_line(mut ops: Vec<CffOp>, x: i32) {
+    ops.push(pen_to(.MoveTo, x, 0))
+    ops.push(pen_to(.LineTo, x, 50))
+    ops.push(CFF_CLOSE)
+}
+
+/// Each band's bottom, top and runs.
+priv fn bands_shown(held: InkBands) -> str {
+    let out = ""
+    for band in held.bands {
+        out.push("${band.bottom}-${band.top}:")
+        for run in band.filled.of(held.runs) { out.push(" ${run.0}..${run.1}") }
+        out.push("; ")
+    }
+    out
+}
+
+test "bands widen, and runs that then touch merge" {
+    let ops: Vec<CffOp> = []
+    push_square(mut ops, 0, 0, 50)
+    push_square(mut ops, 75, 0, 50)
+    let bands = ink_bands("g", ops)?
+    assert bands_shown(bands) == "0-50: 0..50 75..125; " && bands_shown(overstruck(bands)) == "0-50: 0..150; "
+}
+
+test "bands with the same runs join" {
+    let ops: Vec<CffOp> = []
+    push_square(mut ops, 0, 0, 50)
+    push_square(mut ops, 0, 50, 50)
+    let bands = ink_bands("g", ops)?
+    assert bands_shown(bands) == "0-50: 0..50; 50-100: 0..50; " && bands_shown(coalesced(bands)) == "0-100: 0..50; "
+}
+
+test "a line that retraces itself is no ink to widen" {
+    let line: Vec<CffOp> = []
+    push_line(mut line, 0)
+    let bands = ink_bands("g", line)?
+    assert bands_shown(bands) == "0-50:; " && bands_shown(coalesced(overstruck(bands))) == ""
+    for x in [0i32, 25, 50, 100] {
+        let ops: Vec<CffOp> = []
+        push_line(mut ops, x)
+        push_square(mut ops, 0, 0, 50)
+        assert bands_shown(overstruck(ink_bands("g", ops)?)) == "0-50: 0..75; "
+    }
+}
+
+test "outlines that meet or overlap fill what they cover" {
+    // Of two edges at one x the one that goes down comes first, so squares side by side that both go down on their left are one run.
+    let beside: Vec<CffOp> = []
+    push_square(mut beside, 0, 0, 50)
+    push_square(mut beside, 50, 0, 50)
+    assert bands_shown(ink_bands("g", beside)?) == "0-50: 0..100; "
+    let over: Vec<CffOp> = []
+    push_square(mut over, 0, 0, 50)
+    push_square(mut over, 25, 0, 50)
+    assert bands_shown(ink_bands("g", over)?) == "0-50: 0..75; "
+}
+
+priv fn bands_refusal(ops: [CffOp]) -> str {
+    let _bands = ink_bands("g", ops) catch { BuildError { message } => { return message.clone() } }
+    "it reads"
+}
+
+test "a segment that no pixel outline draws is named" {
+    assert bands_refusal([pen_to(.MoveTo, 0, 0), pen_to(.LineTo, 10, 10), CFF_CLOSE]) == "g: the outline holds a diagonal line, which no pixel outline draws"
+    assert bands_refusal([pen_to(.MoveTo, 0, 0), pen_to(.LineTo, 10, 0), pen_to(.LineTo, 10, 10), CFF_CLOSE]).contains("a diagonal line")
+    assert bands_refusal([pen_to(.MoveTo, 0, 0), CffOp { kind: .CurveTo, x1: 0, y1: 1, x2: 1, y2: 1, x: 1, y: 0 }]) == "g: the outline holds a curveTo, which no pixel outline draws"
+    assert bands_refusal([pen_to(.LineTo, 0, 10)]) == "g: the outline holds a lineTo, which no pixel outline draws"
+}
+
+test "a sidecar covers the glyphs that draw a rune and no other" {
+    let order: [str; 4] = ["space", "qsPea", "qsPea.half", "qsTea"]
+    let runes: [str; 2] = ["qsPea", "qsTea"]
+    assert check_coverage(order, ["qsPea", "qsPea.half", "qsTea"], runes) == .None
+    assert check_coverage(order, ["qsPea", "qsTea"], runes) == .Some("the glyph-facts sidecar does not cover the font: no facts for 1 rune glyph(s) of the font, ['qsPea.half']")
+    assert check_coverage(order, ["qsPea", "qsPea.half", "qsTea", "qsGone"], runes) == .Some("the glyph-facts sidecar does not cover the font: facts for 1 glyph(s) the font lacks, ['qsGone']")
+}

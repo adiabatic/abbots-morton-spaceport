@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_ledger_entry_that_matches_no_omission_is_refused[- {rune: qsIt, record: {kind: contract, exit: baseline, by: 1}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsIt}\\n-this entry matches no omission]",
+ "omissions": true
+}

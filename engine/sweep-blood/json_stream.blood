@@ -1,0 +1,456 @@
+// A JSON text read front to back by a caller that says what it expects at each place, for documents too large to hold as a tree. It accepts and refuses what a serde visitor over serde_json does, in the same words and at the same positions.
+namespace ams_sweep
+
+/// Where a reader stands in a JSON text. The text goes along with every call.
+///
+/// ```
+/// let r = JsonStream.new()
+/// r.open_list(s, "a list of names")?
+/// let first = true
+/// while r.more(s, mut first)? { r.read_text(s, "a name", mut name)? }
+/// r.close_list(s)?
+/// r.finish(s)?
+/// ```
+pub struct JsonStream {
+    priv at: u64,
+    priv depth: u64,
+    /// Where bytes that were not UTF-8 stood, in order. A string that is read may hold none of them.
+    priv flaws: Vec<u64>,
+    /// Whether a refusal calls `-0`, where no number belongs, the integer 0 and not only a number.
+    pub signed_zero: bool = false,
+}
+
+pub fn JsonStream.new() -> JsonStream { JsonStream { at: 0, depth: 128, flaws: [] } }
+
+/// A reader of a text that need not be UTF-8, and the text to read, which has a delete character in the place of each byte that is part of no character.
+pub fn JsonStream.of_bytes(move bytes: Vec<u8>) -> (JsonStream, str) {
+    let r = JsonStream.new()
+    if !std.bytes.is_valid_utf8(bytes) {
+        let at: u64 = 0
+        while at < bytes.len() {
+            let width: Option<u64> = try std.bytes.utf8_step(bytes, at)
+            if width.is_none() {
+                r.flaws.push(at)
+                bytes[at] = 127
+            }
+            at += width ?? 1
+        }
+    }
+    let text = Vec.into_str(move bytes) catch { std.Malformed { .. } => { assert false } }
+    (move r, move text)
+}
+
+/// The error at a byte offset, counted as serde_json counts it: the line, and the bytes since its start.
+priv fn stream_error(s: str, at: u64, message: str) -> SweepError {
+    let end = std.num.min(at, s.len())
+    let line: u64 = 1
+    let start: u64 = 0
+    for i in 0..end {
+        if s.byte(i) == '\n' {
+            line += 1
+            start = i + 1
+        }
+    }
+    sweep_failure("$message at line $line column ${end - start}")
+}
+
+/// Goes past blanks and answers the byte after them, or 0 at the end, which no JSON text holds.
+@inline
+priv fn JsonStream.peek(mut r: JsonStream, s: str) -> u8 {
+    while r.at < s.len() {
+        let b = s.byte(r.at)
+        if b != ' ' && b != '\n' && b != '\t' && b != '\r' { return b }
+        r.at += 1
+    }
+    0
+}
+
+/// The byte the next value begins with, for a caller that takes a value of any kind: 0 at the text's end.
+pub fn JsonStream.next_byte(mut r: JsonStream, s: str) -> u8 { r.peek(s) }
+
+/// The byte the reader stands at, or 0 at the end.
+@inline
+priv fn JsonStream.here(r: JsonStream, s: str) -> u8 { if r.at < s.len() { s.byte(r.at) } else { 0 } }
+
+/// The error of a byte that cannot stand where the reader is, or of the text's end where there is none.
+priv fn JsonStream.unexpected(r: JsonStream, s: str, message: str, at_end: str) -> SweepError { stream_error(s, r.at + 1, if r.at < s.len() { message } else { at_end }) }
+
+priv fn JsonStream.read_word(mut r: JsonStream, s: str, word: str) fails { SweepError } {
+    for i in 0..word.len() {
+        if r.at >= s.len() { fail stream_error(s, r.at, "EOF while parsing a value") }
+        r.at += 1
+        if s.byte(r.at - 1) != word.byte(i) { fail stream_error(s, r.at, "expected ident") }
+    }
+}
+
+/// Goes past a number, and answers whether it is an integer. `whole` refuses a number the text cuts short as one that is read, and not as one that is skipped.
+priv fn JsonStream.read_number(mut r: JsonStream, s: str, whole: bool) -> bool fails { SweepError } {
+    let cut = if whole { "EOF while parsing a value" } else { "invalid number" }
+    let integer = true
+    if r.here(s) == '-' { r.at += 1 }
+    if r.at >= s.len() { fail stream_error(s, r.at, cut) }
+    let b = s.byte(r.at)
+    r.at += 1
+    if !is_digit(b) { fail stream_error(s, r.at, "invalid number") }
+    if b == '0' && is_digit(r.here(s)) { fail stream_error(s, r.at + 1, "invalid number") }
+    while is_digit(r.here(s)) { r.at += 1 }
+    if r.here(s) == '.' {
+        integer = false
+        r.at += 1
+        if !is_digit(r.here(s)) { fail r.unexpected(s, "invalid number", cut) }
+        while is_digit(r.here(s)) { r.at += 1 }
+    }
+    if r.here(s) == 'e' || r.here(s) == 'E' {
+        integer = false
+        r.at += 1
+        if r.here(s) == '+' || r.here(s) == '-' { r.at += 1 }
+        if r.at >= s.len() { fail stream_error(s, r.at, cut) }
+        r.at += 1
+        if !is_digit(s.byte(r.at - 1)) { fail stream_error(s, r.at, "invalid number") }
+        while is_digit(r.here(s)) { r.at += 1 }
+    }
+    integer
+}
+
+@inline
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// Goes past the bytes of a string that stand for themselves.
+@inline
+priv fn JsonStream.skip_plain(mut r: JsonStream, s: str) {
+    let at = r.at
+    let end = s.len()
+    while at < end && s.byte(at) != '"' && s.byte(at) != '\\' && s.byte(at) >= ' ' { at += 1 }
+    r.at = at
+}
+
+/// Reads a string whose opening quote is behind the reader into `out`, in place of what it held.
+priv fn JsonStream.read_string(mut r: JsonStream, s: str, mut out: str) fails { SweepError } {
+    out.clear()
+    // How long the text was at the first byte in it that was not UTF-8.
+    let flaw: Option<u64> = .None
+    loop {
+        let from = r.at
+        r.skip_plain(s)
+        for at in r.flaws { if flaw.is_none() && at >= from && at < r.at { flaw = .Some(out.len() + at - from) } }
+        out.push(s[from..r.at])
+        if r.at >= s.len() { fail stream_error(s, r.at, "EOF while parsing a string") }
+        r.at += 1
+        let b = s.byte(r.at - 1)
+        if b == '"' {
+            if flaw is .Some(place) { fail stream_error(s, r.at - (out.len() - place), "invalid unicode code point") }
+            return
+        }
+        if b != '\\' { fail stream_error(s, r.at, "control character (\\u0000-\\u001F) found while parsing a string") }
+        r.read_escape(s, mut out)?
+    }
+}
+
+priv fn JsonStream.read_escape(mut r: JsonStream, s: str, mut out: str) fails { SweepError } {
+    if r.at >= s.len() { fail stream_error(s, r.at, "EOF while parsing a string") }
+    r.at += 1
+    let c: u32 = match s.byte(r.at - 1) {
+        '"' => '"',
+        '\\' => '\\',
+        '/' => '/',
+        'b' => 8,
+        'f' => 12,
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        'u' => {
+            let unit = r.read_unit(s)?
+            if unit >= 0xDC00 && unit <= 0xDFFF { fail stream_error(s, r.at, "lone leading surrogate in hex escape") }
+            if unit >= 0xD800 && unit <= 0xDBFF {
+                for expected in b"\\u" {
+                    if r.at >= s.len() { fail stream_error(s, r.at, "EOF while parsing a string") }
+                    r.at += 1
+                    if s.byte(r.at - 1) != expected { fail stream_error(s, r.at, "unexpected end of hex escape") }
+                }
+                let low = r.read_unit(s)?
+                if low < 0xDC00 || low > 0xDFFF { fail stream_error(s, r.at, "lone leading surrogate in hex escape") }
+                unit = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00)
+            }
+            unit
+        }
+        _ => fail stream_error(s, r.at, "invalid escape"),
+    }
+    out.push_scalar(c)
+}
+
+priv fn JsonStream.read_unit(mut r: JsonStream, s: str) -> u32 fails { SweepError } {
+    if r.at + 4 > s.len() { fail stream_error(s, s.len(), "EOF while parsing a string") }
+    let unit: u32 = 0
+    r.at += 4
+    for at in r.at - 4..r.at {
+        let b = s.byte(at)
+        let digit: u8 = if is_digit(b) { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { fail stream_error(s, r.at, "invalid escape") }
+        unit = unit * 16 + digit.to_u32()
+    }
+    unit
+}
+
+/// Goes past a string whose opening quote is behind the reader.
+priv fn JsonStream.skip_string(mut r: JsonStream, s: str) fails { SweepError } {
+    loop {
+        r.skip_plain(s)
+        if r.at >= s.len() { fail stream_error(s, r.at, "EOF while parsing a string") }
+        let b = s.byte(r.at)
+        if b != '"' && b != '\\' { fail stream_error(s, r.at, "control character (\\u0000-\\u001F) found while parsing a string") }
+        r.at += 1
+        if b == '"' { return }
+        if r.at >= s.len() { fail stream_error(s, r.at, "EOF while parsing a string") }
+        r.at += 1
+        match s.byte(r.at - 1) {
+            '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' => {},
+            'u' => { let _ = r.read_unit(s)? },
+            _ => fail stream_error(s, r.at, "invalid escape"),
+        }
+    }
+}
+
+/// The refusal of the value the reader stands at, which is not what its caller expects.
+priv fn JsonStream.wrong_kind(mut r: JsonStream, s: str, expected: str) -> SweepError fails { SweepError } {
+    let from = r.at
+    let found: str = match r.here(s) {
+        'n' => {
+            r.at += 1
+            r.read_word(s, "ull")?
+            "null"
+        }
+        't' => {
+            r.at += 1
+            r.read_word(s, "rue")?
+            "boolean `true`"
+        }
+        'f' => {
+            r.at += 1
+            r.read_word(s, "alse")?
+            "boolean `false`"
+        }
+        '"' => {
+            r.at += 1
+            let text = ""
+            r.read_string(s, mut text)?
+            "string ${ams_kernel.debug_str(text)}"
+        }
+        '[' => "sequence",
+        '{' => "map",
+        b => {
+            if b != '-' && !is_digit(b) { return stream_error(s, r.at + 1, "expected value") }
+            let integer = r.read_number(s, true)?
+            let text = s[from..r.at]
+            if text == "-0" && r.signed_zero { return stream_error(s, r.at, "invalid type: integer `0`, expected $expected") }
+            // An integer that no 64 bits hold, and a zero with a sign, are only numbers.
+            let held = if b == '-' {
+                let value: Option<i64> = try std.num.parse_i64(text)
+                value.is_some() && text != "-0"
+            } else {
+                let value: Option<u64> = try std.num.parse_u64(text)
+                value.is_some()
+            }
+            if integer && held { "integer `$text`" } else { "number" }
+        }
+    }
+    stream_error(s, r.at, "invalid type: $found, expected $expected")
+}
+
+/// Fails unless the reader stands at `opening`, and then goes into the list or mapping it opens.
+priv fn JsonStream.enter(mut r: JsonStream, s: str, opening: u8, expected: str) fails { SweepError } {
+    let b = r.peek(s)
+    if r.at >= s.len() { fail stream_error(s, r.at, "EOF while parsing a value") }
+    if b != opening { fail r.wrong_kind(s, expected)? }
+    r.depth -= 1
+    if r.depth == 0 { fail stream_error(s, r.at + 1, "recursion limit exceeded") }
+    r.at += 1
+}
+
+/// Goes into a mapping. `expected` says in a refusal what should stand here.
+pub fn JsonStream.open_map(mut r: JsonStream, s: str, expected: str) fails { SweepError } { r.enter(s, '{', expected)? }
+
+/// Goes into a list. `expected` says in a refusal what should stand here.
+pub fn JsonStream.open_list(mut r: JsonStream, s: str, expected: str) fails { SweepError } { r.enter(s, '[', expected)? }
+
+/// Whether the mapping has another entry, whose key it then reads into `key`. `first` is true before the first call and is then the reader's own.
+pub fn JsonStream.next_key(mut r: JsonStream, s: str, mut first: bool, mut key: str) -> bool fails { SweepError } {
+    let b = r.peek(s)
+    if r.at >= s.len() { fail stream_error(s, r.at, "EOF while parsing an object") }
+    if b == '}' { return false }
+    if !first {
+        if b != ',' { fail stream_error(s, r.at + 1, "expected `,` or `}`") }
+        r.at += 1
+        b = r.peek(s)
+        if r.at >= s.len() { fail stream_error(s, r.at, "EOF while parsing a value") }
+        if b == '}' { fail stream_error(s, r.at + 1, "trailing comma") }
+    }
+    first = false
+    if b != '"' { fail stream_error(s, r.at + 1, "key must be a string") }
+    r.at += 1
+    r.read_string(s, mut key)?
+    true
+}
+
+/// Goes past the colon between a key and its value.
+pub fn JsonStream.colon(mut r: JsonStream, s: str) fails { SweepError } {
+    if r.peek(s) != ':' { fail r.unexpected(s, "expected `:`", "EOF while parsing an object") }
+    r.at += 1
+}
+
+/// Whether the list has another item, which the caller then reads. `first` is true before the first call and is then the reader's own.
+@inline
+pub fn JsonStream.more(mut r: JsonStream, s: str, mut first: bool) -> bool fails { SweepError } {
+    let b = r.peek(s)
+    if b == ']' { return false }
+    if r.at >= s.len() { fail stream_error(s, r.at, "EOF while parsing a list") }
+    if !first {
+        if b != ',' { fail stream_error(s, r.at + 1, "expected `,` or `]`") }
+        r.at += 1
+        b = r.peek(s)
+        if r.at >= s.len() { fail stream_error(s, r.at, "EOF while parsing a value") }
+        if b == ']' { fail stream_error(s, r.at + 1, "trailing comma") }
+    }
+    first = false
+    true
+}
+
+/// Goes past a mapping's end.
+pub fn JsonStream.close_map(mut r: JsonStream, s: str) fails { SweepError } {
+    r.depth += 1
+    let b = r.peek(s)
+    if b != '}' { fail r.unexpected(s, if b == ',' { "trailing comma" } else { "trailing characters" }, "EOF while parsing an object") }
+    r.at += 1
+}
+
+/// Goes past a list's end.
+pub fn JsonStream.close_list(mut r: JsonStream, s: str) fails { SweepError } {
+    r.depth += 1
+    let b = r.peek(s)
+    if b == ',' {
+        r.at += 1
+        fail stream_error(s, r.at + 1, if r.peek(s) == ']' { "trailing comma" } else { "trailing characters" })
+    }
+    if b != ']' { fail r.unexpected(s, "trailing characters", "EOF while parsing a list") }
+    r.at += 1
+}
+
+/// The caller's own refusal of the mapping it is in. Its position is past the mapping's end where that comes next, as serde_json places it.
+pub fn JsonStream.refuse_map(mut r: JsonStream, s: str, message: str) -> SweepError {
+    let _ = try r.close_map(s)
+    stream_error(s, r.at, message)
+}
+
+/// The caller's own refusal of the list it is in, placed as [`JsonStream.refuse_map`] places one.
+pub fn JsonStream.refuse_list(mut r: JsonStream, s: str, message: str) -> SweepError {
+    let _ = try r.close_list(s)
+    stream_error(s, r.at, message)
+}
+
+/// The caller's own refusal of the value it has just read, placed at the value's end.
+pub fn JsonStream.refuse_value(r: JsonStream, s: str, message: str) -> SweepError { stream_error(s, r.at, message) }
+
+/// Reads a string into `out`, in place of what it held. `expected` says in a refusal what should stand here.
+pub fn JsonStream.read_text(mut r: JsonStream, s: str, expected: str, mut out: str) fails { SweepError } {
+    let b = r.peek(s)
+    if r.at >= s.len() { fail stream_error(s, r.at, "EOF while parsing a value") }
+    if b != '"' { fail r.wrong_kind(s, expected)? }
+    r.at += 1
+    r.read_string(s, mut out)?
+}
+
+pub fn JsonStream.read_bool(mut r: JsonStream, s: str) -> bool fails { SweepError } {
+    let b = r.peek(s)
+    if r.at >= s.len() { fail stream_error(s, r.at, "EOF while parsing a value") }
+    if b != 't' && b != 'f' { fail r.wrong_kind(s, "a boolean")? }
+    r.at += 1
+    r.read_word(s, if b == 't' { "rue" } else { "alse" })?
+    b == 't'
+}
+
+/// Reads a count of at most 32 bits.
+pub fn JsonStream.read_u32(mut r: JsonStream, s: str) -> u32 fails { SweepError } { r.read_count(s, 0xFFFF_FFFF, "u32")?.to_u32() }
+
+/// Reads a count of at most 64 bits.
+pub fn JsonStream.read_u64(mut r: JsonStream, s: str) -> u64 fails { SweepError } { r.read_count(s, std.u64.MAX, "u64")? }
+
+/// Reads a count up to `most`. `kind` is what a refusal calls such a count.
+priv fn JsonStream.read_count(mut r: JsonStream, s: str, most: u64, kind: str) -> u64 fails { SweepError } {
+    let b = r.peek(s)
+    if r.at >= s.len() { fail stream_error(s, r.at, "EOF while parsing a value") }
+    if b != '-' && !is_digit(b) { fail r.wrong_kind(s, kind)? }
+    let from = r.at
+    let whole = r.read_number(s, true)?
+    let number: str = s[from..r.at].clone()
+    let count: Option<u64> = try std.num.parse_u64(number)
+    let below: Option<i64> = try std.num.parse_i64(number)
+    if count is .Some(value) && value <= most { return value }
+    if whole && number != "-0" && (count.is_some() || below.is_some()) { fail stream_error(s, r.at, "invalid value: integer `$number`, expected $kind") }
+    let (read, taken) = serde_float(number)
+    let .Some(float) = read else { fail stream_error(s, from + taken, "number out of range") }
+    // A small exponent has one digit where Python writes two.
+    let told = std.text.replace(py_float(float), "e-0", "e-")
+    fail stream_error(s, r.at, "invalid type: floating point `$told`, expected $kind")
+}
+
+/// Goes past a null and answers true, or stays where another value stands.
+@inline
+pub fn JsonStream.is_null(mut r: JsonStream, s: str) -> bool fails { SweepError } {
+    if r.peek(s) != 'n' { return false }
+    r.at += 1
+    r.read_word(s, "ull")?
+    true
+}
+
+/// Goes past any one value, however deep.
+pub fn JsonStream.skip(mut r: JsonStream, s: str) fails { SweepError } {
+    // The lists and mappings the reader is in, each by its opening byte.
+    let inside: Vec<u8> = []
+    loop {
+        let b = r.peek(s)
+        if r.at >= s.len() { fail stream_error(s, r.at, "EOF while parsing a value") }
+        let opened = false
+        if b == '"' {
+            r.at += 1
+            r.skip_string(s)?
+        } else if b == '[' || b == '{' {
+            r.at += 1
+            inside.push(b)
+            opened = true
+        } else if b == 'n' || b == 't' || b == 'f' {
+            r.at += 1
+            r.read_word(s, if b == 'n' { "ull" } else if b == 't' { "rue" } else { "alse" })?
+        } else if b == '-' || is_digit(b) {
+            let _ = r.read_number(s, false)?
+        } else {
+            fail stream_error(s, r.at + 1, "expected value")
+        }
+        loop {
+            if inside.is_empty() { return }
+            let within = inside[inside.len() - 1]
+            let next = r.peek(s)
+            if r.at >= s.len() { fail stream_error(s, r.at, if within == '[' { "EOF while parsing a list" } else { "EOF while parsing an object" }) }
+            if next == ',' && !opened {
+                r.at += 1
+                break
+            }
+            if next != (if within == '[' { ']' } else { '}' }) {
+                if opened { break }
+                fail stream_error(s, r.at + 1, if within == '[' { "expected `,` or `]`" } else { "expected `,` or `}`" })
+            }
+            r.at += 1
+            inside.truncate(inside.len() - 1)
+            opened = false
+        }
+        if inside[inside.len() - 1] == '{' {
+            if r.peek(s) != '"' { fail r.unexpected(s, "key must be a string", "EOF while parsing an object") }
+            r.at += 1
+            r.skip_string(s)?
+            r.colon(s)?
+        }
+    }
+}
+
+/// Refuses what follows the document's one value.
+pub fn JsonStream.finish(mut r: JsonStream, s: str) fails { SweepError } {
+    let _ = r.peek(s)
+    if r.at < s.len() { fail stream_error(s, r.at + 1, "trailing characters") }
+}

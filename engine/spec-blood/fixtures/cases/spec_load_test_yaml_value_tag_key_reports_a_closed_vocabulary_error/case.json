@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_yaml_value_tag_key_reports_a_closed_vocabulary_error",
+ "omissions": false
+}

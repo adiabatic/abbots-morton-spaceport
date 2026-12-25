@@ -1,0 +1,66 @@
+// The outlines' tests.
+namespace ams_build
+
+/// An outline as text: each contour's points in brackets.
+priv fn outline_text(outline: Outline) -> str {
+    let out: str = ""
+    for i in 0..outline.count() {
+        out.push("[")
+        for p in outline.contour(i) { out.push("(${p.x},${p.y})") }
+        out.push("]")
+    }
+    out
+}
+
+priv fn outline_of_rows(rows: [str], y_offset: i64) -> str { outline_text(union_contours(rectangles(parse_grid(rows), 50, 50, y_offset))) }
+
+test "a bitmap is a rectangle for each filled pixel from its bottom row up" {
+    let found = rectangles(parse_grid(["# ", " #"]), 50, 50, -3)
+    assert found.len() == 2
+    assert found[0].x == 0 && found[0].y == -100 && found[0].width == 50 && found[0].height == 50
+    assert found[1].x == 50 && found[1].y == -150
+    assert rectangles(parse_grid(["   "]), 50, 50, 0).is_empty()
+}
+
+test "one rectangle is one counter-clockwise contour from its lower left" {
+    assert outline_text(union_contours([Rectangle { x: 50, y: 0, width: 200, height: 250 }])) == "[(50,0)(250,0)(250,250)(50,250)]"
+    assert union_contours([]).count() == 0
+}
+
+test "adjacent pixels merge and a hole runs clockwise" {
+    assert outline_of_rows(["###", "# #", "###"], 0) == "[(0,0)(150,0)(150,150)(0,150)][(50,50)(50,100)(100,100)(100,50)]"
+}
+
+test "diagonal pixels keep their own contours until Bold's wider pixels merge them" {
+    let regular = rectangles(parse_grid(["# ", " #"]), 50, 50, 0)
+    assert outline_text(union_contours(regular)) == "[(50,0)(100,0)(100,50)(50,50)][(0,50)(50,50)(50,100)(0,100)]"
+    let bold: Vec<Rectangle> = []
+    for r in regular { bold.push(Rectangle { x: r.x, y: r.y, width: r.width + 25, height: r.height }) }
+    assert outline_text(union_contours(bold)) == "[(50,0)(125,0)(125,50)(75,50)(75,100)(0,100)(0,50)(50,50)]"
+}
+
+test "a row that holds another character is told with the character quoted" {
+    let .Some(stray) = stray_pixel(["##", "#'"]) else { assert false }
+    assert stray.row == 1
+    assert stray.problem == "row 1, \"#'\", holds '\\'', where a pixel is `#` for ink or a space for blank"
+    let .Some(tab) = stray_pixel(["#\t"]) else { assert false }
+    assert tab.problem.starts_with("row 0, \"#\\t\", holds '\\t', ")
+    let .Some(mark) = stray_pixel(["\""]) else { assert false }
+    assert mark.problem.starts_with("row 0, \"\\\"\", holds '\"', ")
+    assert stray_pixel(["# #", ""]).is_none()
+}
+
+test "a character of several bytes is one pixel, and a pixel is filled by `#` alone" {
+    let grid = parse_grid(["€#", "# "])
+    assert grid.width() == 2 && grid.height() == 2 && grid.row(0) == [false, true] && grid.row(1) == [true, false]
+    let .Some(stray) = stray_pixel(["# #", " é"]) else { assert false }
+    assert stray.row == 1 && stray.problem.contains("holds 'é'")
+}
+
+test "a large glyph with little ink has a contour for each pixel" {
+    let rows: Vec<str> = []
+    let blank = ""
+    for _ in 0..300 { blank.push(" ") }
+    for i in 0u64..300 { rows.push(if i % 100 == 0 { "${blank[0..i]}#${blank[i + 1..]}" } else { blank.clone() }) }
+    assert outline_text(union_contours(rectangles(parse_grid(rows), 50, 50, 0))) == "[(10000,4950)(10050,4950)(10050,5000)(10000,5000)][(5000,9950)(5050,9950)(5050,10000)(5000,10000)][(0,14950)(50,14950)(50,15000)(0,15000)]"
+}

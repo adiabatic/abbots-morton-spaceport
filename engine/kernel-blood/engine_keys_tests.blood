@@ -1,0 +1,38 @@
+// Tests that an engine answers a window alike whatever it has kept from the windows before it.
+namespace ams_kernel
+
+/// Every window of up to four letters after the edge or a letter's own cell, the last slot changing first, so that windows that differ only there follow each other. An engine without a memo of settled windows keeps the worth of every join it asks for, by the cell that joins and all four slots.
+test "a kept worth of a join is read only for the window it was worked out in" {
+    for item in [("prospect", prospect_dump()), ("any fourth", live_fourth_dump(letters_after(["qsIt"]))), ("four letters", four_letters_dump())] {
+        let index = index_of_dump(item.1)
+        let cx = Cx { index }
+        let letters: Vec<Token> = []
+        for code in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled { letters.push(Token { bits: code }) }
+        let nexts = letters.clone()
+        nexts.push(EDGE)
+        nexts.push(UNKNOWN)
+        for simulated in [true, false] {
+            let warm = plain_engine(index, [])
+            warm.modes.simulated = simulated
+            let kept: u64 = 0
+            for token in letters {
+                for right1 in letters {
+                    for right2 in letters {
+                        for right3 in nexts {
+                            for right4 in nexts {
+                                let slots = Slots.new(right1, right2, right3, right4)
+                                let cold = plain_engine(index, [])
+                                cold.modes.simulated = simulated
+                                let ours = try warm.trace(cx, edge_left(), token, slots)
+                                let alone = try cold.trace(cx, edge_left(), token, slots)
+                                assert settlement_text(warm, index, ours) == settlement_text(cold, index, alone)
+                                kept = std.num.max(kept, cold.prospects.len())
+                            }
+                        }
+                    }
+                }
+            }
+            assert kept > 0 && warm.prospects.len() > kept
+        }
+    }
+}

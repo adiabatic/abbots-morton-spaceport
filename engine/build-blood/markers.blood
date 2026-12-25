@@ -1,0 +1,140 @@
+// The marker copies of the letters a stylistic set changes, which glyph minting names and the feature text substitutes and renames into.
+//
+// A rune's sets are the ones its unlocks name and each one that a policy record of its own is gated on and no rune's unlock names, in name order. A marker copy stands for a non-empty subset of them and is named `<rune>.<set>_<set>` with the subset's sets in name order. The subsets go in mask order, with bit `k` for the `k`th set. Every raw glyph has a locked copy too, `<name>.noentry`.
+namespace ams_build
+
+/// One marker copy: its glyph's name, and the sets it stands for.
+pub struct MarkerState {
+    pub glyph: str,
+    pub sets: Vec<str>,
+}
+
+/// The name of the marker copy of a rune for some sets, or the bare rune's for none.
+pub fn marker_glyph_name(rune: str, sets: [str]) -> str {
+    if sets.is_empty() { return rune.clone() }
+    let sorted = sets.to_vec()
+    sorted.sort()
+    "$rune.${std.text.join(sorted, "_")}"
+}
+
+/// Whether a list holds a text.
+pub fn has_text(items: [str], text: str) -> bool {
+    for item in items { if item == text { return true } }
+    false
+}
+
+/// The items of a list that a mask's bits name.
+priv fn masked(sets: [str], mask: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for bit in 0..sets.len() { if ((mask >> bit) & 1) == 1 { out.push(sets[bit].clone()) } }
+    out
+}
+
+/// Every marker copy of a rune with these sets.
+pub fn marker_states(rune: str, sets: [str]) -> Vec<MarkerState> {
+    let out: Vec<MarkerState> = []
+    let one: u64 = 1
+    for mask in 1..(one << sets.len()) {
+        let state = masked(sets, mask)
+        out.push(MarkerState { glyph: marker_glyph_name(rune, state), sets: state })
+    }
+    out
+}
+
+/// The name of a raw glyph's locked copy.
+pub fn locked_name(name: str) -> str { "$name${ams_kernel.LOCKED_SUFFIX}" }
+
+/// One set's marker substitutions: each as a line of the feature text, and as the glyphs it takes and gives.
+pub struct MarkerLookup {
+    pub set: str,
+    pub lines: Vec<str>,
+    pub pairs: Vec<(str, str)>,
+}
+
+/// Every set's marker substitutions, in the order the sets first appear over the runes, and every marker copy with its rune, in the runes' order.
+pub struct MarkerLookups {
+    pub sets: Vec<MarkerLookup>,
+    pub glyphs: Vec<(str, str)>,
+}
+
+/// The spec's runes in order, each with its sets.
+pub struct Markers {
+    pub runes: Vec<str>,
+    pub sets: Vec<Vec<str>>,
+    priv at: Map<str, u64>,
+    /// The sets of a rune no set changes.
+    priv no_sets: Vec<str>,
+}
+
+pub fn Markers.new(index: ams_kernel.Index) -> Markers {
+    let out = Markers { runes: [], sets: [], at: Map.new(), no_sets: [] }
+    for entry in index.spec.root.runes {
+        let name = index.resolve(entry.0).to_owned()
+        out.at.insert(name.clone(), out.runes.len())
+        out.runes.push(name)
+        out.sets.push([])
+    }
+    for marker in ams_kernel.marker_features(index) {
+        let at = (index.names.code(marker.rune) - ams_kernel.LETTER_BASE - 1).to_u64()
+        out.sets[at] = ams_kernel.texts_of(index, marker.sets)
+    }
+    out
+}
+
+/// The sets of a rune in name order: none for a rune no set changes, and for a name that is no rune.
+pub fn Markers.of(markers: Markers, rune: str) -> [str] from { markers } {
+    if markers.at.get_cloned_str(rune) is .Some(at) { return markers.sets[at] }
+    markers.no_sets
+}
+
+/// What a configuration calls the letters its sets change: for each rune with a set among `on`, in the spec's order, the rune with its marker copy, then the rune's locked copy with the marker copy's.
+pub fn Markers.renames(markers: Markers, on: [str]) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for at in 0..markers.runes.len() {
+        let relevant: Vec<str> = []
+        for set in markers.sets[at] { if has_text(on, set) { relevant.push(set.clone()) } }
+        if relevant.is_empty() { continue }
+        let marker = marker_glyph_name(markers.runes[at], relevant)
+        out.push((markers.runes[at].clone(), marker.clone()))
+        out.push((locked_name(markers.runes[at]), locked_name(marker)))
+    }
+    out
+}
+
+/// The glyphs the labels of the table for every set stand for: for each marker copy, in the spec's order and then in mask order, its locked label with the locked copy, then its label with the copy. A label is the rune, `@`, and the sets joined by `_`. A bare rune is its own glyph and is not listed.
+pub fn Markers.every_set_renames(markers: Markers) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for at in 0..markers.runes.len() {
+        for state in marker_states(markers.runes[at], markers.sets[at]) {
+            let label = ams_kernel.copy_label(markers.runes[at], state.sets)
+            out.push((locked_name(label), locked_name(state.glyph)))
+            out.push((label, state.glyph.clone()))
+        }
+    }
+    out
+}
+
+/// Every set's marker substitutions: a set's lookup takes a rune, and each marker copy of it for the sets before this one, to the copy with this set too.
+pub fn Markers.lookups(markers: Markers) -> MarkerLookups {
+    let out = MarkerLookups { sets: [], glyphs: [] }
+    let one: u64 = 1
+    for at in 0..markers.runes.len() {
+        let rune = markers.runes[at].clone()
+        let relevant: [str] = markers.sets[at]
+        for state in marker_states(rune, relevant) { out.glyphs.push((state.glyph.clone(), rune.clone())) }
+        for position in 0..relevant.len() {
+            let slot = out.sets.len()
+            for held in 0..out.sets.len() { if out.sets[held].set == relevant[position] { slot = held } }
+            if slot == out.sets.len() { out.sets.push(MarkerLookup { set: relevant[position].clone(), lines: [], pairs: [] }) }
+            for mask in 0..(one << position) {
+                let state = masked(relevant[..position], mask)
+                let source = marker_glyph_name(rune, state)
+                state.push(relevant[position].clone())
+                let target = marker_glyph_name(rune, state)
+                out.sets[slot].lines.push("    sub $source by $target;")
+                out.sets[slot].pairs.push((source, target))
+            }
+        }
+    }
+    out
+}

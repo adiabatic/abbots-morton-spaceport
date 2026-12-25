@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_surface.py::test_side_binding_disagreement_is_a_build_error",
+ "omissions": false
+}

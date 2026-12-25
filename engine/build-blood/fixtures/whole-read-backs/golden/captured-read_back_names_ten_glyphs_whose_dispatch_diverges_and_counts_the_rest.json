@@ -1,0 +1,93 @@
+{
+  "pass": false,
+  "font": "target/test-scratch/readback/captured-read_back_names_ten_glyphs_whose_dispatch_diverges_and_counts_the_rest/font.otf",
+  "checked": {
+    "gsub_budget": {
+      "gsub_bytes": 21792,
+      "lookups": 39,
+      "subtables": 261,
+      "lookuplist_offset_headroom": 65007,
+      "subtable_offset_headroom": 62375,
+      "tightest_lookup_index": 24,
+      "floor": 16384,
+      "largest_group_rule_bytes": 1406,
+      "largest_group_lookup_index": 28,
+      "largest_group_subtable_index": 10,
+      "group_rule_bytes_ceiling": 49151
+    },
+    "gsub_features": 6,
+    "gsub_lookups_flag_checked": 39,
+    "boundary_glyphs": {
+      "substituted_positions": 1449,
+      "uni200C": {
+        "advance": 0,
+        "inked": false
+      },
+      "space": {
+        "advance": 350,
+        "inked": false
+      }
+    },
+    "ss10_substitutions": 9,
+    "isolation": {
+      "cmap_letters": 9,
+      "copies": 9,
+      "positions_checked": 1451
+    },
+    "marker_substitutions": 8,
+    "guarded_rows": 8,
+    "plain_ligatures": 1,
+    "zwnj_lock_members": 19,
+    "settle_rules": 0,
+    "settle_input_glyphs": 24,
+    "settle_font_rules": 1066,
+    "settle_bucketed_rules": 907,
+    "settle_nested_lookups": 11,
+    "settle_dispatched": true,
+    "settle_subtable_formats": {
+      "format2": 82,
+      "format3": 151
+    },
+    "namer_rows": 2,
+    "gpos_features": 1,
+    "gpos_lookups_flag_checked": 4,
+    "cursive_anchors": {
+      "y0": 95,
+      "y5": 87,
+      "y6": 13,
+      "y8": 19
+    },
+    "kern": {},
+    "anchorless_copies": 9,
+    "foreign_lookups": {
+      "gsub_lookups": 0,
+      "gpos_lookups": 0,
+      "kern": 0
+    },
+    "variation_sequences": {
+      "sequences": 0,
+      "glyphs": 0
+    }
+  },
+  "divergences": [
+    "settle: qsDay has no outer rule without lookahead for its 4 plan rules with none",
+    "settle: qsDay.noentry has no outer rule without lookahead for its 1 plan rules with none",
+    "settle: qsDay_qsUtter has no outer rule without lookahead for its 4 plan rules with none",
+    "settle: qsDay_qsUtter.noentry has no outer rule without lookahead for its 1 plan rules with none",
+    "settle: qsIt has no outer rule without lookahead for its 4 plan rules with none",
+    "settle: qsIt.noentry has no outer rule without lookahead for its 1 plan rules with none",
+    "settle: qsLow has no outer rule without lookahead for its 2 plan rules with none",
+    "settle: qsLow.noentry has no outer rule without lookahead for its 1 plan rules with none",
+    "settle: qsMay has no outer rule without lookahead for its 5 plan rules with none",
+    "settle: qsMay.noentry has no outer rule without lookahead for its 1 plan rules with none",
+    "settle: 0 plan rules confirmed in the font, expected the plan's 593",
+    "settle: nested lookup 31 holds rules for ['qsIt.noentry', 'qsLow', 'qsLow.noentry'], which no outer rule of theirs names",
+    "settle: nested lookup 32 holds rules for ['qsIt', 'qsSee', 'qsSee.noentry', 'qsTea', 'qsTea.noentry'], which no outer rule of theirs names",
+    "settle: nested lookup 33 holds rules for ['qsDay_qsUtter', 'qsDay_qsUtter.noentry', 'qsOy', 'qsOy.noentry', 'qsPea'], which no outer rule of theirs names",
+    "settle: nested lookup 34 holds rules for ['qsDay', 'qsDay.noentry'], which no outer rule of theirs names",
+    "settle: nested lookup 36 holds rules for ['qsUtter.noentry'], which no outer rule of theirs names",
+    "settle: nested lookup 37 holds rules for ['qsUtter'], which no outer rule of theirs names",
+    "foreign lookups: GSUB lookups [38] are reached by no feature"
+  ],
+  "divergence_count": 18
+}

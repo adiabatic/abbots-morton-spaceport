@@ -1,0 +1,471 @@
+// The review units of the glyphs whose facts differ between the fonts or that one font alone has, and of the facing pairs whose kern value moved.
+//
+// A glyph unit's text is the first of these whose run holds the glyph: one of its eight shortest certificates, in the font and the configuration of the table that settles to it; a code point that either font's character map gives it, alone, or twice where its advance or bearing changed, so that the text shows where the next one lands; one of the kerning inventory's eight shortest texts with it. The unit is under every settled configuration whose run holds it. Failing those, under each set that settles nothing: its rune's letters alone, then after a ZWNJ, then the shortest certificates of the glyph it is a copy of, which is its name less the set's suffix. Failing those too, it is under every combination of the stylistic sets whose run holds it of one of the eight shortest certificates that settle to it in either build's table for every combination. Failing that, it has no text.
+//
+// A kern unit's text is the kerning inventory's witness of its pair, where the inventory's pairs are the new table's rows side for side, and else the letters of its two runes.
+namespace ams_sweep
+
+/// How many of a glyph's shortest certificates or inventory texts are shaped.
+priv const GLYPH_TRIES: u64 = 8
+
+/// A character that keeps a letter from joining the one before it.
+priv const NON_JOINER: u32 = 0x200C
+
+/// The bytes of a file of text, or a refusal that names it.
+pub fn text_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { SweepError } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail sweep_failure("$path: ${ams_kernel.io_text(kind)}") }
+    std.bytes.validate_utf8(bytes) catch { std.Malformed { .. } => fail sweep_failure("$path: stream did not contain valid UTF-8") }
+    bytes
+}
+
+/// The kerning inventory (`kern-inventory.json`): its texts, and its pairs by their sides, each with the place of its witness among the texts, or [`NO_WITNESS`].
+pub struct KernInventory {
+    pub texts: Vec<KernText>,
+    priv sides: Vec<u32>,
+    priv pairs: Vec<(u32, u32, u32)>,
+}
+
+priv const NO_WITNESS: u32 = 0xFFFF_FFFF
+
+/// The refusal of a value of the inventory that is no list, or the list.
+priv fn inventory_list(doc: JsonDoc, node: Option<u32>, what: str) -> u32 fails { SweepError } {
+    if node is .Some(held) && doc.is_list(held) { return held }
+    fail sweep_failure("$what is not a list")
+}
+
+priv fn inventory_field(doc: JsonDoc, name: str) -> u32 fails { SweepError } {
+    let .Some(node) = doc.get(0, name) else { fail sweep_failure("the kerning inventory has no $name") }
+    inventory_list(doc, .Some(node), name)?
+}
+
+/// The names that a list of named entries has.
+priv fn inventory_names(mut book: ReviewBook, doc: JsonDoc, what: str) -> Vec<u32> fails { SweepError } {
+    let list = inventory_field(doc, what)?
+    let out: Vec<u32> = Vec.with_capacity(doc.len(list))
+    let at = doc.first(list)
+    while at < doc.after(list) {
+        let name = doc.get(at, "name") ?? at
+        if !doc.is_text(name) || name == at { fail sweep_failure("$what lists an entry with no name") }
+        out.push(book.id(doc.text(name)))
+        at = doc.after(at)
+    }
+    out
+}
+
+/// A place in a list of `length` items.
+priv fn inventory_index(doc: JsonDoc, node: Option<u32>, length: u64, what: str) -> u64 fails { SweepError } {
+    let index: i64 = -1
+    if node is .Some(held) { index = doc.as_int(held) ?? -1 }
+    if index < 0 || index.cast_unsigned() >= length { fail sweep_failure("$what is not an index of its list") }
+    index.cast_unsigned()
+}
+
+/// Reads the inventory at a path, or answers none where there is no file.
+pub fn KernInventory.load(mut book: ReviewBook, path: str) -> Option<KernInventory> needs { std.sys.Fs } fails { SweepError } {
+    if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) { return .None }
+    let doc = parse_py(text_bytes(path)?, .LastWinsAnyInteger) catch { SweepError { message } => fail sweep_failure("$path: not a kerning inventory: $message") }
+    .Some(KernInventory.read(mut book, doc) catch { SweepError { message } => fail sweep_failure("$path: $message") })
+}
+
+pub fn KernInventory.read(mut book: ReviewBook, doc: JsonDoc) -> KernInventory fails { SweepError } {
+    let out = KernInventory { texts: [], sides: inventory_names(mut book, doc, "sides")?, pairs: [] }
+    let configs: Vec<u32> = []
+    let list = inventory_field(doc, "configs")?
+    let at = doc.first(list)
+    while at < doc.after(list) {
+        if !doc.is_text(at) { fail sweep_failure("a configuration is not a string") }
+        configs.push(book.id(doc.text(at)))
+        at = doc.after(at)
+    }
+    let glyphs = inventory_names(mut book, doc, "glyphs")?
+    let texts = inventory_field(doc, "texts")?
+    let points: Vec<u32> = []
+    let names: Vec<u32> = []
+    let entry = doc.first(texts)
+    while entry < doc.after(texts) {
+        points.clear()
+        names.clear()
+        let cp = inventory_list(doc, doc.get(entry, "cp"), "a text's cp")?
+        let point = doc.first(cp)
+        while point < doc.after(cp) {
+            let value = doc.as_int(point) ?? -1
+            if value < 0 || !is_scalar(value.cast_unsigned()) { fail sweep_failure("a text's cp holds no code point") }
+            points.push(value.to_u32())
+            point = doc.after(point)
+        }
+        let config = configs[inventory_index(doc, doc.get(entry, "config"), configs.len(), "a text's config")?]
+        let held = inventory_list(doc, doc.get(entry, "glyphs"), "a text's glyphs")?
+        let glyph = doc.first(held)
+        while glyph < doc.after(held) {
+            names.push(glyphs[inventory_index(doc, .Some(glyph), glyphs.len(), "a text's glyph")?])
+            glyph = doc.after(glyph)
+        }
+        out.texts.push(KernText { text: book.texts.intern(points), config, glyphs: book.lists.intern(names) })
+        entry = doc.after(entry)
+    }
+    let pairs = inventory_field(doc, "pairs")?
+    let pair = doc.first(pairs)
+    while pair < doc.after(pairs) {
+        let witness = doc.value_under(pair, "witness")
+        let place = NO_WITNESS
+        if witness.is_some() { place = inventory_index(doc, witness, out.texts.len(), "a pair's witness")?.to_u32() }
+        let lead = inventory_index(doc, doc.get(pair, "lead"), out.sides.len(), "a pair's lead")?
+        let follow = inventory_index(doc, doc.get(pair, "follow"), out.sides.len(), "a pair's follow")?
+        out.pairs.push((lead.to_u32(), follow.to_u32(), place))
+        pair = doc.after(pair)
+    }
+    out
+}
+
+/// A rune name's letters as a text, a ligature's from its parts.
+pub fn spelling_text(rune: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for part in rune.split("_") { if code_of(part) is .Some(point) { out.push(point) } }
+    out
+}
+
+/// The configurations of a list whose run of a text holds a glyph, in either font.
+priv fn ReviewBook.glyph_configs(b: ReviewBook, mut fonts: InkFonts, text: [u32], glyph: u32, configs: [u32]) -> Vec<u32> needs { Harfbuzz } fails { SweepError } {
+    let out: Vec<u32> = []
+    if glyph.to_u64() > fonts.names.len() { return out }
+    for config in configs {
+        let pair = fonts.runs(text, b.name(config).to_owned(), false)?
+        if run_holds(fonts.run(pair, 0), glyph) || run_holds(fonts.run(pair, 1), glyph) { out.push(config) }
+    }
+    out
+}
+
+/// Whether a run holds a glyph.
+pub fn run_holds(run: [InkGlyph], glyph: u32) -> bool {
+    for held in run { if held.name.id == glyph { return true } }
+    false
+}
+
+/// The glyph that a set's glyph is a copy of: its name less the set's suffix. None for a glyph that is no copy under the set.
+priv fn copy_source(name: str, set: str) -> Option<str> {
+    if name.len() <= set.len() || !name.ends_with(set) || name.byte(name.len() - set.len() - 1) != '.' { return .None }
+    .Some(name[0..name.len() - set.len() - 1].clone())
+}
+
+/// What the glyph units look their texts up in.
+pub struct GlyphSearch {
+    /// The certificates of either build's tables, the ones that settle to one glyph together.
+    priv certificates: Vec<OutcomeText>,
+    /// Where a glyph's certificates start and end.
+    priv ranges: Map<u32, (u32, u32)>,
+    /// The code points that a character map gives each glyph.
+    priv codes: Map<u32, Vec<u32>>,
+    /// The sets that settle nothing.
+    priv sets: Vec<u32>,
+    /// The combinations of the stylistic sets, and the certificates of the tables for every one of them, in no order.
+    priv combinations: Vec<u32>,
+    priv combined: Vec<OutcomeText>,
+}
+
+/// A text for a glyph and how it was found.
+priv struct GlyphText {
+    text: u32,
+    found_by: str,
+}
+
+/// The order in which the certificates of one glyph are tried: the shortest text first, then by the settled configurations, the new build's before the accepted one's.
+priv fn ReviewBook.compare_certificates(b: ReviewBook, left: OutcomeText, right: OutcomeText) -> Ordering {
+    let order = left.outcome.cmp(right.outcome)
+    if order == .Equal { order = b.compare_texts(left.text, right.text) }
+    if order == .Equal { order = b.config_place(left.config).cmp(b.config_place(right.config)) }
+    if order == .Equal && left.is_new != right.is_new { order = if left.is_new { .Less } else { .Greater } }
+    order
+}
+
+/// A configuration's place among the settled ones, and their count for any other.
+priv fn ReviewBook.config_place(b: ReviewBook, config: u32) -> u64 {
+    let settled = b.lists.get(b.settled)
+    for at in 0..settled.len() { if settled[at] == config { return at } }
+    settled.len()
+}
+
+/// Gathers what the units of some glyphs need of the certificates and the character maps.
+pub fn GlyphSearch.new(mut book: ReviewBook, fonts: InkFonts, changes: [GlyphChange], sets: [u32], combinations: [u32], move certificates: Vec<OutcomeText>) -> GlyphSearch fails { SweepError } {
+    let wanted: Set<u32> = Set.new()
+    for change in changes {
+        let _ = wanted.insert(book.id(change.name))
+        for set in sets { if copy_source(change.name, book.name(set).to_owned()) is .Some(source) { let _ = wanted.insert(book.id(source)) } }
+    }
+    let s = GlyphSearch { certificates: [], ranges: Map.new(), codes: Map.new(), sets: sets.to_vec(), combinations: combinations.to_vec(), combined: [] }
+    let every = book.id(ams_kernel.EVERY_SET)
+    for certificate in certificates { if wanted.contains(certificate.outcome) { if certificate.config == every { s.combined.push(certificate) } else { s.certificates.push(certificate) } } }
+    s.certificates.sort_by() { left, right => book.compare_certificates(left, right) }
+    let from: u64 = 0
+    for at in 0..s.certificates.len() {
+        if at + 1 < s.certificates.len() && s.certificates[at + 1].outcome == s.certificates[at].outcome { continue }
+        s.ranges.insert(s.certificates[at].outcome, (from.to_u32(), at.to_u32() + 1))
+        from = at + 1
+    }
+    if !changes.is_empty() { for held in fonts.cmap_texts()? { s.codes.insert(held.name.id, held.codes.clone()) } }
+    s
+}
+
+/// The certificates that settle to a glyph, in the order they are tried.
+priv fn GlyphSearch.settling(s: GlyphSearch, glyph: u32) -> [OutcomeText] from { s } {
+    let (from, end) = s.ranges.lookup(glyph) ?? (0, 0)
+    s.certificates[from.to_u64()..end.to_u64()]
+}
+
+/// The first text that holds a glyph under a settled configuration.
+priv fn GlyphSearch.settled_text(s: GlyphSearch, mut book: ReviewBook, mut fonts: InkFonts, inventory: [KernText], glyph: u32, moved: bool) -> Option<GlyphText> needs { Harfbuzz } fails { SweepError } {
+    let tried: u64 = 0
+    for certificate in s.settling(glyph) {
+        if tried == GLYPH_TRIES { break }
+        tried += 1
+        let config = book.name(certificate.config).to_owned()
+        let pair = fonts.runs(book.texts.get(certificate.text), config, false)?
+        if !run_holds(fonts.run(pair, if certificate.is_new { 1 } else { 0 }), glyph) { continue }
+        let table = if certificate.is_new { "new" } else { "accepted" }
+        return .Some(GlyphText { text: certificate.text, found_by: "the shortest certificate of the $table $config table that settles to it" })
+    }
+    let settled: Vec<u32> = book.lists.get(book.settled).to_vec()
+    if s.codes.get_view(glyph) is .Some(codes) {
+        for at in 0..codes.len() {
+            let point = codes[at]
+            if book.glyph_configs(mut fonts, [point], glyph, settled)?.is_empty() { continue }
+            if moved && !book.glyph_configs(mut fonts, [point, point], glyph, settled)?.is_empty() { return .Some(GlyphText { text: book.texts.intern([point, point]), found_by: "its code point twice, since its advance or bearing changed" }) }
+            return .Some(GlyphText { text: book.texts.intern([point]), found_by: "its code point alone" })
+        }
+    }
+    let texts: Vec<u32> = []
+    for held in inventory { if holds_id(book.lists.get(held.glyphs), glyph) { texts.push(held.text) } }
+    sort_texts(book, mut texts)
+    for text in texts[0..std.num.min(texts.len(), GLYPH_TRIES)] {
+        if !book.glyph_configs(mut fonts, book.texts.get(text), glyph, settled)?.is_empty() { return .Some(GlyphText { text, found_by: "the shortest kerning-inventory text that holds it" }) }
+    }
+    .None
+}
+
+/// The first text that holds a glyph under a set that settles nothing, and the set.
+priv fn GlyphSearch.set_text(s: GlyphSearch, mut book: ReviewBook, mut fonts: InkFonts, glyph: u32) -> Option<(u32, GlyphText)> needs { Harfbuzz } fails { SweepError } {
+    let name = book.name(glyph).to_owned()
+    let letters = spelling_text(base_label(name).to_owned())
+    for set in s.sets {
+        let texts: Vec<GlyphText> = []
+        if !letters.is_empty() {
+            texts.push(GlyphText { text: book.texts.intern(letters), found_by: "its letters alone under the set" })
+            let locked: Vec<u32> = [NON_JOINER]
+            for point in letters { locked.push(point) }
+            texts.push(GlyphText { text: book.texts.intern(locked), found_by: "its letters after a ZWNJ under the set" })
+        }
+        if copy_source(name, book.name(set).to_owned()) is .Some(source) {
+            let listed: Vec<u32> = []
+            for certificate in s.settling(book.id(source)) { listed.push(certificate.text) }
+            sort_texts(book, mut listed)
+            for text in listed[0..std.num.min(listed.len(), GLYPH_TRIES)] { texts.push(GlyphText { text, found_by: "the shortest certificate of the glyph it is a copy of, under the set" }) }
+        }
+        for tried in texts { if !book.glyph_configs(mut fonts, book.texts.get(tried.text), glyph, [set])?.is_empty() { return .Some((set, GlyphText { text: tried.text, found_by: tried.found_by.clone() })) } }
+    }
+    .None
+}
+
+/// The first of the shortest certificates of the tables for every combination that settle to a glyph whose run under some combination holds it, and the combinations whose run does.
+priv fn GlyphSearch.combined_text(s: GlyphSearch, book: ReviewBook, mut fonts: InkFonts, glyph: u32) -> Option<(u32, Vec<u32>)> needs { Harfbuzz } fails { SweepError } {
+    let texts: Vec<u32> = []
+    for certificate in s.combined { if certificate.outcome == glyph { texts.push(certificate.text) } }
+    sort_texts(book, mut texts)
+    for text in texts[0..std.num.min(texts.len(), GLYPH_TRIES)] {
+        let configs = book.glyph_configs(mut fonts, book.texts.get(text), glyph, s.combinations)?
+        if !configs.is_empty() { return .Some((text, configs)) }
+    }
+    .None
+}
+
+/// Adds a glyph's change to the book.
+pub fn ReviewBook.add_glyph(mut b: ReviewBook, change: GlyphChange) -> Subject {
+    let old = if change.old.is_empty() { 0 } else { b.id(change.old) }
+    let new = if change.new.is_empty() { 0 } else { b.id(change.new) }
+    let differs = b.name_list(change.differs)
+    b.glyphs.push(GlyphSubject { name: b.id(change.name), old, new, differs })
+    .Glyph { at: b.glyphs.len().to_u32() - 1 }
+}
+
+/// One unit for each changed glyph.
+pub fn GlyphSearch.units(s: GlyphSearch, mut book: ReviewBook, mut fonts: InkFonts, changes: [GlyphChange], inventory: [KernText]) -> Vec<ReviewUnit> needs { Harfbuzz } fails { SweepError } {
+    let out: Vec<ReviewUnit> = []
+    for change in changes {
+        let subject = book.add_glyph(change)
+        let glyph = book.id(change.name)
+        let kinds = book.name_list(change.differs)
+        if s.settled_text(mut book, mut fonts, inventory, glyph, change.differs.contains("metrics"))? is .Some(found) {
+            let settled: Vec<u32> = book.lists.get(book.settled).to_vec()
+            let configs = book.glyph_configs(mut fonts, book.texts.get(found.text), glyph, settled)?
+            let list = if configs.is_empty() { book.settled } else { book.lists.intern(configs) }
+            out.push(book.unit(.Glyph, subject, list, found.text, kinds, found.found_by))
+        } else if s.set_text(mut book, mut fonts, glyph)? is .Some((set, found)) {
+            out.push(book.unit(.Glyph, subject, book.lists.intern([set]), found.text, kinds, found.found_by))
+        } else if s.combined_text(book, mut fonts, glyph)? is .Some((text, configs)) {
+            out.push(book.unit(.Glyph, subject, book.lists.intern(configs), text, kinds, "the shortest certificate of the table for every combination that settles to it"))
+        } else {
+            out.push(book.unit(.Glyph, subject, book.settled, 0, kinds, "no text: no certificate, code point, kerning-inventory text or set holds it"))
+        }
+    }
+    out
+}
+
+/// Takes out the pairs of units that are one glyph renamed, one that came and one that went, each with no text and drawn alike, and answers them as a line names them.
+pub fn ReviewBook.without_renames(b: ReviewBook, mut units: Vec<ReviewUnit>) -> Vec<str> {
+    // Each unit of a glyph that came, by its place, until one that went takes it.
+    let added: Vec<u64> = []
+    let dropped: Vec<bool> = Vec.filled(units.len(), false)
+    for at in 0..units.len() { if b.is_lone(units[at], "added") { added.push(at) } }
+    let out: Vec<str> = []
+    for at in 0..units.len() {
+        if !b.is_lone(units[at], "removed") { continue }
+        let old = b.glyph_of(units[at])
+        for place in added {
+            let new = b.glyph_of(units[place])
+            if dropped[place] || new.new != old.old { continue }
+            dropped[at] = true
+            dropped[place] = true
+            out.push("${b.name(old.name)} -> ${b.name(new.name)}")
+            break
+        }
+    }
+    let kept: Vec<ReviewUnit> = []
+    for at in 0..units.len() { if !dropped[at] { kept.push(units[at]) } }
+    units = kept
+    out
+}
+
+/// The glyph a glyph unit is of.
+priv fn ReviewBook.glyph_of(b: ReviewBook, unit: ReviewUnit) -> GlyphSubject {
+    match unit.subject {
+        .Glyph { at } => b.glyphs[at],
+        _ => GlyphSubject { name: 0, old: 0, new: 0, differs: 0 },
+    }
+}
+
+/// Whether a unit is of a glyph that no text holds and that is `kind` alone.
+priv fn ReviewBook.is_lone(b: ReviewBook, unit: ReviewUnit, kind: str) -> bool {
+    let glyph = b.glyph_of(unit)
+    glyph.name != 0 && unit.text == 0 && b.joined(glyph.differs, " ") == kind
+}
+
+/// One row of a kern table less its `mixed` field, by the book's names, with its configurations as the table writes them, commas between.
+@derive(Copy)
+pub struct KernRow {
+    pub leading: u32,
+    pub leading_side: u32,
+    pub following: u32,
+    pub following_side: u32,
+    pub record: u32,
+    pub configs: u32,
+    pub by: i64,
+}
+
+priv const KERN_COLUMNS: str = "leading\tleading_side\tfollowing\tfollowing_side\tby\trecord\tconfigs\tmixed"
+
+/// An integer as Python's `str` writes one, or None for any other text.
+pub fn python_int(field: str) -> Option<i64> {
+    let start: u64 = if field.starts_with("-") { 1 } else { 0 }
+    if field.len() == start || field == "-0" || (field.len() > start + 1 && field.byte(start) == '0') { return .None }
+    for at in start..field.len() { if field.byte(at) < '0' || field.byte(at) > '9' { return .None } }
+    (try std.num.parse_i64(field)).ok()
+}
+
+/// The rows of a kern table's text, in its order. A line that is no row, a value that is no integer and a second row for one facing pair are refused.
+pub fn ReviewBook.read_kern_table(mut b: ReviewBook, text: str, path: str) -> Vec<KernRow> fails { SweepError } {
+    let out: Vec<KernRow> = []
+    let seen: Set<(u32, u32)> = Set.new()
+    let number: u64 = 0
+    let start: u64 = 0
+    while start < text.len() {
+        let end = std.bytes.find_byte(text, start, text.len(), '\n')
+        let line = text[start..end].clone()
+        start = end + 1
+        number += 1
+        if line.starts_with("#") || line == KERN_COLUMNS { continue }
+        let fields = line.split("\t")
+        if fields.len() != 8 { fail sweep_failure("$path line $number: a kern row holds ${fields.len()} fields, not the eight `kern.TSV_COLUMNS` names") }
+        let .Some(by) = python_int(fields[4]) else { fail sweep_failure("$path line $number: the kern value ${ams_kernel.debug_str(fields[4])} is not an integer") }
+        let row = KernRow { leading: b.id(fields[0]), leading_side: b.id(fields[1]), following: b.id(fields[2]), following_side: b.id(fields[3]), record: b.id(fields[5]), configs: b.id(fields[6]), by }
+        if !seen.insert((row.leading_side, row.following_side)) { fail sweep_failure("$path line $number: a second row for the pair ${fields[1]} | ${fields[3]}") }
+        out.push(row)
+    }
+    out
+}
+
+/// One facing pair whose value moved: its place among the book's, and its row in the new table, or [`NO_WITNESS`].
+@derive(Copy)
+pub struct KernMove {
+    pub at: u32,
+    pub row: KernRow,
+    pub new_row: u32,
+}
+
+/// Every facing pair whose value differs between two kern tables, by its leading and its following side. A pair that a table lacks counts as 0.
+pub fn ReviewBook.kern_moves(mut b: ReviewBook, old: [KernRow], new: [KernRow]) -> Vec<KernMove> {
+    // Each pair's row in the old table and in the new one.
+    let pairs: Map<(u32, u32), (u32, u32)> = Map.new()
+    for at in 0..old.len() { pairs.insert((old[at].leading_side, old[at].following_side), (at.to_u32(), NO_WITNESS)) }
+    for at in 0..new.len() {
+        let key = (new[at].leading_side, new[at].following_side)
+        let (before, _) = pairs.lookup(key) ?? (NO_WITNESS, NO_WITNESS)
+        pairs.insert(key, (before, at.to_u32()))
+    }
+    let moved: Vec<(KernChange, KernMove)> = []
+    for (before, after) in pairs.values_view() {
+        let old_value: Option<i64> = if before == NO_WITNESS { .None } else { .Some(old[before].by) }
+        let new_value: Option<i64> = if after == NO_WITNESS { .None } else { .Some(new[after].by) }
+        if (old_value ?? 0) == (new_value ?? 0) { continue }
+        let row = if after == NO_WITNESS { old[before] } else { new[after] }
+        moved.push((KernChange { leading_side: row.leading_side, following_side: row.following_side, leading: row.leading, following: row.following, old: old_value, new: new_value }, KernMove { at: 0, row, new_row: after }))
+    }
+    moved.sort_by() { left, right =>
+        let order = b.compare_names(left.0.leading_side, right.0.leading_side)
+        if order == .Equal { b.compare_names(left.0.following_side, right.0.following_side) } else { order }
+    }
+    let out: Vec<KernMove> = []
+    for (change, kept) in moved {
+        out.push(KernMove { at: b.kerns.len().to_u32(), row: kept.row, new_row: kept.new_row })
+        b.kerns.push(change)
+    }
+    out
+}
+
+/// Whether the inventory's pairs are a table's rows, side for side.
+priv fn KernInventory.matches(k: KernInventory, rows: [KernRow]) -> bool {
+    if k.pairs.len() != rows.len() { return false }
+    for at in 0..rows.len() { if k.sides[k.pairs[at].0] != rows[at].leading_side || k.sides[k.pairs[at].1] != rows[at].following_side { return false } }
+    true
+}
+
+/// One unit for each facing pair whose value moved.
+pub fn ReviewBook.kern_units(mut b: ReviewBook, moves: [KernMove], inventory: Option<KernInventory>, new_rows: [KernRow]) -> Vec<ReviewUnit> {
+    let out: Vec<ReviewUnit> = []
+    let witnessed = false
+    if inventory is .Some(held) { witnessed = held.matches(new_rows) }
+    for moved in moves {
+        let text: u32 = 0
+        let found_by = "the two letters alone"
+        let shown = false
+        if witnessed && moved.new_row != NO_WITNESS && inventory is .Some(held) {
+            let witness = held.pairs[moved.new_row].2
+            if witness != NO_WITNESS {
+                text = if held.texts[witness].text == 0 { EMPTY_TEXT } else { held.texts[witness].text }
+                found_by = "the kerning inventory's witness of the pair"
+                shown = true
+            }
+        }
+        if !shown {
+            let letters = spelling_text(b.name(moved.row.leading).to_owned())
+            for point in spelling_text(b.name(moved.row.following).to_owned()) { letters.push(point) }
+            text = b.texts.intern(letters)
+            if text == 0 { found_by = "no text: neither rune spells out" }
+        }
+        let named = b.name(moved.row.configs).to_owned().split(",")
+        let configs: Vec<str> = []
+        for config in SETTLED_CONFIGS { if named.contains(config) { configs.push(config.clone()) } }
+        if configs.is_empty() { configs.push("default") }
+        let unit = b.unit(.Kern, .Kern { at: moved.at }, b.name_list(configs), text, b.name_list([b.kerns[moved.at].bucket()]), found_by)
+        if !b.name(moved.row.record).is_empty() { unit.record = moved.row.record }
+        out.push(unit)
+    }
+    out
+}

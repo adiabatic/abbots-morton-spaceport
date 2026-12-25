@@ -1,0 +1,92 @@
+// The lifeline of a kernel that a driver started: the read end of a pipe whose write end the driver alone holds for its whole life. However the driver ends, by a kill or a fault too, the write end closes with it, and the kernel then ends at once, since its answer has no reader and its tables no build ([`DriverLine`]). `ams_sweep` has the like for its own commands in `lifeline.blood`, but stands on this package, so this one has its own.
+//
+// The driver names the pipe by its descriptor's number in the environment variable [`LIFELINE_VARIABLE`], and not on the command line, so a kernel that knows nothing of it runs as it would without. A kernel with no such variable, or whose variable names no open pipe, runs with nothing watching it.
+//
+// The end cuts no settlement or join table short: each takes its name by one rename (`write_table`), so a name holds the whole of the earlier table or of the new one. The files that were being filled beside those tables are deleted. A worker can begin another in the instant between that and the end of the process; nothing reads it, and the next build of the table replaces it. A windows file is written under the very name it is to have, the one that `--windows=` gives or `windows-<table>.tsv` beside the tables, so the end can leave one there cut short. The driver that gives lifelines (`ams_build`) has every windows file written to a pipe of its own, whose reader ends with it.
+namespace ams_kernel
+
+/// The environment variable that holds the number of the lifeline's descriptor.
+pub const LIFELINE_VARIABLE: str = "AMS_KERNEL_LIFELINE"
+/// How the process exits when its lifeline closes, a status that no command answers with.
+pub const KERNEL_CUT_OFF: u8 = 4
+
+/// The bits of a file's mode that tell its kind, and what they are for a pipe.
+priv const MODE_KIND: u16 = 0o170000
+priv const MODE_PIPE: u16 = 0o010000
+
+/// Whether a descriptor is open on a pipe.
+priv fn is_open_pipe(fd: i32) -> bool needs { std.sys.Fs } {
+    let file = std.os.from_raw(fd)
+    let found = try std.sys.Fs.stat_fd(file)
+    let _ = std.os.into_raw(move file)
+    found is .Ok(stat) && stat.mode & MODE_KIND == MODE_PIPE
+}
+
+/// The descriptor of the lifeline that the environment names, if it names one.
+priv fn lifeline_given() -> Option<i32> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(named) = std.sys.Env.var(LIFELINE_VARIABLE) else { return .None }
+    let read: Option<u64> = try std.num.parse_u64(named)
+    let .Some(number) = read else { return .None }
+    // The first three are the standard streams.
+    if number < 3 || number > std.i32.MAX.to_u64() || !is_open_pipe(number.to_i32()) { return .None }
+    .Some(number.to_i32())
+}
+
+/// The lifeline of this process, while a task keeps the watch over it. A command takes it like this:
+///
+///     let .Some(life) = DriverLine.given() else { return the_command() }
+///     scope {
+///         let watch = fork { life.keep_watch(staged) }
+///         defer std.tasks.Task.cancel(move watch)
+///         life.wait_for_watch()
+///         the_command()
+///     }
+///
+/// The watch sleeps in the system, so it takes no thread's share of the work, and it ends with the command.
+pub struct DriverLine {
+    priv fd: i32,
+    priv kept: std.sync.Latch,
+}
+
+/// The lifeline that the environment names, or None for a process that has none, or that can start no second thread: the watch would then run in the command's place and never end.
+pub fn DriverLine.given() -> Option<DriverLine> needs { std.sys.Env, std.sys.Fs, std.tasks.Tasks } {
+    let .Some(fd) = lifeline_given() else { return .None }
+    if std.tasks.Tasks.carrier_limit() < 2 { return .None }
+    .Some(DriverLine { fd, kept: std.sync.Latch.new(1) })
+}
+
+/// Waits until the watch is kept. A command that began before that could keep every thread busy and leave none to begin the watch.
+pub fn DriverLine.wait_for_watch(life: DriverLine) { life.kept.wait() }
+
+/// Whether a read of the pipe says that its far end is closed. It is asked for once the pipe has hung up, so it does not wait.
+priv fn DriverLine.is_closed(life: DriverLine) -> bool needs { std.sys.Fs } {
+    let held = std.bytes.Bytes.new()
+    let file = std.os.from_raw(life.fd)
+    let read = try std.sys.Fs.read_some_max(file, mut held, 1)
+    let _ = std.os.into_raw(move file)
+    read is .Ok(count) && count == 0
+}
+
+/// Waits for the lifeline to close, and then deletes the files `staged` and ends the process with [`KERNEL_CUT_OFF`], without a word, since the driver was the reader of both its streams. It returns once the scope of its task is cancelled, at once where the system gives nothing to wait with, and where the pipe holds data or cannot be read: no driver writes into a lifeline, so that is a pipe of the caller's, whose number a variable left over from another program names.
+pub fn DriverLine.keep_watch(life: DriverLine, staged: [str]) needs { std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Process } {
+    life.kept.count_down()
+    let opened = try {
+        let queue = std.sys.Poll.open()?
+        std.sys.Poll.register(mut queue, life.fd, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+        queue
+    }
+    let .Ok(queue) = move opened else { return }
+    let events: Vec<std.sys.PollEvent> = []
+    while !std.tasks.scope_cancelled() {
+        let woke = try std.sys.Poll.wait(mut queue, mut events, .None)
+        if !events.is_empty() {
+            let hung_up = false
+            for event in events { hung_up = hung_up || event.hangup }
+            if !hung_up || !life.is_closed() { break }
+            for path in staged { let _ = try remove_if_there(path) }
+            std.sys.Process.exit(KERNEL_CUT_OFF)
+        }
+        if woke.is_err() { std.sys.Clock.sleep(std.time.millis(10)) }
+    }
+    let _ = try std.sys.Poll.close(mut queue)
+}

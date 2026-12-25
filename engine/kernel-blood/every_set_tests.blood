@@ -1,0 +1,591 @@
+// Tests of the every-set spec's derivation, over a small spec: ·Tea with an entry unlock for ss03 and an exit unlock for ss05, ·It with an exit unlock for ss04, and ·Pea and ·May, which no set renames.
+namespace ams_kernel
+
+/// A spec under construction.
+priv struct SetBench {
+    pool: Interner,
+    runes: Vec<(Sym, Rune)>,
+}
+
+priv const PEA: u64 = 0
+priv const TEA: u64 = 1
+priv const MAY: u64 = 2
+priv const IT: u64 = 3
+
+priv fn SetBench.sym(mut b: SetBench, name: str) -> Sym { b.pool.intern(name) }
+
+priv fn SetBench.syms(mut b: SetBench, names: Vec<str>) -> Vec<Sym> {
+    let out: Vec<Sym> = []
+    for name in names { out.push(b.sym(name)) }
+    out
+}
+
+/// A name, or None for an empty text.
+priv fn SetBench.named(mut b: SetBench, name: str) -> Option<Sym> { if name.is_empty() { .None } else { .Some(b.sym(name)) } }
+
+priv fn open_condition() -> Condition {
+    Condition { family: [], klass: [], stance: [], joined_at: .None, stroke: .None, is_token: .None, except_: [], then: [] }
+}
+
+priv fn SetBench.family(mut b: SetBench, names: Vec<str>) -> Condition {
+    let out = open_condition()
+    out.family = b.syms(names)
+    out
+}
+
+/// A one-side pattern, as `cell:` and `pick:` write it.
+priv fn SetBench.pattern(mut b: SetBench, side: str, state: str) -> Option<Vec<(Sym, Sym)>> {
+    let key = b.sym(side)
+    let value = b.sym(state)
+    .Some([(key, value)])
+}
+
+/// A record gated on a set, or on none for an empty name, whose sides name some letters, or nothing for an empty list.
+priv fn SetBench.rule(mut b: SetBench, kind: str, set: str, left: Vec<str>, right: Vec<str>) -> PolicyRecord {
+    let before: Option<Condition> = if left.is_empty() { .None } else { .Some(b.family(left)) }
+    let after: Option<Condition> = if right.is_empty() { .None } else { .Some(b.family(right)) }
+    let feature = b.named(set)
+    let file = b.sym("qsX.yaml")
+    let path = b.sym("policy[0]")
+    PolicyRecord {
+        kind: b.sym(kind), when: When { left: before, right: after, self_entry: .None, self_exit: .None, word: .None, feature }, id: .None, stance: .None,
+        entry: .None, exit: .None, cell: .None, over: .None, mode: .None, by: .None, ok: .None, bind: .None, trim: .None, split: .None, against: .None,
+        pick: .None, why: .None, provenance: .Some(Provenance { file, path }),
+    }
+}
+
+priv fn SetBench.rows(mut b: SetBench, heights: Vec<str>) -> Vec<(Sym, SurfaceRow)> {
+    let out: Vec<(Sym, SurfaceRow)> = []
+    for name in heights {
+        let height = b.sym(name)
+        out.push((height, SurfaceRow {
+            height, x: 0, stroke: .None, joined: .None, joined_x: .None, unjoined: .None, stub: .None, scope: [], selectable: true, ink_y: .None,
+            x_off_convention: false, provenance: .None,
+        }))
+    }
+    out
+}
+
+/// Adds a letter with one stance, `sole`, of these entries and exits.
+priv fn SetBench.letter(mut b: SetBench, name: str, entries: Vec<str>, exits: Vec<str>) {
+    let rune = b.sym(name)
+    let sole = b.sym("sole")
+    let surface = Surface { entries: b.rows(entries), exits: b.rows(exits), pairings: Pairings { never: [], only: .None }, cells: [], unlocks: [], require: [] }
+    let stance = Stance { name: sole, motion: b.sym("stroke"), traits: [], bitmap: Bitmap { rows: [], y_offset: 0 }, bitmaps: [], surface }
+    let policy = Policy { order: [], refuse: [], prefer: [], extend: [], contract: [], resolve: [], groups: [] }
+    let codepoint = 0xE650 + b.runes.len().to_i64()
+    b.runes.push((rune, Rune { name: rune, codepoint: .Some(codepoint), sequence: .None, ductus: [], notes: .None, mono: .None, stances: [(sole, stance)], policy }))
+}
+
+/// Gives a letter an unlock for a set, adding an entry, an exit or neither, with a gate of its own or none.
+priv fn SetBench.unlock(mut b: SetBench, at: u64, set: str, entry: str, exit: str, gate: str) {
+    let feature = b.sym(set)
+    let gated = b.named(gate)
+    let when: Option<When> = if gated.is_none() { .None } else { .Some(When { left: .None, right: .None, self_entry: .None, self_exit: .None, word: .None, feature: gated }) }
+    let file = b.sym("runes.yaml")
+    let path = b.sym("unlocks")
+    let unlock = Unlock { feature, entry: b.named(entry), exit: b.named(exit), pairing: .None, when, why: .None, provenance: .Some(Provenance { file, path }) }
+    b.runes[at].1.stances[0].1.surface.unlocks.push(unlock)
+}
+
+priv fn set_bench() -> SetBench {
+    let b = SetBench { pool: Interner.new(), runes: [] }
+    b.letter("qsPea", ["baseline"], ["x-height"])
+    b.letter("qsTea", ["baseline"], ["baseline"])
+    b.letter("qsMay", ["x-height"], ["baseline", "x-height"])
+    b.letter("qsIt", ["baseline", "x-height"], ["baseline"])
+    b.unlock(TEA, "ss03", "x-height", "", "")
+    b.unlock(TEA, "ss05", "", "x-height", "")
+    b.unlock(IT, "ss04", "", "x-height", "")
+    b
+}
+
+priv fn SetBench.index(b: SetBench) -> Index {
+    let pool = b.pool.clone()
+    let families: Vec<(Sym, FamilyInfo)> = []
+    for item in b.runes { families.push((item.0, FamilyInfo { codepoint: .None, sequence: item.1.sequence.clone() })) }
+    let space = BoundaryToken { codepoint: 32, splits_runs: true }
+    let registry = ScriptRegistry {
+        heights: [(pool.intern("baseline"), 0), (pool.intern("x-height"), 5)], boundary_tokens: [(pool.intern("space"), space)], features: [], interactions: [],
+        predicate_classes: [(pool.intern("shorts"), [pool.intern("qsIt"), pool.intern("qsTea")]), (pool.intern("just-tea"), [pool.intern("qsTea")])], families,
+    }
+    Index.new(Spec { symbols: pool, root: ResolvedSpec { runes: b.runes.clone(), registry } })
+}
+
+/// What the derivation refuses a spec with, or nothing when it derives.
+priv fn SetBench.refusal(b: SetBench) -> str {
+    let index = b.index()
+    let tried = try derive(index)
+    match tried {
+        .Ok(done) => "",
+        .Err(error) => error.message.clone(),
+    }
+}
+
+priv fn derived_texts(derived: Derived, names: [Sym]) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in names { out.push(derived.spec.symbols.resolve(name).to_owned()) }
+    out
+}
+
+priv fn derived_rune(derived: Derived, name: str) -> Rune {
+    for item in derived.spec.root.runes { if derived.spec.symbols.resolve(item.0) == name { return item.1.clone() } }
+    assert false
+}
+
+priv fn derived_family(derived: Derived, side: Option<Condition>) -> Vec<str> {
+    if side is .Some(cond) { derived_texts(derived, cond.family) } else { [] }
+}
+
+priv fn known_sym(index: Index, name: str) -> Sym {
+    let .Some(found) = index.sym_of(name) else { assert false }
+    found
+}
+
+priv fn known_letter(index: Index, name: str) -> Token {
+    let .Some(token) = index.letter(known_sym(index, name)) else { assert false }
+    token
+}
+
+priv fn teas() -> Vec<str> { ["qsTea", "qsTea@ss03", "qsTea@ss05", "qsTea@ss03_ss05"] }
+
+test "each state of a renamed letter is a rune of its own with its own unlocks" {
+    let derived = derive(set_bench().index())?
+    let names: Vec<Sym> = []
+    for item in derived.spec.root.runes {
+        assert item.0 == item.1.name
+        names.push(item.0)
+    }
+    assert derived_texts(derived, names) == ["qsPea", "qsTea", "qsTea@ss03", "qsTea@ss05", "qsTea@ss03_ss05", "qsMay", "qsIt", "qsIt@ss04"]
+    let families: Vec<Sym> = []
+    for item in derived.spec.root.registry.families { families.push(item.0) }
+    assert families == names
+    let codepoints: Vec<i64> = []
+    for item in derived.spec.root.runes {
+        let codepoint = item.1.codepoint ?? 0
+        assert !codepoints.contains(codepoint)
+        codepoints.push(codepoint)
+    }
+    let expected: Vec<Vec<str>> = [[], ["ss03"], ["ss05"], ["ss03", "ss05"]]
+    let copies = teas()
+    for at in 0..4 {
+        let held: Vec<Sym> = []
+        for unlock in derived_rune(derived, copies[at]).stances[0].1.surface.unlocks { held.push(unlock.feature) }
+        assert derived_texts(derived, held) == expected[at]
+    }
+    assert derived_texts(derived, derived.spec.root.registry.predicate_classes[0].1) == ["qsIt", "qsIt@ss04", "qsTea", "qsTea@ss03", "qsTea@ss03_ss05", "qsTea@ss05"]
+}
+
+test "a gate moves into the right slot and leaves the left naming every copy" {
+    let b = set_bench()
+    let record = b.rule("extend", "ss03", ["qsTea"], ["qsTea"])
+    record.exit = .Some(b.sym("baseline"))
+    record.by = .Some(1)
+    b.runes[MAY].1.policy.extend.push(move record)
+    let derived = derive(b.index())?
+    let may = derived_rune(derived, "qsMay")
+    let when: view When = may.policy.extend[0].when
+    assert when.feature.is_none()
+    assert derived_family(derived, when.left) == teas()
+    assert derived_family(derived, when.right) == ["qsTea@ss03", "qsTea@ss03_ss05"]
+}
+
+test "a gate only the left slot confines is refused with what to write" {
+    // No glyph ·Tea settles to says whether ss05 was on.
+    let b = set_bench()
+    let record = b.rule("extend", "ss05", ["qsTea"], [])
+    record.entry = .Some(b.sym("x-height"))
+    b.runes[MAY].1.policy.extend.push(move record)
+    assert b.refusal() == "qsX.yaml:policy[0]: qsMay's `extend:` is gated on ss05, which changes only qsTea, and it names them only in its `left:`, where a letter that has settled keeps no trace of the set: write the record in qsTea.yaml instead, on its `exit:`, with `right: {family: [qsMay]}` and `feature: ss05`"
+    // With another letter that ss05 renames, the advice names only the one the record does.
+    b.unlock(PEA, "ss05", "x-height", "", "")
+    let said = b.refusal()
+    assert said.contains("which changes only qsPea, qsTea,") && said.contains("write the record in qsTea.yaml instead")
+}
+
+test "a left-confined gate on the letter's own exit is refused without that advice" {
+    let b = set_bench()
+    let record = b.rule("refuse", "ss05", ["qsTea"], [])
+    record.exit = .Some(b.sym("baseline"))
+    b.runes[MAY].1.policy.refuse.push(move record)
+    assert b.refusal().ends_with("keeps no trace of the set: take its `feature:` off, or name those letters in its `right:`")
+}
+
+test "a gate no slot confines is refused" {
+    let rights: Vec<Vec<str>> = [[], ["qsTea", "qsPea"]]
+    for right in rights {
+        let b = set_bench()
+        let record = b.rule("refuse", "ss05", [], right)
+        record.exit = .Some(b.sym("baseline"))
+        b.runes[MAY].1.policy.refuse.push(move record)
+        assert b.refusal() == "qsX.yaml:policy[0]: qsMay's `refuse:` is gated on ss05, which changes only qsTea, so it needs a `right: family:` that names only those letters"
+    }
+}
+
+test "a gated prefer or resolve with no form for every set is refused with what to write" {
+    let b = set_bench()
+    let record = b.rule("prefer", "ss05", [], ["qsTea"])
+    record.cell = b.pattern("entry", "none")
+    b.runes[MAY].1.policy.prefer = [record.clone()]
+    assert b.refusal() == "qsX.yaml:policy[0]: qsMay's `prefer:` is gated on ss05, which changes only qsTea, but a gated `prefer:` of another letter applies while the letters after it are still unknown, whichever sets are on, unless it is about its `exit:` alone: say here what must not join, with a `refuse:` gated on the same set whose `right: family:` names only those letters"
+    let across = b.rule("prefer", "ss05", ["qsTea"], [])
+    across.cell = b.pattern("entry", "none")
+    b.runes[MAY].1.policy.prefer = [across.clone()]
+    assert b.refusal().ends_with("keeps no trace of the set: write the record in qsTea.yaml instead, on its `exit:`, with `right: {family: [qsMay]}` and `feature: ss05`, which is close and not the same, since it is weighed when the letter before settles and against that letter's other records, so check the pair in longer words")
+    across.cell = b.pattern("exit", "x-height")
+    b.runes[MAY].1.policy.prefer = [across.clone()]
+    assert b.refusal().ends_with("keeps no trace of the set: take its `feature:` off, or name those letters in its `right:`")
+    b.runes[MAY].1.policy.prefer = []
+    let resolve = b.rule("resolve", "ss05", ["qsTea"], [])
+    resolve.pick = b.pattern("exit", "x-height")
+    let theirs = b.sym("theirs")
+    resolve.against = .Some((b.sym("qsTea"), .Some(theirs)))
+    b.runes[MAY].1.policy.resolve = [resolve.clone()]
+    assert b.refusal().ends_with(", so it needs a `right: family:` that names only those letters, or, for a pair that qsMay ends, a place in qsTea.yaml, with `against:` naming the record of qsMay it settles")
+    resolve.against = .Some((b.sym("qsPea"), .Some(theirs)))
+    b.runes[MAY].1.policy.resolve = [resolve.clone()]
+    assert b.refusal().ends_with(", so it needs a `right: family:` that names only those letters")
+}
+
+test "a gated prefer about the exit alone is carried by its right slot" {
+    // No set renames ·May, and another set than the record's renames ·It, so every copy of ·It holds the record.
+    let owners: Vec<Vec<str>> = [["qsMay"], ["qsIt", "qsIt@ss04"]]
+    for at in 0..2 {
+        let b = set_bench()
+        let record = b.rule("prefer", "ss05", [], ["qsTea"])
+        record.cell = b.pattern("exit", "none")
+        b.runes[if at == 0 { MAY } else { IT }].1.policy.prefer.push(move record)
+        let derived = derive(b.index())?
+        for owner in owners[at] {
+            let rune = derived_rune(derived, owner)
+            let when: view When = rune.policy.prefer[0].when
+            let .Some(feature) = when.feature else { assert false }
+            assert derived.spec.symbols.resolve(feature) == "ss05"
+            assert derived_family(derived, when.right) == ["qsTea@ss05", "qsTea@ss03_ss05"]
+        }
+    }
+}
+
+test "a gated prefer that could speak ahead is refused with the reason" {
+    let own: str = "its `self:` says nothing of how its own letter is joined"
+    let before: str = "its `left:` says only which letters come before, not how they are drawn or joined"
+    let exit_alone: str = "it is about its `exit:` alone"
+    let stands: str = "qsMay has a stance that can stand with no join on either side, whatever is beside it"
+    for case in 0..11 {
+        let reason = if case < 2 { own.clone() } else if case < 4 { before.clone() } else if case < 7 { exit_alone.clone() } else { stands.clone() }
+        let b = set_bench()
+        let record = b.rule("prefer", "ss05", [], ["qsTea"])
+        record.cell = b.pattern("exit", "none")
+        let none = b.sym("none")
+        let sole = b.sym("sole")
+        let entry = b.sym("entry")
+        let joined = open_condition()
+        joined.joined_at = .Some(b.sym("baseline"))
+        match case {
+            0 => { record.when.self_entry = .Some(b.sym("live")) },
+            1 => { record.when.self_exit = .Some(none) },
+            2 => { record.when.left = .Some(joined.clone()) },
+            3 => {
+                let excepted = open_condition()
+                excepted.except_.push(joined.clone())
+                record.when.left = .Some(move excepted)
+            },
+            4 => { record.cell = b.pattern("entry", "none") },
+            5 => { record.over = b.pattern("entry", "none") },
+            6 => { record.stance = .Some(sole) },
+            7 => {
+                let refuse = b.rule("refuse", "", [], [])
+                refuse.stance = .Some(sole)
+                b.runes[MAY].1.policy.refuse.push(move refuse)
+            },
+            8 => { b.runes[MAY].1.stances[0].1.surface.require = [entry] },
+            9 => { b.runes[MAY].1.stances[0].1.surface.pairings.never = [Pairing { entry: none, exit: none }] },
+            _ => { b.runes[MAY].1.stances[0].1.surface.pairings.only = .Some([]) },
+        }
+        b.runes[MAY].1.policy.prefer.push(move record)
+        assert b.refusal().contains("whichever sets are on, unless $reason: say here")
+    }
+}
+
+test "a rune's groups and an unlock's conditions name every copy" {
+    let b = set_bench()
+    let near = b.sym("near")
+    let tea = b.sym("qsTea")
+    b.runes[MAY].1.policy.groups.push((near, [tea]))
+    let naming = b.family(["qsTea"])
+    b.runes[IT].1.stances[0].1.surface.unlocks[0].when = .Some(When { left: .None, right: .Some(move naming), self_entry: .None, self_exit: .None, word: .None, feature: .None })
+    let derived = derive(b.index())?
+    assert derived_texts(derived, derived_rune(derived, "qsMay").policy.groups[0].1) == teas()
+    let it = derived_rune(derived, "qsIt@ss04")
+    let .Some(when) = it.stances[0].1.surface.unlocks[0].when else { assert false }
+    assert derived_family(derived, when.right) == teas()
+}
+
+test "a renamed letter's own gate picks the copies that keep the record" {
+    let b = set_bench()
+    let record = b.rule("refuse", "ss05", ["qsMay"], [])
+    record.exit = .Some(b.sym("baseline"))
+    b.runes[TEA].1.policy.refuse.push(move record)
+    let derived = derive(b.index())?
+    let held: Vec<u64> = []
+    for name in teas() { held.push(derived_rune(derived, name).policy.refuse.len()) }
+    assert held == [0, 0, 1, 1]
+}
+
+test "a resolve against a renamed letter names every copy, even from the letter itself" {
+    let b = set_bench()
+    let theirs = b.sym("theirs")
+    let record = b.rule("resolve", "", [], [])
+    record.pick = b.pattern("exit", "baseline")
+    record.against = .Some((b.sym("qsTea"), .Some(theirs)))
+    b.runes[TEA].1.policy.resolve.push(record.clone())
+    b.runes[MAY].1.policy.resolve.push(record.clone())
+    record.against = .Some((b.sym("qsMay"), .Some(theirs)))
+    b.runes[IT].1.policy.resolve.push(record.clone())
+    let derived = derive(b.index())?
+    let owners = teas()
+    owners.push("qsMay")
+    for name in owners {
+        let against: Vec<Sym> = []
+        for held in derived_rune(derived, name).policy.resolve { if held.against is .Some(other) { against.push(other.0) } }
+        assert derived_texts(derived, against) == teas()
+    }
+    assert derived_rune(derived, "qsIt@ss04").policy.resolve.len() == 1
+}
+
+test "a ligature a set changes is refused by name" {
+    let b = set_bench()
+    b.letter("qsPea_qsMay", ["baseline"], ["baseline"])
+    b.runes[4].1.codepoint = .None
+    b.runes[4].1.sequence = .Some(b.syms(["qsPea", "qsMay"]))
+    b.unlock(4, "ss04", "x-height", "", "")
+    assert b.refusal() == "qsPea_qsMay is a ligature and changes with ss04, but a ligature forms before the font reads which sets are on, so it has one form under all of them: write the change in qsPea.yaml or qsMay.yaml, or take the set off"
+}
+
+test "an unlock gated on a second set stands only where both are on" {
+    let both = set_bench()
+    both.unlock(TEA, "ss03", "", "x-height", "ss05")
+    let derived = derive(both.index())?
+    let held: Vec<u64> = []
+    for name in teas() { held.push(derived_rune(derived, name).stances[0].1.surface.unlocks.len()) }
+    assert held == [0, 1, 1, 3]
+    let foreign = set_bench()
+    foreign.unlock(TEA, "ss03", "", "x-height", "ss04")
+    assert foreign.refusal() == "runes.yaml:unlocks: the ss03 unlock of qsTea.sole is gated on ss04 in its `when:`, a set qsTea has no unlock for: drop that gate"
+}
+
+test "a copy bears an entry when its letter does under any set" {
+    // ·Tea's only entry comes from an unlock, so it is locked after a ZWNJ under every set, and its bare copy is too.
+    let b = set_bench()
+    b.runes[TEA].1.stances[0].1.surface.entries = []
+    let index = b.index()
+    let every = index.every_set()?
+    for name in teas() {
+        let rune = known_sym(every, name)
+        assert every.form(every.names.code(rune)).entry_bearing
+        assert every.bare(rune) == known_sym(index, "qsTea")
+        assert every.original_token(known_letter(every, name)) == known_letter(index, "qsTea")
+    }
+    assert every.copies(known_sym(every, "qsTea")).len() == 4
+    assert every.copies(known_sym(every, "qsPea")) == [known_sym(index, "qsPea")]
+    assert every.copy_of(known_sym(every, "qsPea")).is_none() && index.copy_of(known_sym(index, "qsTea")).is_none()
+    assert every.is_every_set() && !every.original().is_every_set() && !index.is_every_set()
+}
+
+test "a spec with more sets than the table keeps apart is refused" {
+    let b = set_bench()
+    for set in ["ss06", "ss02", "ss01"] { b.unlock(PEA, set, "", "x-height", "") }
+    assert b.refusal() == "ss01, ss02, ss03, ss04, ss05, ss06 each rename a letter, and the table for every set holds the combinations of 5 sets at most"
+}
+
+test "a message names the letters and the sets that are on" {
+    let index = set_bench().index()
+    let every = index.every_set()?
+    let messages: Vec<(str, str)> = [
+        ("rows settle to qsTea.sole before qsTea@ss05, in qsTea@ss05.noentry", "rows settle to qsTea.sole before qsTea, in qsTea.noentry (with ss05 on and ss03 off)"),
+        ("('qsPea', 'qsTea@ss03_ss05', 'qsIt@ss04')", "('qsPea', 'qsTea', 'qsIt') (with ss03, ss04, ss05 on)"),
+        ("qsTea@ss03 qsTea@ss05", "qsTea qsTea (in a window no text holds: qsTea with ss03 on and ss05 off, qsTea with ss05 on and ss03 off)"),
+        ("qsTea beside qsMay@elsewhere — é", "qsTea beside qsMay@elsewhere — é"),
+        ("", ""),
+    ]
+    for item in messages {
+        assert spoken(every, item.0) == item.1
+        assert spoken(every.original(), item.0) == item.0
+    }
+    assert sets_note(every, [known_sym(every, "qsPea"), known_sym(every, "qsMay")]).is_none()
+    assert sets_note(every, [known_sym(every, "qsPea"), known_sym(every, "qsTea")]) == .Some("with ss03, ss05 off")
+    assert sets_note(every, [known_sym(every, "qsTea@ss05"), known_sym(every, "qsIt")]) == .Some("with ss05 on and ss03, ss04 off")
+    let mixed = sets_note(every, [known_sym(every, "qsTea@ss05"), known_sym(every, "qsTea")]) ?? ""
+    assert mixed.starts_with("in a window no text holds")
+    assert spoken_in_place(every, "[qsTea qsTea@ss03 qsTea@ss03_ss05]' qsIt@ss04") == "[qsTea qsTea with ss03 qsTea with ss03 and ss05]' qsIt with ss04"
+    assert spoken_in_place(index, "qsTea@ss03") == "qsTea@ss03"
+}
+
+test "the sets a spec's letters change are named, grouped and combined in order" {
+    let index = set_bench().index()
+    let ss03 = known_sym(index, "ss03")
+    let ss04 = known_sym(index, "ss04")
+    let ss05 = known_sym(index, "ss05")
+    assert sets_of(index) == [ss03, ss05, ss04]
+    let tokens: Vec<str> = []
+    for held in combinations(index) { tokens.push(held.token.clone()) }
+    assert tokens == ["default", "ss03", "ss04", "ss05", "ss03+ss04", "ss03+ss05", "ss04+ss05", "ss03+ss04+ss05"]
+    let renamed = copies_under(index, [ss05, ss03])
+    assert renamed.len() == 1 && renamed[0].0 == known_sym(index, "qsTea") && renamed[0].1 == "qsTea@ss03_ss05"
+    assert text_groups(index, [ss03, ss04, ss05])? == [[known_sym(index, "qsTea")], [known_sym(index, "qsIt")]]
+    let refused = ""
+    let idle = known_sym(index, "sole")
+    let tried = try text_groups(index, [ss03, idle])
+    match tried {
+        .Ok(groups) => {},
+        .Err(error) => { refused = error.message.clone() },
+    }
+    assert refused == "sole changes no letter that joins, so every text settles as it does without it"
+}
+
+test "a set only a record of its own gates renames the record's letter, unless another letter's unlock names it" {
+    let b = set_bench()
+    b.runes[MAY].1.policy.refuse.push(b.rule("refuse", "ss10", [], []))
+    b.runes[MAY].1.policy.refuse.push(b.rule("refuse", "ss03", [], ["qsTea"]))
+    let index = b.index()
+    let markers = marker_features(index)
+    assert markers.len() == 3 && markers[1].rune == known_sym(index, "qsMay") && markers[1].sets == [known_sym(index, "ss10")]
+}
+
+test "letters stand under the combinations their copies turn on" {
+    let index = set_bench().index()
+    let every = index.every_set()?
+    let c = LetterCombinations.new(every)
+    // The bits of a combination's number are the sets in symbol order: ss03, ss05, ss04.
+    assert c.every() == 0xFF
+    assert c.of(known_letter(every, "qsPea")) == 0xFF && c.of(EDGE) == 0xFF && c.of(UNKNOWN) == 0xFF
+    assert c.of(known_letter(every, "qsTea")) == 0b0001_0001 && c.of(known_letter(every, "qsTea@ss03")) == 0b0010_0010
+    assert c.of(known_letter(every, "qsTea@ss03_ss05")) == 0b1000_1000 && c.of(known_letter(every, "qsIt@ss04")) == 0b1111_0000
+    assert c.of(Token { bits: known_letter(every, "qsIt").bits | SWEPT }) == 0b0000_1111
+    assert c.of_all([known_letter(every, "qsTea@ss03"), SPACE, known_letter(every, "qsIt@ss04")]) == 0b0010_0000
+    assert c.of_all([known_letter(every, "qsTea@ss03"), known_letter(every, "qsTea")]) == 0
+    let labels = LabelPool.new()
+    for text in ["qsTea@ss03.sole.noentry", "#EDGE", "space", "qsPea", "qsIt", "baseline"] { labels.intern(text) }
+    assert c.of_labels(every, labels) == [0b0010_0010, 0xFF, 0xFF, 0xFF, 0b0000_1111, 0xFF]
+    let apart = c.apart(every, 0b0010_0010, 0b0001_0001)
+    assert apart.on == ["ss03"] && apart.off.is_empty()
+    let turned = c.apart(every, 0b0000_0001, 0b1000_0000)
+    assert turned.on.is_empty() && turned.off == ["ss03", "ss04", "ss05"]
+    let alone = LetterCombinations.new(index)
+    assert alone.every() == 1 && alone.of(known_letter(index, "qsTea")) == 1
+}
+
+test "a conflict between two records names the letters and the sets" {
+    let b = set_bench()
+    let mine = b.rule("prefer", "", [], ["qsTea"])
+    let boundary = open_condition()
+    boundary.is_token = .Some(b.sym("boundary"))
+    mine.when.left = .Some(move boundary)
+    mine.id = .Some(b.sym("mine"))
+    mine.mode = .Some(b.sym("absolute"))
+    mine.cell = b.pattern("exit", "baseline")
+    let theirs = b.rule("prefer", "", ["qsTea"], [])
+    theirs.id = .Some(b.sym("theirs"))
+    theirs.mode = .Some(b.sym("absolute"))
+    theirs.cell = b.pattern("entry", "none")
+    b.runes[TEA].1.policy.prefer = [mine.clone(), theirs.clone()]
+    let every = b.index().every_set()?
+    let engine = Engine.new(every, sets_of(b.index()), PLAIN_MODES)
+    let windows: Vec<(str, str)> = [
+        ("qsTea@ss05", "  example window: qsTea qsTea (with ss05 on and ss03 off)\n"),
+        ("qsTea", "  example window: qsTea qsTea (in a window no text holds: qsTea with ss05 on and ss03 off, qsTea with ss03, ss05 off)\n"),
+    ]
+    for item in windows {
+        let slots = Slots.new(known_letter(every, item.0), EDGE, EDGE, EDGE)
+        let tried = try engine.trace(Cx { index: every }, Left.boundary(.Edge), known_letter(every, "qsTea@ss05"), slots)
+        let said = ""
+        match tried {
+            .Ok(trace) => {},
+            .Err(error) => { said = error.message.clone() },
+        }
+        assert said.contains(item.1) && !said.contains("@")
+        assert said.contains("glyph_data/runes/qsTea.yaml policy.resolve:\n  - against: {rune: qsTea, id: theirs}\n    when: {right: {family: qsTea}}\n")
+    }
+}
+
+/// The ways a condition can list the letter it reads. The first four name only ·Tea, which a set of ·Tea's can confine from the letter before it.
+priv fn SetBench.listings(mut b: SetBench) -> Vec<Option<Condition>> {
+    let tea = b.family(["qsTea"])
+    let out: Vec<Option<Condition>> = [.Some(tea.clone())]
+    let then_tea = tea.clone()
+    then_tea.then = [tea.clone()]
+    out.push(.Some(then_tea.clone()))
+    let then_pea = tea.clone()
+    then_pea.then = [b.family(["qsPea"])]
+    out.push(.Some(move then_pea))
+    let but_then = tea.clone()
+    but_then.except_ = [then_tea.clone()]
+    out.push(.Some(move but_then))
+    out.push(.None)
+    out.push(.Some(b.family(["qsTea", "qsPea"])))
+    out.push(.Some(b.family(["qsPea", "qsTea", "qsMay", "qsIt"])))
+    let but_it = b.family(["qsTea", "qsIt"])
+    but_it.except_ = [b.family(["qsIt"])]
+    out.push(.Some(move but_it))
+    let classed = open_condition()
+    classed.klass = [b.sym("just-tea")]
+    out.push(.Some(move classed))
+    let shorts = open_condition()
+    shorts.klass = [b.sym("shorts")]
+    shorts.then = [tea.clone()]
+    out.push(.Some(move shorts))
+    let but_tea = open_condition()
+    but_tea.except_ = [tea.clone()]
+    let others = open_condition()
+    others.except_ = [b.family(["qsPea", "qsMay", "qsIt"])]
+    out.push(.Some(move others))
+    let twice = open_condition()
+    twice.except_ = [but_tea.clone()]
+    out.push(.Some(move twice))
+    out.push(.Some(move but_tea))
+    let but_two = open_condition()
+    but_two.except_ = [then_tea.clone()]
+    out.push(.Some(move but_two))
+    let bounded = open_condition()
+    bounded.is_token = .Some(b.sym("boundary"))
+    out.push(.Some(move bounded))
+    out
+}
+
+test "every two prefers rank over the copies as they are written" {
+    // Prefers of ·Tea under its own sets and none, of ·May under ·Tea's sets and none, and of ·It under its own set, one of ·Tea's and none.
+    let b = set_bench()
+    let listings = b.listings()
+    let gates: Vec<(u64, str, bool)> = [(TEA, "ss03", true), (TEA, "ss05", true), (TEA, "", true), (MAY, "ss03", false), (MAY, "ss05", false), (MAY, "", true), (IT, "ss04", true), (IT, "ss05", false)]
+    for gate in gates {
+        for at in 0..listings.len() {
+            if at >= 4 && !gate.2 { continue }
+            for left in 0..2 {
+                let record = b.rule("prefer", gate.1, if left == 0 { [] } else { ["qsTea"] }, [])
+                record.when.right = listings[at].clone()
+                record.cell = b.pattern("exit", "none")
+                b.runes[gate.0].1.policy.prefer.push(move record)
+            }
+        }
+    }
+    let index = b.index()
+    let every = index.every_set()?
+    let written: Vec<MatchSet> = []
+    let copied: Vec<MatchSet> = []
+    for name in ["qsTea@ss03_ss05", "qsMay", "qsIt@ss04"] {
+        let code = known_letter(every, name).code()
+        let bare = known_letter(index, index.resolve(every.bare(known_sym(every, name))).to_owned()).code()
+        assert every.rune_at(code).policy.prefer.len() == index.rune_at(bare).policy.prefer.len()
+        for record in every.rune_at(code).policy.prefer { copied.push(match_set(every, record.when, code - LETTER_BASE - 1)?) }
+        for record in index.rune_at(bare).policy.prefer { written.push(match_set(index, record.when, bare - LETTER_BASE - 1)?) }
+    }
+    let ranked: u64 = 0
+    for one in 0..written.len() {
+        for other in 0..written.len() {
+            let expected = compare_match_sets(written[one], written[other])
+            if expected != .Incomparable { ranked += 1 }
+            assert compare_match_sets(copied[one], copied[other]) == expected
+        }
+    }
+    assert ranked > 2 * written.len()
+}

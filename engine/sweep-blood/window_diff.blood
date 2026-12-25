@@ -1,0 +1,616 @@
+// The accept's window diff: every settlement window that a build settles differently from the accepted snapshot, and texts that show each cell change those windows make.
+//
+// A row of a windows output tells what an input settles to after a left cell and before four raw tokens. In a text that two builds settle differently, the first position that differs has the same left cell in both, since both settle what comes before it alike, so it is a window that both outputs hold with two outcomes. Comparing the windows both hold therefore finds every change, whatever the length of the text that shows it. A window only one output holds follows a first difference, and is only counted.
+//
+// The two outputs are read side by side, each on a thread of its own, a group at a time. A group is the rows of one input, left, right1 and right2, and its rows differ only in what they say of right3 and right4, which may be classes of tokens. Where a group's rows differ, both sides are compared at each token that either names.
+//
+// The build's rows make a graph of states (`witness_graph.blood`), and the cheapest path to a changed window, its input and its right slots make a witness, a text that should show the change. A witness can still miss its window, since a path matches only the token after each position, so a cell change has up to `WITNESS_WINDOWS` of them, the cheapest first.
+//
+// Labels take numbers in the order they are met, and these decide between paths of equal cost: at the end of each run of groups with one input, left and right1, the left, the input, the right1 and the outcomes; at a group that differs, its four prefix fields, and then for each changed window its old and new cell and its right3 and right4.
+//
+// The table for every combination of the stylistic sets is walked and compared the same way, and its witnesses are searched for otherwise (`window_combined.blood`).
+namespace ams_sweep
+
+/// How many changed windows of one cell change have a witness at most.
+pub const WITNESS_WINDOWS: u64 = 4
+
+/// A cell change that the diff found.
+@derive(Eq)
+pub struct WindowCell {
+    pub input: str,
+    pub old: str,
+    pub new: str,
+    /// How many windows make the change.
+    pub windows: u64,
+    /// The window with the cheapest witness, or the first one in order where none has a witness: the input, the left and the four right slots.
+    pub example: Vec<str>,
+    /// The witnesses, each the labels of a text.
+    pub witnesses: Vec<Vec<str>>,
+}
+
+/// What the diff of one configuration found.
+pub struct WindowDiff {
+    pub config: str,
+    /// How many groups both outputs hold.
+    pub groups: u64,
+    /// How many of these have rows that differ.
+    pub differing: u64,
+    /// How many groups only the snapshot holds.
+    pub one_sided: u64,
+    /// How many windows changed.
+    pub windows: u64,
+    /// The cell changes, by the bytes of their input, old cell and new cell.
+    pub cells: Vec<WindowCell>,
+    pub seconds: f64,
+}
+
+/// How many bytes of groups a side's thread hands over at a time, at least.
+priv const GROUP_BATCH: u64 = 524_288
+
+/// How many batches it holds ready.
+priv const BATCHES_AHEAD: u64 = 2
+
+/// Groups on their way from a side's thread, each its prefix and then what follows the prefix in each of its rows. The last batch has no groups, and says why where the output did not end but failed.
+priv struct GroupBatch {
+    bytes: Vec<u8>,
+    /// Each group's end of prefix, and its own end.
+    ends: Vec<(u32, u32)>,
+    fault: str,
+}
+
+/// What a side's thread takes from and gives to the diff.
+priv struct GroupSide {
+    output: std.sync.Channel<WindowsOutput>,
+    batches: std.sync.Channel<GroupBatch>,
+    /// The bytes of batches the diff is done with, for the thread to fill again.
+    spare: std.sync.Channel<Vec<u8>>,
+}
+
+priv fn GroupSide.of(move output: WindowsOutput) -> GroupSide needs { std.sys.Fs } {
+    let side = GroupSide { output: std.sync.Channel.new(1), batches: std.sync.Channel.new(BATCHES_AHEAD), spare: std.sync.Channel.new(BATCHES_AHEAD) }
+    match move side.output.send(move output) {
+        .Ok(_) => {},
+        .Err(refused) => match move refused {
+            .Closed { item } => item.close(),
+            .Full { item } => item.close(),
+        },
+    }
+    side
+}
+
+priv fn GroupSide.close(move side: GroupSide) needs { std.sys.Fs } {
+    let GroupSide { output, batches, spare } = side
+    output.close_drain() { move left => left.close() }
+    std.sync.Channel.release(move batches)
+    std.sync.Channel.release(move spare)
+}
+
+/// Reads an output's groups, or what a combination leaves of them, into the side's channel until they end, fail, or the channel is closed.
+priv fn GroupSide.read(side: GroupSide, projected: Option<ProjectedSide>) needs { std.sys.Fs, std.tasks.Tasks } {
+    let handed = try side.output.recv()
+    match move handed {
+        .Ok(output) => {
+            let read = try output.with_rows() { rows, pieces => try send_groups(mut rows, pieces, side, projected) }
+            let _ = side.batches.send(GroupBatch { bytes: [], ends: [], fault: if read is .Err(error) { error.message.clone() } else { "" } })
+        },
+        .Err(_) => {},
+    }
+}
+
+priv fn GroupSide.empty_batch(side: GroupSide) -> GroupBatch { GroupBatch { bytes: spare_buffer(side.spare, GROUP_BATCH + 65_536), ends: [], fault: "" } }
+
+/// Sends the groups of the rows, and those before a failure, before it fails.
+priv fn send_groups(mut rows: WindowsRows, pieces: BasePieces, side: GroupSide, projected: Option<ProjectedSide>) needs { std.sys.Fs } fails { SweepError } {
+    let batch = side.empty_batch()
+    let projection = Projection.new()
+    // The group that is open, and the end of its prefix.
+    let start: u64 = 0
+    let prefix: u64 = 0
+    loop {
+        let read = try rows.next(pieces)
+        if read is .Err(error) {
+            if !batch.ends.is_empty() { let _ = side.batches.send(move batch) }
+            fail sweep_failure(error.message)
+        }
+        if read is .Ok(more) { if !more { break } }
+        let row = rows.row()
+        if prefix > start && std.bytes.starts_with(row, batch.bytes.view_range(start, prefix)) {
+            batch.bytes.push_bytes(row[prefix - start..])
+            continue
+        }
+        if prefix > start { batch.end_group(mut projection, projected, start, prefix)? }
+        if batch.bytes.len() >= GROUP_BATCH { if side.batches.send(std.mem.replace(mut batch, side.empty_batch())).is_err() { return } }
+        start = batch.bytes.len()
+        prefix = start + prefix_length(row)
+        batch.bytes.push_bytes(row)
+    }
+    if prefix > start { batch.end_group(mut projection, projected, start, prefix)? }
+    if !batch.ends.is_empty() { let _ = side.batches.send(move batch) }
+}
+
+/// Ends the group that is open in a batch. Where the side is read under a combination, the group's rows are replaced with what the combination leaves of them.
+@inline
+priv fn GroupBatch.end_group(mut batch: GroupBatch, mut projection: Projection, projected: Option<ProjectedSide>, start: u64, prefix: u64) fails { SweepError } {
+    let end = prefix
+    if projected is .Some(side) {
+        let left = projection.read(side, batch.bytes.view_range(start, prefix), batch.bytes.view_range(prefix, batch.bytes.len()))?
+        batch.bytes.truncate(start)
+        if !left { return }
+        batch.bytes.push_bytes(projection.prefix)
+        end = batch.bytes.len()
+        batch.bytes.push_bytes(projection.rests)
+    }
+    batch.ends.push((end.to_u32(), batch.bytes.len().to_u32()))
+}
+
+/// How long the first four fields of a row are with the tabs after them. A row that has been merged has more.
+@inline
+priv fn prefix_length(row: [u8]) -> u64 {
+    let tabs: u64 = 0
+    let at: u64 = 0
+    while tabs < 4 {
+        if row[at] == '\t' { tabs += 1 }
+        at += 1
+    }
+    at
+}
+
+/// The diff's place among a side's groups.
+priv struct GroupCursor {
+    batch: GroupBatch,
+    group: u64,
+    start: u64,
+    done: bool,
+}
+
+priv fn GroupCursor.new() -> GroupCursor { GroupCursor { batch: GroupBatch { bytes: [], ends: [], fault: "" }, group: 0, start: 0, done: false } }
+
+/// Moves to the next group, or is done after the last.
+@inline
+priv fn GroupCursor.next(mut c: GroupCursor, side: GroupSide) fails { SweepError } {
+    if c.group < c.batch.ends.len() {
+        c.start = c.batch.ends[c.group].1.to_u64()
+        c.group += 1
+    }
+    if c.group < c.batch.ends.len() { return }
+    let done = std.mem.replace(mut c.batch, GroupBatch { bytes: [], ends: [], fault: "" })
+    if !done.bytes.is_empty() { let _ = side.spare.try_send(move done.bytes) }
+    c.batch = side.batches.recv() catch { std.sync.ChannelClosed {} => fail sweep_failure("a windows output's reading thread ended early") }
+    c.group = 0
+    c.start = 0
+    if !c.batch.ends.is_empty() { return }
+    c.done = true
+    if !c.batch.fault.is_empty() { fail sweep_failure(c.batch.fault) }
+}
+
+@inline
+priv fn GroupCursor.prefix(c: GroupCursor) -> [u8] from { c } { c.batch.bytes.view_range(c.start, c.batch.ends[c.group].0.to_u64()) }
+
+@inline
+priv fn GroupCursor.rests(c: GroupCursor) -> [u8] from { c } { c.batch.bytes.view_range(c.batch.ends[c.group].0.to_u64(), c.batch.ends[c.group].1.to_u64()) }
+
+/// The run of groups with one input, left and right1 that is open: its key, which is the three with a tab after each, and the outcomes its rows settle to, each once, in the order the rows first name them.
+priv struct EdgeRun {
+    key: Vec<u8>,
+    outcomes: Vec<u8>,
+    ends: Vec<u32>,
+    /// Whether the right1 leads anywhere, so that the outcomes are wanted.
+    leads: bool,
+}
+
+priv fn EdgeRun.add_to(run: EdgeRun, mut graph: WitnessGraph) fails { SweepError } {
+    if run.key.is_empty() || !run.leads { return }
+    let left = std.bytes.find_byte(run.key, 0, run.key.len(), '\t') + 1
+    let right1 = std.bytes.find_byte(run.key, left, run.key.len(), '\t') + 1
+    graph.add(run.key[left..right1 - 1], run.key[0..left - 1], run.key[right1..run.key.len() - 1], run.outcomes, run.ends)?
+}
+
+/// Takes a group of the build into its run, adding the run before it to the graph where it starts another.
+@inline
+priv fn EdgeRun.take(mut run: EdgeRun, mut graph: WitnessGraph, prefix: [u8], rests: [u8]) fails { SweepError } {
+    if run.key.is_empty() || !std.bytes.starts_with(prefix, run.key) {
+        run.add_to(mut graph)?
+        run.start(prefix)
+    }
+    if !run.leads { return }
+    let start: u64 = 0
+    while start < rests.len() {
+        let end = std.bytes.find_byte(rests, start, rests.len(), '\n')
+        let from = end
+        while rests[from - 1] != '\t' { from -= 1 }
+        run.note(rests[from..end])
+        start = end + 1
+    }
+}
+
+priv fn EdgeRun.start(mut run: EdgeRun, prefix: [u8]) {
+    let end = prefix.len() - 1
+    while prefix[end - 1] != '\t' { end -= 1 }
+    let right1 = end - 1
+    while prefix[right1 - 1] != '\t' { right1 -= 1 }
+    run.key.clear()
+    run.key.push_bytes(prefix[0..end])
+    run.outcomes.clear()
+    run.ends.clear()
+    run.leads = !ends_a_path(prefix[right1..end - 1])
+}
+
+/// Adds an outcome that the run does not have.
+@inline
+priv fn EdgeRun.note(mut run: EdgeRun, outcome: [u8]) {
+    let start: u64 = 0
+    for end in run.ends {
+        if std.bytes.eq(run.outcomes[start..end.to_u64()], outcome) { return }
+        start = end.to_u64()
+    }
+    run.outcomes.push_bytes(outcome)
+    run.ends.push(run.outcomes.len().to_u32())
+}
+
+/// A row of a group that differs, by the numbers of its names.
+@derive(Copy)
+priv struct GroupRow {
+    right3: u32,
+    right4: u32,
+    outcome: u32,
+}
+
+@cold
+priv fn not_seven_fields(rest: [u8]) -> SweepError { sweep_failure("a windows row is not seven fields: ${ams_kernel.debug_str(std.text.from_utf8_lossy(rest))}") }
+
+/// Reads a group's rows.
+priv fn window_group_rows(rests: [u8], mut names: LabelTable) -> Vec<GroupRow> fails { SweepError } {
+    let out: Vec<GroupRow> = []
+    let start: u64 = 0
+    while start < rests.len() {
+        let end = std.bytes.find_byte(rests, start, rests.len(), '\n')
+        let first = std.bytes.find_byte(rests, start, end, '\t')
+        let second = if first < end { std.bytes.find_byte(rests, first + 1, end, '\t') } else { end }
+        if second == end || std.bytes.find_byte(rests, second + 1, end, '\t') < end { fail not_seven_fields(rests[start..end + 1]) }
+        out.push(GroupRow { right3: names.id(rests[start..first]), right4: names.id(rests[first + 1..second]), outcome: names.id(rests[second + 1..end]) })
+        start = end + 1
+    }
+    out
+}
+
+/// A window that the two sides settle differently: its right3 and right4 and the two outcomes, by the numbers of their names.
+@derive(Copy, Eq)
+pub struct ChangedSlots {
+    pub right3: u32,
+    pub right4: u32,
+    pub before: u32,
+    pub after: u32,
+}
+
+/// Adds the tokens that a slot's value names: a class's members, a token itself, and none for an empty slot.
+priv fn TokenClasses.add_tokens(c: TokenClasses, value: u32, empty: u32, mut tokens: Vec<u32>) fails { SweepError } {
+    if value == empty { return }
+    if !std.bytes.starts_with(c.names.label(value), std.bytes.of_str(CLASS_PREFIX)) {
+        tokens.push(value)
+        return
+    }
+    let .Some(list) = c.list_of(value) else { fail sweep_failure("the windows rows name the deep class ${std.text.from_utf8_lossy(c.names.label(value))}, which neither head defines") }
+    tokens.append_copy(c.members[list])
+}
+
+/// Tokens in the byte order of their labels, each once.
+priv fn sort_tokens(c: TokenClasses, mut tokens: Vec<u32>) {
+    std.slice.sort_u32(mut tokens)
+    tokens.dedup()
+    tokens.sort_by() { a, b => std.bytes.cmp(c.names.label(a), c.names.label(b)) }
+}
+
+/// The rows of a group that speak for a right3: those that name it, or where none does those with an empty slot there.
+priv fn rows_for(c: TokenClasses, rows: [GroupRow], right3: u32, empty: u32, mut level: Vec<GroupRow>) {
+    level.clear()
+    for row in rows { if row.right3 != empty && c.names_token(row.right3, right3) { level.push(row) } }
+    if level.is_empty() { for row in rows { if row.right3 == empty { level.push(row) } } }
+}
+
+/// The outcome that such rows give a right4: the first that names it, or else the first with an empty slot there.
+priv fn outcome_at(c: TokenClasses, level: [GroupRow], right4: u32, empty: u32) -> Option<u32> {
+    for row in level { if row.right4 != empty && c.names_token(row.right4, right4) { return .Some(row.outcome) } }
+    for row in level { if row.right4 == empty { return .Some(row.outcome) } }
+    .None
+}
+
+/// Each right3 and right4 that both sides' rows of one group cover and settle differently, in the order of their labels' bytes. Behind an edge or the stand-in for any other token, right4 is only the stand-in.
+priv fn compare_group(mut c: TokenClasses, old: [GroupRow], new: [GroupRow]) -> Vec<ChangedSlots> fails { SweepError } {
+    let empty = c.names.id(std.bytes.of_str(NA_LABEL))
+    let any = c.names.id(std.bytes.of_str(ANY_LABEL))
+    let edge = c.names.id(std.bytes.of_str(EDGE_LABEL))
+    let thirds: Vec<u32> = [any]
+    for row in old { c.add_tokens(row.right3, empty, mut thirds)? }
+    for row in new { c.add_tokens(row.right3, empty, mut thirds)? }
+    let fourths: Vec<u32> = [any]
+    for row in old { c.add_tokens(row.right4, empty, mut fourths)? }
+    for row in new { c.add_tokens(row.right4, empty, mut fourths)? }
+    sort_tokens(c, mut thirds)
+    sort_tokens(c, mut fourths)
+    let out: Vec<ChangedSlots> = []
+    let old_level: Vec<GroupRow> = []
+    let new_level: Vec<GroupRow> = []
+    for right3 in thirds {
+        rows_for(c, old, right3, empty, mut old_level)
+        rows_for(c, new, right3, empty, mut new_level)
+        for right4 in fourths {
+            if right4 != any && (right3 == edge || right3 == any) { continue }
+            let .Some(before) = outcome_at(c, old_level, right4, empty) else { continue }
+            let .Some(after) = outcome_at(c, new_level, right4, empty) else { continue }
+            if before != after { out.push(ChangedSlots { right3, right4, before, after }) }
+        }
+    }
+    out
+}
+
+/// What the walk over both outputs gathers.
+pub struct WindowWalk {
+    graph: WitnessGraph,
+    classes: TokenClasses,
+    changed: ChangedWindows,
+    groups: u64,
+    differing: u64,
+    one_sided: u64,
+}
+
+/// Walks both sides' groups together, in the order of their prefixes' bytes.
+priv fn WindowWalk.run(mut walk: WindowWalk, old_side: GroupSide, new_side: GroupSide) fails { SweepError } {
+    let run = EdgeRun { key: [], outcomes: [], ends: [], leads: false }
+    let old = GroupCursor.new()
+    let new = GroupCursor.new()
+    old.next(old_side)?
+    new.next(new_side)?
+    while !old.done || !new.done {
+        let order: Ordering = if old.done { .Greater } else if new.done { .Less } else { std.bytes.cmp(old.prefix(), new.prefix()) }
+        if order == .Less {
+            walk.one_sided += 1
+            old.next(old_side)?
+            continue
+        }
+        run.take(mut walk.graph, new.prefix(), new.rests())?
+        if order == .Equal {
+            walk.groups += 1
+            if !std.bytes.eq(old.rests(), new.rests()) { walk.compare(new.prefix(), old.rests(), new.rests())? }
+            old.next(old_side)?
+        }
+        new.next(new_side)?
+    }
+    run.add_to(mut walk.graph)?
+}
+
+/// Gathers the changed windows of a group whose rows differ.
+priv fn WindowWalk.compare(mut walk: WindowWalk, prefix: [u8], old: [u8], new: [u8]) fails { SweepError } {
+    walk.differing += 1
+    let slots: [u32; 6] = [0; 6]
+    let start: u64 = 0
+    for field in 0..4 {
+        let end = std.bytes.find_byte(prefix, start, prefix.len(), '\t')
+        slots[field] = walk.graph.id(prefix[start..end])?
+        start = end + 1
+    }
+    let old_rows = window_group_rows(old, mut walk.classes.names)?
+    let new_rows = window_group_rows(new, mut walk.classes.names)?
+    for change in compare_group(mut walk.classes, old_rows, new_rows)? {
+        let before = walk.graph.id(walk.classes.names.label(change.before))?
+        let after = walk.graph.id(walk.classes.names.label(change.after))?
+        slots[4] = walk.graph.id(walk.classes.names.label(change.right3))?
+        slots[5] = walk.graph.id(walk.classes.names.label(change.right4))?
+        walk.changed.push(ChangedWindow.of(slots, before, after))
+    }
+}
+
+/// A label as a string.
+priv fn text_of_label(labels: LabelTable, id: u32) -> str fails { SweepError } {
+    if ams_kernel.utf8_flaw(labels.label(id)) is .Some(flaw) { fail sweep_failure("a label is not UTF-8: $flaw") }
+    std.text.from_utf8_lossy(labels.label(id))
+}
+
+priv fn texts_of_labels(labels: LabelTable, ids: [u32]) -> Vec<str> fails { SweepError } {
+    let out: Vec<str> = Vec.with_capacity(ids.len())
+    for id in ids { out.push(text_of_label(labels, id)?) }
+    out
+}
+
+/// A changed window's witness: its cost in code points, and where its labels lie among those of the others of its cell change.
+@derive(Copy)
+priv struct RankedWitness {
+    cost: u64,
+    start: u32,
+    end: u32,
+    window: u32,
+}
+
+/// Compares two lists of labels by their bytes, label by label, a list that ends first being the lesser.
+priv fn compare_labels(ranks: [u32], a: [u32], b: [u32]) -> Ordering {
+    for at in 0..std.num.min(a.len(), b.len()) { if a[at] != b[at] { return ranks[a[at]].cmp(ranks[b[at]]) } }
+    a.len().cmp(b.len())
+}
+
+/// Makes the cell changes of the changed windows, and their witnesses, once the graph is solved.
+priv fn WindowWalk.cells(mut walk: WindowWalk) -> Vec<WindowCell> fails { SweepError } {
+    let ranks = walk.graph.labels.ranks()
+    let order: Vec<u32> = Vec.with_capacity(walk.changed.len())
+    for at in 0..walk.changed.len() { order.push(at.to_u32()) }
+    order.sort_by() { a, b => compare_labels(ranks, change_key(walk.changed.at(a.to_u64())), change_key(walk.changed.at(b.to_u64()))) }
+    let out: Vec<WindowCell> = []
+    let first: u64 = 0
+    while first < order.len() {
+        let key = change_key(walk.changed.at(order[first].to_u64()))
+        let last = first + 1
+        while last < order.len() && change_key(walk.changed.at(order[last].to_u64())) == key { last += 1 }
+        out.push(walk.cell(ranks, key, order[first..last])?)
+        first = last
+    }
+    out
+}
+
+priv fn change_key(window: ChangedWindow) -> [u32; 3] { [window.slot(0), window.old(), window.new()] }
+
+/// Makes one cell change of the windows that make it, which are places among the changed ones, in the order they were met.
+priv fn WindowWalk.cell(walk: WindowWalk, ranks: [u32], key: [u32; 3], windows: [u32]) -> WindowCell fails { SweepError } {
+    let labels = walk.graph.labels
+    let edge = labels.find(std.bytes.of_str(EDGE_LABEL)) ?? NO_STATE
+    let empty = labels.find(std.bytes.of_str(NA_LABEL)) ?? NO_STATE
+    let any = labels.find(std.bytes.of_str(ANY_LABEL)) ?? NO_STATE
+    let spelled: Vec<u32> = []
+    let ranked: Vec<RankedWitness> = []
+    let path: Vec<u32> = []
+    for window in windows {
+        let slots = walk.changed.at(window.to_u64()).slots()
+        let .Some(before) = walk.graph.prefix(slots[1], slots[0], mut path) else { continue }
+        let start = spelled.len()
+        spelled.append_copy(path)
+        spelled.push(slots[0])
+        let cost = before + walk.graph.letters[slots[0]]
+        for at in 2..6 {
+            if slots[at] == edge || slots[at] == empty || slots[at] == any { break }
+            spelled.push(slots[at])
+            cost += walk.graph.letters[slots[at]]
+        }
+        for at in start..spelled.len() { let _ = text_of_label(labels, spelled[at])? }
+        ranked.push(RankedWitness { cost, start: start.to_u32(), end: spelled.len().to_u32(), window })
+    }
+    ranked.sort_by() { a, b =>
+        let by_cost = a.cost.cmp(b.cost)
+        if by_cost != .Equal { by_cost } else {
+            let by_text = compare_labels(ranks, spelled[a.start..a.end], spelled[b.start..b.end])
+            if by_text != .Equal { by_text } else { compare_labels(ranks, walk.changed.at(a.window.to_u64()).slots(), walk.changed.at(b.window.to_u64()).slots()) }
+        }
+    }
+    let example = windows[0]
+    if ranked.is_empty() {
+        for window in windows { if compare_labels(ranks, walk.changed.at(window.to_u64()).slots(), walk.changed.at(example.to_u64()).slots()) == .Less { example = window } }
+    } else {
+        example = ranked[0].window
+    }
+    let chosen: Vec<RankedWitness> = []
+    for witness in ranked {
+        if chosen.len() == WITNESS_WINDOWS { break }
+        let known = false
+        for other in chosen { known = known || spelled[other.start..other.end] == spelled[witness.start..witness.end] }
+        if !known { chosen.push(witness) }
+    }
+    let input = text_of_label(labels, key[0])?
+    let old = text_of_label(labels, key[1])?
+    let new = text_of_label(labels, key[2])?
+    let find = WindowCell { input: move input, old: move old, new: move new, windows: windows.len(), example: texts_of_labels(labels, walk.changed.at(example.to_u64()).slots())?, witnesses: [] }
+    for witness in chosen { find.witnesses.push(texts_of_labels(labels, spelled[witness.start..witness.end])?) }
+    find
+}
+
+/// Adds the deep classes that an output's head line defines.
+priv fn TokenClasses.read(mut classes: TokenClasses, output: WindowsOutput) fails { SweepError } {
+    let line = output.head_line()?
+    classes.read_line(line[WINDOWS_MARKER.len()..].to_vec()) catch { SweepError { message } => fail sweep_failure("the head line does not read: $message") }
+}
+
+/// Reads a head line's payload for its `deep_classes`, a list of names each with its members, or null.
+pub fn TokenClasses.read_line(mut classes: TokenClasses, move payload: Vec<u8>) fails { SweepError } {
+    let (r, s) = JsonStream.of_bytes(move payload)
+    let keys: Vec<str> = []
+    let key = ""
+    let found: Vec<(str, Vec<str>)> = []
+    r.open_map(s, "an object")?
+    let first = true
+    while r.next_key(s, mut first, mut key)? {
+        if keys.contains(key) { fail r.refuse_map(s, "holds ${ams_kernel.debug_str(key)} twice") }
+        r.colon(s)?
+        if key == "deep_classes" { if !r.is_null(s)? { read_classes(mut r, s, mut found)? } } else { r.skip(s)? }
+        keys.push(key.clone())
+    }
+    r.close_map(s)?
+    r.finish(s)?
+    for class in found { classes.define(class.0, class.1) }
+}
+
+priv fn read_classes(mut r: JsonStream, s: str, mut found: Vec<(str, Vec<str>)>) fails { SweepError } {
+    r.open_list(s, "a sequence")?
+    let first = true
+    while r.more(s, mut first)? {
+        r.open_list(s, "a tuple of size 2")?
+        let first_field = true
+        let name = ""
+        let members: Vec<str> = []
+        for field in 0..2 {
+            if !r.more(s, mut first_field)? { fail r.refuse_list(s, "invalid length $field, expected a tuple of size 2") }
+            if field == 0 {
+                r.read_text(s, "a string", mut name)?
+                continue
+            }
+            r.open_list(s, "a sequence")?
+            let first_member = true
+            while r.more(s, mut first_member)? {
+                let member = ""
+                r.read_text(s, "a string", mut member)?
+                members.push(move member)
+            }
+            r.close_list(s)?
+        }
+        r.close_list(s)?
+        found.push((move name, move members))
+    }
+    r.close_list(s)?
+}
+
+/// The deep classes that either output defines, and each side's reading of its rows where they are projected onto a combination, the snapshot's first. Where both outputs define one class, the build's members take the place of the snapshot's.
+priv fn classes_of(old: WindowsOutput, new: WindowsOutput, under: Option<Combination>) -> (Vec<ProjectedSide>, TokenClasses) fails { SweepError } {
+    let classes = TokenClasses.new()
+    classes.read(old)?
+    if under is .Some(combination) {
+        let built = TokenClasses.new()
+        built.read(new)?
+        return project_sides(combination, [move classes, move built])
+    }
+    classes.read(new)?
+    ([], move classes)
+}
+
+/// Diffs a configuration's windows output in a snapshot's `windows` directory against the one in a build directory, and makes the witnesses of each cell change.
+pub fn diff_windows(old_directory: str, new_directory: str, config: str) -> WindowDiff needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { SweepError } {
+    let started = std.sys.Clock.now()
+    let walk = walk_outputs(old_directory, new_directory, config, .None, ChangedWindows.new())?
+    walk.graph.solve(walk.classes)
+    let cells = walk.cells()?
+    WindowDiff { config: config.clone(), groups: walk.groups, differing: walk.differing, one_sided: walk.one_sided, windows: walk.changed.len(), cells: move cells, seconds: (std.sys.Clock.now() - started).to_f64() / 1e9 }
+}
+
+/// Walks the windows outputs in two directories together, each side's rows projected onto the combination `under` where there is one, and gathers the changed windows in `changed`, which holds none.
+priv fn walk_outputs(old_directory: str, new_directory: str, config: str, under: Option<Combination>, move changed: ChangedWindows) -> WindowWalk needs { std.sys.Fs, std.tasks.Tasks } fails { SweepError } {
+    let old = WindowsOutput.open(old_directory, config)?
+    let opened = try WindowsOutput.open(new_directory, config)
+    let new = match move opened {
+        .Ok(output) => output,
+        .Err(error) => {
+            old.close()
+            fail move error
+        },
+    }
+    let read = try classes_of(old, new, under)
+    let old_side = GroupSide.of(move old)
+    let new_side = GroupSide.of(move new)
+    let (sides, classes) = match move read {
+        .Ok(made) => made,
+        .Err(error) => {
+            old_side.close()
+            new_side.close()
+            fail move error
+        },
+    }
+    let new_rows = (try sides.pop()).ok()
+    let old_rows = (try sides.pop()).ok()
+    let walk = WindowWalk { graph: WitnessGraph.new(), classes: move classes, changed: move changed, groups: 0, differing: 0, one_sided: 0 }
+    let walked = scope {
+        let old_reader = fork { old_side.read(old_rows) }
+        let new_reader = fork { new_side.read(new_rows) }
+        let walked = try walk.run(old_side, new_side)
+        std.sync.Channel.close(old_side.batches)
+        std.sync.Channel.close(new_side.batches)
+        std.tasks.Task.join_ok(move old_reader)
+        std.tasks.Task.join_ok(move new_reader)
+        walked
+    }
+    old_side.close()
+    new_side.close()
+    walked?
+    walk
+}

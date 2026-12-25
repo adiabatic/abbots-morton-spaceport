@@ -1,4 +1,4 @@
-"""The glyph records a build compiles, minted in Python for what works on them outside a build: the review server's kern routes (`engine/review/kern_routes.py`), which try a kern edit over the build's tables before any build does, and the tests that compile a fixture. A build mints them in the build crate (`engine/build-rs/src/mint.rs`), which engine/test_glyph_chain_exec.py holds these functions to."""
+"""The glyph records a build compiles, minted in Python for what works on them outside a build: the review server's kern routes (`engine/review/kern_routes.py`), which try a kern edit over the build's tables before any build does, and the tests that compile a fixture. A build mints them in `ams-build` (`engine/build-blood/mint.blood`), which engine/test_glyph_chain_exec.py holds these functions to."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def marker_states(rune_name: str, features: tuple[str, ...]) -> dict[str, frozen
 def mint_cell_glyphs(
     spec: ResolvedSpec, tables: Mapping[str, DecisionTable | tuple[DecisionTable, ...]]
 ) -> dict[CellId, GlyphRecord]:
-    """Return the glyph record of every settled cell the tables reach whose rune the spec models, named by its cell label, in label order, as the build crate mints them for the build (`engine/build-rs/src/mint.rs`, which engine/test_glyph_chain_exec.py holds these minting functions to)."""
+    """Return the glyph record of every settled cell the tables reach whose rune the spec models, named by its cell label, in label order, as `ams-build` mints them for the build (`engine/build-blood/mint.blood`, which engine/test_glyph_chain_exec.py holds these minting functions to)."""
     cells: set[CellId] = set()
     for entry in tables.values():
         decision = entry[0] if isinstance(entry, (tuple, list)) else entry

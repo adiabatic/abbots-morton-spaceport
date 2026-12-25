@@ -1,0 +1,147 @@
+// The tests of the two gzip readers, the whole member's and the part's.
+namespace ams_build
+
+/// A member of `text` with this name in its header, as [`GzipWriter`] writes it.
+priv fn packed_text(directory: str, text: str, name: str) -> Vec<u8> needs { std.sys.Host, ams_sweep.Posix } {
+    let path = ams_sweep.path_in(directory, "packed")
+    let _ = try remove_if_there(path)
+    let done = try {
+        let fd = create_new_file(path)?
+        let writer = GzipWriter.start(fd, name)?
+        writer.write(std.bytes.of_str(text))?
+        let sha256 = writer.finish()?
+        close_file(fd)
+        (sha256, writer.size)
+    }
+    let .Ok(told) = done else { assert false }
+    let read = try read_part_file(path)
+    let .Ok(bytes) = move read else { assert false }
+    assert told.0 == ams_kernel.sha256_hex(bytes) && told.1 == bytes.len()
+    bytes
+}
+
+/// What a whole member unpacks to, or its refusal.
+priv fn whole_member(packed: [u8]) -> str {
+    let read = try unpack_member(packed)
+    match move read {
+        .Ok(bytes) => std.text.from_utf8_lossy(bytes),
+        .Err(error) => error.message.clone(),
+    }
+}
+
+/// What the part reader makes of a file of these bytes: what it unpacks, and after it a refusal, if it ends in one.
+priv fn read_as_part(directory: str, bytes: [u8]) -> str needs { std.sys.Host, ams_sweep.Posix } {
+    let path = ams_sweep.path_in(directory, "part")
+    let _ = try remove_if_there(path)
+    let made = try create_new_file(path)
+    let .Ok(fd) = made else { assert false }
+    let wrote = try write_staged(path, fd, bytes)
+    assert wrote.is_ok()
+    let opened = try open_part_file(path)
+    let .Ok(file) = opened else { assert false }
+    let reader = GzipPartReader.new(file.0)
+    let out = std.bytes.Bytes.new()
+    loop {
+        let more = try reader.fill()
+        match more {
+            .Ok(any) => {
+                if !any { break }
+                out.push_bytes(reader.held())
+                let count = reader.held().len()
+                reader.consume(count)
+            },
+            .Err(error) => {
+                out.push_str("!${error.message}")
+                break
+            },
+        }
+    }
+    close_file(file.0)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+test "a member unpacks to what went in, and its header names what gzip would name" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-gzip")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let long = ""
+        for number in 0..40_000 { long.push("row ${number * 7919 % 10_007}\tqsTea\n") }
+        for text in ["", "one\n", long] {
+            assert whole_member(packed_text(root, text, "")) == text
+            assert read_as_part(root, packed_text(root, text, "")) == text
+            assert read_as_part(root, packed_text(root, text, "dir/windows.tsv.gz.0.1.delta")) == text
+        }
+        let named = packed_text(root, "", "dir/r\u{e9}s.gz")
+        assert std.bytes.eq(named[0..14], [0x1Fu8, 0x8B, 8, 8, 0, 0, 0, 0, 4, 0xFF, 'r', 0xE9, 's', 0])
+        assert std.bytes.eq(packed_text(root, "", "\u{2014}.gz")[0..10], [0x1Fu8, 0x8B, 8, 0, 0, 0, 0, 0, 4, 0xFF])
+        assert whole_member(named) == "the gzip member's header sets the flags 0x08, where the writer sets none"
+    }
+}
+
+test "a member that no writer makes is refused in either reader's words" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-gzip")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let good = packed_text(root, "one\ntwo\n", "")
+        let size = good.len()
+        assert whole_member([]) == "an empty file is not gzip" && read_as_part(root, []) == "!an empty file is not gzip"
+        assert whole_member(good[0..9]) == "the gzip member ends inside its header" && read_as_part(root, good[0..9]) == "!the gzip member ends inside its header"
+        assert whole_member(good[0..17]) == "the gzip member ends before its trailer"
+        assert read_as_part(root, good[0..size - 1]) == "!the gzip member ends before its trailer"
+        assert read_as_part(root, good[0..12]).ends_with("!the gzip member's deflate stream is truncated")
+        let longer = good.clone()
+        longer.push(0)
+        assert whole_member(longer).starts_with("1 bytes follow the gzip member's deflate stream")
+        assert read_as_part(root, longer) == "!bytes follow the gzip member, where the writer writes one member and nothing after it"
+        for (at, whole, part) in [
+            (0u64, "not gzip: the magic bytes are not 1f 8b", "!not gzip: the magic bytes are not 1f 8b"),
+            (2, "the gzip member's compression method is 9, not deflate", "!the gzip member's compression method is not deflate"),
+            (size - 8, "the gzip member's CRC-32 is not its trailer's", "!the gzip member's CRC-32 is not its trailer's"),
+            (size - 4, "the gzip member's length is not its trailer's", "!the gzip member's length is not its trailer's"),
+        ] {
+            let bad = good.clone()
+            bad[at] = bad[at] ^ 1
+            assert whole_member(bad) == whole && read_as_part(root, bad) == part
+        }
+        let wrong = good.clone()
+        wrong[10] = 0x07
+        assert whole_member(wrong) == "the gzip member's deflate stream does not inflate (Failed)"
+        assert read_as_part(root, wrong) == "!the gzip member's deflate stream does not inflate (Data)"
+    }
+}
+
+test "a part's reader takes the optional header fields and its lines within a limit" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-gzip")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let good = packed_text(root, "one\ntwo\nthree", "")
+        let fields = std.bytes.Bytes.new()
+        fields.push_bytes([0x1Fu8, 0x8B, 8, 0x1E, 0, 0, 0, 0, 4, 0xFF, 2, 0, 'x', 'y', 'n', 0, 'c', 0, 1, 2])
+        fields.push_bytes(good[10..])
+        assert read_as_part(root, fields.view_of()) == "one\ntwo\nthree"
+        let opened = try open_part_file(ams_sweep.path_in(root, "part"))
+        let .Ok(file) = opened else { assert false }
+        let reader = GzipPartReader.new(file.0)
+        assert std.text.from_utf8_lossy(reader.read_line(100)?) == "one\n" && std.text.from_utf8_lossy(reader.read_line(2)?) == "tw"
+        assert std.text.from_utf8_lossy(reader.read_exactly(2)?) == "o\n" && std.text.from_utf8_lossy(reader.read_line(100)?) == "three" && reader.read_line(100)?.is_empty()
+        close_file(file.0)
+    }
+}
+
+test "a member whose stream stops before its trailer is refused" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-gzip")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let good = packed_text(dir.path(), "one\ntwo\n", "")
+        let trailer = good.len() - 8
+        let cut = good[0..trailer - 2].to_vec()
+        cut.push_bytes(good[trailer..])
+        assert whole_member(cut) == "the gzip member's deflate stream is truncated"
+        let two = good.clone()
+        two.push_bytes(good)
+        assert whole_member(two) == "${good.len()} bytes follow the gzip member's deflate stream before its trailer, where the writer writes one member and nothing after it"
+    }
+}

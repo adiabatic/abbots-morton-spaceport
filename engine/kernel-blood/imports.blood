@@ -1,0 +1,286 @@
+// The windows a configuration's table takes from the others before it is folded for the last time: the rows it has taken so far, and the taking in of the ones the others send.
+namespace ams_kernel
+
+/// One row taken from another configuration, in the receiver's labels. `source` is the first configuration that sent it, whose provenance and text it holds, and `live` has the bit of every configuration that sent it, by its place in the build's list.
+pub struct ImportedRow {
+    pub key: Key,
+    pub outcome: u16,
+    pub source: u32,
+    pub live: u64,
+    pub provenance: Vec<str>,
+    pub joint: bool,
+    /// The letters a text needs for the source to reach the row, and the place of the row's input among them; None when none was found.
+    pub chain: Option<(Vec<Token>, u64)>,
+}
+
+/// The rows a configuration has taken from the others, in key order.
+pub struct Imports {
+    pub rows: Vec<ImportedRow>,
+    /// The configuration's own rows that others sent with the same outcome, by the row's place plus one, with the bits of those configurations. An open slot of such a row is read by more configurations than the receiver.
+    priv shared: WordMap<u64>,
+}
+
+pub fn Imports.new() -> Imports { Imports { rows: [], shared: WordMap.new(0) } }
+
+/// What a receiver reads of the configurations that send it rows.
+pub struct Senders {
+    pub grains: Vec<Grain>,
+    pub chains: Vec<Chains>,
+    pub texts: Vec<Texts>,
+}
+
+/// A row on its way: its key as the receiver's ranks, the input and the left in `pair` and the right slots in `rights`, its outcome in the receiver's labels, and where it is in its source.
+@derive(Copy)
+priv struct Arrival {
+    pair: u32,
+    outcome: u16,
+    source: u16,
+    rights: u64,
+    row: u32,
+    /// Its place among all that arrived.
+    order: u32,
+}
+
+/// The ranks of a key's input and left, packed as an [`Arrival`]'s.
+priv fn pair_word(n: LabelOrder, input: u16, left: u16) -> u32 { (n.rank_of(input).to_u32() << 16) | n.rank_of(left).to_u32() }
+
+priv fn key_rights(n: LabelOrder, key: Key) -> u64 { right_word(n, key.right1, key.right2, key.right3, key.right4) }
+
+priv fn unpacked_key(n: LabelOrder, pair: u32, rights: u64) -> Key {
+    let at = labels_of_ranks(n, rights)
+    Key { input: n.label[(pair >> 16).to_u64()], left: n.label[(pair & 0xFFFF).to_u64()], right1: at[0], right2: at[1], right3: at[2], right4: at[3] }
+}
+
+/// The labels of four packed ranks.
+priv fn labels_of_ranks(n: LabelOrder, rights: u64) -> [u16; 4] {
+    [n.label[(rights >> 48)], n.label[((rights >> 32) & 0xFFFF)], n.label[((rights >> 16) & 0xFFFF)], n.label[(rights & 0xFFFF)]]
+}
+
+/// Whether the packed key (`a`, `b`) comes before (`c`, `d`).
+@inline
+priv fn key_before(a: u32, b: u64, c: u32, d: u64) -> bool { a < c || (a == c && b < d) }
+
+/// The place among the imported rows of the first whose key is not before a packed one.
+priv fn Imports.place(held: Imports, n: LabelOrder, pair: u32, rights: u64) -> u64 {
+    let low: u64 = 0
+    let high = held.rows.len()
+    while low < high {
+        let mid = low + (high - low) / 2
+        let key = held.rows[mid].key
+        if key_before(pair_word(n, key.input, key.left), key_rights(n, key), pair, rights) { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+/// The run of the imported rows of one input.
+pub fn Imports.of_input(held: Imports, n: LabelOrder, input: u16) -> (u64, u64) {
+    let rank = n.rank_of(input).to_u32()
+    let first = held.place(n, rank << 16, 0)
+    let last = first
+    while last < held.rows.len() && held.rows[last].key.input == input { last += 1 }
+    (first, last)
+}
+
+/// A window with the configurations that keep it live, a bit for each.
+@derive(Copy)
+pub struct LiveKey {
+    pub key: Key,
+    pub configs: u64,
+}
+
+/// The lowest bit of some, as a configuration's place.
+priv fn lowest_config(bits: u64) -> u64 {
+    let at: u64 = 0
+    while ((bits >> at) & 1) == 0 { at += 1 }
+    at
+}
+
+/// Two configurations that keep a common window live, the first through `one` and the second through `other`, two rows of one input and one left in the receiver's labels; None when the rows have no common window. They have one when they agree on every slot both carry, up to the first either leaves open, and some configuration of the open row can spell every label the other carries from there on.
+///
+/// A letter's glyph under other sets is no continuation of an open slot: the open row's configuration renames that letter before it settles anything, so its texts never hold the glyph.
+///
+/// Every label a configuration of the open row can spell counts as a continuation, even one that no text of its brings there, as it does in the walk of the shipped order (`shipped_order.blood`). Counting fewer here alone would only move the error to that walk, which runs after the tables are built and names the fault less directly. Counting fewer in both would need the labels each source reaches behind each open slot, worked out while the build holds every configuration's rows.
+pub fn overlapping(labels: CommonLabels, receiver: u64, n: LabelOrder, one: LiveKey, other: LiveKey) -> Option<(u64, u64)> {
+    let a: [u16; 4] = [one.key.right1, one.key.right2, one.key.right3, one.key.right4]
+    let b: [u16; 4] = [other.key.right1, other.key.right2, other.key.right3, other.key.right4]
+    let a_end = open_look(n, one.key)
+    let b_end = open_look(n, other.key)
+    let end = std.num.min(a_end, b_end)
+    for at in 0..end { if a[at] != b[at] { return .None } }
+    let first = one.configs
+    for at in end..b_end { first &= labels.carried[labels.of_own[receiver][b[at].to_u64()].to_u64()] }
+    let second = other.configs
+    for at in end..a_end { second &= labels.carried[labels.of_own[receiver][a[at].to_u64()].to_u64()] }
+    if first == 0 || second == 0 { .None } else { .Some((lowest_config(first), lowest_config(second))) }
+}
+
+/// The runs of own rows that agree with a key on every slot both carry: the rows that stop at an earlier slot after agreeing with it up to there, and those that carry every slot it carries.
+priv fn Grain.agreeing(g: Grain, key: Key, mut out: Vec<(u32, u32)>) {
+    let n: view LabelOrder = g.order
+    out.clear()
+    let open = open_look(n, key)
+    if open == 0 {
+        // No first slot is named, so the rows are those of the whole left.
+        for at in 0..g.product.bases.len() { if g.product.bases[at].input == key.input && g.product.bases[at].left == key.left { out.push((g.starts[at], g.starts[at + 1])) } }
+        return
+    }
+    let .Some(base) = g.find_base(key.input, key.left, key.right1) else { return }
+    let slots: [u16; 4] = [key.right1, key.right2, key.right3, key.right4]
+    let span = (g.starts[base.to_u64()], g.starts[base.to_u64() + 1])
+    for look in 1..open {
+        if !n.is_boundary(slots[look - 1]) {
+            let shallow = g.narrow(span.0, span.1, look.to_u32() + 1, n.na)
+            if shallow.0 < shallow.1 { out.push(shallow) }
+        }
+        span = g.narrow(span.0, span.1, look.to_u32() + 1, slots[look])
+    }
+    if span.0 < span.1 { out.push(span) }
+}
+
+/// The rows a receiver has to take a side on, one for each key that arrived, with the configurations that sent it.
+@derive(Copy)
+priv struct Taken {
+    first: Arrival,
+    live: u64,
+}
+
+/// Puts what the sources sent in key order, each key once. A key two sources give two outcomes is an error, the first such in the order the rows arrived.
+priv fn gathered(s: Spellings, receiver: u64, n: LabelOrder, pool: LabelPool, move arrived: Vec<Arrival>) -> Vec<Taken> fails { SettleError } {
+    arrived.sort_by() { a, b =>
+        if a.pair != b.pair { return a.pair.cmp(b.pair) }
+        if a.rights != b.rights { return a.rights.cmp(b.rights) }
+        a.order.cmp(b.order)
+    }
+    let out: Vec<Taken> = []
+    let clash: Option<(Arrival, Arrival)> = .None
+    for row in arrived {
+        let count = out.len()
+        if count == 0 || out[count - 1].first.pair != row.pair || out[count - 1].first.rights != row.rights {
+            out.push(Taken { first: row, live: 1u64 << row.source.to_u64() })
+            continue
+        }
+        if out[count - 1].first.outcome == row.outcome {
+            out[count - 1].live |= 1u64 << row.source.to_u64()
+            continue
+        }
+        let earlier = if clash is .Some(held) { row.order < held.1.order } else { true }
+        if earlier { clash = .Some((out[count - 1].first, row)) }
+    }
+    if clash is .Some(rows) {
+        let key = unpacked_key(n, rows.0.pair, rows.0.rights)
+        fail plain_error("${s.tokens[receiver]}: the window ${key_repr(pool.spelled(key.list()))} settles to ${pool.text(rows.0.outcome)} under ${s.tokens[rows.0.source.to_u64()]} and to ${pool.text(rows.1.outcome)} under ${s.tokens[rows.1.source.to_u64()]}; one shipped lookup cannot give both")
+    }
+    out
+}
+
+/// Requires two rows with a common window to settle alike, since one lookup cannot answer it both ways. `sent` is the row that arrived.
+priv fn require_agreement(s: Spellings, labels: CommonLabels, receiver: u64, n: LabelOrder, pool: LabelPool, sent: LiveKey, outcome: u16, held: LiveKey, held_outcome: u16) fails { SettleError } {
+    if outcome == held_outcome { return }
+    let .Some(both) = overlapping(labels, receiver, n, sent, held) else { return }
+    fail plain_error("${s.tokens[receiver]}: the window ${key_repr(pool.spelled(sent.key.list()))} settles to ${pool.text(outcome)} under ${s.tokens[both.0]}, but ${key_repr(pool.spelled(held.key.list()))} settles to ${pool.text(held_outcome)} under ${s.tokens[both.1]}, and the two overlap; one shipped lookup cannot give both")
+}
+
+/// Takes in what each source sent `receiver`, `sent` holding each source's rows by its place, and answers the inputs that gained a row, in key order. A row the receiver has with the same outcome, its own or one it took before, adds only the configurations that keep it live.
+pub fn Imports.absorb(mut held: Imports, index: Index, s: Spellings, labels: CommonLabels, from: Senders, receiver: u64, sent: [Vec<u32>]) -> Vec<u16> fails { SettleError } {
+    let own: view Grain = from.grains[receiver]
+    let n: view LabelOrder = own.order
+    let pool: view LabelPool = own.product.labels
+    let arrived: Vec<Arrival> = []
+    for source in 0..sent.len() {
+        if sent[source].is_empty() { continue }
+        let g: view Grain = from.grains[source]
+        // The receiver's rank of each of the source's labels.
+        let ranks: Vec<u16> = Vec.with_capacity(labels.of_own[source].len())
+        for common in labels.of_own[source] { ranks.push(if common == NO_LABEL { 0 } else { n.rank_of(labels.own[receiver][common.to_u64()]) }) }
+        for row in sent[source] {
+            let key = g.key(row)
+            let pair = (ranks[key.input.to_u64()].to_u32() << 16) | ranks[key.left.to_u64()].to_u32()
+            let rights = (ranks[key.right1.to_u64()].to_u64() << 48) | (ranks[key.right2.to_u64()].to_u64() << 32) | (ranks[key.right3.to_u64()].to_u64() << 16) | ranks[key.right4.to_u64()].to_u64()
+            let outcome = labels.own[receiver][labels.outcome(source, key.input, g.outcome(row)).to_u64()]
+            arrived.push(Arrival { pair, outcome, source: two_bytes(source.to_u32()), rights, row, order: arrived.len().to_u32() })
+        }
+    }
+    if arrived.is_empty() { return [] }
+    let accepted: Vec<Taken> = []
+    // The first accepted row with the input and left of the row at hand.
+    let pair_start: u64 = 0
+    let spans: Vec<(u32, u32)> = []
+    for taken in gathered(s, receiver, n, pool, move arrived)? {
+        let row = taken.first
+        let key = unpacked_key(n, row.pair, row.rights)
+        if pair_start < accepted.len() && accepted[pair_start].first.pair != row.pair { pair_start = accepted.len() }
+        let live = LiveKey { key, configs: taken.live }
+        let at = held.place(n, row.pair, row.rights)
+        let known = at < held.rows.len() && held.rows[at].key == key
+        if known && held.rows[at].outcome == row.outcome && (held.rows[at].live | taken.live) == held.rows[at].live { continue }
+        own.agreeing(key, mut spans)
+        for span in spans {
+            for mine in span.0..span.1 {
+                let outcome = own.outcome(mine)
+                if outcome != row.outcome {
+                    let others = held.shared.get(mine.to_u64() + 1) ?? 0
+                    require_agreement(s, labels, receiver, n, pool, live, row.outcome, LiveKey { key: own.key(mine), configs: (1u64 << receiver) | others }, outcome)?
+                }
+            }
+        }
+        let other = held.place(n, row.pair, 0)
+        while other < held.rows.len() && held.rows[other].key.input == key.input && held.rows[other].key.left == key.left {
+            require_agreement(s, labels, receiver, n, pool, live, row.outcome, LiveKey { key: held.rows[other].key, configs: held.rows[other].live }, held.rows[other].outcome)?
+            other += 1
+        }
+        for place in pair_start..accepted.len() {
+            let before = accepted[place].first
+            require_agreement(s, labels, receiver, n, pool, live, row.outcome, LiveKey { key: unpacked_key(n, before.pair, before.rights), configs: accepted[place].live }, before.outcome)?
+        }
+        if own.find(key) is .Some(mine) {
+            held.shared.put(mine.to_u64() + 1, (held.shared.get(mine.to_u64() + 1) ?? 0) | taken.live)
+        } else if known {
+            held.rows[at].live |= taken.live
+        } else {
+            accepted.push(taken)
+        }
+    }
+    let gained: Vec<u16> = []
+    for taken in accepted {
+        let row = taken.first
+        let source = row.source.to_u64()
+        let g: view Grain = from.grains[source]
+        let key = unpacked_key(n, row.pair, row.rights)
+        if gained.is_empty() || gained[gained.len() - 1] != key.input { gained.push(key.input) }
+        let provenance = g.provenance(index, row.row)
+        provenance.push("window live in ${s.tokens[source]}")
+        let chain: Option<(Vec<Token>, u64)> = .None
+        if from.texts[source].lead(g, from.chains[source], row.row) is .Some(lead) { chain = .Some((lead.tokens.clone(), lead.position)) }
+        held.rows.push(ImportedRow { key, outcome: row.outcome, source: row.source.to_u32(), live: taken.live, provenance, joint: g.deep[row.row.to_u64()].joint(), chain })
+    }
+    held.rows.sort_by() { a, b =>
+        let one = pair_word(n, a.key.input, a.key.left)
+        let two = pair_word(n, b.key.input, b.key.left)
+        if one != two { one.cmp(two) } else { key_rights(n, a.key).cmp(key_rights(n, b.key)) }
+    }
+    gained
+}
+
+/// For each rule, up to [`ROW_CAP`] of the imported rows that match it first, in key order. An imported row whose first match gives another outcome is an error that names the configuration it is live in.
+pub fn imported_first_rows(table: RuleTable, imports: [ImportedRow], tokens: [str]) -> Vec<Vec<u32>> fails { SettleError } {
+    let out: Vec<Vec<u32>> = Vec.with_capacity(table.rules.len())
+    for _ in table.rules { out.push([]) }
+    if imports.is_empty() { return out }
+    let by = table.by_input()
+    let mismatches: u64 = 0
+    let named: Vec<str> = []
+    for at in 0..imports.len() {
+        let row: view ImportedRow = imports[at]
+        let key = row.key.rule_list()
+        let matched = table.first_match(by, key)
+        let predicted = if matched is .Some(rule) { row_label(table.rules[rule].outcome) } else { row.key.input }
+        if predicted != row.outcome {
+            mismatches += 1
+            if named.len() < NAMED_MISMATCHES { named.push("${key_repr(table.labels.rule_spelled(key))}: live in ${tokens[row.source.to_u64()]}, which settles it to ${table.labels.text(row.outcome)}, rules say ${table.labels.text(predicted)}") }
+            continue
+        }
+        if matched is .Some(rule) { if out[rule].len() < ROW_CAP { out[rule].push(at.to_u32()) } }
+    }
+    if mismatches > 0 { fail plain_error("$mismatches first-match-wins replay mismatches on imported windows: ${std.text.join(named, "; ")}") }
+    out
+}

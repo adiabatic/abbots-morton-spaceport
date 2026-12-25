@@ -1,0 +1,691 @@
+// The combinations of the stylistic sets that have no settlement table of their own, and what the review reads for them in the table for every combination ([`ams_kernel.EVERY_SET`]). The font's rules are that table's, so an edit can change what a text settles to under a combination while every settled configuration's table stays as it was.
+//
+// **The combinations** are the subsets, of two sets or more, of the sets that give some letter a copy and are on in some settled configuration, less the subsets that are settled configurations themselves. The fewest sets come first, and those of one size are in name order. A combination has groups of letters: for each of its sets, the letters that set renames on either side. Two sets with the same letters make one group, and a group that holds every letter of another is left out. A text that lacks a letter of some group shapes as it does without that group's sets, so it belongs to a smaller combination or to a settled configuration.
+//
+// **The two sides' names.** The table names a letter with the sets it is under, such as `qsTea@ss03` for ·Tea with ss03 on and ss05 off. An edit that gives a letter a set, or takes one from it, changes the letter's names. The build's names come from its spec, and the snapshot's from the rules of its own table. A combination takes a row of either table by either side's name.
+//
+// **What a row says.** Its input and lookaheads name letters with their sets, and its backtrack and outcome without. A row belongs to a combination that picks its input and a member of each of its lookaheads. It says only where to look: what a text shows comes from shaping it.
+//
+// **Beneath a combination** are the settled configurations and the smaller combinations whose sets are some of its sets. A change that a text shows under a combination is the combination's own where none of these shows the same change at the same place of the same text.
+namespace ams_sweep
+
+/// Each letter some set gives a copy, with those sets in name order. The letters are in name order too.
+@derive(Eq)
+pub struct Markers { pub entries: Vec<(str, Vec<str>)> }
+
+/// The markers with these letters, which may come in any order.
+pub fn Markers.of(entries: [(str, Vec<str>)]) -> Markers {
+    let out: Vec<(str, Vec<str>)> = []
+    for entry in entries { out.push((entry.0.clone(), entry.1.clone())) }
+    out.sort_by() { a, b => a.0.cmp(b.0) }
+    Markers { entries: out }
+}
+
+/// The markers of the build's spec.
+pub fn markers_of_spec(index: ams_kernel.Index) -> Markers {
+    let entries: Vec<(str, Vec<str>)> = []
+    for marker in ams_kernel.marker_features(index) { entries.push((index.resolve(marker.rune).to_owned(), ams_kernel.texts_of(index, marker.sets))) }
+    Markers.of(entries)
+}
+
+/// The place of a rune, or none for a letter no set renames.
+priv fn Markers.find(m: Markers, rune: str) -> Option<u64> {
+    let low: u64 = 0
+    let high = m.entries.len()
+    while low < high {
+        let middle = (low + high) / 2
+        match m.entries[middle].0.cmp(rune) {
+            .Equal => { return .Some(middle) },
+            .Less => { low = middle + 1 },
+            .Greater => { high = middle },
+        }
+    }
+    .None
+}
+
+/// A label's name, which ends at its first dot.
+priv fn named_part(label: str) -> view str from { label } { label[0..std.bytes.find_byte(label, 0, label.len(), '.')] }
+
+/// The markers of the build that a table for every combination is of. Such a table has rules for each name of a letter, so the sets that its inputs' names hold are the sets that rename the letter. A letter that lacks the name for some choice of its sets is refused, since the table then does not say what the letter is under every combination.
+pub fn markers_of_table(table: str) -> Markers fails { SweepError } {
+    let known: Set<str> = Set.new()
+    let names: Vec<str> = []
+    let last = ""
+    for (start, end) in table_rows(table) {
+        let input: view str = table[start..std.bytes.find_byte(table, start, end, '\t')]
+        if input == last { continue }
+        last = input.to_owned()
+        let name = named_part(input).to_owned()
+        if std.bytes.find_byte(name, 0, name.len(), '@') < name.len() && known.insert(name.clone()) { names.push(name) }
+    }
+    // By rune, the choices of sets that its names hold.
+    let named: Vec<(str, Vec<str>)> = []
+    names.sort()
+    for name in names {
+        let at = std.bytes.find_byte(name, 0, name.len(), '@')
+        let rune = name[0..at].clone()
+        let choice = name[at + 1..].clone()
+        // A rune's names stand together, since `@` ends each rune.
+        if named.is_empty() || named[named.len() - 1].0 != rune { named.push((rune, [])) }
+        named[named.len() - 1].1.push(choice)
+    }
+    let entries: Vec<(str, Vec<str>)> = []
+    for (rune, choices) in named {
+        let own: Vec<str> = []
+        for choice in choices { for set in choice.split("_") { own.push(set.clone()) } }
+        own.sort()
+        own.dedup()
+        if own.len() > 32 || choices.len() + 1 != 1u64 << own.len() {
+            fail sweep_failure("its rules name $rune under ${plural(choices.len(), "choice of sets", "choices of sets")}, which are not all the ways to turn ${std.text.join(own, ", ")} on")
+        }
+        entries.push((rune.clone(), own))
+    }
+    Markers.of(entries)
+}
+
+/// The sets that a configuration's name says are on.
+priv fn sets_named(config: str) -> Vec<str> { if config == "default" { [] } else { config.split("+") } }
+
+/// The name a table gives a rune that the sets `own` rename, with the sets `on`.
+priv fn name_under(rune: str, own: [str], on: [str]) -> str {
+    let held: Vec<str> = []
+    for set in own { if is_one_of(set, on) { held.push(set.clone()) } }
+    ams_kernel.copy_label(rune, held)
+}
+
+/// One combination of the stylistic sets that has no settlement table of its own.
+pub struct Combination {
+    /// Its sets' names in order with `+` between them.
+    pub config: str,
+    /// The code points of each of its groups of letters, ascending.
+    pub groups: Vec<Vec<u32>>,
+    /// The configurations beneath it, the fewest sets first.
+    pub beneath: Vec<str>,
+    /// The place in the lists below of each letter that some set renames in either table.
+    priv places: Map<str, u32>,
+    /// The name that the snapshot's table gives the letter under the combination, and the name the build's does.
+    priv names: Vec<[str; 2]>,
+    /// Which groups the letter is in, a bit a group.
+    priv reads: Vec<u32>,
+    /// The sets that rename the letter in the build's table.
+    priv built: Vec<Vec<str>>,
+}
+
+/// Every subset of two or more of some sets, which are in name order: the smaller first, and those of one size in name order.
+priv fn combined_sets(sets: [str]) -> Vec<Vec<str>> {
+    let found: Vec<Vec<str>> = []
+    for bits in 0u64..1u64 << sets.len() {
+        if bits.popcount() < 2 { continue }
+        let on: Vec<str> = []
+        for at in 0..sets.len() { if bits >> at & 1 == 1 { on.push(sets[at].clone()) } }
+        found.push(on)
+    }
+    found.sort_by() { a, b => if a.len() != b.len() { a.len().cmp(b.len()) } else { compare_names(a, b) } }
+    found
+}
+
+priv fn compare_names(a: [str], b: [str]) -> Ordering {
+    for at in 0..a.len() { if a[at] != b[at] { return a[at].cmp(b[at]) } }
+    .Equal
+}
+
+/// The groups of a combination's letters by the letters' places, given the sets that each side gives each letter.
+priv fn renamed_groups(own: [[Vec<str>; 2]], on: [str]) -> Vec<Vec<u64>> {
+    let renaming: Vec<Vec<u64>> = []
+    for set in on {
+        let group: Vec<u64> = []
+        for rune in 0..own.len() { if own[rune][0].contains(set) || own[rune][1].contains(set) { group.push(rune) } }
+        if !renaming.contains(group) { renaming.push(group) }
+    }
+    let out: Vec<Vec<u64>> = []
+    for group in renaming {
+        let implied = false
+        for other in renaming {
+            if other.len() >= group.len() { continue }
+            let within = true
+            for rune in other { within = within && group.contains(rune) }
+            implied = implied || within
+        }
+        if !implied { out.push(group.clone()) }
+    }
+    out
+}
+
+/// Every combination of the sets that give some letter a copy in the snapshot, whose markers are `before`, or in the build, whose markers are `after`.
+pub fn Combination.all(before: Markers, after: Markers, spec: SpecView) -> Vec<Combination> fails { SweepError } {
+    let runes: Vec<str> = []
+    for side in 0..2 { for entry in if side == 0 { before.entries } else { after.entries } { runes.push(entry.0.clone()) } }
+    runes.sort()
+    runes.dedup()
+    let own: Vec<[Vec<str>; 2]> = []
+    let named: Vec<str> = []
+    for rune in runes {
+        let held: [Vec<str>; 2] = [[], []]
+        if before.find(rune) is .Some(at) { held[0] = before.entries[at].1.clone() }
+        if after.find(rune) is .Some(at) { held[1] = after.entries[at].1.clone() }
+        for side in 0..2 { for set in held[side] { named.push(set.clone()) } }
+        own.push(held)
+    }
+    named.sort()
+    named.dedup()
+    let settled: Vec<str> = []
+    for config in SETTLED_CONFIGS { for set in sets_named(config) { settled.push(set.clone()) } }
+    let sets: Vec<str> = []
+    for set in named { if settled.contains(set) { sets.push(set.clone()) } }
+    let shaped: Vec<str> = SETTLED_CONFIGS.to_vec()
+    let found: Vec<Combination> = []
+    for on in combined_sets(sets) {
+        let config = std.text.join(on, "+")
+        if is_one_of(config, SETTLED_CONFIGS) { continue }
+        let one = Combination { config: config.clone(), groups: [], beneath: [], places: Map.new(), names: [], reads: Vec.filled(runes.len(), 0), built: [] }
+        for group in renamed_groups(own, on) {
+            let points: Vec<u32> = []
+            for rune in group {
+                points.append_copy(spec.spelled(runes[rune])?)
+                one.reads[rune] = one.reads[rune] | 1u32 << one.groups.len().to_u32()
+            }
+            points.sort()
+            points.dedup()
+            one.groups.push(points)
+        }
+        for rune in 0..runes.len() {
+            one.places.insert(runes[rune].clone(), rune.to_u32())
+            one.names.push([name_under(runes[rune], own[rune][0], on), name_under(runes[rune], own[rune][1], on)])
+            one.built.push(own[rune][1].clone())
+        }
+        shaped.push(config)
+        found.push(one)
+    }
+    // The settled configurations, and then the combinations, are not in the order of how many sets they have, and `sort_by` keeps the order of those with as many.
+    shaped.sort_by() { a, b => sets_named(a).len().cmp(sets_named(b).len()) }
+    for one in mut found {
+        let sets_on = sets_named(one.config)
+        for config in shaped {
+            let some = sets_named(config)
+            let within = some.len() < sets_on.len()
+            for set in some { within = within && sets_on.contains(set) }
+            if within { one.beneath.push(config.clone()) }
+        }
+    }
+    found
+}
+
+/// The places of the wanted combinations and of every one beneath one of them, in order. The scan gives a smaller combination what a larger one's texts show of its own, so it has to have both.
+pub fn with_smaller(combinations: [Combination], wanted: [bool]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for at in 0..combinations.len() {
+        let kept = wanted[at]
+        for above in 0..combinations.len() { kept = kept || wanted[above] && combinations[above].beneath.contains(combinations[at].config) }
+        if kept { out.push(at) }
+    }
+    out
+}
+
+/// Whether a text under the combination can hold the letter that a label of either side's table names after its backtrack. A label of a letter that no set renames, or of a boundary, is always picked.
+pub fn Combination.picks(c: Combination, label: str) -> bool {
+    let .Some(at) = c.places.lookup(base_label(label)) else { return true }
+    let name = named_part(label)
+    c.names[at][0] == name || c.names[at][1] == name
+}
+
+/// Whether both tables name every letter alike under the combination, so that their labels compare as they stand.
+pub fn Combination.named_alike(c: Combination) -> bool {
+    for name in c.names { if name[0] != name[1] { return false } }
+    true
+}
+
+/// A label of the snapshot's table, side 0, or of the build's, side 1, with its letter named by its rune alone. None where that table names the letter otherwise under the combination.
+pub fn Combination.projected(c: Combination, side: u64, label: str) -> Option<str> {
+    let rune = base_label(label)
+    let .Some(at) = c.places.lookup(rune) else { return .Some(label.clone()) }
+    let name = named_part(label)
+    if c.names[at][side] != name { return .None }
+    .Some("$rune${label[name.len()..]}")
+}
+
+/// A label of the build's table as a configuration names its letter.
+pub fn Combination.renamed(c: Combination, label: str, on: [str]) -> str {
+    let rune = base_label(label)
+    let .Some(at) = c.places.lookup(rune) else { return label.clone() }
+    if c.built[at].is_empty() { return label.clone() }
+    "${name_under(rune.to_owned(), c.built[at], on)}${label[named_part(label).len()..]}"
+}
+
+/// Which of the groups the letter of a label is in, a bit a group.
+pub fn Combination.reads_of(c: Combination, label: str) -> u32 { if c.places.lookup(base_label(label)) is .Some(at) { c.reads[at] } else { 0 } }
+
+/// A bit for each group.
+pub fn Combination.every(c: Combination) -> u32 { ((1u64 << c.groups.len()) - 1).to_u32() }
+
+/// Whether a text holds a letter of each group.
+pub fn Combination.holds(c: Combination, text: [u32]) -> bool {
+    for group in c.groups {
+        let held = false
+        for point in text { held = held || group.contains(point) }
+        if !held { return false }
+    }
+    true
+}
+
+priv fn Combination.holds_key(c: Combination, key: SettlementKey) -> bool {
+    if !c.picks(key.input) { return false }
+    for slot in 1..5 {
+        if key.slots[slot] == "-" { continue }
+        let picked = false
+        for member in key.slots[slot].split(" ") {
+            picked = c.picks(member)
+            if picked { break }
+        }
+        if !picked { return false }
+    }
+    true
+}
+
+/// Whether a changed row belongs to the combination: a regrouped entry does when any of its members does.
+pub fn Combination.holds_row(c: Combination, entry: SettlementEntry) -> bool {
+    if entry.paired.is_empty() { return c.holds_key(entry.key) }
+    for member in entry.paired { if c.holds_key(member.key) { return true } }
+    false
+}
+
+/// How the line that says why nothing is compared starts.
+pub const NOT_CHECKED: str = "NOT CHECKED: "
+
+/// The commands that mend it: the accept, which takes a snapshot with the table, and the build, which makes the table.
+priv const MEND_BY_ACCEPT: str = "make review-accept ARGS=--apply"
+priv const MEND_BY_BUILD: str = "uv run python -m engine.pipeline.run_build"
+
+priv fn not_checked(why: str) -> str { "${NOT_CHECKED}what changes only with two or more stylistic sets on together that have no table of their own, such as ss03+ss04, because $why" }
+
+/// What the review says where the snapshot, the first of the two, or the build has no table for every combination, and none where both have it. The line ends with the command that mends it.
+pub fn combinations_unchecked(holds: [bool; 2]) -> Option<str> {
+    if holds[0] && holds[1] { return .None }
+    let why = if holds[1] {
+        "the accepted snapshot has no every-set table; the accept takes one that has it, with `$MEND_BY_ACCEPT`"
+    } else if holds[0] {
+        "the build has no every-set table and the accepted snapshot does; make it with `$MEND_BY_BUILD`"
+    } else {
+        "neither the accepted snapshot nor the build has an every-set table; make the build's with `$MEND_BY_BUILD`"
+    }
+    .Some(not_checked(why))
+}
+
+/// What the review says where the snapshot's table does not say how it names each letter under each combination.
+priv fn unprojected(why: str) -> str { not_checked("the accepted snapshot's every-set table does not read as one ($why); the accept takes another, with `$MEND_BY_ACCEPT`") }
+
+/// The command that mends what such a line says: the last one in backquotes.
+pub fn unchecked_remedy(line: str) -> Option<str> {
+    let parts = line.split("`")
+    if parts.len() < 2 { .None } else { .Some(parts[parts.len() - 2].clone()) }
+}
+
+/// The combinations that the review compares between a snapshot and a build, or why it compares none.
+pub struct ComparedSets {
+    pub combinations: Vec<Combination>,
+    pub unchecked: Option<str>,
+    /// The snapshot's settlement table where the two tables name some letter differently under some combination, and nothing otherwise.
+    priv table: str,
+}
+
+/// These combinations, under each of which both tables name every letter alike.
+pub fn ComparedSets.of(move combinations: Vec<Combination>) -> ComparedSets { ComparedSets { combinations, unchecked: .None, table: "" } }
+
+priv fn ComparedSets.not(line: str) -> ComparedSets { ComparedSets { combinations: [], unchecked: .Some(line.clone()), table: "" } }
+
+/// The combinations between the snapshot in a directory, which holds the configurations `held`, and the build in another, whose spec both `index` and `spec` are of.
+pub fn ComparedSets.between(snapshot: str, held: [str], build: str, index: ams_kernel.Index, spec: SpecView) -> ComparedSets needs { std.sys.Fs } fails { SweepError } {
+    if combinations_unchecked(hold_combined(held, build)) is .Some(line) { return ComparedSets.not(line) }
+    let table = snapshot_table(snapshot, ams_kernel.EVERY_SET)?
+    let before = markers_of_table(table) catch { SweepError { message } => { return ComparedSets.not(unprojected(message)) } }
+    let out = ComparedSets.of(Combination.all(before, markers_of_spec(index), spec)?)
+    let alike = true
+    for combination in out.combinations { alike = alike && combination.named_alike() }
+    if !alike { out.table = table }
+    out
+}
+
+/// The label that stands for a slot with no constraint.
+priv const NO_LABEL: u32 = 0xFFFF_FFFF
+
+/// Rules as numbers: a label's in `labels`, and a slot's the id of its labels' sorted numbers in `sets`.
+priv struct RuleNumbers {
+    labels: LabelTable,
+    /// The slots as the tables write them, and the set each one is.
+    texts: LabelTable,
+    text_sets: Vec<u32>,
+    sets: ams_kernel.ListPool<u32>,
+}
+
+/// A rule of one side's table: its input, twice its outcome's number and one more where the outcome is of the join, and its slots.
+@derive(Copy, Eq)
+priv struct NumberedRule {
+    input: u32,
+    value: u32,
+    slots: [u32; 5],
+}
+
+priv fn RuleNumbers.new() -> RuleNumbers { RuleNumbers { labels: LabelTable.new(), texts: LabelTable.new(), text_sets: [], sets: ams_kernel.ListPool.new() } }
+
+priv fn RuleNumbers.set(mut n: RuleNumbers, text: [u8]) -> u32 {
+    let at = n.texts.id(text)
+    if at.to_u64() < n.text_sets.len() { return n.text_sets[at] }
+    let labels: Vec<u32> = []
+    if text == std.bytes.of_str("-") {
+        labels.push(NO_LABEL)
+    } else {
+        let start: u64 = 0
+        while start <= text.len() {
+            let end = std.bytes.find_byte(text, start, text.len(), ' ')
+            labels.push(n.labels.id(text[start..end]))
+            start = end + 1
+        }
+    }
+    labels.sort()
+    labels.dedup()
+    let set = n.sets.intern(labels)
+    n.text_sets.push(set)
+    set
+}
+
+priv fn RuleNumbers.value(mut n: RuleNumbers, outcome: [u8], joint: bool) -> u32 { n.labels.id(outcome) * 2 + (if joint { 1 } else { 0 }) }
+
+priv fn RuleNumbers.of_key(mut n: RuleNumbers, key: SettlementKey, value: u32) -> NumberedRule {
+    let rule = NumberedRule { input: n.labels.id(std.bytes.of_str(key.input)), value, slots: [0; 5] }
+    for slot in 0..5 { rule.slots[slot] = n.set(std.bytes.of_str(key.slots[slot])) }
+    rule
+}
+
+/// The rule of a row of a settlement table, less the records it credits.
+priv fn RuleNumbers.of_line(mut n: RuleNumbers, line: [u8]) -> NumberedRule fails { SweepError } {
+    let ends: [u64; 9] = [0; 9]
+    let count: u64 = 0
+    let start: u64 = 0
+    while count < 9 && start <= line.len() {
+        ends[count] = std.bytes.find_byte(line, start, line.len(), '\t')
+        start = ends[count] + 1
+        count += 1
+    }
+    if count < 9 || start <= line.len() { fail sweep_failure("a settlement row does not have five slots: ${ams_kernel.debug_str(std.text.from_utf8_lossy(line))}") }
+    let rule = NumberedRule { input: n.labels.id(line[0..ends[0]]), value: 0, slots: [0; 5] }
+    for slot in 0..5 { rule.slots[slot] = n.set(line[ends[slot] + 1..ends[slot + 1]]) }
+    rule.value = n.value(line[ends[5] + 1..ends[6]], line[ends[6] + 1..ends[7]] == std.bytes.of_str("joint"))
+    rule
+}
+
+/// The rules of the changed rows, each with its side, and each entry's end among them.
+priv struct ChangedRules {
+    rules: Vec<NumberedRule>,
+    sides: Vec<u8>,
+    ends: Vec<u32>,
+    /// The rows' keys, whatever values they have, and each entry's end among them.
+    keys: Vec<NumberedRule>,
+    key_ends: Vec<u32>,
+}
+
+priv fn RuleNumbers.changed(mut n: RuleNumbers, entries: [SettlementEntry]) -> ChangedRules {
+    let out = ChangedRules { rules: [], sides: [], ends: [], keys: [], key_ends: [] }
+    for entry in entries {
+        for at in 0..std.num.max(entry.paired.len(), 1) { if entry.paired.is_empty() { n.add_row(entry, mut out) } else { n.add_row(entry.paired[at], mut out) } }
+        out.ends.push(out.rules.len().to_u32())
+        out.key_ends.push(out.keys.len().to_u32())
+    }
+    out
+}
+
+priv fn RuleNumbers.add_row(mut n: RuleNumbers, row: SettlementEntry, mut out: ChangedRules) {
+    let key = n.of_key(row.key, 0)
+    out.keys.push(key)
+    for side in 0..2 {
+        let .Some(value) = (if side == 0 { row.old } else { row.new }) else { continue }
+        key.value = n.value(std.bytes.of_str(value.outcome), value.joint)
+        out.rules.push(key)
+        out.sides.push(if side == 0 { 0 } else { 1 })
+    }
+}
+
+/// Which of some labels and slots a combination picks, by their numbers.
+priv struct PickedNumbers {
+    labels: Vec<bool>,
+    /// By set: 0 before it is asked for, 1 for one that holds a picked label, and 2 for one that holds none.
+    sets: Vec<u8>,
+}
+
+priv fn PickedNumbers.of(c: Combination, n: RuleNumbers) -> PickedNumbers {
+    let labels: Vec<bool> = Vec.with_capacity(n.labels.len())
+    for id in 0..n.labels.len() { labels.push(c.picks(std.text.from_utf8_lossy(n.labels.label(id.to_u32())))) }
+    PickedNumbers { labels, sets: Vec.filled(n.sets.len() + 1, 0) }
+}
+
+priv fn PickedNumbers.key(mut p: PickedNumbers, n: RuleNumbers, key: NumberedRule) -> bool {
+    if !p.labels[key.input] { return false }
+    for slot in 1..5 {
+        let set = key.slots[slot]
+        if p.sets[set] == 0 {
+            p.sets[set] = 2
+            for label in n.sets.get(set) { if label == NO_LABEL || p.labels[label] { p.sets[set] = 1 } }
+        }
+        if p.sets[set] == 2 { return false }
+    }
+    true
+}
+
+priv fn PickedNumbers.any(mut p: PickedNumbers, n: RuleNumbers, keys: [NumberedRule]) -> bool {
+    for key in keys { if p.key(n, key) { return true } }
+    false
+}
+
+/// By combination, the places of the entries that belong to it, as [`Combination.holds_row`] says.
+priv fn rows_under(combinations: [Combination], n: RuleNumbers, rows: ChangedRules) -> Vec<Vec<u32>> {
+    let out: Vec<Vec<u32>> = []
+    for combination in combinations {
+        let picked = PickedNumbers.of(combination, n)
+        let held: Vec<u32> = []
+        let start: u64 = 0
+        for at in 0..rows.key_ends.len() {
+            let end = rows.key_ends[at].to_u64()
+            if picked.any(n, rows.keys[start..end]) { held.push(at.to_u32()) }
+            start = end
+        }
+        out.push(held)
+    }
+    out
+}
+
+/// One side's names under a combination: each label's number with its letter named by its rune, or `NO_LABEL` for one that is not picked; and each slot's with its labels so named, 0 for one that holds none of them, and `NO_LABEL` before it is asked for.
+priv struct SideNumbers {
+    labels: Vec<u32>,
+    sets: Vec<u32>,
+}
+
+priv fn RuleNumbers.side(mut n: RuleNumbers, c: Combination, side: u64) -> SideNumbers {
+    let labels: Vec<u32> = []
+    for id in 0..n.labels.len() {
+        let label = std.text.from_utf8_lossy(n.labels.label(id.to_u32()))
+        labels.push(if c.projected(side, label) is .Some(name) { n.labels.id(std.bytes.of_str(name)) } else { NO_LABEL })
+    }
+    SideNumbers { labels, sets: Vec.filled(n.sets.len() + 1, NO_LABEL) }
+}
+
+priv fn SideNumbers.set(mut s: SideNumbers, mut n: RuleNumbers, set: u32) -> u32 {
+    if s.sets[set] != NO_LABEL { return s.sets[set] }
+    let named: Vec<u32> = []
+    for label in n.sets.get(set) {
+        if label == NO_LABEL { named.push(label) } else if s.labels[label] != NO_LABEL { named.push(s.labels[label]) }
+    }
+    named.sort()
+    named.dedup()
+    let out = n.sets.intern(named)
+    s.sets[set] = out
+    out
+}
+
+/// What a rule says under the combination, or none where the combination does not pick its input or picks nothing of one of its lookaheads. The backtrack and the outcome hold no set names.
+priv fn SideNumbers.rule(mut s: SideNumbers, mut n: RuleNumbers, rule: NumberedRule) -> Option<NumberedRule> {
+    let out = rule
+    out.input = s.labels[rule.input]
+    if out.input == NO_LABEL { return .None }
+    for slot in 1..5 {
+        out.slots[slot] = s.set(mut n, rule.slots[slot])
+        if out.slots[slot] == 0 { return .None }
+    }
+    .Some(out)
+}
+
+/// Whether every number of one ascending list is in another.
+priv fn is_within(some: [u32], all: [u32]) -> bool {
+    let at: u64 = 0
+    for number in some {
+        while at < all.len() && all[at] < number { at += 1 }
+        if at == all.len() || all[at] != number { return false }
+    }
+    true
+}
+
+/// Whether a rule says nothing that another of its input and outcome does not: each of its slots holds only labels that the other's holds. A row that names a letter by another combination's name beside other letters stands for the others alone, a part of the rule that the other table has for them all.
+priv fn RuleNumbers.covers(n: RuleNumbers, wider: NumberedRule, rule: NumberedRule) -> bool {
+    for slot in 0..5 { if wider.slots[slot] != rule.slots[slot] && !is_within(n.sets.get(rule.slots[slot]), n.sets.get(wider.slots[slot])) { return false } }
+    true
+}
+
+/// The key of a rule's input and value in a map of numbers.
+priv fn NumberedRule.key(rule: NumberedRule) -> u64 { (rule.input.to_u64() << 32 | rule.value.to_u64()) + 1 }
+
+/// The rules that a side has under a combination, of the inputs and outcomes that the other side's changed rows have.
+priv struct KnownRules {
+    places: ams_kernel.WordMap<u32>,
+    lists: Vec<Vec<NumberedRule>>,
+}
+
+priv fn KnownRules.want(mut k: KnownRules, key: u64) {
+    if k.places.get(key).is_some() { return }
+    k.places.put(key, k.lists.len().to_u32())
+    k.lists.push([])
+}
+
+priv fn KnownRules.add(mut k: KnownRules, mut s: SideNumbers, mut n: RuleNumbers, rule: NumberedRule) {
+    if s.labels[rule.input] == NO_LABEL { return }
+    let named = NumberedRule { input: s.labels[rule.input], value: rule.value, slots: [0; 5] }
+    let .Some(place) = k.places.get(named.key()) else { return }
+    if s.rule(mut n, rule) is .Some(found) { k.lists[place].push(found) }
+}
+
+/// Adds a rule whose input and outcome are wanted, as it stands.
+priv fn KnownRules.keep(mut k: KnownRules, rule: NumberedRule) { if k.places.get(rule.key()) is .Some(place) { k.lists[place].push(rule) } }
+
+/// Whether the rule itself is known.
+priv fn KnownRules.has(k: KnownRules, rule: NumberedRule) -> bool {
+    let .Some(place) = k.places.get(rule.key()) else { return false }
+    for known in k.lists[place] { if known == rule { return true } }
+    false
+}
+
+/// Whether a known rule covers this one.
+priv fn KnownRules.cover(k: KnownRules, n: RuleNumbers, rule: NumberedRule) -> bool {
+    if k.has(rule) { return true }
+    let .Some(place) = k.places.get(rule.key()) else { return false }
+    for known in k.lists[place] { if n.covers(known, rule) { return true } }
+    false
+}
+
+/// The rows of the snapshot's table that the build's holds too, in rule order: those that no changed row is of.
+priv fn RuleNumbers.kept_rows(mut n: RuleNumbers, table: str, entries: [SettlementEntry], rows: ChangedRules) -> Vec<NumberedRule> fails { SweepError } {
+    let replaced = KnownRules { places: ams_kernel.WordMap.new(0), lists: [] }
+    let start: u64 = 0
+    for at in 0..entries.len() {
+        for place in start..rows.ends[at].to_u64() {
+            let rule = rows.rules[place]
+            if entries[at].bucket == .ProvenanceOnly || rows.sides[place] != 0 { continue }
+            replaced.want(rule.key())
+            replaced.keep(rule)
+        }
+        start = rows.ends[at].to_u64()
+    }
+    let out: Vec<NumberedRule> = []
+    for (from, end) in table_rows(table) {
+        let last = if table.byte(end - 1) == '\n' { end - 1 } else { end }
+        let rule = n.of_line(std.bytes.of_str(table)[from..last])?
+        if !replaced.has(rule) { out.push(rule) }
+    }
+    out
+}
+
+/// By combination, the places of the changed entries that belong to it, less those that differ only in the records they credit.
+///
+/// Where the two tables name a letter differently under some combination, their rows are split differently for the other combinations too. An entry then counts only when it stands for a rule that one side has under the combination and that no rule of the other side covers, once each side's letters are named by their runes alone. The rows that both tables hold are among each side's rules, since a row that names a letter in the new way can say what an old one beside it says.
+pub fn ComparedSets.changed_rules(compared: ComparedSets, change: TableChange) -> Vec<Vec<u32>> fails { SweepError } {
+    let n = RuleNumbers.new()
+    let rows = n.changed(change.settlement)
+    let out: Vec<Vec<u32>> = []
+    for held in rows_under(compared.combinations, n, rows) {
+        let kept: Vec<u32> = []
+        for at in held { if change.settlement[at].bucket != .ProvenanceOnly { kept.push(at) } }
+        out.push(kept)
+    }
+    if compared.table.is_empty() { return out }
+    let shared = n.kept_rows(compared.table, change.settlement, rows)?
+    for at in 0..compared.combinations.len() {
+        let sides: Vec<SideNumbers> = []
+        for side in 0..2 { sides.push(n.side(compared.combinations[at], side)) }
+        let known: Vec<KnownRules> = []
+        for _ in 0..2 { known.push(KnownRules { places: ams_kernel.WordMap.new(0), lists: [] }) }
+        for entry in out[at] {
+            for place in rows.start(entry)..rows.ends[entry].to_u64() {
+                let side = rows.sides[place].to_u64()
+                if sides[side].rule(mut n, rows.rules[place]) is .Some(rule) { known[1 - side].want(rule.key()) }
+            }
+        }
+        for entry in 0..rows.ends.len() {
+            if change.settlement[entry].bucket == .ProvenanceOnly { continue }
+            for place in rows.start(entry.to_u32())..rows.ends[entry].to_u64() {
+                let side = rows.sides[place].to_u64()
+                known[side].add(mut sides[side], mut n, rows.rules[place])
+            }
+        }
+        for rule in shared { for side in 0..2 { known[side].add(mut sides[side], mut n, rule) } }
+        let kept: Vec<u32> = []
+        for entry in out[at] {
+            let counts = false
+            for place in rows.start(entry)..rows.ends[entry].to_u64() {
+                let side = rows.sides[place].to_u64()
+                if counts { break }
+                if sides[side].rule(mut n, rows.rules[place]) is .Some(rule) { counts = !known[1 - side].cover(n, rule) }
+            }
+            if counts { kept.push(entry) }
+        }
+        out[at] = kept
+    }
+    out
+}
+
+priv fn ChangedRules.start(rows: ChangedRules, entry: u32) -> u64 { if entry == 0 { 0 } else { rows.ends[entry - 1].to_u64() } }
+
+/// A letter that the candidate scan is asked for.
+@derive(Eq)
+pub struct CombinedLetter {
+    pub rune: str,
+    /// Its spelling, or no code points.
+    pub word: Vec<u32>,
+    /// The texts of its rules' certificates, the shortest first, each once.
+    pub certificates: Vec<Vec<u32>>,
+}
+
+/// The letters that a combination is scanned for: those of its changed rows `rules`, places of the diff's entries, in the order the diff first names them. A letter's certificates are those of its rules in either table that hold a letter of each group.
+pub fn letters_under(spec: SpecView, change: TableChange, combination: Combination, rules: [u32]) -> Vec<CombinedLetter> fails { SweepError } {
+    let letters: Vec<CombinedLetter> = []
+    let places: Map<str, u32> = Map.new()
+    for at in rules {
+        let rune = base_label(change.settlement[at].key.input)
+        if places.contains_str(rune) { continue }
+        places.insert(rune.to_owned(), letters.len().to_u32())
+        letters.push(CombinedLetter { rune: rune.to_owned(), word: spec.spelled(rune)?, certificates: [] })
+    }
+    if letters.is_empty() { return letters }
+    for side in 0..2 {
+        for certificate in if side == 0 { change.old } else { change.new } {
+            let .Some(at) = places.lookup(base_label(certificate.input)) else { continue }
+            if certificate.text is .Some(text) { if combination.holds(text) { letters[at].certificates.push(text.clone()) } }
+        }
+    }
+    for letter in mut letters { arrange_texts(mut letter.certificates) }
+    letters
+}

@@ -1,0 +1,49 @@
+rune: qsTea
+codepoint: 58962
+ductus:
+  full: The full motion.
+  half: The half motion.
+stances:
+  full:
+    bitmap:
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    surface:
+      entries:
+        baseline:
+          x: 0
+      exits:
+        baseline:
+          x: 1
+          unjoined: safe
+    motion: full
+  half:
+    traits:
+    - half
+    bitmap:
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    - ' '
+    - ' '
+    surface:
+      exits:
+        x-height:
+          x: 1
+          unjoined: safe
+    motion: half
+policy:
+  pad_left:
+  - stance: half
+    by: 1
+    when:
+      right:
+        family: qsIt

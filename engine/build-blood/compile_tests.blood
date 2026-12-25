@@ -1,0 +1,185 @@
+// The compile's tests: its request, its feature text and its files.
+namespace ams_build
+
+priv const COMPILE_TEST_REQUEST: str = "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[{\"name\":\"qsPea\",\"bitmap\":[\"#\"],\"y_offset\":0,\"advance_width\":null}],\"variation_sequences\":[[65024,[[57936,\"qsPea\"]]]],\"glyph_files\":null,\"glyph_names\":\"names.yaml\",\"layout\":{\"copy\":\"font.otf\"},\"outputs\":{\"regular\":\"R.otf\",\"bold\":\"B.otf\"}}"
+
+priv const COMPILE_TEST_LAYOUT: str = "{\"copy\":\"font.otf\"}"
+
+/// The request with one text of it replaced.
+priv fn compile_edited(old: str, new: str) -> CompileRequest fails { BuildError } {
+    assert COMPILE_TEST_REQUEST.contains(old)
+    parse_compile_request(COMPILE_TEST_REQUEST.replace(old, new))?
+}
+
+/// The message the request is refused with when one text of it is replaced, or nothing.
+priv fn compile_refused(old: str, new: str) -> str {
+    let _ = compile_edited(old, new) catch { BuildError { message } => return message }
+    ""
+}
+
+test "a request reads into its fields" {
+    let read = parse_compile_request(COMPILE_TEST_REQUEST)?
+    assert read.variant == .Senior && read.glyphs.len() == 1 && read.glyphs[0].name == "qsPea" && read.glyphs[0].advance_width.is_none()
+    assert read.sequences[0].selector == 0xFE00 && read.sequences[0].bases[0].codepoint == 0xE250 && read.sequences[0].bases[0].glyph == "qsPea"
+    assert read.layout is .Copy(path) && path == "font.otf"
+    assert read.regular == "R.otf" && (read.bold ?? "") == "B.otf" && read.glyph_files.is_none()
+}
+
+test "a request names the layout it compiles" {
+    assert compile_edited(COMPILE_TEST_LAYOUT, "null")?.layout is .None
+    assert compile_edited(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":null,\"fea\":null}}")?.layout is .Compile(.None, .None)
+    let text = compile_edited(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":\"j.fea\",\"fea\":\"J.fea\"}}")?
+    assert text.layout is .Compile(.Text(path), .Some(fea)) && path == "j.fea" && fea == "J.fea"
+    let rune = compile_edited(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":{\"substitution\":\"s\",\"cursive\":\"c\",\"kern\":null},\"fea\":null}}")?
+    assert rune.layout is .Compile(.Rune(files), .None) && files.substitution == "s" && files.cursive == "c" && files.kern.is_none()
+}
+
+test "a request other than the format describes is refused" {
+    assert compile_refused("ams-compile-request/1", "x").contains("its format is \"x\"")
+    assert compile_refused("\"senior\"", "\"sans\"").contains("not \"senior\", \"junior\" or \"mono\"")
+    assert compile_refused("\"y_offset\":0", "\"y_offset\":true").contains("not an integer")
+    assert compile_refused("[\"#\"]", "[1]").contains("not a string")
+    assert compile_refused("B.otf", "R.otf").contains("one path")
+    assert compile_refused("65024", "1114112").contains("not a code point")
+    assert compile_refused("[57936,\"qsPea\"]", "[57936,\"qsPea\",1]") == "variation_sequences[0] holds a sequence other than [code point, glyph]"
+    assert compile_refused("[[57936,\"qsPea\"]]", "[[57936,\"qsPea\"]],1") == "variation_sequences[0] is not [selector, sequences]"
+    assert compile_refused("\"senior\"", "\"junior\"").contains("names its glyph files")
+    assert compile_refused("\"layout\":{\"copy\":\"font.otf\"},", "").contains("holds the fields")
+    assert compile_refused(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":3,\"fea\":null}}").contains("layout.compile.features")
+    assert compile_refused(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":{\"substitution\":\"s\",\"cursive\":null,\"kern\":null},\"fea\":null}}").contains("layout.compile.features.cursive is null, not a string")
+    assert compile_refused(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":null,\"fea\":\"B.otf\"}}").contains("layout.compile.fea and a font of outputs name one path")
+    assert compile_refused(COMPILE_TEST_LAYOUT, "{\"departure\":\"d.otf\"}") == "a mono compile takes its layout from Departure Mono (`layout.departure`), and no other compile does"
+    assert compile_refused("\"variant\":\"senior\"", "\"variant\":\"senior\",\"variant\":\"senior\"").contains("holds \"variant\" twice")
+}
+
+/// The refusal of a request's text, without its first words.
+priv fn compile_text_refused(text: str) -> str {
+    let _ = parse_compile_request(text) catch { BuildError { message } => return std.text.replace(message, "not an ams-compile-request/1 request: ", "") }
+    ""
+}
+
+test "a request's text that is not JSON is refused at its first fault" {
+    for (text, said) in [
+        ("{\"format\":\"\\ud800\"}", "unexpected end of hex escape at line 1 column 18"),
+        ("[\"\\udc00\"]", "lone leading surrogate in hex escape at line 1 column 8"),
+        ("[\"a\nb\"]", "control character (\\u0000-\\u001F) found while parsing a string at line 2 column 0"),
+        ("[-", "EOF while parsing a value at line 1 column 2"),
+        ("{\"a\":0.", "EOF while parsing a value at line 1 column 7"),
+        ("[1e+", "EOF while parsing a value at line 1 column 4"),
+        ("[--", "invalid number at line 1 column 3"),
+        ("[-x,-", "invalid number at line 1 column 3"),
+        ("-0", "the request is a number, not an object"),
+        ("{-0:1}", "key must be a string at line 1 column 2"),
+    ] { assert compile_text_refused(text) == said }
+}
+
+test "the rune feature text is its three texts joined" {
+    assert RuneFeatureTexts { substitution: "s\n", cursive: "c\n", kern: "k\n" }.joined() == "s\n\nc\n\nk\n"
+    assert RuneFeatureTexts { substitution: "s\n", cursive: "c\n", kern: "" }.joined() == "s\n\nc\n"
+}
+
+test "a temporary file's name gives its process" {
+    assert (compile_staged_pid(".R.otf.ams-build-4242-0.tmp") ?? 0) == 4242
+    assert (compile_staged_pid(ams_sweep.path_name(compile_staging_path("dir/R.otf", 3)) ?? "") ?? 0) == std.os.current_pid()
+    for other in ["R.otf", ".R.otf.ams-build-x-0.tmp", ".R.otf.ams-build-1-.tmp", "R.otf.ams-build-1-0.tmp", ".R.otf.ams-build-1-0"] { assert !is_staged_name(other) }
+}
+
+test "files are written whole, one that holds its bytes stays, and a name of a stopped process stays while it is young" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-compile")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let young = "$at/.R.otf.ams-build-999999997-0.tmp"
+        write_files([OutputFile { path: young, bytes: [] }])?
+        let files = [OutputFile { path: "$at/R.otf", bytes: [1, 2] }, OutputFile { path: "$at/B.otf", bytes: [3] }]
+        write_files(files)?
+        let inode = std.sys.Fs.lstat("$at/R.otf")?.inode
+        write_files(files)?
+        assert std.sys.Fs.lstat("$at/R.otf")?.inode == inode
+        assert std.sys.Fs.read("$at/R.otf")? == [1, 2] && std.sys.Fs.read("$at/B.otf")? == [3]
+        assert std.sys.Fs.list(at)?.len() == 3
+    }
+}
+
+test "a path that names no file to write, and two spellings of one, are refused before anything is written" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-named")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        std.sys.Fs.make_dir_all("$at/folder")?
+        for (second, told) in [("folder", "@/folder is not a regular file"), ("none/", "@/none/ names no file"), ("./R.OTF", "@/R.otf and @/./R.OTF name one file")] {
+            let refused = try write_files([OutputFile { path: "$at/R.otf", bytes: [1] }, OutputFile { path: "$at/$second", bytes: [2] }])
+            assert refused is .Err(error) && error.message.replace(at, "@") == told
+        }
+        assert !std.sys.Fs.exists("$at/R.otf")?
+    }
+}
+
+test "a record keyed with two proportional suffixes loses one, and a kern rule names it by the rest" {
+    provide { std.sys.Host } {
+        let text = "glyphs:\n  space.prop: {advance_width: 7}\n  a.prop.prop: {bitmap: [\"#\"]}\n  b: {bitmap: [\"#\"]}\nkerning:\n  k: {left: [a.prop], right: [b], value: -1}\n"
+        let file = parse_glyph_file(text, 0)?
+        let sources = FontSources { metadata: Metadata.senior_default(), glyphs: file.glyphs, kerning: file.kerning }
+        let request = compile_edited(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":\"f\",\"fea\":null}}")?
+        let glyphs: Vec<RuneGlyph> = [RuneGlyph { name: "qsPea", bitmap: ["#", "#", "#", "#", "#", "#"], y_offset: 0, advance_width: .None }]
+        let timings = CompileTimings.new()
+        let made = compile_from(CompileRequest { glyphs, ..request }, parse_glyph_names("qsPea: 0xE650\nspace: 0x20\n")?, .Some(sources), .Text(""), mut timings, 0)?
+        assert made.fonts[0].glyphs == 6
+    }
+}
+
+priv const COMPILE_TEST_JUNIOR: str = "{\"compile\":{\"features\":{\"junior\":{\"letters\":[[\"qsTea.half\",\"qsTea\"],[\"qsTea\",\"qsTea\"]],\"cosmetic\":[[\"ss06\",[[\"qsTea\",\"qsTea.ss06\"]]]],\"cosmetic_sets\":[\"ss06\"],\"isolated_sets\":[\"ss10\"],\"shorts\":[\"qsIt\"]}},\"fea\":\"J.fea\"}}"
+
+/// The request as `variant`'s with these glyph files and this layout, or why it is refused.
+priv fn compile_variant(variant: str, files: str, layout: str) -> Result<CompileRequest, BuildError> {
+    try parse_compile_request(COMPILE_TEST_REQUEST.replace("\"senior\"", "\"$variant\"").replace("\"glyph_files\":null", "\"glyph_files\":$files").replace(COMPILE_TEST_LAYOUT, layout))
+}
+
+priv fn compile_variant_refused(variant: str, files: str, layout: str) -> str { if compile_variant(variant, files, layout) is .Err(error) { error.message.clone() } else { "" } }
+
+test "a Junior request names the parts of its feature code, and a Mono request Departure Mono" {
+    let .Ok(junior) = compile_variant("junior", "[\"g.yaml\"]", COMPILE_TEST_JUNIOR) else { assert false }
+    assert junior.variant == .Junior && (junior.glyph_files ?? []) == ["g.yaml"]
+    let .Compile(files, fea) = junior.layout else { assert false }
+    assert (fea ?? "") == "J.fea"
+    let .Junior(code) = files else { assert false }
+    assert code.letters == [("qsTea.half", "qsTea"), ("qsTea", "qsTea")] && code.cosmetic.len() == 1 && code.cosmetic[0].tag == "ss06" && code.cosmetic[0].pairs == [("qsTea", "qsTea.ss06")]
+    assert code.cosmetic_sets == ["ss06"] && code.isolated_sets == ["ss10"] && code.shorts == ["qsIt"]
+    let .Ok(mono) = compile_variant("mono", "[\"g.yaml\"]", "{\"departure\":\"reference/DepartureMono-Regular.otf\"}") else { assert false }
+    assert compile_variant_refused("junior", "[\"g.yaml\"]", COMPILE_TEST_JUNIOR.replace("[\"qsTea\",\"qsTea\"]", "[\"qsTea\",\"qsTea\",1]")) == "layout.compile.features.junior.letters holds an entry other than a pair of strings"
+    assert mono.variant == .Mono && mono.layout is .Departure(path) && path == "reference/DepartureMono-Regular.otf"
+}
+
+test "a layout that is not its variant's is refused" {
+    let mono = "a mono compile takes its layout from Departure Mono (`layout.departure`), and no other compile does"
+    assert compile_variant_refused("mono", "[\"g.yaml\"]", COMPILE_TEST_LAYOUT) == mono && compile_variant_refused("senior", "null", "{\"departure\":\"d.otf\"}") == mono
+    assert compile_variant_refused("mono", "null", "{\"departure\":\"d.otf\"}") == "a mono compile names its glyph files"
+    assert compile_variant_refused("senior", "null", COMPILE_TEST_JUNIOR) == "layout.compile.features names Junior's feature code for a senior compile"
+    assert compile_variant_refused("senior", "null", "{\"compile\":{\"features\":null}}").contains("holds the fields")
+    assert compile_variant_refused("senior", "null", "{\"compile\":{\"features\":null,\"fea\":null},\"copy\":\"f.otf\"}").contains("holds the fields")
+}
+
+test "feature code in one text is that text, and none is the empty one" {
+    assert Quikscript.Text("t").text([]) == "t" && Quikscript.None.text(["a"]) == ""
+    assert Quikscript.Rune(RuneFeatureTexts { substitution: "s\n", cursive: "c\n", kern: "" }).text([]) == "s\n\nc\n"
+}
+
+test "a write removes the temporaries a stopped run left, but not one a process holds locked nor a file of another name" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-abandoned")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let old = std.time.Timestamp { ns: std.sys.Clock.wall().ns - 2 * COMPILE_ABANDONED_AFTER }
+        for name in [".R.otf.ams-build-999999999-0.tmp", ".B.otf.ams-build-999999998-1.tmp", ".R.otf.ams-build-${std.os.current_pid()}-7.tmp", "notes.tmp"] {
+            std.sys.write_text("$at/$name", "")?
+            std.sys.Fs.set_times("$at/$name", .Omit, .At { value: old })?
+        }
+        let fd = ams_sweep.open_file("$at/.B.otf.ams-build-999999998-1.tmp", std.os.O_RDONLY, 0)?
+        assert compile_lock(fd, true) is .Ok(true)
+        write_files([OutputFile { path: "$at/R.otf", bytes: [1] }])?
+        assert std.sys.Fs.read("$at/R.otf")? == [1]
+        assert !std.sys.Fs.exists("$at/.R.otf.ams-build-999999999-0.tmp")?
+        for kept in [".B.otf.ams-build-999999998-1.tmp", ".R.otf.ams-build-${std.os.current_pid()}-7.tmp", "notes.tmp"] { assert std.sys.Fs.exists("$at/$kept")? }
+        let _ = ams_sweep.Posix.close(fd)
+    }
+}

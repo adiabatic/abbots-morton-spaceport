@@ -1,0 +1,622 @@
+// What the build's intent is computed from: a request's `intent_sources`, and the glyph files and the glyph-name map it names, read into records of read-back's own. The YAML reader is the spec loader's, and nothing else is shared with the font compile, so a fault in how the compile reads a file does not hide here.
+//
+// The glyph files merge in the order given, and a file's documents in theirs. Of the documents of one file that hold `metadata` the last decides, and one whose metadata is null or empty leaves the file with none; the last file with metadata gives the font's. Glyph records and Latin kern rules merge by key, a later one in the earlier one's place. Keys that no rule of the intent reads are passed over.
+//
+// A failure of a file is `<path>:<line>: <message>`. A glyph that is no mapping, and an `advance_width` that is a scalar but no integer, are kept as they are, for `readback_senior.blood` to refuse among the records the font is made of.
+namespace ams_build
+
+/// The top-level keys of a glyph file's document.
+priv const GLYPH_DOCUMENT_KEYS: [str; 4] = ["glyphs", "kern_groups", "kerning", "metadata"]
+
+/// A record's `advance_width`: none, a whole number of pixels, or what `repr` writes of a scalar that is no integer.
+pub enum SourceAdvance {
+    Absent,
+    Whole(i64),
+    Other(str),
+}
+
+/// A run of inked pixels of a bitmap: its row, counted from the top, its first column and the one past its last.
+@derive(Copy)
+pub struct SourceRun {
+    pub row: i64,
+    pub first: i64,
+    pub end: i64,
+}
+
+/// The place of a bitmap that no other record can share.
+pub const NO_PLACE: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+/// A bitmap: how many rows it has, the width of its widest row in characters, and its ink.
+pub struct SourceBitmap {
+    /// Where it was read, the file's index above the character its node starts at, which an alias shares with its anchor, or [`NO_PLACE`].
+    pub place: u64,
+    pub rows: i64,
+    pub width: i64,
+    pub ink: Vec<SourceRun>,
+}
+
+pub fn SourceBitmap.new(place: u64) -> SourceBitmap { SourceBitmap { place, rows: 0, width: 0, ink: [] } }
+
+/// Adds a row below the others: `#` is an inked pixel, any other character a blank one.
+pub fn SourceBitmap.push_row(mut b: SourceBitmap, row: str) {
+    let column: i64 = 0
+    let began: i64 = -1
+    for character in row.chars() {
+        if character == 0x23 {
+            if began < 0 { began = column }
+        } else if began >= 0 {
+            b.ink.push(SourceRun { row: b.rows, first: began, end: column })
+            began = -1
+        }
+        column += 1
+    }
+    if began >= 0 { b.ink.push(SourceRun { row: b.rows, first: began, end: column }) }
+    b.rows += 1
+    b.width = std.num.max(b.width, column)
+}
+
+/// A glyph record of a glyph file or of the request, each part None where the record leaves it out.
+pub struct SourceRecord {
+    pub bitmap: Option<SourceBitmap> = .None,
+    pub y_offset: Option<i64> = .None,
+    pub advance: SourceAdvance = .Absent,
+    pub top_mark_y: Option<i64> = .None,
+    pub bottom_mark_y: Option<i64> = .None,
+    pub top_mark_x: Option<i64> = .None,
+    pub bottom_mark_x: Option<i64> = .None,
+    pub base: Option<str> = .None,
+    pub top: Option<str> = .None,
+    pub bottom: Option<str> = .None,
+    pub is_mark: bool = false,
+    pub base_x_adjust: Option<Vec<(str, i64)>> = .None,
+    pub base_y_adjust: Option<Vec<(str, i64)>> = .None,
+    pub mark_base_x_adjust: Option<Vec<(str, f64)>> = .None,
+    pub mark_base_y_adjust: Option<Vec<(str, f64)>> = .None,
+    pub kerning: Vec<str> = [],
+}
+
+/// How many rows a record's bitmap has, 0 for a record with none.
+pub fn SourceRecord.rows(r: SourceRecord) -> i64 { if r.bitmap is .Some(bitmap) { bitmap.rows } else { 0 } }
+
+pub fn SourceRecord.width(r: SourceRecord) -> i64 { if r.bitmap is .Some(bitmap) { bitmap.width } else { 0 } }
+
+/// The place of a record's bitmap, [`NO_PLACE`] for a record with none.
+pub fn SourceRecord.place(r: SourceRecord) -> u64 { if r.bitmap is .Some(bitmap) { bitmap.place } else { NO_PLACE } }
+
+/// A Latin kern rule: each selector None where the rule leaves it out, and the value in pixels.
+pub struct SourceKern {
+    pub name: str,
+    pub left: Option<Vec<str>> = .None,
+    pub left_family: Option<Vec<str>> = .None,
+    pub left_stance: Option<Vec<str>> = .None,
+    pub except_left: Option<Vec<str>> = .None,
+    pub right: Option<Vec<str>> = .None,
+    pub right_family: Option<Vec<str>> = .None,
+    pub right_stance: Option<Vec<str>> = .None,
+    pub right_group: Option<str> = .None,
+    pub except_right: Option<Vec<str>> = .None,
+    pub value: i64 = 0,
+}
+
+/// The metadata that the tables beside the glyphs are written from, each field None where the metadata leaves it out.
+pub struct SourceMetadata {
+    pub font_name: Option<str> = .None,
+    pub version: Option<f64> = .None,
+    pub units_per_em: Option<i64> = .None,
+    pub ascender: Option<i64> = .None,
+    pub descender: Option<i64> = .None,
+    pub cap_height: Option<i64> = .None,
+    pub x_height: Option<i64> = .None,
+    pub strikeout_position: Option<i64> = .None,
+    pub strikeout_thickness: Option<i64> = .None,
+    pub underline_position: Option<i64> = .None,
+    pub underline_thickness: Option<i64> = .None,
+    pub copyright: Option<str> = .None,
+    pub copyright_year: Option<i64> = .None,
+    pub manufacturer: Option<str> = .None,
+    pub designer: Option<str> = .None,
+    pub description: Option<str> = .None,
+    pub vendor_url: Option<str> = .None,
+    pub license: Option<str> = .None,
+    pub license_url: Option<str> = .None,
+    pub sample_text: Option<str> = .None,
+}
+
+/// The `record` of a glyph the files give no record.
+pub const NO_RECORD: u32 = 0xFFFF_FFFF
+
+/// What the last glyph file to hold a key gives it: a record of [`FontFiles.records`], null, or a value that is neither, by the name Python gives its type.
+pub struct SourceEntry {
+    pub record: u32,
+    pub other: Option<str>,
+    pub file: u32,
+}
+
+/// The glyph files as the whole Senior merges them.
+pub struct FontFiles {
+    pub paths: Vec<str>,
+    pub glyphs: Map<str, SourceEntry>,
+    pub records: Vec<SourceRecord>,
+    pub kerning: Map<str, SourceKern>,
+    pub pixel_size: i64,
+    pub metadata: SourceMetadata,
+}
+
+/// The glyph file that holds a key last, relative to `root` where it lies under it.
+pub fn FontFiles.file_of(f: FontFiles, key: str, root: str) -> str {
+    let at = f.glyphs.index_of_str_opt(key)
+    if at is .Some(index) {
+        let path = f.paths[f.glyphs.values_view()[index].file].clone()
+        return path_under(path, root) ?? path
+    }
+    "the glyph data"
+}
+
+/// A glyph the chain minted, under its name.
+pub struct MintedGlyph {
+    pub name: str,
+    pub bitmap: SourceBitmap,
+    pub y_offset: i64,
+    pub advance: SourceAdvance,
+}
+
+/// What the intent of a build is computed from.
+pub struct IntentSources {
+    pub glyphs: Vec<MintedGlyph>,
+    /// Each modeled rune's code point, None for a rune that has none.
+    pub rune_codepoints: Map<str, Option<i64>>,
+    /// The paths of the glyph files in the order they merge, or None for a font of runes alone.
+    pub glyph_files: Option<Vec<str>>,
+    pub glyph_names: str,
+    /// The checkout the glyph files lie under.
+    pub root: str,
+}
+
+/// The next component of a path from `at`, with whether there is one; `at` moves past it. An empty component, and a `.` that does not begin the path, are none.
+priv fn next_component(path: str, mut at: u64, mut part: str) -> bool {
+    if at == 0 && path.starts_with("/") {
+        at = 1
+        part = "/"
+        return true
+    }
+    while at < path.len() {
+        let from = at
+        while at < path.len() && path.byte(at) != '/' { at += 1 }
+        let held = path[from..at].clone()
+        if at < path.len() { at += 1 }
+        if held.is_empty() || (held == "." && from > 0) { continue }
+        part = held
+        return true
+    }
+    false
+}
+
+/// A path relative to a directory it lies under, or None: the directory's components are the path's first ones.
+pub fn path_under(path: str, root: str) -> Option<str> {
+    let at: u64 = 0
+    let from: u64 = 0
+    let part = ""
+    let wanted = ""
+    while next_component(root, mut from, mut wanted) { if !next_component(path, mut at, mut part) || part != wanted { return .None } }
+    // The components left, from the first one's start to the last one's end.
+    let end = path.len()
+    let start = at
+    if at > 0 {
+        while start < end {
+            if path.byte(start) == '/' { start += 1 } else if path.byte(start) == '.' && (start + 1 == end || path.byte(start + 1) == '/') { start += 1 } else { break }
+        }
+    }
+    while end > start && end > 1 {
+        if path.byte(end - 1) == '/' { end -= 1 } else if end - start >= 2 && path.byte(end - 1) == '.' && path.byte(end - 2) == '/' { end -= 1 } else { break }
+    }
+    .Some(path[start..end].clone())
+}
+
+/// `repr` of a JSON scalar.
+priv fn scalar_repr(doc: ams_kernel.Json, node: u32) -> Option<str> {
+    match doc.kind(node) {
+        .Null => .Some("None"),
+        .True => .Some("True"),
+        .False => .Some("False"),
+        .Number => {
+            let read: Option<f64> = try std.num.parse_f64(doc.text(node))
+            .Some(ams_spec.float_repr(read ?? 0.0))
+        }
+        .String => .Some(ams_spec.str_repr(doc.text(node))),
+        _ => .None,
+    }
+}
+
+/// The `advance_width` of a glyph of the request, named by `what`.
+priv fn request_advance(doc: ams_kernel.Json, node: u32, what: str) -> SourceAdvance fails { BuildError } {
+    if doc.kind(node) == .Null { return .Absent }
+    if doc.kind(node) == .Number {
+        let text = doc.text(node)
+        let whole: Option<i64> = try std.num.parse_i64(text)
+        if whole is .Some(pixels) { return .Whole(pixels) }
+        // A number with a point or an exponent is a floating-point one, unless it is past them all.
+        let point = text.contains(".") || text.contains("e")
+        let read: Option<f64> = try std.num.parse_f64(text)
+        let finite = if read is .Some(value) { !value.is_infinite() } else { false }
+        if !point || !finite { fail build_failure("$what is $text, out of the range of a 64-bit integer") }
+    }
+    if scalar_repr(doc, node) is .Some(shown) { return .Other(shown) }
+    fail build_failure("$what is neither an integer nor null")
+}
+
+/// Reads a request's `intent_sources`.
+pub fn read_intent_sources(doc: ams_kernel.Json, node: u32) -> IntentSources fails { BuildError } {
+    check_fields(doc, node, "intent_sources", ["glyph_files", "glyph_names", "glyphs", "root", "rune_codepoints"])?
+    let listed = request_field(doc, node, "glyphs")
+    check_items(doc, listed, "intent_sources.glyphs")?
+    let glyphs: Vec<MintedGlyph> = []
+    for at in 0..doc.len(listed) {
+        let item = doc.item(listed, at)
+        let what = "intent_sources.glyphs[$at]"
+        check_fields(doc, item, what, ["advance_width", "bitmap", "name", "y_offset"])?
+        let rows = request_field(doc, item, "bitmap")
+        check_items(doc, rows, "$what.bitmap")?
+        let bitmap = SourceBitmap.new(NO_PLACE)
+        for row in 0..doc.len(rows) {
+            let held = doc.item(rows, row)
+            if doc.kind(held) != .String { request_text(doc, held, "a row of $what.bitmap")? }
+            bitmap.push_row(doc.text(held))
+        }
+        let y_offset = held_integer(doc, request_field(doc, item, "y_offset"), "$what.y_offset")?
+        let advance = request_advance(doc, request_field(doc, item, "advance_width"), "$what.advance_width")?
+        glyphs.push(MintedGlyph { name: request_text(doc, request_field(doc, item, "name"), "$what.name")?, bitmap, y_offset, advance })
+    }
+    let runes = request_field(doc, node, "rune_codepoints")
+    check_mapping(doc, runes, "intent_sources.rune_codepoints")?
+    let rune_codepoints: Map<str, Option<i64>> = Map.new()
+    for at in 0..doc.len(runes) {
+        let name = doc.key(runes, at).to_owned()
+        let code = doc.value(runes, at)
+        let held: Option<i64> = if doc.kind(code) == .Null { .None } else { .Some(held_integer(doc, code, "intent_sources.rune_codepoints[${ams_kernel.debug_str(name)}]")?) }
+        rune_codepoints.insert(name, held)
+    }
+    let files = request_field(doc, node, "glyph_files")
+    let glyph_files: Option<Vec<str>> = .None
+    if doc.kind(files) != .Null {
+        check_items(doc, files, "intent_sources.glyph_files")?
+        let paths: Vec<str> = []
+        for at in 0..doc.len(files) { paths.push(request_text(doc, doc.item(files, at), "intent_sources.glyph_files")?) }
+        glyph_files = .Some(paths)
+    }
+    let glyph_names = request_text(doc, request_field(doc, node, "glyph_names"), "intent_sources.glyph_names")?
+    IntentSources { glyphs, rune_codepoints, glyph_files, glyph_names, root: request_text(doc, request_field(doc, node, "root"), "intent_sources.root")? }
+}
+
+/// Composes the YAML documents of a text, a failure as `<line>: <message>`, or a space and the message for one at no line.
+priv fn source_documents(text: str, single: bool) -> ams_spec.Composed fails { BuildError } {
+    ams_spec.compose(text, single) catch {
+        ams_spec.YamlError { message, line, .. } => match line {
+            .Some(at) => fail build_failure("$at: $message"),
+            .None => fail build_failure(" $message"),
+        },
+    }
+}
+
+/// A failure at a node.
+priv fn at_node(node: ams_spec.Node, message: str) -> BuildError { build_failure("${node.line}: $message") }
+
+/// What a node is, for a message.
+priv fn node_kind(node: ams_spec.Node) -> str {
+    match node.kind {
+        .Bool => "a boolean",
+        .Int => "an integer",
+        .Float => "a float",
+        .Str => "a string",
+        .List => "a list",
+        .Dict => "a mapping",
+        _ => "null",
+    }
+}
+
+/// A key of a mapping and its value.
+@derive(Copy)
+priv struct SourcePair {
+    key: u32,
+    value: u32,
+}
+
+/// The entries of a mapping, each key a string and each once.
+priv fn source_pairs(doc: ams_spec.Composed, id: u32, what: str) -> Vec<SourcePair> fails { BuildError } {
+    let node = doc.node(id)
+    if node.kind != .Dict { fail at_node(node, "$what is ${node_kind(node)}, not a mapping") }
+    let kids = doc.kids_of(node)
+    let out: Vec<SourcePair> = Vec.with_capacity(kids.len() / 2)
+    let seen: Map<str, i64> = Map.new()
+    let at: u64 = 0
+    while at < kids.len() {
+        let key = doc.node(kids[at])
+        if key.kind != .Str { fail at_node(key, "a key of $what is ${node_kind(key)}, not a string") }
+        let known = seen.len()
+        let held = seen.ensure_str(doc.text(key), key.line)
+        if held < known { fail at_node(key, "the key ${ams_kernel.debug_str(doc.text(key))} is already in $what, at line ${seen.values_view()[held]}") }
+        out.push(SourcePair { key: kids[at], value: kids[at + 1] })
+        at += 2
+    }
+    out
+}
+
+priv fn node_text(doc: ams_spec.Composed, id: u32, what: str) -> str fails { BuildError } {
+    let node = doc.node(id)
+    if node.kind != .Str { fail at_node(node, "$what is ${node_kind(node)}, not a string") }
+    doc.text(node).to_owned()
+}
+
+priv fn node_integer(doc: ams_spec.Composed, id: u32, what: str) -> i64 fails { BuildError } {
+    let node = doc.node(id)
+    if node.kind != .Int { fail at_node(node, "$what is ${node_kind(node)}, not an integer") }
+    node.int
+}
+
+/// A number of pixels, whole or not.
+priv fn node_number(doc: ams_spec.Composed, id: u32, what: str) -> f64 fails { BuildError } {
+    let node = doc.node(id)
+    if node.kind == .Int { return node.int.to_f64() }
+    if node.kind != .Float { fail at_node(node, "$what is ${node_kind(node)}, not a number") }
+    node.float
+}
+
+priv fn node_texts(doc: ams_spec.Composed, id: u32, what: str) -> Vec<str> fails { BuildError } {
+    let node = doc.node(id)
+    if node.kind != .List { fail at_node(node, "$what is ${node_kind(node)}, not a list") }
+    let out: Vec<str> = []
+    for kid in doc.kids_of(node) { out.push(node_text(doc, kid, "an item of $what")?) }
+    out
+}
+
+/// A mapping of the names of base glyphs to whole numbers of pixels.
+priv fn whole_by_base(doc: ams_spec.Composed, id: u32, what: str) -> Vec<(str, i64)> fails { BuildError } {
+    let out: Vec<(str, i64)> = []
+    for pair in source_pairs(doc, id, what)? {
+        let base = doc.text(doc.node(pair.key)).to_owned()
+        let pixels = node_integer(doc, pair.value, "$what[${ams_kernel.debug_str(base)}]")?
+        out.push((base, pixels))
+    }
+    out
+}
+
+/// A mapping of the names of base glyphs to numbers of pixels, whole or not.
+priv fn number_by_base(doc: ams_spec.Composed, id: u32, what: str) -> Vec<(str, f64)> fails { BuildError } {
+    let out: Vec<(str, f64)> = []
+    for pair in source_pairs(doc, id, what)? {
+        let base = doc.text(doc.node(pair.key)).to_owned()
+        let pixels = node_number(doc, pair.value, "$what[${ams_kernel.debug_str(base)}]")?
+        out.push((base, pixels))
+    }
+    out
+}
+
+priv fn node_advance(doc: ams_spec.Composed, id: u32, what: str) -> SourceAdvance fails { BuildError } {
+    let node = doc.node(id)
+    match node.kind {
+        .Int => .Whole(node.int),
+        .Bool => .Other(if node.int != 0 { "True" } else { "False" }),
+        .Float => .Other(ams_spec.float_repr(node.float)),
+        .Str => .Other(ams_spec.str_repr(doc.text(node))),
+        _ => fail at_node(node, "$what is ${node_kind(node)}, not an integer"),
+    }
+}
+
+/// The record a glyph file, the `file`-th, gives a glyph.
+priv fn source_record(doc: ams_spec.Composed, id: u32, file: u32, name: str) -> SourceRecord fails { BuildError } {
+    let shown = ams_kernel.debug_str(name)
+    let out = SourceRecord {}
+    for pair in source_pairs(doc, id, "glyph $shown")? {
+        let key = doc.text(doc.node(pair.key)).to_owned()
+        let what = "glyph $shown's `$key`"
+        if key == "bitmap" {
+            let node = doc.node(pair.value)
+            let bitmap = SourceBitmap.new((file.to_u64() << 40) | node.start.to_u64())
+            for row in node_texts(doc, pair.value, what)? { bitmap.push_row(row) }
+            out.bitmap = .Some(bitmap)
+        } else if key == "y_offset" { out.y_offset = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "advance_width" { out.advance = node_advance(doc, pair.value, what)?
+        } else if key == "top_mark_y" { out.top_mark_y = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "bottom_mark_y" { out.bottom_mark_y = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "top_mark_x" { out.top_mark_x = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "bottom_mark_x" { out.bottom_mark_x = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "base" { out.base = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "top" { out.top = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "bottom" { out.bottom = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "is_mark" {
+            let node = doc.node(pair.value)
+            if node.kind != .Bool { fail at_node(node, "$what is ${node_kind(node)}, not a boolean") }
+            out.is_mark = node.int != 0
+        } else if key == "base_x_adjust" { out.base_x_adjust = .Some(whole_by_base(doc, pair.value, what)?)
+        } else if key == "base_y_adjust" { out.base_y_adjust = .Some(whole_by_base(doc, pair.value, what)?)
+        } else if key == "mark_base_x_adjust" { out.mark_base_x_adjust = .Some(number_by_base(doc, pair.value, what)?)
+        } else if key == "mark_base_y_adjust" { out.mark_base_y_adjust = .Some(number_by_base(doc, pair.value, what)?)
+        } else if key == "kerning" { out.kerning = node_texts(doc, pair.value, what)? }
+    }
+    out
+}
+
+/// The Latin kern rule a glyph file gives a name.
+priv fn source_kern(doc: ams_spec.Composed, id: u32, name: str) -> SourceKern fails { BuildError } {
+    let shown = ams_kernel.debug_str(name)
+    let out = SourceKern { name: name.clone() }
+    let given = false
+    for pair in source_pairs(doc, id, "kern rule $shown")? {
+        let key = doc.text(doc.node(pair.key)).to_owned()
+        let what = "kern rule $shown's `$key`"
+        if key == "left" { out.left = .Some(node_texts(doc, pair.value, what)?)
+        } else if key == "left_family" { out.left_family = .Some(node_texts(doc, pair.value, what)?)
+        } else if key == "left_stance" { out.left_stance = .Some(node_texts(doc, pair.value, what)?)
+        } else if key == "except_left" { out.except_left = .Some(node_texts(doc, pair.value, what)?)
+        } else if key == "right" { out.right = .Some(node_texts(doc, pair.value, what)?)
+        } else if key == "right_family" { out.right_family = .Some(node_texts(doc, pair.value, what)?)
+        } else if key == "right_stance" { out.right_stance = .Some(node_texts(doc, pair.value, what)?)
+        } else if key == "except_right" { out.except_right = .Some(node_texts(doc, pair.value, what)?)
+        } else if key == "right_group" { out.right_group = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "value" {
+            out.value = node_integer(doc, pair.value, what)?
+            given = true
+        }
+    }
+    if !given { fail at_node(doc.node(id), "kern rule $shown has no `value`") }
+    out
+}
+
+/// The font's pixel size and the fields the tables beside the glyphs are written from.
+priv fn source_metadata(doc: ams_spec.Composed, id: u32) -> (i64, SourceMetadata) fails { BuildError } {
+    let pairs = source_pairs(doc, id, "`metadata`")?
+    let pixel_size: Option<i64> = .None
+    for pair in pairs { if doc.text(doc.node(pair.key)) == "pixel_size" { pixel_size = .Some(node_integer(doc, pair.value, "`metadata.pixel_size`")?) } }
+    let .Some(size) = pixel_size else { fail at_node(doc.node(id), "`metadata` has no `pixel_size`") }
+    let out = SourceMetadata {}
+    for pair in pairs {
+        let key = doc.text(doc.node(pair.key)).to_owned()
+        let what = "`metadata.$key`"
+        if key == "units_per_em" { out.units_per_em = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "ascender" { out.ascender = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "descender" { out.descender = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "cap_height" { out.cap_height = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "x_height" { out.x_height = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "strikeout_position" { out.strikeout_position = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "strikeout_thickness" { out.strikeout_thickness = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "underline_position" { out.underline_position = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "underline_thickness" { out.underline_thickness = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "copyright_year" { out.copyright_year = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "font_name" { out.font_name = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "copyright" { out.copyright = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "manufacturer" { out.manufacturer = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "designer" { out.designer = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "description" { out.description = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "vendor_url" { out.vendor_url = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "license" { out.license = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "license_url" { out.license_url = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "sample_text" { out.sample_text = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "version" {
+            let node = doc.node(pair.value)
+            if node.kind != .Float { fail at_node(node, "$what is ${node_kind(node)}, not a float") }
+            out.version = .Some(node.float)
+        }
+    }
+    (size, out)
+}
+
+/// Whether a document is a mapping whose keys are among [`GLYPH_DOCUMENT_KEYS`].
+priv fn is_glyph_document(doc: ams_spec.Composed, id: u32) -> bool {
+    let node = doc.node(id)
+    if node.kind != .Dict { return false }
+    let kids = doc.kids_of(node)
+    let at: u64 = 0
+    while at < kids.len() {
+        let key = doc.node(kids[at])
+        if key.kind != .Str { return false }
+        let known = false
+        for wanted in GLYPH_DOCUMENT_KEYS { known = known || doc.text(key) == wanted }
+        if !known { return false }
+        at += 2
+    }
+    true
+}
+
+/// Adds a glyph file's glyphs and kern rules to those of the files before it. Answers the node of its metadata, None where the file has none.
+priv fn merge_glyph_file(doc: ams_spec.Composed, file: u32, mut files: FontFiles) -> Option<u32> fails { BuildError } {
+    let told: Option<u32> = .None
+    for held in doc.roots {
+        let .Some(root) = held else { continue }
+        if doc.node(root).kind == .None { continue }
+        if !is_glyph_document(doc, root) { fail build_failure(" a document is not a mapping of ${std.text.join(GLYPH_DOCUMENT_KEYS.to_vec(), ", ")}") }
+        for pair in source_pairs(doc, root, "a glyph file's document")? {
+            let key = doc.text(doc.node(pair.key))
+            if key == "metadata" { told = .Some(pair.value) }
+            if doc.node(pair.value).kind == .None { continue }
+            if key == "glyphs" {
+                for record in source_pairs(doc, pair.value, "`glyphs`")? {
+                    let name = doc.text(doc.node(record.key)).to_owned()
+                    let node = doc.node(record.value)
+                    let entry = SourceEntry { record: NO_RECORD, other: .None, file }
+                    if node.kind == .Dict {
+                        let read = source_record(doc, record.value, file, name)?
+                        entry.record = list_place(files.records.len())
+                        files.records.push(read)
+                    } else if node.kind != .None {
+                        entry.other = .Some(ams_spec.type_name(node.kind))
+                    }
+                    files.glyphs.insert(name, entry)
+                }
+            } else if key == "kerning" {
+                for rule in source_pairs(doc, pair.value, "`kerning`")? {
+                    let name = doc.text(doc.node(rule.key)).to_owned()
+                    let read = source_kern(doc, rule.value, name)?
+                    files.kerning.insert(name, read)
+                }
+            }
+        }
+    }
+    if told is .Some(id) {
+        let node = doc.node(id)
+        if node.kind == .None || (node.kind == .Dict && doc.kids_of(node).is_empty()) { return .None }
+    }
+    told
+}
+
+/// The metadata that a merge keeps: its document, its node, and the path of its file.
+pub struct KeptMetadata {
+    doc: ams_spec.Composed,
+    node: u32,
+    path: str,
+}
+
+/// The glyph files merged so far. Its metadata is read once every file is in.
+pub struct FileMerge {
+    files: FontFiles,
+    kept: Option<KeptMetadata>,
+}
+
+pub fn FileMerge.new() -> FileMerge { FileMerge { files: FontFiles { paths: [], glyphs: Map.new(), records: [], kerning: Map.new(), pixel_size: 0, metadata: SourceMetadata {} }, kept: .None } }
+
+/// Merges the next file, by its path and its text.
+pub fn FileMerge.add(mut m: FileMerge, path: str, text: str) fails { BuildError } {
+    let doc = source_documents(text, false) catch { BuildError { message } => fail build_failure("$path:$message") }
+    let file = list_place(m.files.paths.len())
+    m.files.paths.push(path.clone())
+    let told = merge_glyph_file(doc, file, mut m.files) catch { BuildError { message } => fail build_failure("$path:$message") }
+    if told is .Some(node) { m.kept = .Some(KeptMetadata { doc, node, path: path.clone() }) }
+}
+
+pub fn FileMerge.finish(move m: FileMerge) -> FontFiles fails { BuildError } {
+    let FileMerge { files, kept } = m
+    let .Some(found) = kept else { fail build_failure("no glyph file holds the font's `metadata`, whose `pixel_size` the intent reads") }
+    let read = source_metadata(found.doc, found.node) catch { BuildError { message } => fail build_failure("${found.path}:$message") }
+    files.pixel_size = read.0
+    files.metadata = read.1
+    files
+}
+
+/// Reads the glyph files in order and merges them.
+pub fn read_font_files(paths: [str]) -> FontFiles needs { std.sys.Fs } fails { BuildError } {
+    let merge = FileMerge.new()
+    for path in paths { merge.add(path, read_text_at(path)?)? }
+    merge.finish()?
+}
+
+/// Reads the glyph-name map at a path: a glyph name to its code point.
+pub fn read_name_map(path: str) -> Map<str, u32> needs { std.sys.Fs } fails { BuildError } {
+    let text = read_text_at(path)?
+    parse_name_map(text) catch { BuildError { message } => fail build_failure("$path:$message") }
+}
+
+/// The glyph-name map in a text.
+pub fn parse_name_map(text: str) -> Map<str, u32> fails { BuildError } {
+    let doc = source_documents(text, true)?
+    let names: Map<str, u32> = Map.new()
+    if doc.roots.is_empty() { return names }
+    let .Some(root) = doc.roots[0] else { return names }
+    let node = doc.node(root)
+    if node.kind == .None { return names }
+    if node.kind != .Dict { fail build_failure(" the glyph-name map is no mapping") }
+    for pair in source_pairs(doc, root, "the glyph-name map")? {
+        let name = doc.text(doc.node(pair.key)).to_owned()
+        let code = node_integer(doc, pair.value, "the code point of ${ams_kernel.debug_str(name)}")?
+        if code < 0 || code > 0x10FFFF { fail at_node(doc.node(pair.value), "$code is not a code point") }
+        names.insert(name, code.to_u32())
+    }
+    names
+}

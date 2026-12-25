@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:16 at cosmetic[0].feature: feature 'ss09' is not registered in script.yaml",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "cosmetic[0].feature",
+    "line": 16,
+    "message": "feature 'ss09' is not registered in script.yaml"
+   }
+  ]
+ }
+}

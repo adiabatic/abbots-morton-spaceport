@@ -57,6 +57,7 @@ FANOUTS: tuple[Fanout, ...] = (
             f"{KERNEL}:PARKED_FOLD_BYTES",
             f"{KERNEL}:RENDEZVOUS_FOLD_BYTES",
             f"{KERNEL}:EVERY_SET_BYTES",
+            f"{KERNEL}:BLOOD_EXTRA_BYTES",
             f"{KERNEL}:TABLE_BUILD_PEAK_BYTES",
         ),
         overrides=("AMS_KERNEL_THREADS",),

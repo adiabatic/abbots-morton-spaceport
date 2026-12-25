@@ -1,0 +1,115 @@
+namespace ams_sweep
+
+test "a watch tells of a closed lifeline once, passing over what was written to it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let line = UnitLifeline.open()?
+        let watch = StopWatch.open(.Some(line.path()))?
+        assert watch.take() == .None && !watch.is_cut()
+        let wrote = try write_whole(line.write, b"not meant to be here")
+        assert wrote.is_ok() && watch.take() == .None
+        line.close()
+        assert watch.is_cut() && watch.take() == .Some(.Lifeline) && watch.take() == .None
+        watch.close()
+    }
+}
+
+test "of a stop signal and the lifeline's end the one that came first is told of first" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        for signal_first in [true, false] {
+            let line = UnitLifeline.open()?
+            let watch = StopWatch.open(.Some(line.path()))?
+            if signal_first { let _ = Posix.kill(std.sys.Process.pid().to_i32(), std.os.SIGHUP) }
+            line.close()
+            if !signal_first { let _ = Posix.kill(std.sys.Process.pid().to_i32(), std.os.SIGHUP) }
+            let causes = [watch.take(), watch.take(), watch.take()]
+            let signal: Option<StopCause> = .Some(.Signal { number: std.os.SIGHUP })
+            assert causes == (if signal_first { [signal, .Some(.Lifeline), .None] } else { [.Some(.Lifeline), signal, .None] })
+            watch.close()
+        }
+    }
+}
+
+test "a lifeline that is not there is named, and one that has nothing more to give is closed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let refused = try Lifeline.open(.Some("/no/where"), StopWords { command: "test", before: "", after: "" })
+        match move refused {
+            .Ok(life) => {
+                life.close()
+                assert false
+            },
+            .Err(error) => assert error.message == "--lifeline=/no/where: No such file or directory (os error 2)",
+        }
+        let watch = StopWatch.open(.Some("/dev/null"))?
+        assert watch.next() == .Some(.Lifeline)
+        watch.close()
+    }
+}
+
+test "a watch tells of the end of a named pipe" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-lifeline")?
+        defer scratch.close()?
+        let path = "${scratch.path()}/line"
+        let maker = start_unit("mkfifo", [path.clone()], false)?
+        assert drain_pipe(maker.stdout)? == "" && drain_pipe(maker.stderr)? == ""
+        wait_exit(maker.pid)?
+        assert reap(maker.pid)?.is_some()
+        let holder = start_unit("sh", ["-c", "exec 3>\"$$0\"; read line", path.clone()], true)?
+        let watch = StopWatch.open(.Some(path))?
+        // The same pipe under the name of a descriptor.
+        let opened = try StopWatch.open(.Some("/dev/fd/${watch.descriptors().1}"))
+        let .Ok(again) = move opened else {
+            watch.close()
+            assert false
+            return
+        }
+        assert watch.take() == .None && !watch.is_cut() && again.take() == .None && !again.is_cut()
+        let _ = Posix.close(holder.stdin)
+        assert watch.next() == .Some(.Lifeline) && again.next() == .Some(.Lifeline)
+        watch.close()
+        again.close()
+        assert drain_pipe(holder.stdout)? == "" && drain_pipe(holder.stderr)? == ""
+        wait_exit(holder.pid)?
+        assert reap(holder.pid)?.is_some()
+    }
+}
+
+priv fn work_under_watch(path: Option<str>, fails: bool) -> u64 needs { Posix, std.sys.Host, std.tasks.Tasks } fails { SweepError } {
+    let life = Lifeline.open(path, StopWords { command: "test", before: "", after: "" })?
+    defer life.close()
+    scope {
+        let watcher = fork { life.keep_watch() }
+        defer std.tasks.Task.cancel(move watcher)
+        life.wait_for_watch()
+        life.stage("nowhere")
+        if fails { fail sweep_failure("the work failed") }
+        life.commit() { mut commit =>
+            commit.unstage()
+            commit.done()
+            7u64
+        }
+    }
+}
+
+test "a command under a watch ends with its own answer or failure, and the watch with it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let line = UnitLifeline.open()?
+        assert work_under_watch(.Some(line.path()), false)? == 7 && work_under_watch(.None, false)? == 7
+        let failed = try work_under_watch(.Some(line.path()), true)
+        assert failed is .Err(error) && error.message == "the work failed"
+        line.close()
+    }
+}
+
+test "a stop deletes the staging directory and the lock file beside it" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-lifeline")?
+        defer scratch.close()?
+        let staged = "${scratch.path()}/.taking-1"
+        make_directories("$staged/deep")?
+        std.sys.write_text("$staged/deep/file", "x")?
+        std.sys.write_text(staging_lock_path(staged), "")?
+        delete_staged(staged)
+        assert std.sys.Fs.list(scratch.path())?.is_empty()
+    }
+}

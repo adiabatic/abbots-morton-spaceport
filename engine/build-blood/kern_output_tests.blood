@@ -1,0 +1,75 @@
+// Tests of putting a file in place.
+namespace ams_build
+
+test "a file that holds the bytes is kept, and any other is replaced through its staging file" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-output")?
+        defer scratch.close()?
+        let target = "${scratch.path()}/a/b/out.json"
+        for form in [PutForm.Over, PutForm.Fresh] {
+            assert replace_output(target, std.bytes.of_str("one"), form)? == .Changed
+            assert replace_output(target, std.bytes.of_str("one"), form)? == .Kept
+            put_text("$target.partial", "a stopped run's")?
+            assert replace_output(target, std.bytes.of_str("two"), form)? == .Changed
+            assert std.sys.Fs.read_text(target)? == "two" && !std.sys.Fs.exists("$target.partial")?
+        }
+        let refused = try replace_output("${scratch.path()}/a", std.bytes.of_str("x"), .Over)
+        assert refused.is_err() && !std.sys.Fs.exists("${scratch.path()}/a.partial")?
+    }
+}
+
+test "a path with a NUL is refused in Rust's words by every reader and writer" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let path = "/ams-build-none\0/x"
+        let read = try read_if_present(path)
+        let run = try read_run_file(path)
+        let made = try replace_output(path, std.bytes.of_str("x"), .Fresh)
+        assert (if read is .Err(error) { error.message.clone() } else { "" }) == "$path: file name contained an unexpected NUL byte"
+        assert (if run is .Err(error) { error.message.clone() } else { "" }) == "$path: file name contained an unexpected NUL byte"
+        assert (if made is .Err(error) { error.message.clone() } else { "" }).ends_with(": file name contained an unexpected NUL byte")
+    }
+}
+
+test "a kept file keeps its time, and a changed one is another file under the name" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-output")?
+        defer scratch.close()?
+        for form in [PutForm.Over, PutForm.Fresh] {
+            let target = "${scratch.path()}/${if form == .Over { "over" } else { "fresh" }}.json"
+            assert replace_output(target, std.bytes.of_str("one"), form)? == .Changed
+            let before = std.sys.Fs.lstat(target)?
+            assert replace_output(target, std.bytes.of_str("one"), form)? == .Kept
+            assert std.sys.Fs.lstat(target)? == before
+            assert replace_output(target, std.bytes.of_str("two"), form)? == .Changed
+            assert std.sys.Fs.lstat(target)?.inode != before.inode
+        }
+    }
+}
+
+test "a fresh staging file is never written through what stands at its path" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-output")?
+        defer scratch.close()?
+        let target = "${scratch.path()}/k.json"
+        let staging = "$target.partial"
+        let input = "${scratch.path()}/input.txt"
+        std.sys.write_text(input, "held")?
+        std.sys.Fs.symlink(input, staging)?
+        put_fresh(target, std.bytes.of_str("one"))?
+        assert std.sys.Fs.read_text(input)? == "held" && std.sys.Fs.read_text(target)? == "one" && !std.sys.Fs.exists(staging)?
+        // A second name of the input is taken away, and the input keeps its bytes.
+        std.sys.Fs.link_os(std.path.OsPath.from_str(input), std.path.OsPath.from_str(staging))?
+        put_fresh(target, std.bytes.of_str("again"))?
+        assert std.sys.Fs.read_text(input)? == "held" && std.sys.Fs.read_text(target)? == "again" && !std.sys.Fs.exists(staging)?
+        std.sys.write_text(staging, "a stopped run's")?
+        put_fresh(target, std.bytes.of_str("two"))?
+        assert std.sys.Fs.read_text(target)? == "two" && !std.sys.Fs.exists(staging)?
+        let refused = try open_fresh(target)?.finish(.Some(std.os.Errno { code: std.os.ENOSPC }))
+        assert (if refused is .Err(error) { error.message.clone() } else { "" }) == "$target: No space left on device (os error 28)"
+        assert std.sys.Fs.read_text(target)? == "two" && !std.sys.Fs.exists(staging)?
+        std.sys.Fs.make_dir_all(staging)?
+        let blocked = try put_fresh(target, std.bytes.of_str("three"))
+        assert (if blocked is .Err(error) { error.message.clone() } else { "" }).starts_with("$staging: ")
+        assert std.sys.Fs.read_text(target)? == "two"
+    }
+}

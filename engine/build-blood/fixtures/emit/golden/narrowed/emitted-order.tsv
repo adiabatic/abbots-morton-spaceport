@@ -1,0 +1,109 @@
+# settlement table, config emitted
+input	backtrack	lookahead1	lookahead2	lookahead3	lookahead4	outcome	joint	provenance
+qsExam	qsUtter.alternate.en-y5.ex-y0.en-con-2 qsUtter.alternate.ex-y0 qsUtter.alternate.ex-y0.locked	uni200C space periodcentered	-	-	-	qsExam.sole.en-y0	-	default#0; ss03+ss05#0; ss04#0
+qsExam.noentry	-	-	-	-	-	qsExam.sole.locked	-	default#1; ss03+ss05#1; ss04#1
+qsIt	qsLow.sole.en-y0.ex-y5 qsLow.sole.ex-y5 qsLow.sole.ex-y5.locked qsSee_qsUtter.sole.ex-y5 qsUtter.mono.en-y0.ex-y5 qsUtter.mono.ex-y5 qsUtter.mono.ex-y5.locked	qsUtter	uni200C space periodcentered	-	-	qsIt.sole.en-y5.ex-y0	joint	default#2; ss03+ss05#2
+qsIt	qsLow.sole.en-y0.ex-y5 qsLow.sole.ex-y5 qsLow.sole.ex-y5.locked qsSee_qsUtter.sole.ex-y5 qsUtter.mono.en-y0.ex-y5 qsUtter.mono.ex-y5 qsUtter.mono.ex-y5.locked	qsUtter	qsSee	uni200C space periodcentered	-	qsIt.sole.en-y5	joint	default#3; ss03+ss05#3
+qsIt	qsUtter.alternate.en-y5.ex-y0.en-con-2	uni200C space periodcentered	-	-	-	qsIt.sole.en-y0	-	default#7; ss03+ss05#7
+qsIt	qsLow.sole.en-y0.ex-y5 qsLow.sole.ex-y5 qsLow.sole.ex-y5.locked qsSee_qsUtter.sole.ex-y5 qsUtter.mono.en-y0.ex-y5 qsUtter.mono.ex-y5 qsUtter.mono.ex-y5.locked	qsUtter	qsSee	qsLow.ss03	-	qsIt.sole.en-y5.ex-y0	joint	ss03+ss05#4
+qsIt	qsLow.sole.en-y0.ex-y5 qsLow.sole.ex-y5 qsLow.sole.ex-y5.locked qsSee_qsUtter.sole.ex-y5 qsUtter.mono.en-y0.ex-y5 qsUtter.mono.ex-y5 qsUtter.mono.ex-y5.locked	qsUtter	qsLow.ss03	-	-	qsIt.sole.en-y5	joint	ss03+ss05#6
+qsIt	qsLow.sole.en-y0.ex-y5 qsLow.sole.ex-y5 qsLow.sole.ex-y5.locked qsSee_qsUtter.sole.ex-y5 qsUtter.mono.en-y0.ex-y5 qsUtter.mono.ex-y5 qsUtter.mono.ex-y5.locked	qsUtter	qsSee	qsLow	-	qsIt.sole.en-y5.ex-y0	joint	default#4
+qsIt	qsLow.sole.en-y0.ex-y5 qsLow.sole.ex-y5 qsLow.sole.ex-y5.locked qsSee_qsUtter.sole.ex-y5 qsUtter.mono.en-y0.ex-y5 qsUtter.mono.ex-y5 qsUtter.mono.ex-y5.locked	qsUtter	qsSee	-	-	qsIt.sole.en-y5	joint	default#5; ss03+ss05#5
+qsIt	qsLow.sole.en-y0.ex-y5 qsLow.sole.ex-y5 qsLow.sole.ex-y5.locked qsSee_qsUtter.sole.ex-y5 qsUtter.mono.en-y0.ex-y5 qsUtter.mono.ex-y5 qsUtter.mono.ex-y5.locked	qsUtter	qsLow	-	-	qsIt.sole.en-y5	joint	default#6
+qsIt	-	qsUtter	uni200C space periodcentered	-	-	qsIt.sole.ex-y0	joint	default#8; ss03+ss05#8
+qsIt	-	qsUtter	qsSee	uni200C space periodcentered	-	qsIt.sole	joint	default#9; ss03+ss05#9
+qsIt	-	qsUtter	qsSee	qsLow.ss03	-	qsIt.sole.ex-y0	joint	ss03+ss05#10
+qsIt	-	qsUtter	qsLow.ss03	-	-	qsIt.sole	joint	ss03+ss05#12
+qsIt	-	qsUtter	qsSee	qsLow	-	qsIt.sole.ex-y0	joint	default#10
+qsIt	-	qsUtter	qsSee	-	-	qsIt.sole	joint	default#11; ss03+ss05#11
+qsIt	-	qsUtter	qsLow	-	-	qsIt.sole	joint	default#12
+qsIt	-	-	-	-	-	qsIt.sole	-	default#13; ss03+ss05#13
+qsIt.noentry	-	qsUtter	uni200C space periodcentered	-	-	qsIt.sole.ex-y0.locked	joint	default#14; ss03+ss05#14
+qsIt.noentry	-	qsUtter	qsSee	uni200C space periodcentered	-	qsIt.sole.locked	joint	default#15; ss03+ss05#15
+qsIt.noentry	-	qsUtter	qsSee	qsLow.ss03	-	qsIt.sole.ex-y0.locked	joint	ss03+ss05#16
+qsIt.noentry	-	qsUtter	qsLow.ss03	-	-	qsIt.sole.locked	joint	ss03+ss05#18
+qsIt.noentry	-	qsUtter	qsSee	qsLow	-	qsIt.sole.ex-y0.locked	joint	default#16
+qsIt.noentry	-	qsUtter	qsSee	-	-	qsIt.sole.locked	joint	default#17; ss03+ss05#17
+qsIt.noentry	-	qsUtter	qsLow	-	-	qsIt.sole.locked	joint	default#18
+qsIt.ss04	qsLow.sole.en-y0.ex-y5 qsLow.sole.ex-y5 qsLow.sole.ex-y5.locked qsSee_qsUtter.sole.ex-y5 qsUtter.mono.en-y0.ex-y5 qsUtter.mono.ex-y5 qsUtter.mono.ex-y5.locked	qsUtter	uni200C space periodcentered	-	-	qsIt.sole.en-y5.ex-y0	joint	ss04#2
+qsIt.ss04	qsLow.sole.en-y0.ex-y5 qsLow.sole.ex-y5 qsLow.sole.ex-y5.locked qsSee_qsUtter.sole.ex-y5 qsUtter.mono.en-y0.ex-y5 qsUtter.mono.ex-y5 qsUtter.mono.ex-y5.locked	qsUtter	qsSee	uni200C space periodcentered	-	qsIt.sole.en-y5	joint	ss04#3
+qsIt.ss04	qsUtter.alternate.en-y5.ex-y0.en-con-2	uni200C space periodcentered	-	-	-	qsIt.sole.en-y0	-	ss04#7
+qsIt.ss04	qsUtter.alternate.en-y5.ex-y0.en-con-2	qsUtter	uni200C space periodcentered	-	-	qsIt.sole.en-y0.ex-y0	joint	ss04#8
+qsIt.ss04	qsUtter.alternate.en-y5.ex-y0.en-con-2	qsUtter	qsSee	uni200C space periodcentered	-	qsIt.sole.en-y0	joint	ss04#9
+qsIt.ss04	qsLow.sole.en-y0.ex-y5 qsLow.sole.ex-y5 qsLow.sole.ex-y5.locked qsSee_qsUtter.sole.ex-y5 qsUtter.mono.en-y0.ex-y5 qsUtter.mono.ex-y5 qsUtter.mono.ex-y5.locked	qsUtter	qsSee	qsLow	-	qsIt.sole.en-y5.ex-y0	joint	ss04#4
+qsIt.ss04	qsLow.sole.en-y0.ex-y5 qsLow.sole.ex-y5 qsLow.sole.ex-y5.locked qsSee_qsUtter.sole.ex-y5 qsUtter.mono.en-y0.ex-y5 qsUtter.mono.ex-y5 qsUtter.mono.ex-y5.locked	qsUtter	qsSee	-	-	qsIt.sole.en-y5	joint	ss04#5
+qsIt.ss04	qsLow.sole.en-y0.ex-y5 qsLow.sole.ex-y5 qsLow.sole.ex-y5.locked qsSee_qsUtter.sole.ex-y5 qsUtter.mono.en-y0.ex-y5 qsUtter.mono.ex-y5 qsUtter.mono.ex-y5.locked	qsUtter	qsLow	-	-	qsIt.sole.en-y5	joint	ss04#6
+qsIt.ss04	qsUtter.alternate.en-y5.ex-y0.en-con-2	qsUtter	qsSee	qsLow	-	qsIt.sole.en-y0.ex-y0	joint	ss04#10
+qsIt.ss04	qsUtter.alternate.en-y5.ex-y0.en-con-2	qsUtter	qsSee	-	-	qsIt.sole.en-y0	joint	ss04#11
+qsIt.ss04	qsUtter.alternate.en-y5.ex-y0.en-con-2	qsUtter	qsLow	-	-	qsIt.sole.en-y0	joint	ss04#12
+qsIt.ss04	-	qsUtter	uni200C space periodcentered	-	-	qsIt.sole.ex-y0	joint	ss04#14
+qsIt.ss04	-	qsUtter	qsSee	uni200C space periodcentered	-	qsIt.sole	joint	ss04#15
+qsIt.ss04	-	qsLow qsSee	-	-	-	qsIt.sole.ex-y0	joint	ss04#13
+qsIt.ss04	-	qsUtter	qsSee	qsLow	-	qsIt.sole.ex-y0	joint	ss04#16
+qsIt.ss04	-	qsUtter	qsSee	-	-	qsIt.sole	joint	ss04#17
+qsIt.ss04	-	qsUtter	qsLow	-	-	qsIt.sole	joint	ss04#18
+qsIt.ss04.noentry	-	qsUtter	uni200C space periodcentered	-	-	qsIt.sole.ex-y0.locked	joint	ss04#19
+qsIt.ss04.noentry	-	qsUtter	qsSee	uni200C space periodcentered	-	qsIt.sole.locked	joint	ss04#20
+qsIt.ss04.noentry	-	qsUtter	qsSee	qsLow	-	qsIt.sole.ex-y0.locked	joint	ss04#21
+qsIt.ss04.noentry	-	qsUtter	qsSee	-	-	qsIt.sole.locked	joint	ss04#22
+qsIt.ss04.noentry	-	qsUtter	qsLow	-	-	qsIt.sole.locked	joint	ss04#23
+qsIt.ss04.noentry	-	qsUtter	-	-	-	qsIt.sole.ex-y0.locked	joint	ss04#24
+qsLow	qsIt.sole.en-y5.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsSee.straighter.ex-y0.ex-ext-2 qsSee.straighter.ex-y0.locked.ex-ext-2 qsUtter.alternate.en-y5.ex-y0.en-con-2 qsUtter.alternate.ex-y0 qsUtter.alternate.ex-y0.locked	uni200C space periodcentered	-	-	-	qsLow.sole.en-y0	-	default#19
+qsLow	-	uni200C space periodcentered	-	-	-	qsLow.sole	-	ss04#25
+qsLow	-	-	-	-	-	qsLow.sole	-	default#20
+qsLow.ss03	qsIt.sole.en-y5.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsSee.straighter.ex-y0.ex-ext-2 qsSee.straighter.ex-y0.locked.ex-ext-2 qsUtter.alternate.en-y5.ex-y0.en-con-2 qsUtter.alternate.ex-y0 qsUtter.alternate.ex-y0.locked	uni200C space periodcentered	-	-	-	qsLow.sole.en-y0	-	ss03+ss05#19
+qsLow.ss03	-	-	-	-	-	qsLow.sole	-	ss03+ss05#20
+qsLow.noentry	-	-	-	-	-	qsLow.sole.locked	-	ss04#26
+qsSee	qsUtter.mono qsUtter.mono.en-y0 qsUtter.mono.locked	qsLow.ss03	-	-	-	qsSee.straighter.ex-y0.ex-ext-2	-	ss03+ss05#22
+qsSee	qsUtter.alternate.ex-y0 qsUtter.alternate.ex-y0.locked	uni200C space periodcentered	-	-	-	qsSee.normal.en-y0	-	ss04#27
+qsSee	qsIt.sole.en-y5.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsUtter.alternate.en-y5.ex-y0.en-con-2	-	-	-	-	qsSee.normal.en-y0	-	default#21; ss03+ss05#21
+qsSee	qsUtter.mono qsUtter.mono.en-y0 qsUtter.mono.locked	qsLow	-	-	-	qsSee.straighter.ex-y0.ex-ext-2	-	default#22
+qsSee	-	-	-	-	-	qsSee.normal	-	ss04#28
+qsSee.noentry	-	qsLow.ss03	-	-	-	qsSee.straighter.ex-y0.locked.ex-ext-2	-	ss03+ss05#23
+qsSee.noentry	-	qsLow	-	-	-	qsSee.straighter.ex-y0.locked.ex-ext-2	-	default#23
+qsSee_qsUtter	-	qsUtter	uni200C space periodcentered	-	-	qsSee_qsUtter.sole	joint	default#24; ss03+ss05#24; ss04#30
+qsSee_qsUtter	-	qsUtter	qsExam qsIt qsLow.ss03 qsSee	-	-	qsSee_qsUtter.sole.ex-y5	joint	ss03+ss05#25
+qsSee_qsUtter	-	qsIt.ss04	-	-	-	qsSee_qsUtter.sole.ex-y5	joint	ss04#29
+qsSee_qsUtter	-	qsUtter	qsExam qsIt.ss04 qsLow qsSee	-	-	qsSee_qsUtter.sole.ex-y5	joint	ss04#31
+qsSee_qsUtter	-	qsUtter	qsExam qsIt qsLow qsSee	-	-	qsSee_qsUtter.sole.ex-y5	joint	default#25
+qsSee_qsUtter.noentry	-	qsUtter	uni200C space periodcentered	-	-	qsSee_qsUtter.sole	joint	default#26; ss03+ss05#26; ss04#33
+qsSee_qsUtter.noentry	-	qsUtter	qsExam qsIt qsLow.ss03 qsSee	-	-	qsSee_qsUtter.sole.ex-y5	joint	ss03+ss05#27
+qsSee_qsUtter.noentry	-	uni200C space periodcentered	-	-	-	qsSee_qsUtter.sole	-	ss04#32
+qsSee_qsUtter.noentry	-	qsUtter	qsExam qsIt.ss04 qsLow qsSee	-	-	qsSee_qsUtter.sole.ex-y5	joint	ss04#34
+qsSee_qsUtter.noentry	-	qsUtter	qsExam qsIt qsLow qsSee	-	-	qsSee_qsUtter.sole.ex-y5	joint	default#27
+qsSee_qsUtter.noentry	-	-	-	-	-	qsSee_qsUtter.sole	-	ss04#35
+qsUtter	qsIt.sole.en-y5.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked	qsUtter	uni200C space periodcentered	-	-	qsUtter.mono.en-y0	joint	default#29; ss03+ss05#29
+qsUtter	qsSee_qsUtter.sole qsUtter.mono qsUtter.mono.en-y0 qsUtter.mono.locked	qsUtter	uni200C space periodcentered	-	-	qsUtter.mono	joint	default#32; ss03+ss05#32; ss04#41
+qsUtter	qsIt.sole.en-y5.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked	qsUtter	qsExam qsIt qsLow.ss03 qsSee	-	-	qsUtter.mono.en-y0.ex-y5	joint	ss03+ss05#30
+qsUtter	qsSee_qsUtter.sole qsUtter.mono qsUtter.mono.en-y0 qsUtter.mono.locked	qsUtter	qsExam qsIt qsLow.ss03 qsSee	-	-	qsUtter.mono.ex-y5	joint	ss03+ss05#33
+qsUtter	qsIt.sole.en-y0	qsSee	uni200C space periodcentered	-	-	qsUtter.alternate.ex-y0	-	ss04#36
+qsUtter	qsIt.sole.en-y0	qsSee	qsLow qsLow.ss03	-	-	qsUtter.mono	-	ss04#37
+qsUtter	qsIt.sole.en-y0.ex-y0 qsIt.sole.en-y5.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked	qsUtter	uni200C space periodcentered	-	-	qsUtter.mono.en-y0	joint	ss04#38
+qsUtter	qsIt.sole.en-y0.ex-y0 qsIt.sole.en-y5.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked	qsUtter	qsExam qsIt.ss04 qsLow qsSee	-	-	qsUtter.mono.en-y0.ex-y5	joint	ss04#39
+qsUtter	qsSee_qsUtter.sole qsUtter.mono qsUtter.mono.en-y0 qsUtter.mono.locked	uni200C space periodcentered	-	-	-	qsUtter.mono	-	ss04#40
+qsUtter	qsSee_qsUtter.sole qsUtter.mono qsUtter.mono.en-y0 qsUtter.mono.locked	qsUtter	qsExam qsIt.ss04 qsLow qsSee	-	-	qsUtter.mono.ex-y5	joint	ss04#42
+qsUtter	qsSee_qsUtter.sole.ex-y5 qsUtter.mono.en-y0.ex-y5 qsUtter.mono.ex-y5 qsUtter.mono.ex-y5.locked	qsExam qsIt.ss04 qsLow qsSee	-	-	-	qsUtter.alternate.en-y5.ex-y0.en-con-2	joint	ss04#43
+qsUtter	qsIt.sole qsIt.sole.en-y5 qsIt.sole.locked	qsSee	-	-	-	qsUtter.alternate.ex-y0	-	default#28; ss03+ss05#28
+qsUtter	qsIt.sole.en-y5.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked	qsUtter	qsExam qsIt qsLow qsSee	-	-	qsUtter.mono.en-y0.ex-y5	joint	default#30
+qsUtter	qsIt.sole.en-y5.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked	qsUtter	-	-	-	qsUtter.mono.en-y0	joint	default#31; ss03+ss05#31
+qsUtter	qsSee_qsUtter.sole qsUtter.mono qsUtter.mono.en-y0 qsUtter.mono.locked	qsUtter	qsExam qsIt qsLow qsSee	-	-	qsUtter.mono.ex-y5	joint	default#33
+qsUtter	-	uni200C space periodcentered	-	-	-	qsUtter.mono	-	default#34; ss03+ss05#34
+qsUtter	-	qsSee	uni200C space periodcentered	-	-	qsUtter.alternate.ex-y0	-	default#35; ss03+ss05#35; ss04#44
+qsUtter	-	qsUtter	uni200C space periodcentered	-	-	qsUtter.mono	joint	default#38; ss03+ss05#38; ss04#46
+qsUtter	-	qsSee	qsLow.ss03	-	-	qsUtter.mono	-	ss03+ss05#36
+qsUtter	-	qsUtter	qsExam qsIt qsLow.ss03 qsSee	-	-	qsUtter.mono.ex-y5	joint	ss03+ss05#39
+qsUtter	-	qsUtter	qsExam qsIt.ss04 qsLow qsSee	-	-	qsUtter.mono.ex-y5	joint	ss04#47
+qsUtter	-	qsSee	qsLow	-	-	qsUtter.mono	-	default#36; ss04#45
+qsUtter	-	qsSee	-	-	-	qsUtter.alternate.ex-y0	-	default#37; ss03+ss05#37
+qsUtter	-	qsUtter	qsExam qsIt qsLow qsSee	-	-	qsUtter.mono.ex-y5	joint	default#39
+qsUtter	-	-	-	-	-	qsUtter.mono	-	ss04#48
+qsUtter.noentry	-	uni200C space periodcentered	-	-	-	qsUtter.mono.locked	-	default#40; ss03+ss05#40
+qsUtter.noentry	-	qsSee	uni200C space periodcentered	-	-	qsUtter.alternate.ex-y0.locked	-	default#41; ss03+ss05#41; ss04#49
+qsUtter.noentry	-	qsUtter	uni200C space periodcentered	-	-	qsUtter.mono.locked	joint	default#44; ss03+ss05#44; ss04#51
+qsUtter.noentry	-	qsSee	qsLow.ss03	-	-	qsUtter.mono.locked	-	ss03+ss05#42
+qsUtter.noentry	-	qsUtter	qsExam qsIt qsLow.ss03 qsSee	-	-	qsUtter.mono.ex-y5.locked	joint	ss03+ss05#45
+qsUtter.noentry	-	qsUtter	qsExam qsIt.ss04 qsLow qsSee	-	-	qsUtter.mono.ex-y5.locked	joint	ss04#52
+qsUtter.noentry	-	qsSee	qsLow	-	-	qsUtter.mono.locked	-	default#42; ss04#50
+qsUtter.noentry	-	qsSee	-	-	-	qsUtter.alternate.ex-y0.locked	-	default#43; ss03+ss05#43
+qsUtter.noentry	-	qsUtter	qsExam qsIt qsLow qsSee	-	-	qsUtter.mono.ex-y5.locked	joint	default#45
+qsUtter.noentry	-	-	-	-	-	qsUtter.mono.locked	-	ss04#53

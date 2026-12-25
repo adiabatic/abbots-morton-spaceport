@@ -1,0 +1,101 @@
+// The kernel's own command line under a lifeline, and what a driver does with one of its own and one that it was given. The kernel here is the tests' binary, which a test starts again for itself with the command line in its environment, and [`be_the_program`] at the test's beginning is then the kernel.
+namespace ams_build
+
+/// The variable that makes the tests' binary a kernel, with its arguments, one a line.
+priv const PROGRAM_WORDS_VARIABLE: str = "AMS_BUILD_TEST_WORDS"
+/// The one word that makes it a driver instead, which was given a lifeline.
+priv const PROGRAM_DRIVES: str = "drive"
+
+/// Runs the kernel in place of the test, in a process that a test started for it. A kernel that does not end answers 9 in the end.
+priv fn be_the_program() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix } {
+    let words = std.sys.Env.var(PROGRAM_WORDS_VARIABLE) ?? PROGRAM_DRIVES
+    if words == PROGRAM_DRIVES { return }
+    scope {
+        let limit = fork {
+            std.sys.Clock.sleep(std.time.millis((KERNEL_LIVES_NS / 1_000_000).to_i64()))
+            ams_sweep.Posix.exit_now(9)
+        }
+        ams_sweep.Posix.exit_now(ams_kernel.run(words.split("\n")).to_i32())
+        std.tasks.Task.cancel(move limit)
+    }
+}
+
+/// Starts this test's program with these words, `line` its lifeline.
+priv fn program_under(line: i32, words: [str]) -> KernelProcess needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.os.Errno, ams_sweep.SweepError } {
+    let script = "exec env BLOOD_THREADS=2 $PROGRAM_WORDS_VARIABLE='${std.text.join(words.to_vec(), "\n")}' '${ams_sweep.own_program()?}' '${std.sys.Env.arg(0) ?? ""}'"
+    start_kernel("/bin/sh", ["-c", script], -1, [line], true, line)?
+}
+
+test "a kernel under a lifeline answers what it answers without one, and ends as one cut off when the line closes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_program()
+        let dir = std.r#test.TempDir.with_prefix("ams-line")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let out = "${dir.path()}/out"
+        let tables = ["settlement-default.tsv", "joins-default.tsv"]
+        let line = open_lifeline()?
+        // A pipe of the caller's that holds something is no lifeline, whatever variable names it, its writer there or gone.
+        let foreign = open_pipe()?
+        let left = open_pipe()?
+        for pipe in [foreign, left] { assert write_ready(pipe.1, std.bytes.of_str("xy"))? == 2 }
+        close_file(left.1)
+        for given in [line.read, foreign.0, left.0] {
+            std.sys.Fs.make_dir_all(out)?
+            let told = kernel_says(program_under(given, ["build-tables", package_file("$MINI_BUILD/spec.json"), out.clone(), "--configs=default", "--inputs=x", "--threads=2"])?)?
+            assert told.2 == 0 && told.1 == "" && told.0.starts_with("{\"config\":\"default\",\"digest\":\"")
+            assert std.sys.Fs.read_text("$out/joins-default.tsv")? == whole_text("$MINI_BUILD/joins-default.tsv")
+            assert names_held(out) == ["joins-default.tsv", "settlement-default.tsv", "windows-default.tsv"]
+            let missing = kernel_says(program_under(given, ["build-tables", "$out/none.json", out.clone(), "--configs=default", "--inputs=x"])?)?
+            assert missing.2 == 1 && missing.0 == "" && missing.1.starts_with("ams-kernel: ")
+            std.sys.Fs.remove_tree(out)?
+        }
+        for fd in [foreign.0, foreign.1, left.0] { close_file(fd) }
+        // Nothing is written to the pipe that this one reads its spec from.
+        assert shell_says("mkdir '$out' && mkfifo '${dir.path()}/spec'", -1, [], false)?.2 == 0
+        for name in tables { for end in ["", ".partial"] { put_text("$out/$name$end", "half")? } }
+        let held = program_under(line.read, ["build-tables", "${dir.path()}/spec", out.clone(), "--configs=default", "--inputs=x"])?
+        assert wait_ready(held.stdout, false, -1, .Some(deadline_after(300_000_000)))? == .Late
+        line.close()
+        let closed = std.sys.Clock.now()
+        assert kernel_says(held)? == ("", "", 4) && std.sys.Clock.now() - closed < KERNEL_OUTLIVES_NS
+        assert names_held(out) == ["joins-default.tsv", "settlement-default.tsv"]
+    }
+}
+
+test "a driver hands no lifeline on that it was given" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        if std.sys.Env.var(PROGRAM_WORDS_VARIABLE).is_none() {
+            let script = "exec env ${ams_kernel.LIFELINE_VARIABLE}=5 ${ams_kernel.LIFELINE_VARIABLE}S=6 $PROGRAM_WORDS_VARIABLE=$PROGRAM_DRIVES '${ams_sweep.own_program()?}' '${std.sys.Env.arg(0) ?? ""}'"
+            assert shell_says(script, -1, [], false)?.2 == 0
+            return
+        }
+        assert std.sys.Env.var(ams_kernel.LIFELINE_VARIABLE) == .Some("5")
+        let line = open_lifeline()?
+        for given in [-1i32, line.read] {
+            let told = if given < 0 { "" } else { "${ams_kernel.LIFELINE_VARIABLE}=$given\n" }
+            let inherited: Vec<i32> = if given < 0 { [] } else { [given] }
+            let listed = kernel_says(start_kernel("/usr/bin/env", [], -1, inherited, true, given)?)?.0
+            let found = ""
+            for word in listed.split("\n") { if word.starts_with("${ams_kernel.LIFELINE_VARIABLE}=") { found.push("$word\n") } }
+            assert found == told && listed.contains("${ams_kernel.LIFELINE_VARIABLE}S=6\n") && listed.contains("$PROGRAM_WORDS_VARIABLE=$PROGRAM_DRIVES\n")
+        }
+        line.close()
+    }
+}
+
+/// A pool that can start no thread.
+priv layer OneCarrier: std.tasks.Tasks needs { std.tasks.Tasks } {
+    fn carrier_limit() -> u64 { 1 }
+    ..
+}
+
+test "a process that can start no second thread keeps no watch" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let line = open_lifeline()?
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.empty().set(ams_kernel.LIFELINE_VARIABLE, "${line.read}")?) } {
+            assert ams_kernel.DriverLine.given().is_some()
+            provide { OneCarrier } { assert ams_kernel.DriverLine.given().is_none() }
+        }
+        line.close()
+    }
+}

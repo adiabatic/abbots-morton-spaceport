@@ -1,0 +1,391 @@
+// The two requests of `ams-build build-tables`, parsed and held to their form: a build's ([`parse_table_build`]) and a settle's ([`parse_table_settle`]). The requests of the table gates and of the ligature outgoing check are held to theirs by the same readers.
+//
+// Every object holds exactly its fields and none twice, but for `every_set`, which a request may leave out. Every count is an integer that is checked before it is used. What a request says twice must agree: the configurations, the modes, the structure stamp and the dump's digest. So no record is ever written under a key that describes another build.
+namespace ams_build
+
+priv const BUILD_FORMAT: str = "ams-table-build-request/1"
+priv const SETTLE_FORMAT: str = "ams-table-settle-request/1"
+/// The format of the table-reuse record and of its key.
+pub const TABLE_REUSE_FORMAT: str = "ams-table-reuse/1"
+/// The stamp the kernel is given for a build with none.
+pub const UNSTAMPED: str = "unstamped"
+/// The field a request may leave out: whether the table for every combination of the stylistic sets is built, checked or walked beside the configurations'.
+pub const EVERY_SET_FIELD: str = "every_set"
+
+priv const BUILD_FIELDS: [str; 15] = ["format", "kernel", "relink_lock", "spec", "directory", "claims", "configs", "settlement_configs", "inputs", "threads", "scratch_beside_default", "modes", "seconds", "record", "reuse"]
+priv const RECORD_FIELDS: [str; 4] = ["structure", "code", "width", "runes"]
+/// The lines of the table-reuse key.
+priv const KEY_LINES: [str; 7] = ["format", "spec", "binary", "structure", "driver", "configs", "modes"]
+/// The mode flags that pick how the engine settles.
+priv const SETTLEMENT_FLAGS: [str; 2] = ["--candidacy-prospect", "--follower-prefer-slots-off"]
+priv const MODE_FLAGS: [str; 3] = ["--candidacy-prospect", "--follower-prefer-slots-off", "--deep-classes-off"]
+/// The most seconds a limit names, about four months.
+priv const MOST_SECONDS: f64 = 10000000.0
+/// The widest table build: far past the configurations any caller names, which cap the width.
+pub const MOST_THREADS: u64 = 1024
+
+/// A name with its value: a line of a key, or a record's digest or file.
+@derive(Eq)
+pub struct NamedText {
+    pub name: str,
+    pub value: str,
+}
+
+/// The value of `name` among a parsed key's lines, or an empty text.
+pub fn named_text(lines: [NamedText], name: str) -> str {
+    for line in lines { if line.name == name { return line.value.clone() } }
+    ""
+}
+
+/// How long each wait of a run lasts at most, in nanoseconds.
+@derive(Copy, Eq)
+pub struct RunLimits {
+    /// For the kernel's exit.
+    pub kernel: u64,
+    /// For a build of the kernel to let go of the relink lock.
+    pub relink: u64,
+    /// For everything else: an input to end, the kernel to exit once it has closed its output or been killed, its pipes to end once it has exited, a line or the answer to be taken, and, after a stop, the run to end.
+    pub grace: u64,
+}
+
+/// The table build's record for the timings journal.
+@derive(Eq)
+pub struct BuildRecord {
+    pub structure: str,
+    pub code: str,
+    pub width: u64,
+    pub runes: u64,
+}
+
+/// The record's tokens on a `[t]` line.
+pub fn BuildRecord.tokens(record: BuildRecord) -> str { "structure=${record.structure} code=${record.code} width=${record.width} runes=${record.runes}" }
+
+/// What a build may reuse: the key of this build, and whether to run the kernel whatever the record says.
+@derive(Eq)
+pub struct ReuseKey {
+    pub force: bool,
+    pub lines: Vec<NamedText>,
+}
+
+/// One parsed build request.
+pub struct TableRequest {
+    pub kernel: str,
+    pub relink_lock: str,
+    pub spec: str,
+    pub directory: str,
+    pub claims: str,
+    pub configs: Vec<str>,
+    pub settlement_configs: Vec<str>,
+    /// The tables the build makes, in the order their answers come: the configurations', and then the one for every combination of the sets where the request asks for it.
+    pub tables: Vec<str>,
+    pub inputs: Option<str>,
+    pub threads: u64,
+    pub scratch_beside_default: u64,
+    pub modes: Vec<str>,
+    pub limits: RunLimits,
+    pub record: Option<BuildRecord>,
+    pub reuse: Option<ReuseKey>,
+}
+
+/// Whether the build makes the table for every combination of the sets.
+pub fn TableRequest.every_set(request: TableRequest) -> bool { request.tables.len() > request.configs.len() }
+
+/// Every table the directory may keep. A table file of any other is deleted.
+pub fn TableRequest.kept(request: TableRequest) -> Vec<str> { tables_of(request.settlement_configs, request.every_set()) }
+
+/// The tables of `configs`, and then the one for every combination of the sets where it is asked for.
+pub fn tables_of(configs: [str], every_set: bool) -> Vec<str> {
+    let tables = configs.to_vec()
+    if every_set { tables.push(ams_kernel.EVERY_SET.clone()) }
+    tables
+}
+
+/// The record a green run leaves, as a build hands it over to be settled.
+@derive(Eq)
+pub struct PendingRecord {
+    pub lines: Vec<NamedText>,
+    pub digests: Vec<NamedText>,
+    pub files: Vec<NamedText>,
+}
+
+/// One parsed settle request.
+pub struct SettleTables {
+    pub directory: str,
+    /// The key as it stands at the settle.
+    pub lines: Vec<NamedText>,
+    pub pending: PendingRecord,
+}
+
+/// The JSON document that `raw` holds, no object in it holding a key twice. The failure is the parser's message alone.
+pub fn unique_json(raw: [u8]) -> ams_kernel.Json fails { ams_kernel.JsonError } {
+    let text = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => fail ams_kernel.JsonError { message: flawed_json(raw) } }
+    let doc = ams_kernel.parse_unique_json_by_value(text)?
+    settle_numbers(mut doc)
+    doc
+}
+
+/// Reads a request of `format` that holds exactly `fields`, and any of `optional`. The document's root is the request.
+pub fn request_document(raw: [u8], format: str, fields: [str], optional: [str]) -> ams_kernel.Json fails { BuildError } {
+    let doc = unique_json(raw) catch { ams_kernel.JsonError { message } => fail build_failure("not an $format request: $message") }
+    let held: Option<u32> = if doc.kind(doc.root) == .Object { doc.field(doc.root, "format") } else { .None }
+    let said: str = "absent"
+    if held is .Some(node) {
+        if ams_sweep.is_the_text(doc, node, format) {
+            check_object(doc, doc.root, "the request", fields, optional)?
+            return doc
+        }
+        said = ams_sweep.json_value_text_of_build(doc, node)
+    }
+    fail build_failure("not an $format request: its format is $said")
+}
+
+/// Checks that a value is an object holding all of `fields`, and nothing else but for any of `optional`.
+pub fn check_object(doc: ams_kernel.Json, node: u32, what: str, fields: [str], optional: [str]) fails { BuildError } {
+    if doc.kind(node) != .Object { fail build_failure("$what is not an object") }
+    for name in fields { if doc.field(node, name).is_none() { fail build_failure("$what has no $name") } }
+    for at in 0..doc.len(node) {
+        let key = doc.key(node, at).to_owned()
+        if !names_one(fields, key) && !names_one(optional, key) { fail build_failure("$what holds ${ams_kernel.debug_str(key)}, which it has no field for") }
+    }
+}
+
+/// Whether a list names a text.
+priv fn names_one(items: [str], text: str) -> bool {
+    for item in items { if item == text { return true } }
+    false
+}
+
+/// Whether a request asks for the table for every combination of the sets: false where it leaves [`EVERY_SET_FIELD`] out.
+pub fn asks_every_set(doc: ams_kernel.Json) -> bool fails { BuildError } {
+    if doc.field(doc.root, EVERY_SET_FIELD) is .Some(node) {
+        if doc.kind(node) != .True && doc.kind(node) != .False { fail build_failure("$EVERY_SET_FIELD is not true or false") }
+        return doc.kind(node) == .True
+    }
+    false
+}
+
+/// A string that is not empty.
+pub fn asked_text(doc: ams_kernel.Json, node: u32, what: str) -> str fails { BuildError } {
+    if doc.kind(node) != .String || doc.text(node).is_empty() { fail build_failure("$what is not a string that holds something") }
+    doc.text(node).to_owned()
+}
+
+/// A path: a string with no NUL, which no file system takes.
+pub fn asked_path(doc: ams_kernel.Json, node: u32, what: str) -> str fails { BuildError } {
+    let path = asked_text(doc, node, what)?
+    if std.bytes.find_byte(path, 0, path.len(), 0) != path.len() { fail build_failure("$what holds a NUL") }
+    path
+}
+
+/// The kernel's path, which has a slash in it, since a bare name is run from `PATH`.
+pub fn asked_kernel(doc: ams_kernel.Json, node: u32) -> str fails { BuildError } {
+    let kernel = asked_path(doc, node, "kernel")?
+    if !kernel.contains("/") { fail build_failure("kernel is ${ams_kernel.debug_str(kernel)}, a bare name, which is hashed in this directory and run from PATH; give its path") }
+    kernel
+}
+
+/// A word of a flag, of a head's stamp or of a `[t]` line's token: printable ASCII with no space, quotation mark or backslash, which JSON writes as it is.
+pub fn asked_word(doc: ams_kernel.Json, node: u32, what: str) -> str fails { BuildError } {
+    let word = asked_text(doc, node, what)?
+    for byte in std.bytes.of_str(word) {
+        if byte < '!' || byte > '~' || byte == '"' || byte == '\\' { fail build_failure("$what is ${ams_kernel.debug_str(word)}, not printable ASCII without a space, a quotation mark or a backslash") }
+    }
+    word
+}
+
+pub fn asked_sha256(doc: ams_kernel.Json, node: u32, what: str) -> str fails { BuildError } {
+    let digest = asked_text(doc, node, what)?
+    if !is_sha256(digest) { fail build_failure("$what is ${ams_kernel.debug_str(digest)}, not a SHA-256") }
+    digest
+}
+
+/// Whether a text is a SHA-256 as every writer here spells one: 64 lowercase hexadecimal digits.
+pub fn is_sha256(text: str) -> bool {
+    if text.len() != 64 { return false }
+    for byte in std.bytes.of_str(text) { if !(byte >= '0' && byte <= '9') && !(byte >= 'a' && byte <= 'f') { return false } }
+    true
+}
+
+pub fn asked_count(doc: ams_kernel.Json, node: u32, what: str, least: u64, most: u64) -> u64 fails { BuildError } {
+    if ams_sweep.as_count(doc, node) is .Some(count) && count >= least && count <= most { return count }
+    fail build_failure("$what is ${ams_sweep.json_value_text_of_build(doc, node)}, not an integer from $least to $most")
+}
+
+/// A number of seconds, in nanoseconds.
+pub fn asked_seconds(doc: ams_kernel.Json, node: u32, what: str) -> u64 fails { BuildError } {
+    let seconds: f64 = 0.0
+    if doc.kind(node) == .Number { seconds = std.num.parse_f64(doc.text(node).to_owned()) ?? 0.0 }
+    if !(seconds > 0.0 && seconds <= MOST_SECONDS) { fail build_failure("$what is ${ams_sweep.json_value_text_of_build(doc, node)}, not a number of seconds past 0 and up to 10000000") }
+    // The whole seconds and the rest are taken apart, so that the nanosecond is the nearest one.
+    let whole = seconds.to_u64()
+    whole * 1_000_000_000 + ((seconds - whole.to_f64()) * 1e9).round_ties_even().to_u64()
+}
+
+/// A span of nanoseconds as a message says it, in seconds.
+pub fn seconds_text(span: u64) -> str {
+    let seconds = (span / 1_000_000_000).to_f64() + (span % 1_000_000_000).to_f64() / 1e9
+    let text = "$seconds"
+    if text.ends_with(".0") { return text[0..text.len() - 2].clone() }
+    let mark = std.bytes.find_byte(text, 0, text.len(), 'e')
+    if mark == text.len() { return text }
+    // The span is less than a second, so the exponent is negative.
+    let places = std.num.parse_u64(text[mark + 2..].clone()) ?? 0
+    let digits = ""
+    for byte in text[0..mark].chars() { if byte != '.' { digits.push_char(byte) } }
+    if digits.len() > 1 && digits.ends_with("0") && text[0..mark].ends_with(".0") { digits = digits[0..digits.len() - 1].clone() }
+    let out = "0."
+    for _ in 1..places { out.push("0") }
+    out.push(digits)
+    out
+}
+
+/// Whether `name` is a configuration's token as this driver takes one: ASCII letters, digits, `_`, `-` and `+`, opening with a letter or a digit, so that it is one part of a file's name, of a flag's list and of a line's label. The kernel holds the token to its own form.
+pub fn is_config(name: str) -> bool {
+    for at in 0..name.len() {
+        let byte = name.byte(at)
+        let plain = (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z')
+        if !plain && (at == 0 || (byte != '_' && byte != '-' && byte != '+')) { return false }
+    }
+    !name.is_empty()
+}
+
+/// A list of configurations, none twice in any case, since a volume may take two names that differ only in case for one file.
+pub fn asked_configs(doc: ams_kernel.Json, node: u32, what: str) -> Vec<str> fails { BuildError } {
+    if doc.kind(node) != .Array { fail build_failure("$what is not a list") }
+    let names: Vec<str> = []
+    for at in 0..doc.len(node) {
+        let name = asked_text(doc, doc.item(node, at), "an item of $what")?
+        if std.text.eq_ignore_ascii_case(name, ams_kernel.EVERY_SET) { fail build_failure("$what names $name, the table for every combination of the stylistic sets, which is no configuration: ask for it with $EVERY_SET_FIELD") }
+        if !is_config(name) { fail build_failure("$what names ${ams_kernel.debug_str(name)}, which is no configuration") }
+        for held in names { if std.text.eq_ignore_ascii_case(held, name) { fail build_failure("$what names $name twice") } }
+        names.push(move name)
+    }
+    if names.is_empty() { fail build_failure("$what names no configuration") }
+    names
+}
+
+/// The flags a request's `modes` lists, each one of `known`, and none twice.
+priv fn asked_flags(doc: ams_kernel.Json, node: u32, known: [str]) -> Vec<str> fails { BuildError } {
+    if doc.kind(node) != .Array { fail build_failure("modes is not a list") }
+    let flags: Vec<str> = []
+    for at in 0..doc.len(node) {
+        let flag = asked_text(doc, doc.item(node, at), "an item of modes")?
+        if !names_one(known, flag) { fail build_failure("modes holds ${ams_kernel.debug_str(flag)}, which is no mode flag") }
+        if names_one(flags, flag) { fail build_failure("modes holds $flag twice") }
+        flags.push(move flag)
+    }
+    flags
+}
+
+/// The settlement flags a request's `modes` lists, all a kernel that builds no table takes.
+pub fn asked_settlement_flags(doc: ams_kernel.Json, node: u32) -> Vec<str> fails { BuildError } { asked_flags(doc, node, SETTLEMENT_FLAGS)? }
+
+/// The limits of a request that names all three.
+pub fn asked_limits(doc: ams_kernel.Json, node: u32) -> RunLimits fails { BuildError } {
+    check_object(doc, node, "seconds", ["kernel", "relink", "grace"], [])?
+    let kernel = asked_seconds(doc, ams_sweep.field_of(doc, node, "kernel"), "seconds.kernel")?
+    let relink = asked_seconds(doc, ams_sweep.field_of(doc, node, "relink"), "seconds.relink")?
+    RunLimits { kernel, relink, grace: asked_seconds(doc, ams_sweep.field_of(doc, node, "grace"), "seconds.grace")? }
+}
+
+/// A table-reuse key: exactly its lines, each a string.
+priv fn asked_key(doc: ams_kernel.Json, node: u32, what: str) -> Vec<NamedText> fails { BuildError } {
+    check_object(doc, node, what, KEY_LINES, [])?
+    let lines: Vec<NamedText> = []
+    for at in 0..doc.len(node) {
+        let name = doc.key(node, at).to_owned()
+        let value = doc.value(node, at)
+        if doc.kind(value) != .String { fail build_failure("$what.$name is not a string") }
+        lines.push(NamedText { name: move name, value: doc.text(value).to_owned() })
+    }
+    if named_text(lines, "format") != TABLE_REUSE_FORMAT { fail build_failure("$what is not an $TABLE_REUSE_FORMAT key") }
+    for name in ["spec", "binary", "structure", "driver"] { let _ = asked_sha256(doc, ams_sweep.field_of(doc, node, name), "$what.$name")? }
+    lines
+}
+
+priv fn asked_record(doc: ams_kernel.Json, node: u32) -> Option<BuildRecord> fails { BuildError } {
+    if doc.kind(node) == .Null { return .None }
+    check_object(doc, node, "record", RECORD_FIELDS, [])?
+    let structure = asked_sha256(doc, ams_sweep.field_of(doc, node, "structure"), "record.structure")?
+    let code = asked_word(doc, ams_sweep.field_of(doc, node, "code"), "record.code")?
+    let width = asked_count(doc, ams_sweep.field_of(doc, node, "width"), "record.width", 1, MOST_THREADS)?
+    let runes = asked_count(doc, ams_sweep.field_of(doc, node, "runes"), "record.runes", 0, std.u32.MAX.to_u64())?
+    .Some(BuildRecord { structure, code, width, runes })
+}
+
+priv fn asked_reuse(doc: ams_kernel.Json, node: u32) -> Option<ReuseKey> fails { BuildError } {
+    if doc.kind(node) == .Null { return .None }
+    check_object(doc, node, "reuse", ["force", "lines"], [])?
+    let force = doc.kind(ams_sweep.field_of(doc, node, "force"))
+    if force != .True && force != .False { fail build_failure("reuse.force is not true or false") }
+    .Some(ReuseKey { force: force == .True, lines: asked_key(doc, ams_sweep.field_of(doc, node, "lines"), "reuse.lines")? })
+}
+
+/// Parses a build's request.
+pub fn parse_table_build(raw: [u8]) -> TableRequest fails { BuildError } {
+    let doc = request_document(raw, BUILD_FORMAT, BUILD_FIELDS, [EVERY_SET_FIELD])?
+    let top = doc.root
+    let configs = asked_configs(doc, ams_sweep.field_of(doc, top, "configs"), "configs")?
+    let settlement_configs = asked_configs(doc, ams_sweep.field_of(doc, top, "settlement_configs"), "settlement_configs")?
+    for config in configs { if !names_one(settlement_configs, config) { fail build_failure("configs names $config, which settlement_configs does not, so the next build would delete its tables") } }
+    let tables = tables_of(configs, asks_every_set(doc)?)
+    let stamp = ams_sweep.field_of(doc, top, "inputs")
+    let inputs: Option<str> = .None
+    if doc.kind(stamp) != .Null { inputs = .Some(asked_word(doc, stamp, "inputs")?) }
+    if inputs is .Some(word) && word == UNSTAMPED { fail build_failure("inputs is \"$UNSTAMPED\", the kernel's word for no stamp; a build with none gives null") }
+    let modes = asked_flags(doc, ams_sweep.field_of(doc, top, "modes"), MODE_FLAGS)?
+    let limits = asked_limits(doc, ams_sweep.field_of(doc, top, "seconds"))?
+    let threads = asked_count(doc, ams_sweep.field_of(doc, top, "threads"), "threads", 1, MOST_THREADS)?
+    let record = asked_record(doc, ams_sweep.field_of(doc, top, "record"))?
+    if record is .Some(held) && held.width != threads { fail build_failure("record.width is not the build's threads") }
+    let reuse = asked_reuse(doc, ams_sweep.field_of(doc, top, "reuse"))?
+    if reuse is .Some(key) {
+        if inputs.is_none() { fail build_failure("reuse is asked for by a build with no inputs, which keeps no windows to reuse") }
+        let structure: Option<str> = .None
+        if record is .Some(held) { structure = .Some(held.structure.clone()) }
+        let .Some(own) = structure else { fail build_failure("reuse is asked for by a build with no record") }
+        for pair in [("structure", own), ("configs", std.text.join(tables, ",")), ("modes", std.text.join(modes, ","))] {
+            let line = named_text(key.lines, pair.0)
+            if line != pair.1 { fail build_failure("reuse.lines.${pair.0} is ${ams_kernel.debug_str(line)}, where the request's own is ${ams_kernel.debug_str(pair.1)}") }
+        }
+    }
+    let kernel = asked_kernel(doc, ams_sweep.field_of(doc, top, "kernel"))?
+    let paths: Vec<str> = []
+    for name in ["relink_lock", "spec", "directory", "claims"] { paths.push(asked_path(doc, ams_sweep.field_of(doc, top, name), name)?) }
+    let scratch = asked_count(doc, ams_sweep.field_of(doc, top, "scratch_beside_default"), "scratch_beside_default", 0, MOST_THREADS)?
+    TableRequest {
+        kernel, relink_lock: paths[0].clone(), spec: paths[1].clone(), directory: paths[2].clone(), claims: paths[3].clone(), configs, settlement_configs, tables, inputs, threads, scratch_beside_default: scratch, modes, limits, record, reuse,
+    }
+}
+
+/// A record's mapping of names to SHA-256s.
+priv fn asked_digests(doc: ams_kernel.Json, node: u32, what: str) -> Vec<NamedText> fails { BuildError } {
+    if doc.kind(node) != .Object { fail build_failure("$what is not an object") }
+    let out: Vec<NamedText> = []
+    for at in 0..doc.len(node) {
+        let name = doc.key(node, at).to_owned()
+        let value = asked_sha256(doc, doc.value(node, at), "$what.$name")?
+        out.push(NamedText { name, value })
+    }
+    out
+}
+
+/// Parses a settle's request.
+pub fn parse_table_settle(raw: [u8]) -> SettleTables fails { BuildError } {
+    let doc = request_document(raw, SETTLE_FORMAT, ["format", "directory", "lines", "pending"], [])?
+    let held = ams_sweep.field_of(doc, doc.root, "pending")
+    check_object(doc, held, "pending", ["format", "lines", "digests", "files"], [])?
+    if !ams_sweep.is_the_text(doc, ams_sweep.field_of(doc, held, "format"), TABLE_REUSE_FORMAT) { fail build_failure("pending is not an $TABLE_REUSE_FORMAT record") }
+    let lines = asked_key(doc, ams_sweep.field_of(doc, held, "lines"), "pending.lines")?
+    let digests = asked_digests(doc, ams_sweep.field_of(doc, held, "digests"), "pending.digests")?
+    let files = asked_digests(doc, ams_sweep.field_of(doc, held, "files"), "pending.files")?
+    let configs: Vec<str> = []
+    for config in named_text(lines, "configs").split(",") { configs.push(config.clone()) }
+    let digested: Vec<str> = []
+    for digest in digests { digested.push(digest.name.clone()) }
+    let known = configs == digested
+    for config in configs { known = known && is_config(config) }
+    if !known { fail build_failure("pending.digests holds ${ams_kernel.debug_strs(digested)}, where pending.lines.configs names ${ams_kernel.debug_strs(configs)}") }
+    let directory = asked_path(doc, ams_sweep.field_of(doc, doc.root, "directory"), "directory")?
+    SettleTables { directory, lines: asked_key(doc, ams_sweep.field_of(doc, doc.root, "lines"), "lines")?, pending: PendingRecord { lines, digests, files } }
+}

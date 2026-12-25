@@ -1,0 +1,464 @@
+// The kernel's command line: one subcommand a run, each reading a spec dump and answering on standard output or in files. A usage error exits 2, a run that fails exits 1, and a check that ran and found a disagreement exits 3, so a caller can tell a table at fault from a check that did not run by the status alone. A run whose driver is gone ends with a status of its own, which nobody is there to read (`lifeline.blood`).
+//
+// **Input and output.** Standard output carries only the answer, and a failure is one `ams-kernel: …` line on standard error. Without `--timings` or `--cache-stats` a run that succeeds writes nothing to standard error, and `engine/pipeline/kernel_exec.py` treats anything there as a failure. A path may name a pipe the process was given, such as `/dev/fd/N`. `-` stands for standard input only as the cases of `settle-cases`, the request of `resolve-kern`, `kern-inventory` and `ligature-outgoing`, and the windows of `replay-emitted`. Any command line that `USAGE` does not describe is a usage error, one that is not UTF-8 among them.
+//
+// **The modes.** `--candidacy-prospect`, `--follower-prefer-slots-off` and `--deep-classes-off` each turn a default off, so a run without them has the default modes.
+//
+// **The commands**, each with what it answers:
+//
+// - `spec-echo`: the spec as its canonical dump and a newline. `derive-spec`: the same for the spec the table `every-set` is built from; one that cannot be derived fails with what to write in the rune files.
+// - `settle-cases`: for each case line, that line, a tab and its result (`cases.blood`). `--features=` lists the sets that are on. A window that does not settle is a result like any other.
+// - `guard-sweep`: whether each ligature yields before each two tokens, one tab-separated line each (`guard.blood`). `--config=` asks for one configuration's guard and not the one the font ships, which holds over every subset of the capability features. The guard fixes its own modes, so a mode flag is a usage error.
+// - `build-tables`: writes `settlement-<config>.tsv`, `joins-<config>.tsv` and `windows-<config>.tsv` into the directory, which is made if it is missing and of which nothing is deleted, and answers a line for each table, `{"config":…,"digest":…,"windows_bytes":…}`, in the order of `--configs=`, with `every-set` last under `--every-set`.
+// - `replay-strings`: `{"config":…,"texts":…,"windows":…,"skipped":…}` for each configuration, after settling every text up to `--max-length=` against the rules of its table in the directory.
+// - `replay-emitted`: `{"config":…,"rows":…,"checked_per_member":…,"open_rows":…,"continued":…}`, after holding one table's rows to the order the font ships (`shipped_order.blood`).
+// - `witness-rules`: `{"config":…,"rules":…,"witnessed":…,"guards":…,"failures":[…]}` for each table, `every-set` last. A rule that does not fire is a line of `failures` and leaves the status 0.
+// - `kern-echo`: the kern request as it was read, in canonical form (`kern_input.blood`).
+// - `resolve-kern`: the resolution (`kern_pairs.blood`), `{"configs":[…],"issues":[[code, message], …]}` for authoring errors, or `{"internal":…}` for an invariant of the stage that does not hold (`kern_breaks.blood`). All three leave the status 0. A request with an inventory section fails.
+// - `kern-inventory`: the line `{"texts":…,"pairs":…,"settled":…,"sources":{…}}` and then the document (`kern_document.blood`), either error line of `resolve-kern`, or `{"inventory_error":…}`. All leave the status 0. A request without an inventory section fails.
+// - `ligature-outgoing`: `{"mappings":…,"windows":…}`, or what went wrong first, as `{"mismatch":{…}}` or `{"refusal":{…}}` (`OutgoingCheck.answer_line`). All leave the status 0.
+//
+// **`build-tables`.** `--inputs=` is the stamp of the sources, which the windows head carries. The tables of a configuration depend on which others `--configs=` names, because the configurations exchange windows (`exchange.blood`). `--windows=<table>=<path>` puts one windows file somewhere else, and `windows_bytes` lets the reader of a pipe check that it got all of it. `--previous=<table>=<base>:N,<segment>:N,…` names the files that hold the rows of an earlier build, oldest first, each with its count of rows and without header lines; the windows file then holds only the rows that differ (`windows.blood`). The two `memo-buckets` limits of the prospects and the candidates are powers of two from 8 up and the trace memo's one from 128 up. `--no-trace-memo-skip` makes the trace memo keep the windows whose third and fourth slots both hold something too, which it otherwise leaves out because they seldom come again. These flags change the time and the memory of a run and none of its tables. The flags about sharing, snapshots, the scratch budget and grouped sweeps are accepted and change nothing.
+//
+// **`replay-strings`.** `--families=` narrows the texts to those that hold one of the letters, a ligature through its components, and `--last=` to those that end in one symbol, so runs over every symbol split the texts between them. `--memo-windows=` bounds the memos, which are emptied before a text that could pass it; a window met again is then settled and counted again. `--rules=every-set` holds each combination of sets to the table `every-set`, over only the texts that name a letter each of its sets changes. `--answer-groups` adds `symbols`, the size of the alphabet, and `groups`, each with its `families` and the `positions` of their symbols in the alphabet, in code point order: the groups of the combination's sets first and the one of `--families=` last. A caller that splits the texts by its own reading of the alphabet compares the two.
+//
+// **`replay-emitted`.** The table, the order and the context are read in that order and once each, before the windows, so a caller can feed them all through pipes. `--order-rules=` is the number of rules in the order, which refuses one cut short at a line end. `--base-rows=` and `--segments=` read the rows from a base and its segments (`row_merge.blood`).
+//
+// **`--settlement-sha256=<table>=<hash>`** is given for every table a check reads or for none, and a table with other bytes fails the run before anything is checked. **`--settle-answers=`** names a document of canned answers to read in place of settling. **`--threads=`** never changes an answer.
+//
+// **`--timings`** writes a `[t] <label> <seconds>s` line for each phase after the answer, in the command's order and not the schedule's, with the run's total last. **`--cache-stats`** writes `[c]` lines with the sizes of the memos (`build_stats.blood`).
+namespace ams_kernel
+
+priv const USAGE: str = "usage: ams-kernel spec-echo <spec>\n       ams-kernel derive-spec <spec>\n       ams-kernel settle-cases <spec> <cases> [--features=a,b] [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-kernel guard-sweep <spec> [--config=default|ss03+ss05]\n       ams-kernel build-tables <spec> <outdir> --configs=default,ss03 --inputs=<stamp> [--threads=N] [--no-default-memo-sharing] [--no-verdict-sharing] [--scratch-beside-default=N] [--prospect-memo-buckets=N] [--candidates-memo-buckets=N] [--trace-memo-buckets=N] [--no-trace-memo-skip] [--snapshot-cache-blocks=N] [--no-snapshot-filter] [--no-grouped-sweeps | --check-grouped-sweeps] [--previous=<config>=<base>:N,<segment>:N] [--windows=<config>=<path>] [--every-set] [--candidacy-prospect] [--follower-prefer-slots-off] [--deep-classes-off] [--timings] [--cache-stats]\n       ams-kernel replay-strings <spec> <outdir> --configs=default,ss03 --max-length=N [--rules=every-set] [--settlement-sha256=<table>=<hex>…] [--families=qsPea,qsTea] [--answer-groups] [--last=U+E650] [--memo-windows=N] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]\n       ams-kernel replay-emitted <windows> --config=default --table=<settlement.tsv> --order=<order.tsv> --order-rules=N --context=<context.tsv> [--settlement-sha256=<config>=<hex>] [--base-rows=N [--segments=<segment>:N,<segment>:N]] [--timings]\n       ams-kernel witness-rules <spec> <outdir> --configs=default,ss03 --certificates=<config>=<path> [--every-set] [--settlement-sha256=<table>=<hex>…] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n       ams-kernel kern-echo <request>\n       ams-kernel resolve-kern <spec> <request> [--timings]\n       ams-kernel kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]\n       ams-kernel ligature-outgoing <spec> <request> [--threads=N] [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]"
+
+priv const FINDING_STATUS: u8 = 3
+
+/// A run that failed, with what it says on standard error. A finding is a check that ran and found the tables wrong.
+pub struct RunError {
+    pub message: str,
+    pub finding: bool,
+}
+
+pub fn failed(message: str) -> RunError { RunError { message: message.clone(), finding: false } }
+
+/// How the system's error numbers read.
+pub fn io_text(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => "No such file or directory (os error 2)",
+        .Denied => "Permission denied (os error 13)",
+        .Exists => "File exists (os error 17)",
+        .NotDir => "Not a directory (os error 20)",
+        .IsDir => "Is a directory (os error 21)",
+        .Invalid => "Invalid argument (os error 22)",
+        .Other(errno) => "${(std.os.Errno { code: errno }).message()} (os error $errno)",
+        .BrokenPipe => io_text(.Other(std.os.EPIPE)),
+        .NotEmpty => io_text(.Other(std.os.ENOTEMPTY)),
+        .TimedOut => io_text(.Other(std.os.ETIMEDOUT)),
+        .WouldBlock => io_text(.Other(std.os.EAGAIN)),
+        _ => "Input/output error (os error 5)",
+    }
+}
+
+/// Reads a text file.
+pub fn read_file(path: str) -> str needs { std.sys.Fs } fails { RunError } {
+    std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail failed("$path: ${io_text(kind)}"),
+        std.Malformed { .. } => fail failed("$path: stream did not contain valid UTF-8"),
+    }
+}
+
+/// Reads standard input to its end. `path` is what the command line called it.
+pub fn read_stdin(path: str) -> str needs { std.sys.Stdio } fails { RunError } {
+    let bytes = std.bytes.Bytes.new()
+    try { while std.sys.Stdio.read_in(mut bytes)? > 0 {} } catch { std.sys.IoError { kind, .. } => fail failed("$path: ${io_text(kind)}") }
+    bytes.to_str() catch { std.Malformed { .. } => fail failed("$path: stream did not contain valid UTF-8") }
+}
+
+pub fn write_out(text: str) needs { std.sys.Stdio } fails { RunError } {
+    std.sys.Stdio.write_out(text) catch { std.sys.IoError { kind, .. } => fail failed("stdout: ${io_text(kind)}") }
+}
+
+priv fn read_spec(path: str) -> Spec needs { std.sys.Fs } fails { RunError } {
+    let text = read_file(path)?
+    parse_spec(text) catch { IngestError { message } => fail failed("$path: $message") }
+}
+
+/// Reads the index of a dump, refusing one past what the kernel can settle.
+pub fn read_index(path: str) -> Index needs { std.sys.Fs } fails { RunError } {
+    let spec = read_spec(path)?
+    Index.within(move spec) catch { IngestError { message } => fail failed("$path: $message") }
+}
+
+/// The symbols of some features. A name the spec never mentions is refused, since a run under it would settle another configuration.
+pub fn feature_syms(index: Index, spec: str, names: Vec<str>) -> Vec<Sym> fails { RunError } {
+    let out: Vec<Sym> = []
+    for name in names {
+        let .Some(found) = index.sym_of(name) else { fail failed("$spec: $name is a feature this spec never mentions") }
+        out.push(found)
+    }
+    out
+}
+
+priv fn spec_echo(path: str) needs { std.sys.Host } fails { RunError } {
+    let out = emit_spec(read_spec(path)?)
+    out.push("\n")
+    write_out(out)?
+}
+
+/// Writes the spec of the table `every-set` as a dump, for a check that shares no code with the derivation to read.
+priv fn derive_spec(path: str) needs { std.sys.Host } fails { RunError } {
+    // The derivation reads names alone, so a spec past what settles has one too.
+    let index = Index.build(read_spec(path)?, [])
+    let derived = derive(index) catch { SettleError { message, .. } => fail failed("$path: $message") }
+    let out = emit_spec(derived.spec)
+    out.push("\n")
+    write_out(out)?
+}
+
+priv fn settle_cases(flags: Flags) needs { std.sys.Host } fails { RunError } {
+    let spec = flags.positionals[0].clone()
+    let path = flags.positionals[1].clone()
+    let index = read_index(spec)?
+    let features = feature_syms(index, spec, flags.items("features"))?
+    let modes = PLAIN_MODES
+    modes.simulated = !flags.has("candidacy-prospect")
+    modes.follower_slots = !flags.has("follower-prefer-slots-off")
+    modes.trace_memo = true
+    modes.journal = true
+    let engine = Engine.new(index, features, modes)
+    let text = if path == "-" { read_stdin(path)? } else { read_file(path)? }
+    let out = replay_cases(mut engine, Cx { index }, text) catch { CaseError { message } => fail failed("$path: $message") }
+    write_out(out)?
+}
+
+priv fn guard_sweep(flags: Flags) needs { std.sys.Host } fails { RunError } {
+    let spec = flags.positionals[0].clone()
+    let index = read_index(spec)?
+    let guard = if flags.text("config") is .Some(token) {
+        let requests = config_requests([token]) ?? []
+        Guard.under(index, feature_syms(index, spec, requests[0].features)?)
+    } else {
+        Guard.new(index)
+    }
+    let out = sweep_guard(mut guard, index) catch { SettleError { message, .. } => fail failed("$spec: $message") }
+    write_out(out)?
+}
+
+/// Reads a file, or standard input for `-`.
+pub fn read_input(path: str) -> str needs { std.sys.Host } fails { RunError } {
+    if path == "-" { read_stdin(path)? } else { read_file(path)? }
+}
+
+/// Checks the outgoing joins of a request's ligature stances and writes the answer line. A mismatch or a refusal is an answer, not a failure.
+priv fn ligature_outgoing(flags: Flags) needs { std.sys.Host, std.tasks.Tasks } fails { RunError } {
+    let spec = flags.positionals[0].clone()
+    let path = flags.positionals[1].clone()
+    let clock = Timings.new(flags.has("timings"))
+    let since = std.sys.Clock.now()
+    let index = read_index(spec)?
+    clock.record("spec_parse", since)
+    since = std.sys.Clock.now()
+    let text = read_input(path)?
+    let request = parse_outgoing_request(text) catch { IngestError { message } => fail failed("$path: $message") }
+    let answers: Option<CannedAnswers> = .None
+    // What a fault of the run is said of.
+    let settled_from = spec.clone()
+    if flags.text("settle-answers") is .Some(named) {
+        settled_from = named.clone()
+        let text = read_file(named)?
+        let canned = parse_outgoing_answers(text) catch { IngestError { message } => fail failed("$named: $message") }
+        answers = .Some(move canned)
+    }
+    clock.record("outgoing_request", since)
+    let configs: Vec<ConfigRequest> = []
+    for token in request.configs {
+        let .Some(read) = config_requests([token.clone()]) else { fail failed("$path: $token is not a configuration token in --configs= form") }
+        for config in move read { configs.push(move config) }
+    }
+    let check = OutgoingCheck.new(index, request, move configs) catch { OutgoingError { message } => fail failed("$path: $message") }
+    let modes = PLAIN_MODES
+    modes.simulated = !flags.has("candidacy-prospect")
+    modes.follower_slots = !flags.has("follower-prefer-slots-off")
+    modes.trace_memo = true
+    modes.explain = false
+    since = std.sys.Clock.now()
+    let verdict = check.run(index, answers, modes, flags.count("threads") ?? 1) catch { OutgoingError { message } => fail failed("$settled_from: $message") }
+    clock.record("outgoing_check", since)
+    let line = check.answer_line(index, verdict)
+    line.push("\n")
+    write_out(line)?
+    clock.finish("ligature_outgoing_total")
+}
+
+/// The engine modes a check's flags name.
+priv fn flagged_modes(flags: Flags) -> Modes {
+    let modes = PLAIN_MODES
+    modes.simulated = !flags.has("candidacy-prospect")
+    modes.follower_slots = !flags.has("follower-prefer-slots-off")
+    // The caches' sizes are the only thing here that reads what each evaluation fired.
+    modes.journal = flags.has("cache-stats")
+    modes
+}
+
+/// The configurations `--configs=` names, with their features resolved.
+priv fn named_configurations(index: Index, spec: str, flags: Flags) -> Vec<Configuration> fails { RunError } {
+    let out: Vec<Configuration> = []
+    for request in config_requests(flags.items("configs")) ?? [] { out.push(Configuration { token: request.token.clone(), features: feature_syms(index, spec, request.features)? }) }
+    out
+}
+
+priv fn replay_strings(flags: Flags) needs { std.sys.Host, std.tasks.Tasks } fails { RunError } {
+    let spec = flags.positionals[0].clone()
+    let clock = Timings.new(flags.has("timings"))
+    let asked = Diagnostics { timings: flags.has("timings"), cache_stats: flags.has("cache-stats") }
+    let since = std.sys.Clock.now()
+    let index = read_index(spec)?
+    clock.record("spec_parse", since)
+    let configs = named_configurations(index, spec, flags)?
+    let texts = TextSet.all(flags.count("max-length") ?? 1)
+    texts.memo_windows = flags.count("memo-windows") ?? 0
+    if flags.has("families") {
+        let families: Vec<Sym> = []
+        for name in flags.items("families") {
+            let found = index.sym_of(name)
+            if found is .Some(family) { if index.rune(family).is_none() { found = .None } }
+            let .Some(family) = found else { fail failed("$spec: $name is not a rune this spec models") }
+            families.push(family)
+        }
+        texts.groups.push(families)
+    }
+    if flags.text("last") is .Some(symbol) {
+        texts.last = .Some(symbol_at(index, parse_codepoint(symbol) ?? 0) catch { WalkError { message } => fail failed("$spec: $message") })
+    }
+    let every_set = flags.has("rules")
+    if every_set { index.every_set() catch { SettleError { message, .. } => fail failed("$spec: $EVERY_SET: $message") } }
+    let settlements = Settlements { directory: flags.positionals[1].clone(), sha256: flags.named_values("settlement-sha256") }
+    let modes = flagged_modes(flags)
+    let workers = worker_count(flags.count("threads") ?? 1, configs.len())
+    let answers = replay_configs(index, configs, modes, settlements, every_set, texts, workers, asked) catch { RunError { message, finding } => fail RunError { message: "$spec: $message", finding } }
+    let out = ""
+    for at in 0..answers.len() {
+        let report: view ReplayReport = answers[at].report
+        out.push("{\"config\":")
+        push_json_str(mut out, configs[at].token)
+        out.push(",\"texts\":${report.texts},\"windows\":${report.windows},\"skipped\":${report.skipped}")
+        if flags.has("answer-groups") { push_groups(mut out, index, report) }
+        out.push("}\n")
+        clock.hold(answers[at].timed)
+    }
+    write_out(out)?
+    clock.finish("replay_total")
+}
+
+/// Appends the fields `--answer-groups` adds to a replay's answer.
+priv fn push_groups(mut out: str, index: Index, report: ReplayReport) {
+    out.push(",\"symbols\":${report.symbols},\"groups\":[")
+    for at in 0..report.groups.len() {
+        out.push(if at > 0 { ",{\"families\":[" } else { "{\"families\":[" })
+        for i in 0..report.groups[at].families.len() {
+            if i > 0 { out.push(",") }
+            push_json_str(mut out, index.resolve(report.groups[at].families[i]))
+        }
+        out.push("],\"positions\":[")
+        for i in 0..report.groups[at].positions.len() {
+            if i > 0 { out.push(",") }
+            out.push_u64(report.groups[at].positions[i])
+        }
+        out.push("]}")
+    }
+    out.push("]")
+}
+
+priv fn witness_rules(flags: Flags) needs { std.sys.Host, std.tasks.Tasks } fails { RunError } {
+    let spec = flags.positionals[0].clone()
+    let clock = Timings.new(flags.has("timings"))
+    let asked = Diagnostics { timings: flags.has("timings"), cache_stats: false }
+    let since = std.sys.Clock.now()
+    let index = read_index(spec)?
+    clock.record("spec_parse", since)
+    let configs = named_configurations(index, spec, flags)?
+    let settlements = Settlements { directory: flags.positionals[1].clone(), sha256: flags.named_values("settlement-sha256") }
+    let modes = flagged_modes(flags)
+    let workers = worker_count(flags.count("threads") ?? 1, configs.len())
+    let certificates: Vec<str> = []
+    for config in configs { certificates.push(flags.named("certificates", config.token) ?? "") }
+    let answers = witness_configs(index, configs, modes, settlements, certificates, workers, asked) catch { RunError { message, .. } => fail failed("$spec: $message") }
+    if flags.has("every-set") {
+        // The table for every set is folded from its own index with every set on, and no certificate of it names another configuration.
+        let derived = index.every_set() catch { SettleError { message, .. } => fail failed("$spec: $EVERY_SET: $message") }
+        let alone: Vec<Configuration> = [Configuration { token: EVERY_SET, features: sets_of(index) }]
+        let held: Vec<str> = [flags.named("certificates", EVERY_SET) ?? ""]
+        let answered = witness_configs(derived, alone, modes, settlements, held, 1, asked) catch { RunError { message, .. } => fail failed("$spec: $message") }
+        configs.push(alone[0].clone())
+        answers.push(answered[0].clone())
+    }
+    let out = ""
+    for at in 0..answers.len() {
+        let report: view WitnessReport = answers[at].report
+        out.push("{\"config\":")
+        push_json_str(mut out, configs[at].token)
+        out.push(",\"rules\":${report.rules},\"witnessed\":${report.witnessed},\"guards\":${report.guards},\"failures\":[")
+        for i in 0..report.failures.len() {
+            if i > 0 { out.push(",") }
+            push_json_str(mut out, report.failures[i])
+        }
+        out.push("]}\n")
+        clock.hold(answers[at].timed)
+    }
+    write_out(out)?
+    clock.finish("rule_witnesses_total")
+}
+
+priv const REPLAY_FLAGS: [str; 13] = [
+    "configs", "threads", "timings", "cache-stats", "max-length", "families", "last", "memo-windows", "answer-groups", "settlement-sha256", "rules", "candidacy-prospect",
+    "follower-prefer-slots-off",
+]
+
+/// A replay names its configurations and its longest text, and a hash for every table it reads or for none.
+priv fn plan_replay(rest: [str]) -> Option<Flags> {
+    let .Some(flags) = with_positionals(scan_flags(rest, REPLAY_FLAGS, false), 2) else { return .None }
+    let .Some(configs) = config_requests(flags.items("configs")) else { return .None }
+    if configs.is_empty() || !flags.has("max-length") { return .None }
+    let tables: Vec<str> = []
+    if flags.has("rules") { tables.push(EVERY_SET.clone()) } else { for config in configs { tables.push(config.token.clone()) } }
+    if hashes_fit(flags, tables) { .Some(flags.clone()) } else { .None }
+}
+
+/// Whether the hashes a command line gives are for every one of these tables and no other, or it gives none: a hash for some of them would leave the others unchecked without a word.
+fn hashes_fit(flags: Flags, tables: Vec<str>) -> bool {
+    let named = flags.named_values("settlement-sha256")
+    if named.is_empty() { return true }
+    if named.len() != tables.len() { return false }
+    for table in tables { if flags.named("settlement-sha256", table).is_none() { return false } }
+    true
+}
+
+priv const WITNESS_FLAGS: [str; 8] = ["configs", "threads", "timings", "every-set", "settlement-sha256", "certificates", "candidacy-prospect", "follower-prefer-slots-off"]
+
+/// A witness check names the certificates of each of its tables and of no other. It can check the table for every set alone.
+priv fn plan_witness(rest: [str]) -> Option<Flags> {
+    let .Some(flags) = with_positionals(scan_flags(rest, WITNESS_FLAGS, false), 2) else { return .None }
+    let .Some(configs) = config_requests(flags.items("configs")) else { return .None }
+    if configs.is_empty() && !flags.has("every-set") { return .None }
+    let tables: Vec<str> = []
+    for config in configs { tables.push(config.token.clone()) }
+    if flags.has("every-set") { tables.push(EVERY_SET.clone()) }
+    if flags.named_values("certificates").len() != tables.len() { return .None }
+    for table in tables { if flags.named("certificates", table).is_none() { return .None } }
+    if hashes_fit(flags, tables) { .Some(flags.clone()) } else { .None }
+}
+
+/// Reads a command line, or answers None for one that is no use of its subcommand.
+priv fn plan(command: str, rest: [str]) -> Option<Flags> {
+    match command {
+        "spec-echo" | "derive-spec" => if rest.len() == 1 { .Some(Flags.of([rest[0].clone()])) } else { .None },
+        "settle-cases" => with_positionals(scan_flags(rest, ["features", "candidacy-prospect", "follower-prefer-slots-off"], true), 2),
+        "guard-sweep" => {
+            let flags = with_positionals(scan_flags(rest, ["config", "candidacy-prospect", "follower-prefer-slots-off"], false), 1)
+            let .Some(found) = flags else { return .None }
+            if found.has("candidacy-prospect") || found.has("follower-prefer-slots-off") { return .None }
+            if found.text("config") is .Some(token) { if config_requests([token]).is_none() { return .None } }
+            .Some(found.clone())
+        },
+        "build-tables" => plan_tables(rest),
+        "replay-strings" => plan_replay(rest),
+        "replay-emitted" => plan_emitted(rest),
+        "witness-rules" => plan_witness(rest),
+        "kern-echo" => if rest.len() == 1 { .Some(Flags.of([rest[0].clone()])) } else { .None },
+        "resolve-kern" => {
+            let flags = with_positionals(scan_flags(rest, ["timings"], true), 2)
+            let .Some(found) = flags else { return .None }
+            if found.positionals[0] == "-" { return .None }
+            .Some(found.clone())
+        },
+        "kern-inventory" => {
+            let read = scan_flags(rest, ["settle-answers", "candidacy-prospect", "follower-prefer-slots-off", "timings", "cache-stats"], true)
+            let .Some(found) = with_positionals(read, 2) else { return .None }
+            // Only the request may come from standard input.
+            if found.positionals[0] == "-" || found.text("settle-answers") == .Some("-") { return .None }
+            .Some(found.clone())
+        },
+        "ligature-outgoing" => {
+            let read = scan_flags(rest, ["threads", "settle-answers", "candidacy-prospect", "follower-prefer-slots-off", "timings"], true)
+            let .Some(found) = with_positionals(read, 2) else { return .None }
+            // Only the request may come from standard input.
+            if found.positionals[0] == "-" || found.text("settle-answers") == .Some("-") { return .None }
+            .Some(found.clone())
+        },
+        _ => .None,
+    }
+}
+
+priv fn with_positionals(flags: Option<Flags>, count: u64) -> Option<Flags> {
+    let .Some(found) = flags else { return .None }
+    if found.positionals.len() == count { .Some(found.clone()) } else { .None }
+}
+
+priv fn dispatch(command: str, flags: Flags) needs { std.sys.Host, std.tasks.Tasks } fails { RunError } {
+    match command {
+        "spec-echo" => spec_echo(flags.positionals[0])?,
+        "derive-spec" => derive_spec(flags.positionals[0])?,
+        "settle-cases" => settle_cases(flags)?,
+        "build-tables" => build_tables(flags)?,
+        "replay-strings" => replay_strings(flags)?,
+        "replay-emitted" => replay_emitted(flags)?,
+        "witness-rules" => witness_rules(flags)?,
+        "kern-echo" => kern_echo(flags.positionals[0])?,
+        "resolve-kern" => resolve_kern(flags)?,
+        "kern-inventory" => kern_inventory(flags, flagged_modes(flags))?,
+        "ligature-outgoing" => ligature_outgoing(flags)?,
+        _ => guard_sweep(flags)?,
+    }
+}
+
+/// Runs a command that is read, and answers its exit status.
+priv fn run_planned(command: str, flags: Flags) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
+    let outcome = try dispatch(command, flags)
+    match outcome {
+        .Ok(done) => 0,
+        .Err(error) => {
+            std.sys.Stdio.eprintln("ams-kernel: ${error.message}")
+            if error.finding { FINDING_STATUS } else { 1 }
+        },
+    }
+}
+
+/// Runs the kernel over its arguments, and answers its exit status.
+pub fn run(arguments: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
+    let planned: Option<Flags> = if arguments.is_empty() { .None } else { plan(arguments[0], arguments[1..]) }
+    let .Some(flags) = planned else {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    let .Some(life) = DriverLine.given() else { return run_planned(arguments[0], flags) }
+    let staged: Vec<str> = if arguments[0] == "build-tables" { staged_tables(flags) } else { [] }
+    scope {
+        let watch = fork { life.keep_watch(staged) }
+        defer std.tasks.Task.cancel(move watch)
+        life.wait_for_watch()
+        run_planned(arguments[0], flags)
+    }
+}
+
+/// The setting of the C library's allocator that the kernel changes, under its own name.
+priv extern service Allocator {
+    @target(os = "linux")
+    fn mallopt(setting: i32, value: i32) -> i32 = "mallopt"
+}
+
+/// `M_ARENA_MAX` of glibc's `malloc.h`.
+priv const MALLOPT_ARENA_MAX: i32 = -8
+
+/// Has every thread take its memory from one pool. glibc gives threads pools of their own, and what one thread frees in its pool no other takes, which costs a build of the whole alphabet about a gigabyte at eight threads. The threads allocate seldom enough that sharing takes no time that shows.
+priv fn take_one_pool() needs { Allocator } {
+    if std.os.linux() { let _ = Allocator.mallopt(MALLOPT_ARENA_MAX, 1) }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, Allocator } {
+        take_one_pool()
+        settle_streams()
+        // The usage answers a command line that is not text, as it does no command line.
+        run(read_arguments() ?? [])
+    }
+}

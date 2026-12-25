@@ -1,0 +1,88 @@
+// Tests of the kern stage, over the letters and the isolated overlays of `overlay_index`.
+namespace ams_build
+
+/// One kern record of ·Tea before ·It.
+priv fn stage_record(by: i64, stance: str, at: u64) -> str {
+    let right = "{\"family\":[\"qsIt\"],\"klass\":null,\"stance\":null,\"exit\":null,\"bitmap\":null,\"except_\":[],\"glyph\":[]}"
+    "{\"rune\":\"qsTea\",\"right\":$right,\"by\":$by,\"stance\":$stance,\"entry\":null,\"bitmap\":null,\"why\":null,\"provenance\":[\"qsTea.yaml\",\"kern[$at]\"]}"
+}
+
+/// A payload with these records of ·Tea, none of the other letters' and no kern glyph.
+priv fn stage_payload(records: [str]) -> ams_kernel.KernRequest fails { ams_kernel.IngestError } {
+    let bare = ams_kernel.mapping([("records", "[]"), ("inherits", "{}")])
+    let tea = ams_kernel.mapping([("records", "[${std.text.join(records.to_vec(), ",")}]"), ("inherits", "{}")])
+    let runes = ams_kernel.mapping([("qsIt", bare.clone()), ("qsOy", bare.clone()), ("qsTea", tea)])
+    let kern = ams_kernel.mapping([("narrowed", "false"), ("runes", runes), ("kern_glyphs", "{}"), ("kern_groups", "{}")])
+    let doc = ams_kernel.parse_json(ams_kernel.mapping([("kern", kern)])) catch { ams_kernel.JsonError { message } => fail ams_kernel.IngestError { message } }
+    ams_kernel.parse_kern_payload(doc, doc.root)?
+}
+
+priv fn stage_break(left: str) -> ams_kernel.JoinRow { ams_kernel.JoinRow { left: left.clone(), right: "qsIt.sole", junction: "break", extension: 0 } }
+
+/// The stage over ·Tea's full and half stances and ·It, all settled, where both of ·Tea's break before ·It. Where `listed`, ·It and the full ·Tea settle beside every boundary.
+priv fn staged(records: [str], listed: bool) -> (ams_kernel.Interner, KernStage) fails { BuildError, ams_kernel.IngestError } {
+    let index = overlay_index(false)
+    let pool = glyph_pool(index)
+    let cells: Vec<ams_kernel.KernCell> = [cell_named(mut pool, "qsTea", "full", .None, .None, []), cell_named(mut pool, "qsTea", "half", .None, .None, []), cell_named(mut pool, "qsIt", "sole", .None, .None, [])]
+    let minted = mint_all(index, mut pool, no_extras(), [cells])?
+    let paths = [TablePaths { config: "default", head: "h", head_file: "f", joins: "j" }]
+    let beside: Vec<Option<Vec<str>>> = []
+    for _list in 0..6 { beside.push(if listed { .Some(["qsIt.sole", "qsTea.full"]) } else { .None }) }
+    let tables = [Table { config: "default", cells: [], beside, cited: Set.new(), rules: 0 }]
+    let joins = [ams_kernel.JoinTable { config: "default", rows: [stage_break("qsTea.full"), stage_break("qsTea.half")] }]
+    let stage = run_kern_stage(index, mut pool, stage_payload(records)?, minted, paths, tables, joins)?
+    (move pool, move stage)
+}
+
+test "the stage writes each facing pair, each glyph's sides and the breaks a record moves" {
+    let (pool, stage) = staged([stage_record(-2, "null", 0)], true)?
+    let .Resolved(found) = stage else { assert false }
+    assert found.tsv.starts_with("$TSV_COMMENT\n$TSV_COLUMNS\n")
+    assert found.tsv.contains("qsTea\tqsTea\tqsIt\tqsIt\t-2\tqsTea.yaml:kern[0]\tdefault,ss10,ss12\t\n")
+    assert found.classes.starts_with("{\n \"format\": \"ams-kern-classes/2\",\n \"leading\": {\n") && found.classes.ends_with("\n ]\n}\n")
+    assert found.facing_pairs == found.sides.pairs.len() && found.undecided.is_empty()
+    let moved: u64 = 0
+    for member in found.member_values {
+        assert member.1 == -2 && pool.resolve(found.cells[member.0.0].rune) == "qsTea" && pool.resolve(found.cells[member.0.1].rune) == "qsIt"
+        moved += 1
+    }
+    assert moved == 2
+}
+
+test "a letter whose isolated cell no text settles is realized once, and its copy has its sides" {
+    let (pool, stage) = staged([stage_record(-2, "null", 0)], true)?
+    let .Resolved(found) = stage else { assert false }
+    let realized: Vec<str> = []
+    for glyph in found.realized { realized.push(pool.resolve(glyph.record.name).to_owned()) }
+    assert realized == ["qsOy.sole"]
+    let copies: Vec<str> = []
+    for source in found.ss10_sources { copies.push(pool.resolve(source.0).to_owned()) }
+    assert copies == ["qsIt.ss10", "qsOy.ss10", "qsTea.ss10"]
+    let named: Vec<str> = []
+    for entry in found.sides.leading { named.push("${entry.0}=${found.sides.names[entry.1]}") }
+    assert named == ["qsIt.sole=qsIt", "qsIt.ss10=qsIt", "qsOy.ss10=qsOy", "qsTea.full=qsTea", "qsTea.half=qsTea", "qsTea.ss10=qsTea"]
+}
+
+test "two records that ask for different values are the stage's issue" {
+    let (_pool, stage) = staged([stage_record(-2, "\"full\"", 0), stage_record(-1, "null", 1), stage_record(-3, "null", 2)], true)?
+    let .Issues(issues) = stage else { assert false }
+    assert issues[0].code == "E-KERN-INCOMPARABLE"
+}
+
+priv fn decided_pair(mut lists: ams_kernel.ListPool<u32>, deciders: [u32]) -> ams_kernel.FacingPair {
+    ams_kernel.FacingPair { leading: 0, following: 1, by: -1, deciders: lists.intern(deciders), configs: 0, members: 0 }
+}
+
+test "a record that no pair takes its value from is undecided" {
+    let lists = ams_kernel.ListPool.new<u32>()
+    // The records 1 and 3, then none, then 4, which a ligature inherits.
+    let pairs: Vec<ams_kernel.FacingPair> = [decided_pair(mut lists, [2, 6]), decided_pair(mut lists, []), decided_pair(mut lists, [9])]
+    assert undecided_classes(pairs, lists, 6) == [0, 2, 5]
+    assert undecided_classes([], lists, 0).is_empty()
+}
+
+test "tables that do not list the cells beside a boundary are refused" {
+    let (_pool, stage) = staged([stage_record(-2, "null", 0)], false)?
+    let .Internal(message) = stage else { assert false }
+    assert message.starts_with("default's windows head lists no ZWNJ cells; ")
+}

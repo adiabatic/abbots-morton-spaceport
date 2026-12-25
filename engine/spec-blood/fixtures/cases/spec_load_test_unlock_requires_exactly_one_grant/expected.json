@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:20 at stances.sole.surface.unlocks[0]: must satisfy exactly one of 3 alternatives, matched 0",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.surface.unlocks[0]",
+    "line": 20,
+    "message": "must satisfy exactly one of 3 alternatives, matched 0"
+   }
+  ]
+ }
+}

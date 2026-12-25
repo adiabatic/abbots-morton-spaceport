@@ -1,0 +1,167 @@
+// Tests of the shape check, over one small inventory and copies of it with a part replaced.
+//
+// `fixtures/kern-inventory/shapes.json` holds one whole inventory, `document`, which is the case `world-rep-member`'s but for the Manual's hash in its stamp, and `cases`, each with a `name`, one `change` to it (`replace` it with a value, `set` a value at a path, or `remove` what is there) and the `errors` the check gives. The changes are written by hand, and the errors are the check's own (`uv run python -m engine.tools.goldens kern-inventory`).
+namespace ams_build
+
+priv fn parsed(text: str) -> ams_kernel.Json {
+    let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { .. } => { assert false } }
+    settle_numbers(mut doc)
+    doc
+}
+
+/// A small inventory: ·No breaks before ·Tea in one text and joins ·It in the other.
+pub const SMALL_INVENTORY: str = r##"{"format":"ams-kern-inventory/1","stamp":{"tables":"t","manual":"m"},"ink_x":1,"configs":["default"],"runes":[{"name":"qsNo","label":"·No"},{"name":"qsTea","label":"·Tea"}],"glyphs":[{"name":"a","rune":0,"rows":["# #"],"y":0,"adv":4},{"name":"b","rune":1,"rows":["#"],"y":0,"adv":2}],"sides":[{"facing":"leading","name":"qsNo","rune":0,"mixed":false,"cells":[0]},{"facing":"following","name":"qsTea","rune":1,"mixed":false,"cells":[1]}],"pairs":[{"lead":0,"follow":1,"configs":[0],"reach":["word"],"members":1,"member":[0,1],"witness":0,"at":0}],"joined":[{"lead":1,"follow":0,"height":"baseline","member":[1,0],"witness":0,"at":1}],"texts":[{"config":0,"glyphs":[0,1,0],"x":[0,4,6],"gaps":[0,-1],"joins":[null,0],"zwnj":[],"cp":[58982,58962,58982],"notation":"·No | ·Tea ~b~ ·No","manual":true}],"rune_pairs":[{"lead":0,"follow":1,"pairs":[0],"rep":0,"rep_member":[0,1],"joined":[],"manual":[0]}]}"##
+
+/// The errors of the small inventory with one part of its text replaced, joined by `; `.
+priv fn shape_errors(from: str, to: str) -> str {
+    assert SMALL_INVENTORY.contains(from)
+    std.text.join(check_inventory_shape(parsed(SMALL_INVENTORY.replace(from, to))), "; ")
+}
+
+test "a whole inventory holds, and each broken part is named" {
+    assert shape_errors("·No", "·No").is_empty()
+    assert check_inventory_shape(parsed("[1]")) == ["the inventory is not a JSON object"]
+    assert shape_errors("inventory/1", "inventory/2") == "format is 'ams-kern-inventory/2', not 'ams-kern-inventory/1'"
+    assert shape_errors("\"manual\":\"m\"", "\"manual\":1") == "stamp must name the tables and the Manual pages"
+    assert shape_errors("\"runes\":[", "\"runes\":0,\"x\":[") == "runes must be a list"
+    assert shape_errors("[\"# #\"]", "[\"#x\"]") == "glyphs[0].rows must be strings of `#` and blanks"
+    assert shape_errors("\"cells\":[1]", "\"cells\":[]") == "sides[1].cells must name glyphs"
+    assert shape_errors("[\"word\"]", "[\"words\"]") == "pairs[0].reach must be some of word, zwnj, ss10"
+    assert shape_errors("\"members\":1", "\"members\":0") == "pairs[0].members must count at least one member"
+    assert shape_errors("\"joins\":[null,0]", "\"joins\":[0,0]") == "texts[0].joins must name a joined group at each join and null at each break"
+    assert shape_errors("\"zwnj\":[]", "\"zwnj\":[2]") == "texts[0].zwnj must name gaps"
+    assert shape_errors("\"cp\":[58982", "\"cp\":[55296") == "texts[0] must have its code points and its notation"
+    assert shape_errors("\"rep\":0", "\"rep\":null") == "rune_pairs[0].rep must be one of its pairs, and null only when it has none; rune_pairs[0].rep_member must be null with no representative"
+    assert shape_errors("\"manual\":true", "\"manual\":0") == "rune_pairs[0].manual must name the Manual's texts"
+}
+
+test "a witness is held to its gap and its two glyphs" {
+    assert shape_errors("\"member\":[0,1],\"witness\":0,\"at\":0", "\"member\":[0,0],\"witness\":0,\"at\":true") == "pairs[0]'s witness does not hold it at gap True; pairs[0].member is not the two glyphs at its witness's gap"
+    assert shape_errors("\"witness\":0,\"at\":0", "\"witness\":0,\"at\":2") == "pairs[0].at is no gap of its witness"
+    assert shape_errors("\"witness\":0,\"at\":0", "\"witness\":null,\"at\":0") == "pairs[0] has a gap but no witness text"
+    assert shape_errors("\"configs\":[0],\"reach\":[\"word\"],\"members\":1,\"member\":[0,1],\"witness\":0,\"at\":0", "\"configs\":[],\"reach\":[\"word\"],\"members\":1,\"member\":[0,1],\"witness\":null,\"at\":null").is_empty()
+}
+
+test "a pair carries drawings only where a side is mixed" {
+    let drawn = SMALL_INVENTORY.replace("\"members\":1", "\"members\":1,\"drawings\":[[0,1],[0,1]]")
+    assert check_inventory_shape(parsed(drawn)) == ["pairs[0] carries drawings but no mixed side"]
+    assert check_inventory_shape(parsed(drawn.replace("\"rune\":0,\"mixed\":false", "\"rune\":0,\"mixed\":true"))).is_empty()
+}
+
+/// Whether the two items of a list are equal.
+priv fn items_equal(text: str) -> bool {
+    let doc = parsed(text)
+    shape_equal(doc, .Some(doc.item(doc.root, 0)), .Some(doc.item(doc.root, 1)))
+}
+
+priv fn quoted(text: str) -> str {
+    let doc = parsed(text)
+    repr_value(doc, .Some(doc.root))
+}
+
+test "values compare and are quoted as Python's are" {
+    for text in ["[1,1.0]", "[true,1]", "[false,0.0]", "[[1,\"a\"],[1.0,\"a\"]]", "[{\"a\":1,\"b\":2},{\"b\":2,\"a\":true}]", "[-0,0]"] { assert items_equal(text) }
+    for text in ["[\"1\",1]", "[null,0]", "[[1],[1,1]]", "[{\"a\":1},{\"b\":1}]", "[9007199254740993,9007199254740992]"] { assert !items_equal(text) }
+    assert quoted("{\"a\":[null,true,1.0,\"it's\"]}") == "{'a': [None, True, 1.0, \"it's\"]}"
+    assert quoted("[1e16,1.5E-7,-0,18446744073709551615,1e999]") == "[1e16, 1.5e-7, 0, 18446744073709551615, 1e+999]"
+}
+
+test "an index is a plain integer in range" {
+    let doc = parsed("[true,2,2.0,-1,3]")
+    let found: Vec<bool> = []
+    for at in 0..doc.len(doc.root) { found.push(shape_index(doc, .Some(doc.item(doc.root, at)), 3).is_some()) }
+    assert found == [false, true, false, false, false]
+}
+
+/// Adds the text of a value with one part changed: the node at `path` in it, or the key that `path`'s last step adds, takes the text `value`, and goes where that is None. The steps are nodes of the same document.
+priv fn push_changed(doc: ams_sweep.JsonDoc, node: u32, path: [u32], value: Option<str>, mut out: str) {
+    if path.is_empty() {
+        out.push(value ?? "")
+        return
+    }
+    let step = path[0]
+    let last = path.len() == 1
+    let map = doc.is_map(node)
+    out.push(if map { "{" } else { "[" })
+    let found = false
+    let first = true
+    let child = doc.first(node)
+    for at in 0..doc.len(node) {
+        let held = if map { doc.after(child) } else { child }
+        let here = if map { doc.text(step) == doc.text(child) } else { doc.int(step) == at.to_i64() }
+        found = found || here
+        if !(here && last && value.is_none()) {
+            if !first { out.push(",") }
+            first = false
+            if map { out.push("${ams_kernel.json_str(doc.text(child))}:") }
+            if here { push_changed(doc, held, path[1..], value, mut out) } else { out.push(doc.dumps_value(held, ams_sweep.COMPACT)) }
+        }
+        child = doc.after(held)
+    }
+    if !found {
+        assert map && last
+        if value is .Some(added) { out.push("${if first { "" } else { "," }}${ams_kernel.json_str(doc.text(step))}:$added") }
+    }
+    out.push(if map { "}" } else { "]" })
+}
+
+@tag("golden", "golden-kern-inventory")
+test "each broken document of the recorded cases gives its errors" {
+    provide { std.sys.Host } {
+        let shapes = ams_sweep.parse_py(std.bytes.of_str(whole_text("fixtures/kern-inventory/shapes.json")), .Refuse)?
+        let .Some(whole) = shapes.get(0, "document") else { assert false }
+        assert check_inventory_shape(parsed(shapes.dumps_value(whole, ams_sweep.COMPACT))).is_empty()
+        let .Some(cases) = shapes.get(0, "cases") else { assert false }
+        assert shapes.len(cases) > 40
+        let one = shapes.first(cases)
+        for number in 0..shapes.len(cases) {
+            let (.Some(name), .Some(change), .Some(errors)) = (shapes.get(one, "name"), shapes.get(one, "change"), shapes.get(one, "errors")) else { assert false }
+            let form = shapes.first(change)
+            let second = shapes.after(form)
+            let path: Vec<u32> = []
+            let value: Option<str> = .None
+            if shapes.is(form, "replace") {
+                value = .Some(shapes.dumps_value(second, ams_sweep.COMPACT))
+            } else {
+                let step = shapes.first(second)
+                for _step in 0..shapes.len(second) {
+                    path.push(step)
+                    step = shapes.after(step)
+                }
+                if shapes.is(form, "set") { value = .Some(shapes.dumps_value(shapes.after(second), ams_sweep.COMPACT)) }
+            }
+            let expected: Vec<str> = []
+            let error = shapes.first(errors)
+            for _error in 0..shapes.len(errors) {
+                expected.push(shapes.text(error).to_owned())
+                error = shapes.after(error)
+            }
+            let changed = ""
+            push_changed(shapes, whole, path, value, mut changed)
+            let found = check_inventory_shape(parsed(changed))
+            let told: Vec<str> = []
+            for text in found { told.push(ams_kernel.json_str(text)) }
+            hold_verdict("the case `${shapes.text(name)}`", if found.is_empty() { "sound" } else { "broken" }, if expected.is_empty() { "sound" } else { "broken" }, "`errors`, empty or not, in fixtures/kern-inventory/shapes.json")
+            if leave_members("fixtures/kern-inventory/shapes.json", ["cases", "$number"], [("errors", .Some("[${std.text.join(told, ",")}]"))]) {
+                one = shapes.after(one)
+                continue
+            }
+            assert (shapes.text(name).to_owned(), found) == (shapes.text(name).to_owned(), expected)
+            one = shapes.after(one)
+        }
+    }
+}
+
+test "the review app's fixture is an inventory" {
+    provide { std.sys.Host } {
+        let text = whole_text("../review/fixtures/kern-inventory.json")
+        assert check_inventory_shape(parsed(text)).is_empty()
+    }
+}
+
+test "a pair with a witness lists a configuration, and one with no key or a null equals Python's None" {
+    assert shape_errors("\"configs\":[0],\"reach\"", "\"configs\":[],\"reach\"") == "pairs[0].configs must name configurations"
+    let doc = parsed("[null,0]")
+    assert shape_equal(doc, .None, .Some(doc.item(doc.root, 0))) && !shape_equal(doc, .None, .Some(doc.item(doc.root, 1)))
+    assert repr_value(doc, .None) == "None"
+}

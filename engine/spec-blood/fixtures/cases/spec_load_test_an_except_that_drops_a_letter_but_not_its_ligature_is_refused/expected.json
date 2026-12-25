@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:23 at policy.refuse[0].when.right.except[0].family: this except: drops qsDay but not qsDay_qsIt, the ligature that begins with it, so the record still applies to it: an except: entry drops only the families it names, and the condition it narrows still matches it. If the exclusion belongs on it too, as it usually does for a ligature that enters with qsDay's own stroke at that height, add an entry for it right after the one naming qsDay. If keeping it is the author's decision, add this line to ligature-omissions.yaml:\n- {rune: qsIt, record: {kind: refuse, exit: baseline}, selector: when.right.except, lead: qsDay, ligature: qsDay_qsIt}",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.refuse[0].when.right.except[0].family",
+    "line": 23,
+    "message": "this except: drops qsDay but not qsDay_qsIt, the ligature that begins with it, so the record still applies to it: an except: entry drops only the families it names, and the condition it narrows still matches it. If the exclusion belongs on it too, as it usually does for a ligature that enters with qsDay's own stroke at that height, add an entry for it right after the one naming qsDay. If keeping it is the author's decision, add this line to ligature-omissions.yaml:\n- {rune: qsIt, record: {kind: refuse, exit: baseline}, selector: when.right.except, lead: qsDay, ligature: qsDay_qsIt}"
+   }
+  ]
+ }
+}

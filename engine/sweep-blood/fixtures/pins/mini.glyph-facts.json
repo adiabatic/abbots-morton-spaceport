@@ -1,0 +1,1010 @@
+{
+ "format": "ams-glyph-facts/1",
+ "glyphs": {
+  "qsAh": {
+   "isolated": true
+  },
+  "qsAh.noentry": {},
+  "qsAh.sole": {
+   "isolated": true
+  },
+  "qsAh.sole.en-y0": {},
+  "qsAh.sole.en-y0.en-con-1": {},
+  "qsAh.sole.en-y0.ex-y5": {},
+  "qsAh.sole.en-y0.ex-y5.en-con-1": {},
+  "qsAh.sole.en-y0.ex-y5.en-con-1.ex-ext-1": {},
+  "qsAh.sole.en-y0.ex-y5.ex-ext-1": {},
+  "qsAh.sole.ex-y5": {},
+  "qsAh.sole.ex-y5.ex-ext-1": {},
+  "qsAh.sole.ex-y5.locked": {},
+  "qsAh.sole.ex-y5.locked.ex-ext-1": {},
+  "qsAh.sole.locked": {},
+  "qsAh.ss10": {},
+  "qsAt": {
+   "isolated": true
+  },
+  "qsAt.falling.ex-y0.ex-ext-3": {},
+  "qsAt.falling.ex-y0.locked.ex-ext-3": {},
+  "qsAt.noentry": {},
+  "qsAt.rising": {
+   "isolated": true
+  },
+  "qsAt.rising.en-y0": {},
+  "qsAt.rising.en-y0.en-ext-1": {},
+  "qsAt.rising.en-y0.ex-y5": {},
+  "qsAt.rising.en-y0.ex-y5.en-ext-1": {},
+  "qsAt.rising.ex-y5": {},
+  "qsAt.rising.ex-y5.locked": {},
+  "qsAt.rising.locked": {},
+  "qsAt.ss10": {},
+  "qsAwe": {
+   "isolated": true
+  },
+  "qsAwe.noentry": {},
+  "qsAwe.sole": {
+   "isolated": true
+  },
+  "qsAwe.sole.en-y5": {},
+  "qsAwe.sole.en-y5.en-ext-1": {},
+  "qsAwe.sole.en-y5.ex-y0": {},
+  "qsAwe.sole.en-y5.ex-y0.en-ext-1": {},
+  "qsAwe.sole.ex-y0": {},
+  "qsAwe.sole.ex-y0.locked": {},
+  "qsAwe.sole.locked": {},
+  "qsAwe.ss10": {},
+  "qsBay": {
+   "isolated": true
+  },
+  "qsBay.noentry": {},
+  "qsBay.sole": {
+   "isolated": true
+  },
+  "qsBay.sole.en-y5": {},
+  "qsBay.sole.en-y5.ex-y0": {},
+  "qsBay.sole.ex-y0": {},
+  "qsBay.sole.ex-y0.locked": {},
+  "qsBay.sole.locked": {},
+  "qsBay.ss10": {},
+  "qsCheer": {
+   "isolated": true
+  },
+  "qsCheer.noentry": {},
+  "qsCheer.sole": {
+   "isolated": true
+  },
+  "qsCheer.sole.en-y5": {},
+  "qsCheer.sole.en-y5.en-ext-1": {},
+  "qsCheer.sole.en-y5.ex-y0": {},
+  "qsCheer.sole.en-y5.ex-y0.en-ext-1": {},
+  "qsCheer.sole.en-y5.ex-y0.en-ext-1.ex-con-1": {},
+  "qsCheer.sole.en-y5.ex-y0.ex-con-1": {},
+  "qsCheer.sole.ex-y0": {},
+  "qsCheer.sole.ex-y0.ex-con-1": {},
+  "qsCheer.sole.ex-y0.locked": {},
+  "qsCheer.sole.ex-y0.locked.ex-con-1": {},
+  "qsCheer.sole.locked": {},
+  "qsCheer.ss10": {},
+  "qsDay": {
+   "isolated": true
+  },
+  "qsDay.full": {
+   "isolated": true
+  },
+  "qsDay.full.en-y5": {},
+  "qsDay.full.en-y5.ex-y0": {},
+  "qsDay.full.ex-y0": {},
+  "qsDay.full.ex-y0.locked": {},
+  "qsDay.full.locked": {},
+  "qsDay.half.en-y0": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsDay.half.en-y0.en-ext-1": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsDay.half.en-y0.ex-y0": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsDay.half.en-y0.ex-y0.en-ext-1": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsDay.noentry": {},
+  "qsDay.ss10": {},
+  "qsDay_qsUtter": {
+   "isolated": true
+  },
+  "qsDay_qsUtter.full": {
+   "isolated": true
+  },
+  "qsDay_qsUtter.full.en-y5": {},
+  "qsDay_qsUtter.full.en-y5.ex-y5": {},
+  "qsDay_qsUtter.full.en-y5.ex-y5.ex-ext-1": {},
+  "qsDay_qsUtter.full.ex-y5": {},
+  "qsDay_qsUtter.full.ex-y5.ex-ext-1": {},
+  "qsDay_qsUtter.full.ex-y5.locked": {},
+  "qsDay_qsUtter.full.ex-y5.locked.ex-ext-1": {},
+  "qsDay_qsUtter.full.locked": {},
+  "qsDay_qsUtter.half.en-y0": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsDay_qsUtter.half.en-y0.en-ext-1": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsDay_qsUtter.half.en-y0.ex-y5": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsDay_qsUtter.half.en-y0.ex-y5.en-ext-1": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsDay_qsUtter.half.en-y0.ex-y5.en-ext-1.ex-ext-1": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsDay_qsUtter.half.en-y0.ex-y5.ex-ext-1": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsDay_qsUtter.noentry": {},
+  "qsEight": {
+   "isolated": true
+  },
+  "qsEight.noentry": {},
+  "qsEight.normal-sized-loop": {
+   "isolated": true
+  },
+  "qsEight.normal-sized-loop.en-y5": {},
+  "qsEight.normal-sized-loop.en-y5.ex-y0": {},
+  "qsEight.normal-sized-loop.en-y5.ex-y0.ex-ext-1": {},
+  "qsEight.normal-sized-loop.ex-y0": {},
+  "qsEight.normal-sized-loop.ex-y0.ex-ext-1": {},
+  "qsEight.normal-sized-loop.ex-y0.locked": {},
+  "qsEight.normal-sized-loop.ex-y0.locked.ex-ext-1": {},
+  "qsEight.normal-sized-loop.locked": {},
+  "qsEight.smaller-loop.en-y5.ex-y0": {},
+  "qsEight.smaller-loop.ex-y0": {},
+  "qsEight.smaller-loop.ex-y0.locked": {},
+  "qsEight.ss10": {},
+  "qsEt": {
+   "isolated": true
+  },
+  "qsEt.noentry": {},
+  "qsEt.sole": {
+   "isolated": true
+  },
+  "qsEt.sole.en-y5": {},
+  "qsEt.sole.en-y5.en-ext-1": {},
+  "qsEt.sole.en-y5.ex-y0": {},
+  "qsEt.sole.en-y5.ex-y0.en-ext-1": {},
+  "qsEt.sole.en-y5.ex-y0.en-ext-1.ex-con-1": {},
+  "qsEt.sole.en-y5.ex-y0.ex-con-1": {},
+  "qsEt.sole.ex-y0": {},
+  "qsEt.sole.ex-y0.ex-con-1": {},
+  "qsEt.sole.ex-y0.locked": {},
+  "qsEt.sole.ex-y0.locked.ex-con-1": {},
+  "qsEt.sole.locked": {},
+  "qsEt.ss10": {},
+  "qsFee": {
+   "isolated": true
+  },
+  "qsFee.loop": {
+   "isolated": true
+  },
+  "qsFee.loop.en-y8": {},
+  "qsFee.loop.en-y8.ex-y5": {},
+  "qsFee.loop.en-y8.ex-y5.ex-ext-1": {},
+  "qsFee.loop.en-y8.ex-y5.ex-ext-3": {},
+  "qsFee.loop.ex-y5": {},
+  "qsFee.loop.ex-y5.ex-ext-1": {},
+  "qsFee.loop.ex-y5.ex-ext-3": {},
+  "qsFee.loop.ex-y5.locked": {},
+  "qsFee.loop.ex-y5.locked.ex-ext-1": {},
+  "qsFee.loop.ex-y5.locked.ex-ext-3": {},
+  "qsFee.loop.locked": {},
+  "qsFee.noentry": {},
+  "qsFee.reversed-loop.en-y5": {},
+  "qsFee.ss10": {},
+  "qsGay": {
+   "isolated": true
+  },
+  "qsGay.noentry": {},
+  "qsGay.sole": {
+   "isolated": true
+  },
+  "qsGay.sole.en-y0": {
+   "bitmap": "reachable-at-the-baseline"
+  },
+  "qsGay.sole.en-y0.en-con-1": {
+   "bitmap": "reachable-at-the-baseline"
+  },
+  "qsGay.sole.en-y0.ex-y5": {
+   "bitmap": "reachable-at-the-baseline"
+  },
+  "qsGay.sole.en-y0.ex-y5.en-con-1": {
+   "bitmap": "reachable-at-the-baseline"
+  },
+  "qsGay.sole.en-y0.ex-y5.en-con-1.ex-ext-1": {
+   "bitmap": "reachable-at-the-baseline"
+  },
+  "qsGay.sole.en-y0.ex-y5.en-con-1.ex-ext-2": {
+   "bitmap": "reachable-at-the-baseline"
+  },
+  "qsGay.sole.en-y0.ex-y5.en-con-1.ex-ext-3": {
+   "bitmap": "reachable-at-the-baseline"
+  },
+  "qsGay.sole.en-y0.ex-y5.ex-ext-1": {
+   "bitmap": "reachable-at-the-baseline"
+  },
+  "qsGay.sole.en-y0.ex-y5.ex-ext-2": {
+   "bitmap": "reachable-at-the-baseline"
+  },
+  "qsGay.sole.en-y0.ex-y5.ex-ext-3": {
+   "bitmap": "reachable-at-the-baseline"
+  },
+  "qsGay.sole.en-y5": {
+   "bitmap": "reachable-at-the-baseline"
+  },
+  "qsGay.sole.en-y5.ex-y0": {
+   "bitmap": "reachable-at-the-baseline"
+  },
+  "qsGay.sole.ex-y0": {},
+  "qsGay.sole.ex-y0.ex-ext-1": {},
+  "qsGay.sole.ex-y0.locked": {},
+  "qsGay.sole.ex-y0.locked.ex-ext-1": {},
+  "qsGay.sole.ex-y5": {},
+  "qsGay.sole.ex-y5.ex-ext-1": {},
+  "qsGay.sole.ex-y5.ex-ext-2": {},
+  "qsGay.sole.ex-y5.ex-ext-3": {},
+  "qsGay.sole.ex-y5.locked": {},
+  "qsGay.sole.ex-y5.locked.ex-ext-1": {},
+  "qsGay.sole.ex-y5.locked.ex-ext-2": {},
+  "qsGay.sole.ex-y5.locked.ex-ext-3": {},
+  "qsGay.sole.locked": {},
+  "qsGay.ss10": {},
+  "qsHe": {
+   "isolated": true
+  },
+  "qsHe.full": {
+   "isolated": true
+  },
+  "qsHe.full.en-y0": {},
+  "qsHe.full.ex-y0": {},
+  "qsHe.full.ex-y0.ex-ext-1": {},
+  "qsHe.full.ex-y0.locked": {},
+  "qsHe.full.ex-y0.locked.ex-ext-1": {},
+  "qsHe.full.locked": {},
+  "qsHe.half.ex-y5": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsHe.half.ex-y5.locked": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsHe.noentry": {},
+  "qsHe.ss10": {},
+  "qsI": {
+   "isolated": true
+  },
+  "qsI.loop": {
+   "isolated": true
+  },
+  "qsI.loop.en-y0": {},
+  "qsI.loop.en-y0.ex-y5": {},
+  "qsI.loop.en-y0.ex-y5.ex-ext-1": {},
+  "qsI.loop.ex-y5": {},
+  "qsI.loop.ex-y5.ex-ext-1": {},
+  "qsI.loop.ex-y5.locked": {},
+  "qsI.loop.ex-y5.locked.ex-ext-1": {},
+  "qsI.loop.locked": {},
+  "qsI.noentry": {},
+  "qsI.smaller-loop.en-y0": {},
+  "qsI.smaller-loop.en-y0.ex-y5": {},
+  "qsI.smaller-loop.en-y0.ex-y5.ex-ext-1": {},
+  "qsI.ss10": {},
+  "qsIt": {
+   "isolated": true
+  },
+  "qsIt.noentry": {},
+  "qsIt.sole": {
+   "isolated": true
+  },
+  "qsIt.sole.en-y0": {},
+  "qsIt.sole.en-y0.en-ext-1": {},
+  "qsIt.sole.en-y0.ex-y0": {},
+  "qsIt.sole.en-y0.ex-y0.en-ext-1": {},
+  "qsIt.sole.en-y0.ex-y5": {},
+  "qsIt.sole.en-y0.ex-y5.en-ext-1": {},
+  "qsIt.sole.en-y0.ex-y5.en-ext-1.ex-ext-1": {},
+  "qsIt.sole.en-y0.ex-y5.ex-ext-1": {},
+  "qsIt.sole.en-y5": {},
+  "qsIt.sole.en-y5.ex-y0": {},
+  "qsIt.sole.en-y5.ex-y0.ex-ext-1": {},
+  "qsIt.sole.ex-y0": {},
+  "qsIt.sole.ex-y0.locked": {},
+  "qsIt.sole.ex-y5": {},
+  "qsIt.sole.ex-y5.ex-ext-1": {},
+  "qsIt.sole.ex-y5.locked": {},
+  "qsIt.sole.ex-y5.locked.ex-ext-1": {},
+  "qsIt.sole.locked": {},
+  "qsIt.ss04": {},
+  "qsIt.ss04.noentry": {},
+  "qsIt.ss10": {},
+  "qsJai": {
+   "isolated": true
+  },
+  "qsJai.noentry": {},
+  "qsJai.sole": {
+   "isolated": true
+  },
+  "qsJai.sole.en-y5": {},
+  "qsJai.sole.en-y5.en-con-1": {},
+  "qsJai.sole.en-y5.en-con-2": {},
+  "qsJai.sole.en-y5.ex-y0": {},
+  "qsJai.sole.en-y5.ex-y0.en-con-1": {},
+  "qsJai.sole.en-y5.ex-y0.en-con-1.ex-ext-1": {},
+  "qsJai.sole.en-y5.ex-y0.en-con-2": {},
+  "qsJai.sole.en-y5.ex-y0.en-con-2.ex-ext-1": {},
+  "qsJai.sole.en-y5.ex-y0.ex-ext-1": {},
+  "qsJai.sole.ex-y0": {},
+  "qsJai.sole.ex-y0.ex-ext-1": {},
+  "qsJai.sole.ex-y0.locked": {},
+  "qsJai.sole.ex-y0.locked.ex-ext-1": {},
+  "qsJai.sole.locked": {},
+  "qsJai.ss10": {},
+  "qsJai_qsUtter": {
+   "isolated": true
+  },
+  "qsJai_qsUtter.noentry": {},
+  "qsJai_qsUtter.sole": {
+   "isolated": true
+  },
+  "qsJai_qsUtter.sole.en-y5": {},
+  "qsJai_qsUtter.sole.en-y5.en-con-1": {},
+  "qsJai_qsUtter.sole.en-y5.en-con-2": {},
+  "qsJai_qsUtter.sole.en-y5.ex-y5": {},
+  "qsJai_qsUtter.sole.en-y5.ex-y5.en-con-1": {},
+  "qsJai_qsUtter.sole.en-y5.ex-y5.en-con-1.ex-ext-1": {},
+  "qsJai_qsUtter.sole.en-y5.ex-y5.en-con-2": {},
+  "qsJai_qsUtter.sole.en-y5.ex-y5.en-con-2.ex-ext-1": {},
+  "qsJai_qsUtter.sole.en-y5.ex-y5.ex-ext-1": {},
+  "qsJai_qsUtter.sole.ex-y5": {},
+  "qsJai_qsUtter.sole.ex-y5.ex-ext-1": {},
+  "qsJai_qsUtter.sole.ex-y5.locked": {},
+  "qsJai_qsUtter.sole.ex-y5.locked.ex-ext-1": {},
+  "qsJai_qsUtter.sole.locked": {},
+  "qsJay": {
+   "isolated": true
+  },
+  "qsJay.noentry": {},
+  "qsJay.sole": {
+   "isolated": true
+  },
+  "qsJay.sole.en-y5": {},
+  "qsJay.sole.en-y5.en-con-1": {},
+  "qsJay.sole.en-y5.ex-y0": {},
+  "qsJay.sole.en-y5.ex-y0.en-con-1": {},
+  "qsJay.sole.en-y5.ex-y0.en-con-1.ex-ext-1": {},
+  "qsJay.sole.en-y5.ex-y0.ex-ext-1": {},
+  "qsJay.sole.ex-y0": {},
+  "qsJay.sole.ex-y0.ex-ext-1": {},
+  "qsJay.sole.ex-y0.locked": {},
+  "qsJay.sole.ex-y0.locked.ex-ext-1": {},
+  "qsJay.sole.locked": {},
+  "qsJay.ss10": {},
+  "qsJay_qsUtter": {
+   "isolated": true
+  },
+  "qsJay_qsUtter.noentry": {},
+  "qsJay_qsUtter.sole": {
+   "isolated": true
+  },
+  "qsJay_qsUtter.sole.en-y5": {},
+  "qsJay_qsUtter.sole.en-y5.en-con-1": {},
+  "qsJay_qsUtter.sole.en-y5.ex-y5": {},
+  "qsJay_qsUtter.sole.en-y5.ex-y5.en-con-1": {},
+  "qsJay_qsUtter.sole.en-y5.ex-y5.en-con-1.ex-ext-1": {},
+  "qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1": {},
+  "qsJay_qsUtter.sole.ex-y5": {},
+  "qsJay_qsUtter.sole.ex-y5.ex-ext-1": {},
+  "qsJay_qsUtter.sole.ex-y5.locked": {},
+  "qsJay_qsUtter.sole.ex-y5.locked.ex-ext-1": {},
+  "qsJay_qsUtter.sole.locked": {},
+  "qsKey": {
+   "isolated": true
+  },
+  "qsKey.noentry": {},
+  "qsKey.sole": {
+   "isolated": true
+  },
+  "qsKey.sole.en-y8": {},
+  "qsKey.sole.en-y8.ex-y0": {},
+  "qsKey.sole.en-y8.ex-y0.ex-con-1": {},
+  "qsKey.sole.ex-y0": {},
+  "qsKey.sole.ex-y0.ex-con-1": {},
+  "qsKey.sole.ex-y0.locked": {},
+  "qsKey.sole.ex-y0.locked.ex-con-1": {},
+  "qsKey.sole.locked": {},
+  "qsKey.ss10": {},
+  "qsLow": {
+   "isolated": true
+  },
+  "qsLow.noentry": {},
+  "qsLow.sole": {
+   "isolated": true
+  },
+  "qsLow.sole.en-y0": {},
+  "qsLow.sole.en-y0.ex-y5": {},
+  "qsLow.sole.en-y0.ex-y5.ex-ext-1": {},
+  "qsLow.sole.ex-y5": {},
+  "qsLow.sole.ex-y5.ex-ext-1": {},
+  "qsLow.sole.ex-y5.locked": {},
+  "qsLow.sole.ex-y5.locked.ex-ext-1": {},
+  "qsLow.sole.locked": {},
+  "qsLow.ss10": {},
+  "qsMay": {
+   "isolated": true
+  },
+  "qsMay.grounded-loop.en-y5.ex-y0": {},
+  "qsMay.grounded-loop.ex-y0": {},
+  "qsMay.grounded-loop.ex-y0.locked": {},
+  "qsMay.loop": {
+   "isolated": true
+  },
+  "qsMay.loop.en-y0": {
+   "bitmap": "pulled-back-stubless"
+  },
+  "qsMay.loop.en-y0.en-con-1": {
+   "bitmap": "pulled-back-stubless"
+  },
+  "qsMay.loop.en-y0.ex-y5.en-con-1.ex-ext-1": {
+   "bitmap": "pulled-back-stubless"
+  },
+  "qsMay.loop.en-y0.ex-y5.en-con-1.ex-ext-2": {
+   "bitmap": "pulled-back-stubless"
+  },
+  "qsMay.loop.en-y0.ex-y5.ex-ext-1": {
+   "bitmap": "pulled-back-stubless"
+  },
+  "qsMay.loop.en-y0.ex-y5.ex-ext-2": {
+   "bitmap": "pulled-back-stubless"
+  },
+  "qsMay.loop.en-y5": {
+   "bitmap": "pulled-back-stubless"
+  },
+  "qsMay.loop.ex-y5": {},
+  "qsMay.loop.ex-y5.ex-ext-1": {},
+  "qsMay.loop.ex-y5.ex-ext-2": {},
+  "qsMay.loop.ex-y5.locked": {},
+  "qsMay.loop.ex-y5.locked.ex-ext-1": {},
+  "qsMay.loop.ex-y5.locked.ex-ext-2": {},
+  "qsMay.loop.locked": {},
+  "qsMay.noentry": {},
+  "qsMay.ss10": {},
+  "qsNo": {
+   "isolated": true
+  },
+  "qsNo.flipped.en-y0": {
+   "traits": [
+    "alt"
+   ]
+  },
+  "qsNo.flipped.en-y0.ex-y0": {
+   "traits": [
+    "alt"
+   ]
+  },
+  "qsNo.flipped.ex-y0": {
+   "traits": [
+    "alt"
+   ]
+  },
+  "qsNo.flipped.ex-y0.locked": {
+   "traits": [
+    "alt"
+   ]
+  },
+  "qsNo.loop": {
+   "isolated": true
+  },
+  "qsNo.loop.en-y5": {},
+  "qsNo.loop.en-y5.ex-y5": {},
+  "qsNo.loop.en-y5.ex-y5.ex-ext-1": {},
+  "qsNo.loop.ex-y5": {},
+  "qsNo.loop.ex-y5.ex-ext-1": {},
+  "qsNo.loop.ex-y5.locked": {},
+  "qsNo.loop.ex-y5.locked.ex-ext-1": {},
+  "qsNo.loop.locked": {},
+  "qsNo.noentry": {},
+  "qsNo.ss10": {},
+  "qsOoze": {
+   "isolated": true
+  },
+  "qsOoze.noentry": {},
+  "qsOoze.sole": {
+   "isolated": true
+  },
+  "qsOoze.sole.en-y0": {},
+  "qsOoze.sole.en-y0.ex-y0": {},
+  "qsOoze.sole.ex-y0": {},
+  "qsOoze.sole.ex-y0.locked": {},
+  "qsOoze.sole.locked": {},
+  "qsOoze.ss10": {},
+  "qsOut": {
+   "isolated": true
+  },
+  "qsOut.noentry": {},
+  "qsOut.normal": {
+   "isolated": true
+  },
+  "qsOut.normal.en-y0": {},
+  "qsOut.normal.en-y0.en-bind-raked.en-trim-1": {},
+  "qsOut.normal.locked": {},
+  "qsOut.ss10": {},
+  "qsOut.swept-up.en-y0.ex-y5": {
+   "bitmap": "low-bend"
+  },
+  "qsOut.swept-up.en-y0.ex-y5.en-bind-raked.en-trim-1": {
+   "bitmap": "low-bend"
+  },
+  "qsOut.swept-up.en-y0.ex-y5.en-bind-raked.en-trim-1.ex-ext-1": {
+   "bitmap": "low-bend"
+  },
+  "qsOut.swept-up.en-y0.ex-y5.ex-ext-1": {
+   "bitmap": "low-bend"
+  },
+  "qsOut.swept-up.ex-y5": {},
+  "qsOut.swept-up.ex-y5.ex-ext-1": {},
+  "qsOut.swept-up.ex-y5.locked": {},
+  "qsOut.swept-up.ex-y5.locked.ex-ext-1": {},
+  "qsOut_qsTea": {
+   "isolated": true
+  },
+  "qsOut_qsTea.noentry": {},
+  "qsOut_qsTea.sole": {
+   "isolated": true
+  },
+  "qsOut_qsTea.sole.en-y0": {
+   "bitmap": "low-bend"
+  },
+  "qsOut_qsTea.sole.en-y0.en-bind-raked.en-trim-1": {
+   "bitmap": "low-bend"
+  },
+  "qsOut_qsTea.sole.locked": {},
+  "qsOx": {
+   "isolated": true
+  },
+  "qsOx.noentry": {},
+  "qsOx.sole": {
+   "isolated": true
+  },
+  "qsOx.sole.en-y5": {},
+  "qsOx.sole.en-y5.en-ext-1": {},
+  "qsOx.sole.en-y5.ex-y0": {},
+  "qsOx.sole.en-y5.ex-y0.en-ext-1": {},
+  "qsOx.sole.ex-y0": {},
+  "qsOx.sole.ex-y0.locked": {},
+  "qsOx.sole.locked": {},
+  "qsOx.ss10": {},
+  "qsOy": {
+   "isolated": true
+  },
+  "qsOy.noentry": {},
+  "qsOy.sole": {
+   "isolated": true
+  },
+  "qsOy.sole.en-y5": {
+   "bitmap": "open-on-the-left"
+  },
+  "qsOy.sole.en-y5.ex-y0": {
+   "bitmap": "open-on-the-left"
+  },
+  "qsOy.sole.ex-y0": {},
+  "qsOy.sole.ex-y0.locked": {},
+  "qsOy.sole.locked": {},
+  "qsOy.ss10": {},
+  "qsPea": {
+   "isolated": true
+  },
+  "qsPea.full": {
+   "isolated": true
+  },
+  "qsPea.full.en-y0": {},
+  "qsPea.full.en-y5": {},
+  "qsPea.full.en-y5.ex-y0": {},
+  "qsPea.full.en-y6": {},
+  "qsPea.full.en-y6.ex-y0": {},
+  "qsPea.full.ex-y0": {},
+  "qsPea.full.ex-y0.locked": {},
+  "qsPea.full.locked": {},
+  "qsPea.half.en-y5.ex-y5": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsPea.half.en-y5.ex-y6": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsPea.half.en-y6.ex-y5": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsPea.half.en-y6.ex-y6": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsPea.half.ex-y5": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsPea.half.ex-y5.locked": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsPea.half.ex-y6": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsPea.half.ex-y6.locked": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsPea.noentry": {},
+  "qsPea.ss10": {},
+  "qsRoe": {
+   "isolated": true
+  },
+  "qsRoe.noentry": {},
+  "qsRoe.sole": {
+   "isolated": true
+  },
+  "qsRoe.sole.en-y0": {
+   "bitmap": "reaches-over-the-bowl"
+  },
+  "qsRoe.sole.en-y0.en-bind-shortened-top.en-ext-1": {
+   "bitmap": "reaches-over-the-bowl"
+  },
+  "qsRoe.sole.en-y0.en-bind-shortened-top.en-ext-2": {
+   "bitmap": "reaches-over-the-bowl"
+  },
+  "qsRoe.sole.en-y0.en-ext-1": {
+   "bitmap": "reaches-over-the-bowl"
+  },
+  "qsRoe.sole.en-y0.ex-y5": {
+   "bitmap": "reaches-over-the-bowl"
+  },
+  "qsRoe.sole.en-y0.ex-y5.en-con-1": {
+   "bitmap": "reaches-over-the-bowl"
+  },
+  "qsRoe.sole.en-y0.ex-y5.en-ext-1": {
+   "bitmap": "reaches-over-the-bowl"
+  },
+  "qsRoe.sole.en-y5": {
+   "bitmap": "reaches-over-the-bowl"
+  },
+  "qsRoe.sole.en-y5.en-con-1": {
+   "bitmap": "reaches-over-the-bowl"
+  },
+  "qsRoe.sole.en-y5.en-ext-1": {
+   "bitmap": "reaches-over-the-bowl"
+  },
+  "qsRoe.sole.en-y5.ex-y0": {
+   "bitmap": "reaches-over-the-bowl"
+  },
+  "qsRoe.sole.en-y5.ex-y0.en-con-1": {
+   "bitmap": "reaches-over-the-bowl"
+  },
+  "qsRoe.sole.en-y5.ex-y0.en-con-1.ex-ext-1": {
+   "bitmap": "reaches-over-the-bowl"
+  },
+  "qsRoe.sole.en-y5.ex-y0.en-ext-1": {
+   "bitmap": "reaches-over-the-bowl"
+  },
+  "qsRoe.sole.en-y5.ex-y0.en-ext-1.ex-ext-1": {
+   "bitmap": "reaches-over-the-bowl"
+  },
+  "qsRoe.sole.en-y5.ex-y0.ex-ext-1": {
+   "bitmap": "reaches-over-the-bowl"
+  },
+  "qsRoe.sole.ex-y0": {},
+  "qsRoe.sole.ex-y0.ex-ext-1": {},
+  "qsRoe.sole.ex-y0.locked": {},
+  "qsRoe.sole.ex-y0.locked.ex-ext-1": {},
+  "qsRoe.sole.ex-y5": {},
+  "qsRoe.sole.ex-y5.locked": {},
+  "qsRoe.sole.locked": {},
+  "qsRoe.ss10": {},
+  "qsSee": {
+   "isolated": true
+  },
+  "qsSee.curled-over.en-y0.ex-y6": {},
+  "qsSee.curled-over.ex-y6": {},
+  "qsSee.curled-over.ex-y6.locked": {},
+  "qsSee.noentry": {},
+  "qsSee.normal": {
+   "isolated": true
+  },
+  "qsSee.normal.en-y0": {},
+  "qsSee.normal.en-y0.ex-y8": {},
+  "qsSee.normal.ex-y8": {},
+  "qsSee.normal.ex-y8.locked": {},
+  "qsSee.normal.locked": {},
+  "qsSee.ss10": {},
+  "qsSee.straighter.ex-y0": {},
+  "qsSee.straighter.ex-y0.ex-ext-2": {},
+  "qsSee.straighter.ex-y0.locked": {},
+  "qsSee.straighter.ex-y0.locked.ex-ext-2": {},
+  "qsSee.straightest.ex-y0": {},
+  "qsSee.straightest.ex-y0.locked": {},
+  "qsSee_qsUtter": {
+   "isolated": true
+  },
+  "qsSee_qsUtter.sole": {
+   "isolated": true
+  },
+  "qsSee_qsUtter.sole.ex-y5": {},
+  "qsSee_qsUtter.sole.ex-y5.ex-ext-1": {},
+  "qsShe": {
+   "isolated": true
+  },
+  "qsShe.sole": {
+   "isolated": true
+  },
+  "qsShe.sole.ex-y0": {},
+  "qsShe.sole.ex-y0.ex-con-1": {},
+  "qsShe.ss10": {},
+  "qsTea": {
+   "isolated": true
+  },
+  "qsTea.full": {
+   "isolated": true
+  },
+  "qsTea.full.en-y0": {},
+  "qsTea.full.en-y0.en-ext-1": {},
+  "qsTea.full.en-y0.ex-y0": {},
+  "qsTea.full.en-y0.ex-y0.en-ext-1": {},
+  "qsTea.full.en-y5": {},
+  "qsTea.full.en-y5.ex-y0": {},
+  "qsTea.full.en-y8": {},
+  "qsTea.full.en-y8.ex-y0": {},
+  "qsTea.full.ex-y0": {},
+  "qsTea.full.ex-y0.locked": {},
+  "qsTea.full.locked": {},
+  "qsTea.half.en-y5": {
+   "bitmap": "padded-left-1",
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.half.en-y8.ex-y5": {
+   "bitmap": "padded-left-1",
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.half.ex-y5": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.half.ex-y5.ex-bind-padded-left-1": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.half.ex-y5.locked": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsTea.noentry": {},
+  "qsTea.ss03": {},
+  "qsTea.ss03.noentry": {},
+  "qsTea.ss03_ss05": {},
+  "qsTea.ss03_ss05.noentry": {},
+  "qsTea.ss05": {},
+  "qsTea.ss05.noentry": {},
+  "qsTea.ss10": {},
+  "qsTea_qsOy": {
+   "isolated": true
+  },
+  "qsTea_qsOy.sole": {
+   "isolated": true
+  },
+  "qsTea_qsOy.sole.ex-y0": {},
+  "qsThaw": {
+   "isolated": true
+  },
+  "qsThaw.noentry": {},
+  "qsThaw.sole": {
+   "isolated": true
+  },
+  "qsThaw.sole.en-y0": {},
+  "qsThaw.sole.locked": {},
+  "qsThaw.ss10": {},
+  "qsThey": {
+   "isolated": true
+  },
+  "qsThey.noentry": {},
+  "qsThey.sole": {
+   "isolated": true
+  },
+  "qsThey.sole.en-y5": {
+   "bitmap": "hooked-up-to-the-baseline"
+  },
+  "qsThey.sole.en-y5.ex-y0": {
+   "bitmap": "hooked-up-to-the-baseline"
+  },
+  "qsThey.sole.ex-y0": {},
+  "qsThey.sole.ex-y0.locked": {},
+  "qsThey.sole.ex-y5": {},
+  "qsThey.sole.ex-y5.locked": {},
+  "qsThey.sole.locked": {},
+  "qsThey.ss10": {},
+  "qsThey_qsUtter": {
+   "isolated": true
+  },
+  "qsThey_qsUtter.noentry": {},
+  "qsThey_qsUtter.sole": {
+   "isolated": true
+  },
+  "qsThey_qsUtter.sole.en-y5": {},
+  "qsThey_qsUtter.sole.en-y5.ex-y5": {},
+  "qsThey_qsUtter.sole.ex-y5": {},
+  "qsThey_qsUtter.sole.ex-y5.locked": {},
+  "qsThey_qsUtter.sole.locked": {},
+  "qsThey_qsZoo": {
+   "isolated": true
+  },
+  "qsThey_qsZoo.sole": {
+   "isolated": true
+  },
+  "qsThey_qsZoo.sole.ex-y0": {},
+  "qsUtter": {
+   "isolated": true
+  },
+  "qsUtter.alternate.en-y5.ex-y0": {
+   "bitmap": "reaches-way-back",
+   "traits": [
+    "alt"
+   ]
+  },
+  "qsUtter.alternate.en-y5.ex-y0.en-con-2": {
+   "bitmap": "reaches-way-back",
+   "traits": [
+    "alt"
+   ]
+  },
+  "qsUtter.alternate.ex-y0": {
+   "traits": [
+    "alt"
+   ]
+  },
+  "qsUtter.alternate.ex-y0.locked": {
+   "traits": [
+    "alt"
+   ]
+  },
+  "qsUtter.mono": {
+   "isolated": true
+  },
+  "qsUtter.mono.en-y0": {},
+  "qsUtter.mono.en-y0.ex-y5": {},
+  "qsUtter.mono.en-y0.ex-y5.ex-ext-1": {},
+  "qsUtter.mono.ex-y5": {},
+  "qsUtter.mono.ex-y5.ex-ext-1": {},
+  "qsUtter.mono.ex-y5.locked": {},
+  "qsUtter.mono.ex-y5.locked.ex-ext-1": {},
+  "qsUtter.mono.locked": {},
+  "qsUtter.noentry": {},
+  "qsUtter.ss10": {},
+  "qsVie": {
+   "isolated": true
+  },
+  "qsVie.noentry": {},
+  "qsVie.normal": {
+   "isolated": true
+  },
+  "qsVie.normal.en-y0": {},
+  "qsVie.normal.en-y0.en-ext-1": {},
+  "qsVie.normal.locked": {},
+  "qsVie.ss10": {},
+  "qsVie.swept-out.en-y0.ex-y0": {},
+  "qsVie.swept-out.en-y0.ex-y0.en-ext-1": {},
+  "qsVie.swept-out.ex-y0": {},
+  "qsVie.swept-out.ex-y0.locked": {},
+  "qsWay": {
+   "isolated": true
+  },
+  "qsWay.full": {
+   "isolated": true
+  },
+  "qsWay.full.ex-y5": {},
+  "qsWay.half.ex-y0": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsWay.ss10": {},
+  "qsWay_qsUtter": {
+   "isolated": true
+  },
+  "qsWay_qsUtter.sole": {
+   "isolated": true
+  },
+  "qsWay_qsUtter.sole.ex-y5": {},
+  "qsWay_qsUtter.sole.ex-y5.ex-ext-1": {},
+  "qsYe": {
+   "isolated": true
+  },
+  "qsYe.climbing-loop.en-y5": {},
+  "qsYe.climbing-loop.en-y5.ex-y0": {},
+  "qsYe.climbing-loop.en-y5.ex-y0.ex-ext-1": {},
+  "qsYe.loop": {
+   "isolated": true
+  },
+  "qsYe.loop.en-y0": {},
+  "qsYe.loop.ex-y0": {},
+  "qsYe.loop.ex-y0.ex-ext-1": {},
+  "qsYe.loop.ex-y0.locked": {},
+  "qsYe.loop.ex-y0.locked.ex-ext-1": {},
+  "qsYe.loop.locked": {},
+  "qsYe.noentry": {},
+  "qsYe.ss10": {},
+  "qsZoo": {
+   "isolated": true
+  },
+  "qsZoo.full": {
+   "isolated": true
+  },
+  "qsZoo.full.en-y5": {},
+  "qsZoo.full.en-y5.en-con-1": {},
+  "qsZoo.full.en-y5.en-con-2": {},
+  "qsZoo.full.en-y5.en-ext-1": {},
+  "qsZoo.full.en-y5.ex-y0": {},
+  "qsZoo.full.en-y5.ex-y0.en-con-1": {},
+  "qsZoo.full.en-y5.ex-y0.en-con-2": {},
+  "qsZoo.full.en-y5.ex-y0.en-ext-1": {},
+  "qsZoo.full.ex-y0": {},
+  "qsZoo.full.ex-y0.locked": {},
+  "qsZoo.full.locked": {},
+  "qsZoo.half.en-y0": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsZoo.half.en-y0.ex-y0": {
+   "traits": [
+    "half"
+   ]
+  },
+  "qsZoo.noentry": {},
+  "qsZoo.ss10": {}
+ }
+}

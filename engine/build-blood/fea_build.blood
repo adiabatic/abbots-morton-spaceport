@@ -1,0 +1,889 @@
+// Writes the lookups and the features of a feature file (`fea_compile.blood`) as the model of GDEF, GSUB and GPOS (`layout_model.blood`): the substitutions `aalt` gathers, the formats and the splits of the subtables, and the lists of features, scripts and languages. Each choice is the one fea-rs and write-fonts' builders make, so that the tables come out byte for byte.
+namespace ams_build
+
+/// The tables a feature file makes, and the names of the other tables it fills, which are not made.
+pub struct FeaTables {
+    pub gdef: Option<OtGdef>
+    pub gsub: Option<OtTable>
+    pub gpos: Option<OtTable>
+    pub foreign: Vec<str>
+}
+
+/// Makes the tables of a feature file whose compile said of no error. A number of a lookup, a feature, a mark filtering set or a class that is past 16 bits keeps its low bits: the list it counts in is then past its own count, which refuses the table where it is written.
+pub fn fea_tables(move c: FeaCompile) -> FeaTables {
+    let gdef = fea_gdef(c)
+    if c.aalt { c.gather_alternates() }
+    for feature in mut c.features {
+        feature.ids.sort()
+        feature.ids.dedup()
+    }
+    c.features.sort_by() { a, b => if a.tag != b.tag { a.tag.cmp(b.tag) } else if a.language != b.language { a.language.cmp(b.language) } else { a.script.cmp(b.script) } }
+    let foreign: Vec<str> = []
+    for i in 0..c.foreign.len() {
+        if c.foreign[i] { foreign.push(FEA_FOREIGN[i].clone()) }
+    }
+    let b = FeaBuild { left: [], classes: [], ids: [Vec.filled(c.lookups.sets.runs.len(), 0), Vec.filled(c.lookups.sets.runs.len(), 0), Vec.filled(c.lookups.sets.runs.len(), 0)], owner: Vec.filled(c.lookups.sets.singles.len(), 0) }
+    let gsub = b.table(mut c, false)
+    let gpos = b.table(mut c, true)
+    FeaTables { gdef, gsub, gpos, foreign }
+}
+
+/// The glyph classes of the `GDEF` block, or without one those the attachment lookups and the mark classes show; the mark attachment classes and the mark filtering sets; and the attachment points and the ligature carets of the block.
+priv fn fea_gdef(c: FeaCompile) -> Option<OtGdef> {
+    let count = c.lookups.sets.singles.len()
+    let gdef = OtGdef.new()
+    gdef.glyph_classes = if c.definitions.classes.is_empty() { fea_class_def(mut gdef.pool, fea_shown_classes(c, count)) } else { fea_class_def(mut gdef.pool, c.definitions.classes) }
+    c.definitions.put_points(mut gdef)
+    c.definitions.put_carets(mut gdef)
+    let attach_of: Vec<u16> = Vec.filled(count, 0)
+    for i in 0..c.attach_sets.len() {
+        for glyph in c.lookups.sets.of(c.attach_sets[i]) { attach_of[glyph.to_u64()] = ((i + 1) & 0xFFFF).to_u16() }
+    }
+    gdef.mark_attach_classes = fea_class_def(mut gdef.pool, attach_of)
+    for set in c.filter_sets { gdef.mark_sets.push(gdef.pool.add_coverage(c.lookups.sets.of(set))) }
+    gdef.has_mark_sets = !gdef.mark_sets.is_empty()
+    if gdef.glyph_classes == OT_NONE && gdef.attach_coverage == OT_NONE && gdef.caret_coverage == OT_NONE && gdef.mark_attach_classes == OT_NONE && !gdef.has_mark_sets { return .None }
+    .Some(gdef)
+}
+
+/// The class the attachment lookups and the mark classes show each of `count` glyphs to be of, 0 for none.
+priv fn fea_shown_classes(c: FeaCompile, count: u64) -> Vec<u16> {
+    let class_of: Vec<u16> = Vec.filled(count, 0)
+    for lookup in c.lookups.gpos {
+        for subtable in lookup.subtables {
+            match lookup.kind {
+                FEA_MARK_TO_BASE => for attach in subtable.attached { class_of[attach.glyph.to_u64()] = 1 },
+                FEA_MARK_TO_LIGATURE => for row in subtable.rows { class_of[row >> 32] = 2 },
+                FEA_MARK_TO_MARK => for attach in subtable.attached { class_of[attach.glyph.to_u64()] = 3 },
+                _ => {},
+            }
+            for row in subtable.marks { class_of[row >> 32] = 3 }
+        }
+    }
+    for member in c.members {
+        for i in member.glyphs.start()..member.glyphs.end() { class_of[c.lists[i].to_u64()] = 3 }
+    }
+    class_of
+}
+
+/// The ClassDef of the class of each glyph, or `OT_NONE` when every class is 0.
+priv fn fea_class_def(mut pool: OtPool, class_of: [u16]) -> u32 {
+    let glyphs: Vec<u16> = []
+    let classes: Vec<u16> = []
+    for i in 0..class_of.len() {
+        if class_of[i] == 0 { continue }
+        glyphs.push(i.to_u16())
+        classes.push(class_of[i])
+    }
+    if glyphs.is_empty() { return OT_NONE }
+    pool.add_class_def(glyphs, classes)
+}
+
+/// Puts the substitutions of `aalt` and of the features it names in lookups of their own before all others but those of `rvrn`: the glyphs with one alternate in the first, and the others in the second.
+priv fn FeaCompile.gather_alternates(mut c: FeaCompile) {
+    for tag in c.aalt_features.clone() {
+        let ids: Vec<u32> = []
+        for feature in c.features {
+            if feature.tag != tag { continue }
+            for id in feature.ids { ids.push(id) }
+        }
+        ids.sort()
+        ids.dedup()
+        // A feature named a second time adds nothing: its pairs are known.
+        for id in ids {
+            let seen: Vec<u32> = []
+            c.gather(id, mut seen)
+        }
+    }
+    let rows: Vec<u64> = []
+    for i in 0..c.alternates.rows.len() { rows.push((c.alternates.rows[i].to_u64() << 32) | i) }
+    // The alternates of a glyph stay in the order they came: sort by the glyph and the place.
+    for i in 0..rows.len() { rows[i] = (rows[i] >> 48 << 48) | i }
+    rows.sort()
+    let single = FeaLookup.new(FEA_SINGLE, 0, FEA_NOTHING)
+    let several = FeaLookup.new(FEA_ALTERNATE, 0, FEA_NOTHING)
+    single.extension = c.aalt_extension
+    several.extension = c.aalt_extension
+    let i: u64 = 0
+    while i < rows.len() {
+        let glyph = (rows[i] >> 48).to_u16()
+        let glyphs: Vec<u16> = []
+        while i < rows.len() && rows[i] >> 48 == glyph.to_u64() {
+            glyphs.push((c.alternates.rows[rows[i] & 0xFFFFFFFF] & 0xFFFF).to_u16())
+            i += 1
+        }
+        if glyphs.len() == 1 {
+            fea_put(mut single.subtables[0].rows, glyph, glyphs[0].to_u32())
+        } else {
+            let entry = c.lookups.list(glyphs)
+            fea_put(mut several.subtables[0].rows, glyph, entry)
+        }
+    }
+    let early: Vec<u32> = []
+    for feature in c.features {
+        if feature.tag != ot_tag("rvrn") { continue }
+        for id in feature.ids { early.push(id) }
+    }
+    early.sort()
+    early.dedup()
+    // fea-rs counts the positioning lookups of `rvrn` too, and ends the process when they are more than the substitution lookups.
+    let at = std.num.min(early.len(), c.lookups.gsub.len())
+    let added: Vec<FeaLookup> = []
+    if !single.subtables[0].rows.is_empty() { added.push(single) }
+    if !several.subtables[0].rows.is_empty() { added.push(several) }
+    let count = added.len()
+    c.move_ids(at.to_u32(), count.to_u32())
+    let old = std.mem.take(mut c.lookups.gsub)
+    old.reverse()
+    added.reverse()
+    while c.lookups.gsub.len() < at && !old.is_empty() { fea_move_last(mut old, mut c.lookups.gsub) }
+    while !added.is_empty() { fea_move_last(mut added, mut c.lookups.gsub) }
+    while !old.is_empty() { fea_move_last(mut old, mut c.lookups.gsub) }
+    for system in c.systems.clone() {
+        let place = c.feature_at(FEA_AALT, (system >> 32).to_u32(), (system & 0xFFFFFFFF).to_u32())
+        let ids: Vec<u32> = []
+        for i in 0..count { ids.push(FEA_GSUB_ID | (at + i).to_u32()) }
+        c.features[place].ids = ids
+    }
+}
+
+priv fn fea_move_last(mut from: Vec<FeaLookup>, mut to: Vec<FeaLookup>) {
+    let lookup = from.pop() catch { NotFound => return }
+    to.push(lookup)
+}
+
+/// Adds `count` to the id of every GSUB lookup from `at` on, in the features and in the rules.
+priv fn FeaCompile.move_ids(mut c: FeaCompile, at: u32, count: u32) {
+    for f in 0..c.features.len() {
+        for i in 0..c.features[f].ids.len() { c.features[f].ids[i] = fea_moved(c.features[f].ids[i], at, count) }
+    }
+    for lookup in c.lookups.gsub {
+        if lookup.kind != FEA_CONTEXT && lookup.kind != FEA_CHAIN { continue }
+        for subtable in lookup.subtables {
+            for rule in subtable.rules {
+                let from = (rule.at + rule.backtrack + rule.input + rule.lookahead).to_u64()
+                for r in 0..rule.records.to_u64() { c.lookups.rule_words[from + 2 * r + 1] = fea_moved(c.lookups.rule_words[from + 2 * r + 1], at, count) }
+            }
+        }
+    }
+}
+
+priv fn fea_moved(id: u32, at: u32, count: u32) -> u32 {
+    if id >= (FEA_GSUB_ID | at) && id != FEA_EMPTY_ID { id + count } else { id }
+}
+
+/// Adds the pairs of a glyph and one substitute that a lookup, or a lookup its rules apply, makes.
+priv fn FeaCompile.gather(mut c: FeaCompile, id: u32, mut seen: Vec<u32>) {
+    if id < FEA_GSUB_ID || id == FEA_EMPTY_ID || seen.contains(id) { return }
+    seen.push(id)
+    let at = (id - FEA_GSUB_ID).to_u64()
+    if at >= c.lookups.gsub.len() { return }
+    let kind = c.lookups.gsub[at].kind
+    let applied: Vec<u32> = []
+    for s in 0..c.lookups.gsub[at].subtables.len() {
+        for rule in c.lookups.gsub[at].subtables[s].rules {
+            if kind == FEA_REVERSE { continue }
+            let from = (rule.at + rule.backtrack + rule.input + rule.lookahead).to_u64()
+            for r in 0..rule.records.to_u64() { applied.push(c.lookups.rule_words[from + 2 * r + 1]) }
+        }
+        for row in c.lookups.gsub[at].subtables[s].rows {
+            let glyph = (row >> 32).to_u16()
+            let entry = row & 0xFFFFFFFF
+            match kind {
+                FEA_SINGLE => c.alternates.add(glyph, entry.to_u16()),
+                FEA_MULTIPLE | FEA_ALTERNATE => {
+                    let run = c.lookups.runs[entry]
+                    if kind == FEA_MULTIPLE && run.len != 1 { continue }
+                    for i in run.start()..run.end() { c.alternates.add(glyph, c.lookups.words[i]) }
+                },
+                FEA_LIGATURE => {
+                    let next = entry.to_u32()
+                    while next != FEA_NOTHING {
+                        let ligature = c.lookups.ligatures[next.to_u64()]
+                        if ligature.rest.len == 0 { c.alternates.add(glyph, ligature.glyph) }
+                        next = ligature.next
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    for next in applied { c.gather(next, mut seen) }
+}
+
+/// The scratch space of the building.
+priv struct FeaBuild {
+    /// The glyphs a coverage is made of.
+    left: Vec<u16>
+    /// The sets of a ClassDef.
+    classes: Vec<u32>
+    /// The class of each set in the backtrack, the input and the lookahead of the subtable built.
+    ids: Vec<Vec<u16>>
+    /// Which set holds each glyph in the ClassDef built: the set and 1, or 0.
+    owner: Vec<u32>
+}
+
+priv fn FeaBuild.table(mut b: FeaBuild, mut c: FeaCompile, gpos: bool) -> Option<OtTable> {
+    let t = OtTable.new(gpos)
+    fea_feature_lists(mut t, c)
+    let count = if gpos { c.lookups.gpos.len() } else { c.lookups.gsub.len() }
+    if count == 0 && t.features.is_empty() { return .None }
+    if gpos { t.anchors = std.mem.take(mut c.lookups.anchors) }
+    for i in 0..count {
+        let at = t.subtables.len()
+        let lookup: view FeaLookup = if gpos { c.lookups.gpos[i] } else { c.lookups.gsub[i] }
+        for subtable in lookup.subtables { b.subtable(mut t, c.lookups, lookup.kind, subtable) }
+        let filter: Option<u16> = if lookup.filter == FEA_NOTHING { .None } else { .Some((lookup.filter & 0xFFFF).to_u16()) }
+        t.lookups.push(OtLookup { kind: lookup.kind & 0xFF, extension: lookup.extension, flag: lookup.flag, mark_filtering_set: filter, subtables: OtRun.new(at, t.subtables.len() - at) })
+    }
+    .Some(t)
+}
+
+/// Fills the lists of features and scripts: a feature for each tag and list of lookups, in the order the sorted features first need them.
+priv fn fea_feature_lists(mut t: OtTable, c: FeaCompile) {
+    // Each language system that has a feature: its tags, the required feature and the others.
+    let systems: Vec<FeaIds> = []
+    let required: Vec<u16> = []
+    // The place of each system in those lists.
+    let place = std.Map.new<u64, u64>()
+    let needs = std.Set.new<str>()
+    for other in c.required { needs.insert(fea_feature_key(other.tag, other.script, other.language)) }
+    // The last feature written of each tag and hash of its lookups, and the one before it that shares them, or `FEA_NOTHING`.
+    let last = std.Map.new<u64, u32>()
+    let before: Vec<u32> = []
+    for feature in c.features {
+        let indices: Vec<u16> = []
+        for id in feature.ids {
+            if id != FEA_EMPTY_ID && (id < FEA_GSUB_ID) == t.gpos { indices.push((id & 0xFFFF).to_u16()) }
+        }
+        if indices.is_empty() { continue }
+        let hash = fea_words_hash(feature.tag, indices)
+        let newest = last.get_cloned(hash) ?? FEA_NOTHING
+        let found = newest
+        while found != FEA_NOTHING && !(t.features[found.to_u64()].tag == feature.tag && fea_same_words(t.pool.words_of(t.features[found.to_u64()].lookups), indices)) { found = before[found.to_u64()] }
+        let at = found.to_u64()
+        if found == FEA_NOTHING {
+            at = t.features.len()
+            last.insert(hash, ot_index(at))
+            before.push(newest)
+            let run = t.pool.add_words(indices)
+            let params = fea_params(mut t.pool, c.labels, feature.tag)
+            t.features.push(OtFeature { tag: feature.tag, params, lookups: run })
+        }
+        let key = fea_system(feature.script, feature.language)
+        let s = place.get_cloned(key) ?? systems.len()
+        if s == systems.len() {
+            place.insert(key, s)
+            systems.push(FeaIds { key, ids: [] })
+            required.push(0xFFFF)
+        }
+        if needs.contains(fea_feature_key(feature.tag, feature.script, feature.language)) { required[s] = (at & 0xFFFF).to_u16() } else { systems[s].ids.push(ot_index(at)) }
+    }
+    let order: Vec<u64> = []
+    for system in systems { order.push(system.key) }
+    order.sort()
+    let i: u64 = 0
+    while i < order.len() {
+        let script = order[i] >> 32
+        let default = OT_NONE
+        let first = t.languages.len()
+        let end = i
+        while end < order.len() && order[end] >> 32 == script { end += 1 }
+        // The default language's entry stands before the run of the others.
+        for pass in 0..2 {
+            for k in i..end {
+                let key = order[k]
+                let language = (key & 0xFFFFFFFF).to_u32()
+                if (language == FEA_DFLT_LANGUAGE) != (pass == 0) { continue }
+                let s = place.get_cloned(key) ?? 0
+                let words: Vec<u16> = []
+                for id in systems[s].ids { words.push((id & 0xFFFF).to_u16()) }
+                let run = t.pool.add_words(words)
+                if pass == 0 {
+                    default = ot_index(t.languages.len())
+                    first = t.languages.len() + 1
+                }
+                t.languages.push(OtLanguage { tag: if pass == 0 { 0 } else { language }, required: required[s], features: run })
+            }
+        }
+        t.scripts.push(OtScript { tag: script.to_u32(), default_language: default, languages: OtRun.new(first, t.languages.len() - first) })
+        i = end
+    }
+}
+
+@overflow(wrap)
+priv fn fea_words_hash(tag: u32, words: [u16]) -> u64 {
+    let hash = tag.to_u64()
+    for word in words { hash = (hash ^ word.to_u64()) * 0x100000001B3 }
+    hash
+}
+
+priv fn fea_same_words(a: [u16], b: [u16]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+/// Appends the Coverage of the glyphs of rows.
+priv fn fea_row_coverage(mut t: OtTable, rows: [u64]) -> u32 {
+    let glyphs: Vec<u16> = []
+    for row in rows { glyphs.push((row >> 32).to_u16()) }
+    t.pool.add_coverage(glyphs)
+}
+
+/// Appends the subtables of one subtable as the rules give it.
+priv fn FeaBuild.subtable(mut b: FeaBuild, mut t: OtTable, l: FeaLookups, kind: u16, subtable: FeaSubtable) {
+    match kind {
+        FEA_SINGLE => fea_single(mut t, subtable.rows),
+        FEA_MULTIPLE | FEA_ALTERNATE => fea_lists(mut t, l, kind, subtable.rows),
+        FEA_LIGATURE => fea_ligatures(mut t, l, subtable.rows),
+        FEA_CONTEXT => b.contexts(mut t, l, false, subtable.rules),
+        FEA_CHAIN | FEA_CHAIN_POS => b.contexts(mut t, l, true, subtable.rules),
+        FEA_REVERSE => fea_reverse(mut t, l, subtable.rules),
+        FEA_SINGLE_POS => fea_single_pos(mut t, l, subtable.rows),
+        FEA_PAIR_POS => {
+            fea_glyph_pairs(mut t, l, subtable.pairs)
+            for classes in subtable.classes { b.class_pairs(mut t, l, classes) }
+        },
+        FEA_CURSIVE => {
+            if subtable.rows.is_empty() { return }
+            let coverage = fea_row_coverage(mut t, subtable.rows)
+            let at = t.anchor_ids.len()
+            for row in subtable.rows {
+                t.anchor_ids.push(l.cursives[row & 0xFFFFFFFF])
+                t.anchor_ids.push(l.cursives[(row & 0xFFFFFFFF) + 1])
+            }
+            t.subtables.push(.Cursive { coverage, anchors: OtRun.new(at, t.anchor_ids.len() - at) })
+        },
+        FEA_MARK_TO_BASE | FEA_MARK_TO_MARK => fea_mark_attach(mut t, l, subtable),
+        _ => fea_mark_to_ligature(mut t, l, subtable),
+    }
+}
+
+priv fn fea_single(mut t: OtTable, rows: [u64]) {
+    if rows.is_empty() { return }
+    let delta: i64 = 0
+    let one = true
+    for i in 0..rows.len() {
+        let step = (rows[i] & 0xFFFF).to_i64() - (rows[i] >> 32).to_i64()
+        if i == 0 { delta = step } else if step != delta { one = false }
+    }
+    let coverage = fea_row_coverage(mut t, rows)
+    if one && delta >= -0x8000 && delta <= 0x7FFF {
+        t.subtables.push(.SingleDelta { coverage, delta: delta.to_i16() })
+        return
+    }
+    let glyphs: Vec<u16> = []
+    for row in rows { glyphs.push((row & 0xFFFF).to_u16()) }
+    let run = t.pool.add_words(glyphs)
+    t.subtables.push(.SingleList { coverage, glyphs: run })
+}
+
+/// Appends a multiple or an alternate substitution.
+priv fn fea_lists(mut t: OtTable, l: FeaLookups, kind: u16, rows: [u64]) {
+    if rows.is_empty() { return }
+    let coverage = fea_row_coverage(mut t, rows)
+    let at = t.runs.len()
+    for row in rows {
+        let run = t.pool.add_words(l.words_of(l.runs[row & 0xFFFFFFFF]))
+        t.runs.push(run)
+    }
+    let lists = OtRun.new(at, rows.len())
+    t.subtables.push(if kind == FEA_MULTIPLE { .Multiple { coverage, sequences: lists } } else { .Alternate { coverage, sets: lists } })
+}
+
+/// Appends ligature substitutions, the longer ligatures of a glyph first. A subtable that would pass 65,535 bytes ends before the glyph that takes it there.
+priv fn fea_ligatures(mut t: OtTable, l: FeaLookups, rows: [u64]) {
+    let size: u64 = 0
+    let first: u64 = 0
+    let sets: Vec<OtRun> = []
+    for i in 0..rows.len() {
+        let order: Vec<u64> = []
+        let next = (rows[i] & 0xFFFFFFFF).to_u32()
+        let own: u64 = 2
+        while next != FEA_NOTHING {
+            let ligature = l.ligatures[next.to_u64()]
+            own += 6 + 2 * ligature.rest.len.to_u64()
+            order.push(((0xFFFFFFFF - ligature.rest.len.to_u64()) << 32) | next.to_u64())
+            next = ligature.next
+        }
+        // A chain's indices ascend, so equal lengths stay in order.
+        order.sort()
+        if own + size > 65535 && i > first {
+            fea_ligature_table(mut t, rows[first..i], sets)
+            sets = []
+            size = 0
+            first = i
+        }
+        if size == 0 { size = 8 }
+        size += own + 2
+        let at = t.ligatures.len()
+        for key in order {
+            let ligature = l.ligatures[key & 0xFFFFFFFF]
+            let components = t.pool.add_words(l.words_of(ligature.rest))
+            t.ligatures.push(OtLigature { glyph: ligature.glyph, components })
+        }
+        sets.push(OtRun.new(at, order.len()))
+    }
+    if first < rows.len() { fea_ligature_table(mut t, rows[first..], sets) }
+}
+
+priv fn fea_ligature_table(mut t: OtTable, rows: [u64], sets: Vec<OtRun>) {
+    let coverage = fea_row_coverage(mut t, rows)
+    let at = t.runs.len()
+    for set in sets { t.runs.push(set) }
+    t.subtables.push(.Ligature { coverage, sets: OtRun.new(at, sets.len()) })
+}
+
+/// Appends coverages of sets, one after another.
+priv fn fea_coverages(mut t: OtTable, l: FeaLookups, sets: [u32]) -> OtRun {
+    let at = t.pool.coverages.len()
+    for set in sets { let _ = t.pool.add_coverage(l.sets.of(set)) }
+    OtRun.new(at, sets.len())
+}
+
+priv fn fea_reverse(mut t: OtTable, l: FeaLookups, rules: Vec<FeaRule>) {
+    for rule in rules {
+        let coverage = fea_coverages(mut t, l, l.input_of(rule)).at
+        let backtrack = fea_coverages(mut t, l, l.backtrack_of(rule))
+        let lookahead = fea_coverages(mut t, l, l.lookahead_of(rule))
+        let from = (rule.at + rule.backtrack + rule.input + rule.lookahead).to_u64()
+        let glyphs: Vec<u16> = []
+        for i in 0..rule.records.to_u64() { glyphs.push(l.rule_words[from + i].to_u16()) }
+        let run = t.pool.add_words(glyphs)
+        t.subtables.push(.ReverseChain { coverage, backtrack, lookahead, glyphs: run })
+    }
+}
+
+fn FeaLookups.backtrack_of(l: FeaLookups, rule: FeaRule) -> [u32] from { l } { l.rule_words.view_of()[rule.at.to_u64()..(rule.at + rule.backtrack).to_u64()] }
+
+fn FeaLookups.input_of(l: FeaLookups, rule: FeaRule) -> [u32] from { l } { l.rule_words.view_of()[(rule.at + rule.backtrack).to_u64()..(rule.at + rule.backtrack + rule.input).to_u64()] }
+
+fn FeaLookups.lookahead_of(l: FeaLookups, rule: FeaRule) -> [u32] from { l } { l.rule_words.view_of()[(rule.at + rule.backtrack + rule.input).to_u64()..(rule.at + rule.backtrack + rule.input + rule.lookahead).to_u64()] }
+
+/// The records of a rule as a table holds them: the input position and the lookup's index.
+priv fn fea_records(l: FeaLookups, rule: FeaRule) -> Vec<u16> {
+    let from = (rule.at + rule.backtrack + rule.input + rule.lookahead).to_u64()
+    let records: Vec<u16> = []
+    for i in 0..2 * rule.records.to_u64() { records.push((l.rule_words[from + i] & 0xFFFF).to_u16()) }
+    records
+}
+
+/// Appends contextual rules in the format that takes the fewest bytes, the lower format when two take the same. Rules that no format holds are split in halves.
+priv fn FeaBuild.contexts(mut b: FeaBuild, mut t: OtTable, l: FeaLookups, chained: bool, rules: [FeaRule]) {
+    if rules.is_empty() { return }
+    let by_glyph = true
+    let bound: u64 = 0
+    for rule in rules {
+        bound += 10 + 4 * rule.records.to_u64()
+        let from = rule.at.to_u64()
+        for i in from..from + (rule.backtrack + rule.input + rule.lookahead).to_u64() {
+            let glyphs = l.sets.len_of(l.rule_words[i])
+            if glyphs != 1 { by_glyph = false }
+            bound += 6 + 2 * glyphs
+        }
+    }
+    let by_class = b.assign(l, rules, 1) && b.assign(l, rules, 0) && b.assign(l, rules, 2)
+    // Coverages alone fit when all of them together stay in the offsets' reach.
+    let best: u64 = 3
+    if by_glyph || by_class || bound > 65535 {
+        let least = fea_no_size()
+        for format in 1..=3 {
+            if (format == 1 && !by_glyph) || (format == 2 && !by_class) { continue }
+            let trial = OtTable.new(t.gpos)
+            b.context(mut trial, l, chained, rules, format)
+            let size = ot_subtables_size(trial, OtRun.new(0, trial.subtables.len()))
+            let .Some(bytes) = size else { continue }
+            if bytes + 2 * trial.subtables.len() < least {
+                least = bytes + 2 * trial.subtables.len()
+                best = format
+            }
+        }
+        if least == fea_no_size() && rules.len() > 1 {
+            b.contexts(mut t, l, chained, rules[0..rules.len() / 2])
+            b.contexts(mut t, l, chained, rules[rules.len() / 2..])
+            return
+        }
+    }
+    b.context(mut t, l, chained, rules, best)
+}
+
+/// The size of what does not fit.
+priv fn fea_no_size() -> u64 { 0xFFFFFFFFFFFFFFFF }
+
+/// Gives each set of one sequence of the rules (0 the backtrack, 1 the input, 2 the lookahead) a class, the sets of more glyphs first and class 1 the first, and answers whether they can be classes: any two sets are the same or share no glyph.
+priv fn FeaBuild.assign(mut b: FeaBuild, l: FeaLookups, rules: [FeaRule], sequence: u64) -> bool {
+    let sets: Vec<u32> = []
+    for rule in rules {
+        let words = if sequence == 0 { l.backtrack_of(rule) } else if sequence == 1 { l.input_of(rule) } else { l.lookahead_of(rule) }
+        for set in words { sets.push(set) }
+    }
+    sets.sort()
+    sets.dedup()
+    if !b.apart(l, sets) { return false }
+    let order = fea_class_order(l, sets)
+    for i in 0..order.len() { b.ids[sequence][order[i].to_u64()] = ((i + 1) & 0xFFFF).to_u16() }
+    true
+}
+
+/// Whether no two of these sets share a glyph.
+priv fn FeaBuild.apart(mut b: FeaBuild, l: FeaLookups, sets: [u32]) -> bool {
+    let apart = true
+    let done: u64 = 0
+    for set in sets {
+        for glyph in l.sets.of(set) {
+            if b.owner[glyph.to_u64()] != 0 { apart = false }
+            b.owner[glyph.to_u64()] = set + 1
+        }
+        done += 1
+        if !apart { break }
+    }
+    for i in 0..done {
+        for glyph in l.sets.of(sets[i]) { b.owner[glyph.to_u64()] = 0 }
+    }
+    apart
+}
+
+/// Sets in the order of their classes: the most glyphs first, and then by the first glyph.
+priv fn fea_class_order(l: FeaLookups, sets: [u32]) -> Vec<u32> {
+    let keys: Vec<u64> = []
+    for i in 0..sets.len() {
+        let glyphs = l.sets.of(sets[i])
+        let first: u64 = if glyphs.len() == 0 { 0 } else { glyphs[0].to_u64() }
+        keys.push(((0xFFFF - std.num.min(glyphs.len(), 0xFFFF)) << 48) | (first << 32) | i)
+    }
+    keys.sort()
+    let order: Vec<u32> = []
+    for key in keys { order.push(sets[key & 0xFFFFFFFF]) }
+    order
+}
+
+/// Appends the ClassDef of one sequence of the rules, whose sets have their classes.
+priv fn FeaBuild.sequence_classes(b: FeaBuild, mut t: OtTable, l: FeaLookups, rules: [FeaRule], sequence: u64) -> u32 {
+    let sets: Vec<u32> = []
+    for rule in rules {
+        let words = if sequence == 0 { l.backtrack_of(rule) } else if sequence == 1 { l.input_of(rule) } else { l.lookahead_of(rule) }
+        for set in words { sets.push(set) }
+    }
+    sets.sort()
+    sets.dedup()
+    let rows: Vec<u32> = []
+    for set in sets {
+        for glyph in l.sets.of(set) { rows.push((glyph.to_u32() << 16) | b.ids[sequence][set.to_u64()].to_u32()) }
+    }
+    fea_class_rows(mut t, mut rows)
+}
+
+/// Appends the ClassDef of rows of a glyph and its class.
+priv fn fea_class_rows(mut t: OtTable, mut rows: Vec<u32>) -> u32 {
+    rows.sort()
+    let glyphs: Vec<u16> = []
+    let classes: Vec<u16> = []
+    for row in rows {
+        glyphs.push((row >> 16).to_u16())
+        classes.push((row & 0xFFFF).to_u16())
+    }
+    t.pool.add_class_def(glyphs, classes)
+}
+
+/// Appends contextual rules in one format.
+priv fn FeaBuild.context(mut b: FeaBuild, mut t: OtTable, l: FeaLookups, chained: bool, rules: [FeaRule], format: u64) {
+    if format == 3 {
+        for rule in rules {
+            let backtrack = fea_coverages(mut t, l, l.backtrack_of(rule))
+            let input = fea_coverages(mut t, l, l.input_of(rule))
+            let lookahead = fea_coverages(mut t, l, l.lookahead_of(rule))
+            let records = t.pool.add_words(fea_records(l, rule))
+            t.subtables.push(if chained { .ChainCoverages { backtrack, input, lookahead, records } } else { .ContextCoverages { input, records } })
+        }
+        return
+    }
+    b.left.clear()
+    // The rules by their set: the place of the first glyph in the coverage, or the class of the first glyphs.
+    let keys: Vec<u64> = []
+    for i in 0..rules.len() {
+        let first = l.input_of(rules[i])[0]
+        for glyph in l.sets.of(first) { b.left.push(glyph) }
+        let key: u64 = if format == 1 { l.sets.of(first)[0].to_u64() } else { b.ids[1][first.to_u64()].to_u64() }
+        keys.push((key << 32) | i)
+    }
+    keys.sort()
+    b.left.sort()
+    b.left.dedup()
+    let coverage = t.pool.add_coverage(b.left)
+    let sets: Vec<OtRun> = []
+    if format == 2 {
+        // Class 0 starts no rule, and a class that starts none has no set.
+        let count: u64 = 1
+        for rule in rules {
+            for set in l.input_of(rule) { count = std.num.max(count, b.ids[1][set.to_u64()].to_u64() + 1) }
+        }
+        sets = Vec.filled(count, OtRun.none())
+    }
+    let i: u64 = 0
+    while i < keys.len() {
+        let key = keys[i] >> 32
+        let at = t.rules.len()
+        while i < keys.len() && keys[i] >> 32 == key {
+            let rule = rules[keys[i] & 0xFFFFFFFF]
+            let backtrack = b.rule_words(l, l.backtrack_of(rule), 0, format)
+            let input = b.rule_words(l, l.input_of(rule)[1..], 1, format)
+            let lookahead = b.rule_words(l, l.lookahead_of(rule), 2, format)
+            let _ = t.add_rule(backtrack, input, lookahead, fea_records(l, rule))
+            i += 1
+        }
+        let run = OtRun.new(at, t.rules.len() - at)
+        if format == 1 { sets.push(run) } else { sets[key] = run }
+    }
+    let at = t.runs.len()
+    for set in sets { t.runs.push(set) }
+    let run = OtRun.new(at, sets.len())
+    if format == 1 {
+        t.subtables.push(if chained { .ChainGlyphs { coverage, sets: run } } else { .ContextGlyphs { coverage, sets: run } })
+        return
+    }
+    let input_classes = b.sequence_classes(mut t, l, rules, 1)
+    if !chained {
+        t.subtables.push(.ContextClasses { coverage, input_classes, sets: run })
+        return
+    }
+    let backtrack_classes = b.sequence_classes(mut t, l, rules, 0)
+    let lookahead_classes = b.sequence_classes(mut t, l, rules, 2)
+    t.subtables.push(.ChainClasses { coverage, backtrack_classes, input_classes, lookahead_classes, sets: run })
+}
+
+/// The glyphs of sets of one glyph each, or the classes of sets.
+priv fn FeaBuild.rule_words(b: FeaBuild, l: FeaLookups, sets: [u32], sequence: u64, format: u64) -> Vec<u16> {
+    let words: Vec<u16> = []
+    for set in sets { words.push(if format == 1 { l.sets.of(set)[0] } else { b.ids[sequence][set.to_u64()] }) }
+    words
+}
+
+/// Appends the fields of `format` that a value has, 0 for one it lacks.
+priv fn fea_push_value(mut t: OtTable, value: FeaValue, format: u16) {
+    if format & OT_X_PLACEMENT != 0 { t.values.push(value.x_placement.to_i32()) }
+    if format & OT_Y_PLACEMENT != 0 { t.values.push(value.y_placement.to_i32()) }
+    if format & OT_X_ADVANCE != 0 { t.values.push(value.x_advance.to_i32()) }
+    if format & OT_Y_ADVANCE != 0 { t.values.push(value.y_advance.to_i32()) }
+}
+
+/// Appends single positionings: a subtable for each value whose glyphs would fill more than 10 bytes of values, and one for the rest of each value format; the subtables with the most glyphs first.
+priv fn fea_single_pos(mut t: OtTable, l: FeaLookups, rows: [u64]) {
+    if rows.is_empty() { return }
+    // The groups' rows, each group's in ascending order.
+    let groups: Vec<Vec<u64>> = []
+    let rest: Vec<Vec<u64>> = Vec.filled(16, [])
+    let values: Vec<FeaValue> = []
+    let of_value: Vec<Vec<u64>> = []
+    let places = std.Map.new<u64, u64>()
+    for row in rows {
+        let value = l.values[row & 0xFFFFFFFF]
+        let key = fea_value_key(value)
+        let found = places.lookup(key)
+        let at = found ?? values.len()
+        if found is .None {
+            places.insert(key, at)
+            values.push(value)
+            of_value.push([])
+        }
+        of_value[at].push(row)
+    }
+    for i in 0..values.len() {
+        let format = values[i].format
+        let alone = of_value[i].len() * 2 * ot_value_fields(format) > 10
+        let group = std.mem.take(mut of_value[i])
+        if alone {
+            groups.push(group)
+        } else {
+            for row in group { rest[format.to_u64()].push(row) }
+        }
+    }
+    for i in 0..rest.len() {
+        let group = std.mem.take(mut rest[i])
+        if group.is_empty() { continue }
+        group.sort()
+        groups.push(group)
+    }
+    let order: Vec<u64> = []
+    for i in 0..groups.len() { order.push(((0xFFFF - std.num.min(groups[i].len(), 0xFFFF)) << 48) | ((groups[i][0] >> 32) << 32) | i) }
+    order.sort()
+    for key in order {
+        let group = std.mem.take(mut groups[key & 0xFFFFFFFF])
+        let coverage = fea_row_coverage(mut t, group)
+        let first = l.values[group[0] & 0xFFFFFFFF]
+        let same = true
+        for row in group { same = same && l.values[row & 0xFFFFFFFF] == first }
+        let at = ot_index(t.values.len())
+        if same {
+            fea_push_value(mut t, first, first.format)
+            t.subtables.push(.SingleValue { coverage, format: first.format, value: at })
+            continue
+        }
+        for row in group { fea_push_value(mut t, l.values[row & 0xFFFFFFFF], first.format) }
+        t.subtables.push(.SingleValues { coverage, format: first.format, count: ot_index(group.len()), values: at })
+    }
+}
+
+/// A value whose zeros are cleared as one number.
+priv fn fea_value_key(value: FeaValue) -> u64 {
+    (fea_bits(value.x_placement) << 48) | (fea_bits(value.y_placement) << 32) | (fea_bits(value.x_advance) << 16) | fea_bits(value.y_advance)
+}
+
+priv fn fea_bits(number: i16) -> u64 { number.to_i64().cast_unsigned() & 0xFFFF }
+
+/// Appends positionings of pairs of glyphs, a subtable for each pair of value formats. The first rule for a pair counts.
+priv fn fea_glyph_pairs(mut t: OtTable, l: FeaLookups, pairs: Vec<u64>) {
+    if pairs.is_empty() { return }
+    // By the formats, then the pair; a pair's rows are in the order of the rules, and only its first is kept.
+    let sorted = pairs.clone()
+    sorted.sort()
+    let kept: Vec<Vec<u64>> = []
+    let formats: Vec<u16> = []
+    for i in 0..sorted.len() {
+        if i > 0 && sorted[i] >> 32 == sorted[i - 1] >> 32 { continue }
+        let values = l.pairs[sorted[i] & 0xFFFFFFFF]
+        let format = (values.first.format << 8) | values.second.format
+        let at: u64 = 0
+        while at < formats.len() && formats[at] != format { at += 1 }
+        if at == formats.len() {
+            formats.push(format)
+            kept.push([])
+        }
+        kept[at].push(sorted[i])
+    }
+    let order: Vec<u64> = []
+    for i in 0..formats.len() { order.push((formats[i].to_u64() << 32) | i) }
+    order.sort()
+    for key in order {
+        let rows = std.mem.take(mut kept[key & 0xFFFFFFFF])
+        let first_format = (key >> 40).to_u16()
+        let second_format = ((key >> 32) & 0xFF).to_u16()
+        let glyphs: Vec<u16> = []
+        let sets: Vec<OtRun> = []
+        for row in rows {
+            let glyph = (row >> 48).to_u16()
+            if glyphs.is_empty() || glyphs[glyphs.len() - 1] != glyph {
+                glyphs.push(glyph)
+                sets.push(OtRun.new(t.pairs.len(), 0))
+            }
+            let values = l.pairs[row & 0xFFFFFFFF]
+            t.pairs.push(OtPair { second: ((row >> 32) & 0xFFFF).to_u16(), values: ot_index(t.values.len()) })
+            sets[sets.len() - 1].len += 1
+            fea_push_value(mut t, values.first, first_format)
+            fea_push_value(mut t, values.second, second_format)
+        }
+        let coverage = t.pool.add_coverage(glyphs)
+        let at = t.runs.len()
+        for set in sets { t.runs.push(set) }
+        t.subtables.push(.PairGlyphs { coverage, first_format, second_format, sets: OtRun.new(at, sets.len()) })
+    }
+}
+
+/// Appends a positioning of pairs of classes. The last rule for a pair counts. The largest first class is class 0, whose glyphs only the coverage names; class 0 of the second glyphs is every glyph without a class.
+priv fn FeaBuild.class_pairs(mut b: FeaBuild, mut t: OtTable, l: FeaLookups, pairs: Vec<FeaClassPair>) {
+    let first: Vec<u32> = []
+    let second: Vec<u32> = []
+    let first_format: u16 = 0
+    let second_format: u16 = 0
+    // Of the rules for one pair, only the last gives its formats.
+    let last = std.Map.new<u64, u64>()
+    for i in 0..pairs.len() {
+        first.push(pairs[i].first)
+        second.push(pairs[i].second)
+        last.insert((pairs[i].first.to_u64() << 32) | pairs[i].second.to_u64(), i)
+    }
+    first.sort()
+    first.dedup()
+    second.sort()
+    second.dedup()
+    let rows = fea_class_order(l, first)
+    let columns = fea_class_order(l, second)
+    for i in 0..rows.len() { b.ids[0][rows[i].to_u64()] = (i & 0xFFFF).to_u16() }
+    for i in 0..columns.len() { b.ids[1][columns[i].to_u64()] = ((i + 1) & 0xFFFF).to_u16() }
+    for i in 0..pairs.len() {
+        if last.lookup((pairs[i].first.to_u64() << 32) | pairs[i].second.to_u64()) != .Some(i) { continue }
+        let values = l.pairs[pairs[i].values.to_u64()]
+        first_format |= values.first.format
+        second_format |= values.second.format
+    }
+    let covered: Vec<u16> = []
+    let first_rows: Vec<u32> = []
+    let second_rows: Vec<u32> = []
+    for set in rows {
+        for glyph in l.sets.of(set) {
+            covered.push(glyph)
+            first_rows.push((glyph.to_u32() << 16) | b.ids[0][set.to_u64()].to_u32())
+        }
+    }
+    for set in columns {
+        for glyph in l.sets.of(set) { second_rows.push((glyph.to_u32() << 16) | b.ids[1][set.to_u64()].to_u32()) }
+    }
+    covered.sort()
+    let coverage = t.pool.add_coverage(covered)
+    let first_classes = fea_class_rows(mut t, mut first_rows)
+    let second_classes = fea_class_rows(mut t, mut second_rows)
+    let grid: Vec<u32> = Vec.filled(rows.len() * (columns.len() + 1), FEA_NOTHING)
+    for pair in pairs { grid[b.ids[0][pair.first.to_u64()].to_u64() * (columns.len() + 1) + b.ids[1][pair.second.to_u64()].to_u64()] = pair.values }
+    let at = ot_index(t.values.len())
+    for entry in grid {
+        let values = if entry == FEA_NOTHING { FeaValues { first: FeaValue.none(), second: FeaValue.none() } } else { l.pairs[entry.to_u64()] }
+        fea_push_value(mut t, values.first, first_format)
+        fea_push_value(mut t, values.second, second_format)
+    }
+    t.subtables.push(.PairClasses { coverage, first_format, second_format, first_classes, second_classes, rows: ot_index(rows.len()), columns: ot_index(columns.len() + 1), values: at })
+}
+
+/// Appends the marks of a subtable.
+priv fn fea_marks(mut t: OtTable, l: FeaLookups, rows: [u64]) -> OtRun {
+    let at = t.marks.len()
+    for row in rows { t.marks.push(l.marks[row & 0xFFFFFFFF]) }
+    OtRun.new(at, rows.len())
+}
+
+/// Appends an attachment of marks to base glyphs or to other marks.
+priv fn fea_mark_attach(mut t: OtTable, l: FeaLookups, subtable: FeaSubtable) {
+    if subtable.marks.is_empty() && subtable.attached.is_empty() { return }
+    let mark_coverage = fea_row_coverage(mut t, subtable.marks)
+    let marks = fea_marks(mut t, l, subtable.marks)
+    let glyphs: Vec<u16> = []
+    for attach in subtable.attached { glyphs.push(attach.glyph) }
+    glyphs.sort()
+    glyphs.dedup()
+    let base_coverage = t.pool.add_coverage(glyphs)
+    let classes = subtable.names.len()
+    let at = t.anchor_ids.len()
+    for _ in 0..glyphs.len() * classes { t.anchor_ids.push(OT_NONE) }
+    let places: Vec<u64> = []
+    for i in 0..glyphs.len() { places.push((glyphs[i].to_u64() << 32) | i) }
+    for attach in subtable.attached {
+        let place = (fea_entry(places, attach.glyph) ?? 0).to_u64()
+        t.anchor_ids[at + place * classes + attach.class.to_u64()] = attach.anchor
+    }
+    t.subtables.push(.MarkAttach { mark_coverage, base_coverage, classes: ot_index(classes), marks, bases: ot_index(glyphs.len()), anchors: OtRun.new(at, glyphs.len() * classes) })
+}
+
+priv fn fea_mark_to_ligature(mut t: OtTable, l: FeaLookups, subtable: FeaSubtable) {
+    if subtable.marks.is_empty() && subtable.rows.is_empty() { return }
+    let mark_coverage = fea_row_coverage(mut t, subtable.marks)
+    let marks = fea_marks(mut t, l, subtable.marks)
+    let ligature_coverage = fea_row_coverage(mut t, subtable.rows)
+    let classes = subtable.names.len()
+    let at = t.ligature_attaches.len()
+    for row in subtable.rows {
+        let group = l.groups[row & 0xFFFFFFFF]
+        let from = t.anchor_ids.len()
+        for g in group.start()..group.end() {
+            let base = t.anchor_ids.len()
+            for _ in 0..classes { t.anchor_ids.push(OT_NONE) }
+            for p in l.components[g].start()..l.components[g].end() {
+                for k in 0..classes {
+                    if subtable.names[k].to_u64() == l.points[p] >> 32 { t.anchor_ids[base + k] = (l.points[p] & 0xFFFFFFFF).to_u32() }
+                }
+            }
+        }
+        t.ligature_attaches.push(OtLigatureAttach { components: group.len, anchors: OtRun.new(from, t.anchor_ids.len() - from) })
+    }
+    t.subtables.push(.MarkLigature { mark_coverage, ligature_coverage, classes: ot_index(classes), marks, ligatures: OtRun.new(at, subtable.rows.len()) })
+}

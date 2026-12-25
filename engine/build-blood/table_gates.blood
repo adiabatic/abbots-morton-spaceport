@@ -1,0 +1,1188 @@
+// `ams-build table-gates`: the checks a build makes of its tables alone, beside the glyph chain: the string replay (`ams-kernel replay-strings`), then the rule witnesses (`ams-kernel witness-rules`), and beside both the walks of the shipped settlement order (`ams-kernel replay-emitted`, one process a configuration). Each stage writes its summary beside the tables. A whole build makes them inside its own process.
+//
+// **The request.** `ams-build table-gates <request> [--timings]` reads one JSON object, `ams-table-gates-request/1`, at a path that may be a pipe the caller hands the binary (`/dev/fd/<number>`), holding exactly these fields, no object in it holding a key twice:
+//
+// - `kernel`, `relink_lock` and `spec`: as in a table build's request (`table_build.blood`). The dump goes to each kernel through a pipe.
+// - `directory`: where the build's tables are and the summaries go.
+// - `configs`: the configurations, in the order the summaries list them; `settlement_configs`: every settlement configuration, which `configs` must name too, since the replay's record is read back as a full replay's base for all of them.
+// - `every_set`, the one field a request may leave out: true for gates that check the table `every-set` as well, which covers every combination of the stylistic sets and is no configuration, after the configurations' wherever tables are listed.
+// - `inputs`: the stamp every windows head must carry.
+// - `structure`: the replay's structure stamp, and `runes`, each rune's digest, in the order the record lists them. Every rune of the spec must have one.
+// - `max_length`: how long a text the replay walks.
+// - `shipped`: the shipped order in the form `after-tables` writes it, a file or a pipe, or null for a chain that stopped before its emission made one, which walks nothing and is answered as a stage that did not run. It must hold a context for each of the tables and no other: a context no walk covers is one nothing has checked.
+// - `threads`: `{"replay", "witnesses", "walks"}`, how many configurations each stage checks at once, and `modes`, the settlement flags. The widths are the caller's to derive.
+// - `seconds`: `{"replay", "witnesses", "walk", "relink", "grace"}`, how long each stage's kernel and each other wait lasts at most.
+//
+// No summary may be a file the run reads, its staging name may be none either, no two of the files it writes may be one, however either is spelled, and what stands at a summary's path must be a regular file, no link ([`own_gate_outputs`]). That is checked before anything is written.
+//
+// **The run.** Every configuration's head and head file are read first and held to their form, the stamp and each other; a table the build never committed fails the run there. The kernels read the rules from the settlement tables, and each is told the hash of the ones its head lines hold (`--settlement-sha256=`), so that one refuses a table of any other bytes before it checks anything, and the message says which table was written over since its build ([`TableGates.written_over`]): only the replay holds the rules' outcomes to anything, and a run whose replay has no text to walk would otherwise pass one edited there. Two sequences run at once:
+//
+// 1. **The replay**, over the texts [`replay_families`] picks from the record the last replay left, none of them when nothing moved since. A window the rules and the engine settle differently, or one the engine refuses, is a finding. The record, `replay_summary.json`, is written either way, always whole and new, so its modification time says when the replay ran. With `every_set`, a second kernel then replays the combinations of the sets that no configuration is (`--rules=every-set`): it settles each one's texts by the dump, with the sets on, and holds them to the one table, over the texts that name a letter each of its sets changes, since a smaller combination answers for the rest. A combination with no such text is an error on a walk of every text, which would check nothing of it, and is answered for by the last full walk on one narrowed to some families. A rule that only a combination needs may be reached by no text of `max_length`, so the table's own walk of its rows is a part of its check and not a repeat of this one. That walk holds the shipped order to the table, and not the table to the rune files, so a mistake in deriving the table's spec that shows only under a combination, in a text longer than `max_length`, is outside these gates: `ams-build check-sets`, which every build runs over the derived spec before its tables, and the deep sweep at length 5, when it covers the combinations, answer for it. The record names those combinations, and one that names others is no base for a narrowed walk. **The witnesses** follow a replay that found nothing, that table's certificates among them: each rule must fire on its certificate, and each one that does not is a failure in `witness_summary.json`.
+// 2. **The walks**, one a table, once the caller has the shipped order, up to `threads.walks` at once, taken up in the order of the tables. The first in that order whose rows the shipped order answers differently is the finding, and `emitted_order_summary.json` lists the ones before it. No walk is taken up once an earlier one has ended without passing; one that is under way by then runs to its end, and only its lines tell of it, and in a whole build its kernel's peaks.
+//
+// The last two summaries are left in place when the file there already holds the same bytes, and counted. A stage whose kernel fails or answers what it was not asked writes no summary: only a check that ran is recorded. An answer passes only when its counts are the ones the request implies ([`TableGates.counted_texts`], [`check_witnessed`], [`check_walked`]).
+//
+// **The lines.** With `--timings`, on standard error as they happen: `[phase]` for each stage as it starts, the kernels' own `[t]` lines, `[t] replay_strings` with the replay's scope, `[t] rule_witnesses` with its counts, `[t] emitted_order[<config>]` with each walk's, and `[t] emitted_order`.
+//
+// **The answer.** One line of compact JSON on standard output, `{"format": "ams-table-gates/1", …}`:
+//
+// - `refused`: null when every check passed, else the first finding in the order replay, witnesses, shipped order, as `{"class", "message"}`: the exception `run_build` raises for it and its message;
+// - `stages`: `{"replay", "witnesses", "shipped_order"}`, each `"passed"`, `"refused"` for a finding, `"failed"` or `"not run"` ([`GateStage`]): the tables passed every check only when all three say `"passed"`. A `shipped` that is null leaves the shipped order not run with `refused` null, a replay that found something leaves the witnesses not run, and a stage that did not run leaves in place whatever summary an earlier run wrote. A replay with no text to walk passes on the record it is narrowed by;
+// - `lines`: the `[t]` lines;
+// - `replay`: null when it walked nothing or found something, else `{"walks", "resident", "footprint"}`, how many configurations it walked at once and its kernel's peaks in bytes; `combinations`: the same of the combinations' replay, there only when it ran and found nothing; `witnesses`: null or that kernel's peaks; `driver`: this process's.
+//
+// `ams-build table-gates --plan <request>` runs no kernel and writes nothing but its answer, `{"format": "ams-table-gates-plan/1", "imports", "families", "closure"}`: the tables' imports digest, the families a replay would walk (null for every text), and each rune with the runes its records read.
+//
+// **Errors.** A finding exits 0, with `refused` in the answer. A usage mistake exits 2 with the usage. Everything else exits 1 with `ams-build: ` and a message on standard error and nothing on standard output, the first failure in the same order as the findings; a finding of an earlier check comes before the failure of a later one. A stop signal kills and reaps every kernel and exits with 128 and the signal's number, whatever failed after it. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end, since what a pipe has taken cannot be taken back: the exit status says whether there is an answer.
+namespace ams_build
+
+/// The replay's record, the witness stage's summary and the summary of the shipped order's walks.
+pub const REPLAY_SUMMARY: str = "replay_summary.json"
+pub const WITNESS_SUMMARY: str = "witness_summary.json"
+pub const EMITTED_SUMMARY: str = "emitted_order_summary.json"
+/// How many failures `witness_summary.json` lists across configurations.
+priv const LISTED_FAILURES: u64 = 50
+
+/// What a command line asks for.
+priv struct GatesAsked {
+    timings: bool,
+    plan: bool,
+    /// The request's path.
+    request: str,
+}
+
+/// What the arguments ask for, which name one request.
+priv fn gates_asked(rest: [str]) -> GatesAsked fails { BadUsage } {
+    let timings = false
+    let plan = false
+    let paths: Vec<str> = []
+    for argument in rest {
+        if argument == "--timings" {
+            timings = true
+        } else if argument == "--plan" {
+            plan = true
+        } else if argument.starts_with("-") {
+            fail unknown_flag(argument)
+        } else {
+            paths.push(argument.clone())
+        }
+    }
+    if paths.len() != 1 || (plan && timings) { fail bad_usage() }
+    GatesAsked { timings, plan, request: paths[0].clone() }
+}
+
+/// Runs the gates, or answers what they would walk, from the command's arguments.
+pub fn table_gates_command(rest: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { BadUsage } {
+    let asked = gates_asked(rest)?
+    let guard = RunGuard.open()
+    defer guard.close()
+    if guard.refusal is .Some(message) { return guard.ended(.Err(run_failure(message))) }
+    scope {
+        let listener = fork { guard.keep_listening() }
+        defer std.tasks.Task.cancel(move listener)
+        guard.wait_for_listener()
+        guard.ended(try run_table_gates(asked.request, asked.timings, asked.plan, guard.watch))
+    }
+}
+
+priv fn read_run_input(what: str, path: str, limit: u64) -> Vec<u8> needs { ams_sweep.Posix, std.sys.Fs, std.sys.Clock } fails { RunFailure } {
+    let (bytes, _) = read_input(what, path, limit) catch { BuildError { message } => fail run_failure(message) }
+    bytes
+}
+
+priv fn run_table_gates(path: str, timings: bool, plan: bool, watch: RunWatch) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let raw = read_run_input("the request", path, REQUEST_LIMIT)?
+    let request = parse_gates_request(raw) catch { BuildError { message } => fail run_failure("$path: $message") }
+    let grace = request.seconds.grace
+    watch.set_grace(grace)
+    let spec = read_run_input("the spec dump", request.spec, grace)?
+    let log = GateLog.new(timings, grace)
+    defer log.release()
+    if plan {
+        let gates = TableGates.read(move request, move spec)?
+        answer_run(gates.plan(), grace)?
+        return
+    }
+    let shipped: Option<ShippedOrder> = .None
+    if request.shipped is .Some(named) {
+        let bytes = read_run_input("the shipped order", named, grace)?
+        shipped = .Some(parse_shipped(bytes) catch { BuildError { message } => fail run_failure("$named: $message") })
+    }
+    own_gate_outputs(path, request) catch { BuildError { message } => fail run_failure(message) }
+    let gates = TableGates.read(move request, move spec)?
+    watch.begin()?
+    let placed = PlacedSummaries.new()
+    defer placed.release()
+    let handed = Mutex.new(shipped)
+    let ended = gates.run(watch, log, placed) { handed.with { mut held => std.mem.replace(mut held, .None) } }
+    let _ = Mutex.into_inner(move handed)
+    let refused = gates_decided(mut ended, watch)?
+    answer_run(ended.answer(refused, log.kept_lines(), RunPeaks.own()), grace)?
+}
+
+/// A finding, as the exception `run_build` raises for it.
+@derive(Eq)
+pub struct GateFinding {
+    pub class: str,
+    pub message: str,
+}
+
+/// The first finding of gates that have ended, once no stop can undo it, or the failure the run ends by.
+priv fn gates_decided(mut ended: GatesEnded, watch: RunWatch) -> Option<GateFinding> fails { RunFailure } {
+    watch.proceed(true)?
+    let first = ended.first_red()
+    match move first {
+        .None => .None,
+        .Some(.Failed { failure }) => fail failure,
+        .Some(.Found { finding }) => .Some(finding),
+    }
+}
+
+/// The names of the summaries that hold what this run's checks came to, written or left in place. Each is added on the task that put it there, before that task does anything more. Whoever makes one releases it.
+pub struct PlacedSummaries { priv names: std.sync.Shared<Mutex<Vec<str>>> }
+
+pub fn PlacedSummaries.new() -> PlacedSummaries { PlacedSummaries { names: std.sync.Shared.new_mutex([]) } }
+
+pub fn PlacedSummaries.add(placed: PlacedSummaries, name: str) { placed.names.with_mutex { mut names => names.push(name.clone()) } }
+
+pub fn PlacedSummaries.names(placed: PlacedSummaries) -> Vec<str> { placed.names.with_mutex { mut names => names.clone() } }
+
+pub fn PlacedSummaries.release(move placed: PlacedSummaries) {
+    let PlacedSummaries { names } = placed
+    std.sync.Shared.release_mutex(move names)
+}
+
+/// The gates' lines, written whole one after another whichever task writes them, and the `[t]` lines kept for the answer. Whoever makes one releases it.
+pub struct GateLog {
+    pub lines: RunLines,
+    /// Held while a line is written, so that the lines are kept in the order they are written in.
+    priv kept: std.sync.Shared<Mutex<Vec<str>>>,
+}
+
+/// `limit` is how long a line waits for a reader, in nanoseconds.
+pub fn GateLog.new(timings: bool, limit: u64) -> GateLog { GateLog { lines: RunLines { timings, limit }, kept: std.sync.Shared.new_mutex([]) } }
+
+pub fn GateLog.release(move log: GateLog) {
+    let GateLog { kept, .. } = log
+    std.sync.Shared.release_mutex(move kept)
+}
+
+priv fn GateLog.say(log: GateLog, watch: RunWatch, line: str) needs { ams_sweep.Posix, std.sys.Clock } fails { RunFailure } {
+    if !log.lines.timings { return }
+    let wrote = log.kept.with_mutex { mut _ => try log.lines.write(watch, line) }
+    if move wrote is .Err(failure) { fail failure }
+}
+
+pub fn GateLog.phase(log: GateLog, watch: RunWatch, name: str) needs { ams_sweep.Posix, std.sys.Clock } fails { RunFailure } { log.say(watch, "[phase] $name")? }
+
+/// Writes and keeps a `[t]` line. `took` is in nanoseconds.
+pub fn GateLog.timing(log: GateLog, watch: RunWatch, label: str, took: u64, tail: str) needs { ams_sweep.Posix, std.sys.Clock } fails { RunFailure } {
+    let wrote: Result<(), RunFailure> = log.kept.with_mutex { mut kept =>
+        let line = try log.lines.timing(watch, label, took, tail)
+        match move line {
+            .Ok(text) => {
+                kept.push(text)
+                .Ok(())
+            },
+            .Err(failure) => .Err(failure),
+        }
+    }
+    if move wrote is .Err(failure) { fail failure }
+}
+
+/// Writes a kernel's `[t]` lines.
+priv fn GateLog.forward(log: GateLog, watch: RunWatch, lines: [str]) needs { ams_sweep.Posix, std.sys.Clock } fails { RunFailure } {
+    let wrote: Result<(), RunFailure> = log.kept.with_mutex { mut kept =>
+        let tried: Result<(), RunFailure> = .Ok(())
+        if log.lines.timings && !lines.is_empty() { tried = try log.lines.write(watch, std.text.join(lines.to_vec(), "\n")) }
+        if tried.is_ok() { for line in lines { kept.push(line.clone()) } }
+        tried
+    }
+    if move wrote is .Err(failure) { fail failure }
+}
+
+/// The `[t]` lines so far.
+pub fn GateLog.kept_lines(log: GateLog) -> Vec<str> { log.kept.with_mutex { mut kept => kept.clone() } }
+
+/// The paths of one configuration's tables that the gates read, but for its windows parts.
+pub fn gate_table_paths(directory: str, config: str) -> TablePaths {
+    TablePaths {
+        config: config.clone(),
+        head: ams_sweep.path_in(directory, head_name(windows_output(config))),
+        head_file: ams_sweep.path_in(directory, "windows-$config.head.json.gz"),
+        joins: ams_sweep.path_in(directory, joins_name(config)),
+    }
+}
+
+/// A file the run reads or writes, with the words a refusal names it by.
+priv struct KnownReach {
+    reach: FileReach,
+    name: str,
+}
+
+/// Takes `reach`, of the file at `path` that the run writes, as one of its own, unless it is one it knows.
+priv fn own_reach(mut known: Vec<KnownReach>, move reach: FileReach, path: str) fails { BuildError } {
+    for held in known { if held.reach.is(reach) { fail build_failure("$path is written, and it and ${held.name} are one file") } }
+    known.push(KnownReach { reach, name: path.clone() })
+}
+
+/// Holds the run to the rule of **The request**, over the request at `request_name`.
+pub fn own_gate_outputs(request_name: str, request: GatesRequest) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Env } fails { BuildError } {
+    let directory = request.directory
+    let reads: Vec<NamedText> = [
+        NamedText { name: "the request", value: request_name.clone() },
+        NamedText { name: "spec", value: request.spec.clone() },
+        NamedText { name: "kernel", value: request.kernel.clone() },
+        NamedText { name: "relink_lock", value: request.relink_lock.clone() },
+    ]
+    if request.shipped is .Some(path) { reads.push(NamedText { name: "shipped", value: path.clone() }) }
+    for config in request.tables {
+        let paths = gate_table_paths(directory, config)
+        let files: Vec<str> = [paths.head, paths.head_file, ams_sweep.path_in(directory, settlement_name(config))]
+        // A head that does not read fails the run once the tables are read.
+        let read = try read_head(directory, windows_output(config))
+        if read is .Ok(.Some(head)) { for number in 0..head.part_count() { files.push(ams_sweep.path_in(directory, head.part(number).name)) } }
+        for file in files { reads.push(NamedText { name: "$config's tables", value: file.clone() }) }
+    }
+    let known: Vec<KnownReach> = []
+    for one in reads {
+        let found = file_reach(one.value)
+        match move found {
+            .Found { reach } => known.push(KnownReach { reach, name: "${one.name} (${one.value})" }),
+            .Dangling => fail dangling_link(one.name, one.value),
+            // One that is not there or cannot be told is left to its reader.
+            .Nowhere => {},
+            .Untold { .. } => {},
+        }
+    }
+    for stream in own_stream_reaches() { known.push(KnownReach { reach: FileReach { inode: stream.1.inode, places: [] }, name: "the run's own ${stream.0}" }) }
+    if std.sys.Env.var_non_empty(OUTPUT_COUNTS_ENV) is .Some(path) {
+        let found = file_reach(path)
+        match move found {
+            .Found { reach } => own_reach(mut known, move reach, path)?,
+            .Dangling => fail dangling_link(OUTPUT_COUNTS_ENV, path),
+            // Nothing is appended to a counts file that is not there.
+            .Nowhere => {},
+            .Untold { .. } => {},
+        }
+    }
+    for name in [REPLAY_SUMMARY, WITNESS_SUMMARY, EMITTED_SUMMARY] {
+        let path = ams_sweep.path_in(directory, name)
+        let found = try std.sys.Fs.lstat(path)
+        match found {
+            .Ok(stat) => { if stat.kind != .File { fail build_failure("$path is not a regular file, where the run writes a file of its own") } },
+            .Err(error) => { if error.kind != .NotFound { fail build_failure("$path: ${ams_kernel.io_text(error.kind)}") } },
+        }
+        for one in [path.clone(), "$path$STAGING_SUFFIX"] {
+            let reach = staging_reach(one) catch { std.sys.IoError { kind, .. } => fail build_failure("$one: ${ams_kernel.io_text(kind)}") }
+            own_reach(mut known, move reach, one)?
+        }
+    }
+}
+
+priv fn dangling_link(what: str, path: str) -> BuildError { build_failure("$what names $path, a symbolic link to no file, which could become a link to one the run writes") }
+
+/// How a stage ends that does not pass.
+pub enum GateRed {
+    Found { finding: GateFinding },
+    /// The stage did not run, or not to its end.
+    Failed { failure: RunFailure },
+}
+
+priv fn gate_found(class: str, message: str) -> Option<GateRed> { .Some(.Found { finding: GateFinding { class: class.clone(), message: message.clone() } }) }
+
+/// What one stage came to, as the answer's `stages` gives it.
+@derive(Copy, Eq)
+pub enum GateStage {
+    NotRun,
+    Passed,
+    Refused,
+    /// It was started and did not come to its end, or answered what does not add up.
+    Failed,
+}
+
+/// What a stage that ran came to.
+priv fn stage_of(red: Option<GateRed>) -> GateStage {
+    match red {
+        .None => .Passed,
+        .Some(.Found { .. }) => .Refused,
+        .Some(.Failed { .. }) => .Failed,
+    }
+}
+
+pub fn GateStage.name(stage: GateStage) -> str {
+    match stage {
+        .NotRun => "not run",
+        .Passed => "passed",
+        .Refused => "refused",
+        .Failed => "failed",
+    }
+}
+
+/// What each stage came to.
+@derive(Copy, Eq)
+pub struct GateStages {
+    pub replay: GateStage,
+    pub witnesses: GateStage,
+    pub shipped_order: GateStage,
+}
+
+pub fn GateStages.none() -> GateStages { GateStages { replay: .NotRun, witnesses: .NotRun, shipped_order: .NotRun } }
+
+pub fn GateStages.push(stages: GateStages, mut pen: ams_sweep.JsonPen) {
+    pen.begin_map()
+    pen.key("replay")
+    pen.text(stages.replay.name())
+    pen.key("witnesses")
+    pen.text(stages.witnesses.name())
+    pen.key("shipped_order")
+    pen.text(stages.shipped_order.name())
+    pen.end_map()
+}
+
+/// How many configurations a replay walked at once, and its kernel's peaks.
+@derive(Copy, Eq)
+pub struct ReplayPeaks {
+    pub walks: u64,
+    pub peaks: RunPeaks,
+}
+
+priv fn push_replay_peaks(mut pen: ams_sweep.JsonPen, held: Option<ReplayPeaks>) {
+    let .Some(one) = held else {
+        pen.null()
+        return
+    }
+    pen.begin_map()
+    pen.key("walks")
+    pen.count(one.walks)
+    pen.key("resident")
+    push_opt_count(mut pen, one.peaks.resident)
+    pen.key("footprint")
+    push_opt_count(mut pen, one.peaks.footprint)
+    pen.end_map()
+}
+
+/// A walk that ended clean, with its kernel's peaks.
+pub struct WalkPeaks {
+    pub config: str,
+    pub peaks: RunPeaks,
+}
+
+/// What the gates came to.
+pub struct GatesEnded {
+    /// The red that ended the replay and the witnesses.
+    pub chain: Option<GateRed>,
+    /// The walks' own.
+    pub emitted: Option<GateRed>,
+    pub stages: GateStages,
+    pub replay: Option<ReplayPeaks>,
+    /// The peaks of the replay of the combinations of the stylistic sets, None for gates that have none to replay.
+    pub combinations: Option<ReplayPeaks>,
+    pub witnesses: Option<RunPeaks>,
+    /// The walks that ended clean, in the tables' order.
+    pub walks: Vec<WalkPeaks>,
+}
+
+/// Gates that have not begun.
+pub fn GatesEnded.none() -> GatesEnded { GatesEnded { chain: .None, emitted: .None, stages: GateStages.none(), replay: .None, combinations: .None, witnesses: .None, walks: [] } }
+
+/// Gates that `failure` ended before their first kernel.
+pub fn GatesEnded.failed(failure: RunFailure) -> GatesEnded {
+    let ended = GatesEnded.none()
+    ended.chain = .Some(.Failed { failure: failure.clone() })
+    ended.stages.replay = .Failed
+    ended
+}
+
+/// Takes the first red in the order replay, witnesses, shipped order.
+pub fn GatesEnded.first_red(mut ended: GatesEnded) -> Option<GateRed> {
+    let chain = std.mem.replace(mut ended.chain, .None)
+    if chain.is_some() { return chain }
+    std.mem.replace(mut ended.emitted, .None)
+}
+
+/// Writes the answer's members `replay` and, where there is one to tell, `combinations`.
+pub fn GatesEnded.push_replays(ended: GatesEnded, mut pen: ams_sweep.JsonPen) {
+    pen.key("replay")
+    push_replay_peaks(mut pen, ended.replay)
+    if ended.combinations.is_some() {
+        pen.key("combinations")
+        push_replay_peaks(mut pen, ended.combinations)
+    }
+}
+
+/// The answer's text, but for its newline.
+priv fn GatesEnded.answer(ended: GatesEnded, refused: Option<GateFinding>, lines: [str], driver: RunPeaks) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text("ams-table-gates/1")
+    pen.key("refused")
+    if refused is .Some(finding) {
+        pen.begin_map()
+        pen.key("class")
+        pen.text(finding.class)
+        pen.key("message")
+        pen.text(finding.message)
+        pen.end_map()
+    } else {
+        pen.null()
+    }
+    pen.key("stages")
+    ended.stages.push(mut pen)
+    pen.key("lines")
+    pen.texts(lines)
+    ended.push_replays(mut pen)
+    pen.key("witnesses")
+    if ended.witnesses is .Some(peaks) { peaks.push(mut pen) } else { pen.null() }
+    pen.key("driver")
+    driver.push(mut pen)
+    pen.end_map()
+    pen.take()
+}
+
+/// A combination of the stylistic sets by its token, with the groups of runes its texts name one of each of.
+priv struct GateCombination {
+    token: str,
+    groups: Vec<Vec<str>>,
+}
+
+/// The gates over one build's tables, which are read.
+pub struct TableGates {
+    request: GatesRequest,
+    spec: Vec<u8>,
+    symbols: ReplaySymbols,
+    closure: Vec<RuneReads>,
+    /// The combinations of the stylistic sets that no configuration is. None unless the request asks for the table for all of them.
+    combinations: Vec<GateCombination>,
+    /// In the order of the request's tables.
+    tables: Vec<GateTable>,
+    /// Where what the two last summaries' writes come to is counted.
+    counts: OutputCounts,
+}
+
+/// The combinations of the sets of `index` that the table for all of them answers for and none of `configs` is.
+priv fn gate_combinations(index: ams_kernel.Index, configs: Vec<str>) -> Vec<GateCombination> fails { BuildError } {
+    let out: Vec<GateCombination> = []
+    for one in ams_kernel.combinations(index) {
+        if configs.contains(one.token) { continue }
+        let named: Vec<Vec<str>> = []
+        for group in (ams_kernel.text_groups(index, one.sets) catch { ams_kernel.IdleSet { message } => fail build_failure(message) }) {
+            let runes: Vec<str> = []
+            for rune in group { runes.push(index.resolve(rune).to_owned()) }
+            named.push(move runes)
+        }
+        out.push(GateCombination { token: one.token.clone(), groups: named })
+    }
+    out
+}
+
+/// One configuration's name with its counts, in the order they are written.
+priv struct GateCounts {
+    config: str,
+    counts: Vec<u64>,
+}
+
+/// Refuses a count that no summary holds.
+priv fn check_summary_count(value: u64) fails { BuildError } { if value > std.i64.MAX.to_u64() { fail build_failure("$value is past every count a summary holds") } }
+
+/// Writes `{config: {count: …}}`, the counts under `names`, each configuration's `failures` after its counts where there are lists of them.
+priv fn push_gate_counts(mut pen: ams_sweep.JsonPen, names: [str], counted: [GateCounts], failures: [Vec<str>]) {
+    pen.begin_map()
+    for place in 0..counted.len() {
+        pen.key(counted[place].config)
+        pen.begin_map()
+        for at in 0..counted[place].counts.len() {
+            pen.key(names[at])
+            pen.count(counted[place].counts[at])
+        }
+        if place < failures.len() {
+            pen.key("failures")
+            pen.texts(failures[place])
+        }
+        pen.end_map()
+    }
+    pen.end_map()
+}
+
+/// The counts an answer holds at `names`.
+priv fn counts_at(verb: str, doc: ams_kernel.Json, names: [str]) -> Vec<u64> fails { BuildError } {
+    let out: Vec<u64> = []
+    for name in names { out.push(count_at(verb, doc, name)?) }
+    out
+}
+
+/// Holds the configurations that `answers` name to `configs`, in their order.
+priv fn check_answered(verb: str, answers: [ams_kernel.Json], configs: Vec<str>) fails { BuildError } {
+    let named: Vec<str> = []
+    for doc in answers { named.push(json_text_at(doc, doc.root, "config") ?? "no configuration") }
+    if named != configs { fail build_failure("$verb answered for ${repr_text_tuple(named)} where ${repr_text_tuple(configs)} were asked for") }
+}
+
+priv const WITNESS_COUNTS: [str; 3] = ["rules", "witnessed", "guards"]
+
+/// Holds one configuration's witness counts, in the order of [`WITNESS_COUNTS`], to each other and to `table`: every rule is witnessed or a failure, or none is because the certificates are not one a rule; the guards are among the witnessed; and a table that passes holds a rule, and as many as its head line and its certificates.
+priv fn check_witnessed(config: str, counts: [u64], failed: u64, table: GateTable) fails { BuildError } {
+    let rules = counts[0]
+    let witnessed = counts[1]
+    let guards = counts[2]
+    let certificates = table.certificates.len()
+    let adds_up = if certificates == rules { witnessed <= rules && failed == rules - witnessed } else { witnessed == 0 && failed == 1 }
+    let passes = failed > 0 || (rules > 0 && rules == table.rules)
+    if adds_up && passes && guards <= witnessed { return }
+    fail build_failure("witness-rules answered $config with rules=$rules witnessed=$witnessed guards=$guards and $failed failures, over $certificates certificates and a head of ${table.rules} rules, which do not add up")
+}
+
+priv const WALK_COUNTS: [str; 4] = ["rows", "checked_per_member", "open_rows", "continued"]
+
+/// Holds one walk's counts, in the order of [`WALK_COUNTS`], to each other and to the rows of its `base` and `segments`: every row of a base with no segment is walked, a segment replaces, adds or drops rows, the rows with an open slot are among them, and the ones whose continuations were searched among those.
+priv fn check_walked(config: str, counts: [u64], base: u64, segments: [u64]) fails { BuildError } {
+    let rows = counts[0]
+    let moved: Option<u64> = .Some(0)
+    for part in segments {
+        let sum = moved ?? 0
+        moved = if moved.is_none() || part > std.u64.MAX - sum { .None } else { .Some(sum + part) }
+    }
+    let fits = false
+    if moved is .Some(sum) {
+        let least = if sum > base { 0 } else { base - sum }
+        fits = rows >= least && (rows <= base || rows - base <= sum)
+    }
+    if rows > 0 && fits && counts[1] <= rows && counts[2] <= rows && counts[3] <= counts[2] { return }
+    let listed: Vec<str> = []
+    for part in segments { listed.push("$part") }
+    fail build_failure("replay-emitted answered $config with rows=$rows checked_per_member=${counts[1]} open_rows=${counts[2]} continued=${counts[3]}, over a base of $base rows and segments of [${std.text.join(listed, ", ")}], which do not add up")
+}
+
+/// The failures that `witness_summary.json` lists across configurations, the first ones in their order.
+priv fn first_failures(failures: [Vec<str>]) -> Vec<str> {
+    let out: Vec<str> = []
+    for listed in failures { for line in listed { if out.len() < LISTED_FAILURES { out.push(line.clone()) } } }
+    out
+}
+
+/// How many rules `order` holds: its lines but the header comment and the column names. An order that ends inside a line or holds no rule is refused.
+priv fn order_rules(order: str) -> u64 fails { BuildError } {
+    if !order.is_empty() && !order.ends_with("\n") { fail build_failure("the shipped order's last line has no end") }
+    let lines = std.bytes.count_byte(order, '\n')
+    if lines <= 2 { fail build_failure("the shipped order holds no rule") }
+    lines - 2
+}
+
+/// A configuration's certificates as the kernel reads them: a line a rule, its tokens separated by tabs. A token that would not read back as itself is refused.
+priv fn certificates_text(config: str, certificates: [Vec<str>]) -> str fails { BuildError } {
+    let text = ""
+    for tokens in certificates {
+        for at in 0..tokens.len() {
+            let token = tokens[at]
+            if token.is_empty() || token.contains("\t") || token.contains("\n") || token.contains("\r") { fail build_failure("$config's head holds a certificate with the token ${ams_kernel.debug_str(token)}, which names no letter or boundary") }
+            if at > 0 { text.push("\t") }
+            text.push(token)
+        }
+        text.push("\n")
+    }
+    text
+}
+
+/// What a replay of texts came to: its finding, or each configuration's counts.
+priv struct Replayed {
+    finding: Option<str>,
+    counted: Vec<GateCounts>,
+}
+
+/// What one walk of the shipped order came to.
+priv enum OrderWalk {
+    Clean { counted: GateCounts, peaks: RunPeaks },
+    Found { finding: str },
+}
+
+priv const REPLAY_COUNTS: [str; 3] = ["texts", "windows", "skipped"]
+
+/// Reads the spec dump and every configuration's head, as **The run** says.
+pub fn TableGates.read(move request: GatesRequest, move spec: Vec<u8>) -> TableGates needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { RunFailure } {
+    let gates = TableGates.without_tables(move request, move spec)?
+    let directory = gates.request.directory
+    let inputs = gates.request.inputs
+    let read = std.tasks.par_map(gates.request.tables) { config => try read_gate_table(gate_table_paths(directory, config), inputs) }
+    let tables: Vec<GateTable> = []
+    for one in move read {
+        match move one {
+            .Ok(table) => tables.push(table),
+            .Err(error) => fail run_failure(error.message),
+        }
+    }
+    gates.tables = tables
+    gates.check_settlements()?
+    gates
+}
+
+/// Reads the spec dump, and takes what each configuration's head line holds from `tables`: of a caller whose heads are not committed yet, the lines it is about to commit. Neither the replay nor the witnesses read a head, and each walk reads its configuration's from the disk once there is a shipped order.
+pub fn TableGates.over(move request: GatesRequest, move spec: Vec<u8>, move tables: Vec<GateTable>) -> TableGates needs { std.sys.Fs, std.sys.Env } fails { RunFailure } {
+    let gates = TableGates.without_tables(move request, move spec)?
+    gates.tables = tables
+    gates.check_settlements()?
+    gates
+}
+
+priv fn TableGates.without_tables(move request: GatesRequest, move spec: Vec<u8>) -> TableGates needs { std.sys.Env } fails { RunFailure } {
+    let at = request.spec
+    if ams_kernel.utf8_flaw(spec) is .Some(flaw) { fail run_failure("$at: $flaw") }
+    let text = std.text.from_utf8_slice(spec) catch { std.Malformed { .. } => fail run_failure("$at: not UTF-8") }
+    let parsed = ams_kernel.parse_spec(text) catch { ams_kernel.IngestError { message } => fail run_failure("$at: $message") }
+    let index = ams_kernel.Index.within(move parsed) catch { ams_kernel.IngestError { message } => fail run_failure("$at: $message") }
+    let closure = rune_closure(index)
+    for entry in closure {
+        let held = false
+        for digest in request.runes { held = held || digest.name == entry.rune }
+        if !held { fail run_failure("runes holds no digest of ${entry.rune}, a rune of the spec, so no edit to it could be seen") }
+    }
+    let symbols = ReplaySymbols.of(index) catch { BuildError { message } => fail run_failure("$at: $message") }
+    let combinations: Vec<GateCombination> = []
+    if request.every_set() { combinations = gate_combinations(index, request.configs) catch { BuildError { message } => fail run_failure("$at: $message") } }
+    TableGates { request, spec, symbols, closure, combinations, tables: [], counts: OutputCounts.from_env() }
+}
+
+/// Refuses a settlement table that is no regular file: a kernel that opened a pipe there would wait for a writer until its limit.
+priv fn TableGates.check_settlements(gates: TableGates) needs { std.sys.Fs } fails { RunFailure } {
+    for config in gates.request.tables {
+        let path = gates.settlement_path(config)
+        let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { kind, .. } => fail run_failure("$path: ${ams_kernel.io_text(kind)}") }
+        if stat.kind != .File { fail run_failure("$path: not a regular file") }
+    }
+}
+
+priv fn TableGates.settlement_path(gates: TableGates, config: str) -> str { ams_sweep.path_in(gates.request.directory, settlement_name(config)) }
+
+/// The flag that has a kernel refuse a settlement table of `config` that does not hold its head line's rules, byte for byte.
+priv fn TableGates.held(gates: TableGates, config: str) -> str {
+    for at in 0..gates.tables.len() { if gates.request.tables[at] == config { return "--settlement-sha256=$config=${gates.tables[at].settlement}" } }
+    assert false
+}
+
+/// The families whose texts this replay walks, [`replay_families`] over the record beside the tables.
+priv fn TableGates.families(gates: TableGates, imports: str) -> Option<Vec<str>> needs { std.sys.Fs } {
+    let record = read_replay_record(ams_sweep.path_in(gates.request.directory, REPLAY_SUMMARY))
+    replay_families(gates.closure, record, gates.request.structure, gates.request.runes, imports, gates.combination_names())
+}
+
+priv fn TableGates.combination_names(gates: TableGates) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in gates.combinations { out.push(one.token.clone()) }
+    out
+}
+
+/// The answer of `--plan`, but for its newline.
+priv fn TableGates.plan(gates: TableGates) -> str needs { std.sys.Fs } {
+    let imports = imports_digest(gates.request.tables, gates.tables)
+    let families = gates.families(imports)
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text("ams-table-gates-plan/1")
+    pen.key("imports")
+    pen.text(imports)
+    pen.key("families")
+    push_opt_texts(mut pen, families)
+    pen.key("closure")
+    pen.begin_map()
+    for entry in gates.closure {
+        pen.key(entry.rune)
+        pen.texts(entry.reads)
+    }
+    pen.end_map()
+    pen.end_map()
+    pen.take()
+}
+
+priv fn push_opt_texts(mut pen: ams_sweep.JsonPen, texts: Option<Vec<str>>) { if texts is .Some(held) { pen.texts(held) } else { pen.null() } }
+
+/// Runs the replay and the witnesses on one task and the walks on another, which waits for `shipped`: the shipped order once the glyph chain has made it, or None once it has stopped without one. `shipped` must return when the chain ends, whichever way it ends. `placed` is told of each summary.
+pub fn TableGates.run(gates: TableGates, watch: RunWatch, log: GateLog, placed: PlacedSummaries, shipped: () -> Option<ShippedOrder> from { shipped }) -> GatesEnded needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+    let peaks: Vec<WalkPeaks> = []
+    let (ended, walked) = scope {
+        let chain = fork { gates.chain(watch, log, placed) }
+        let order = shipped()
+        let walked: Result<Option<GateRed>, RunFailure> = .Ok(.None)
+        let ran = order.is_some()
+        if order is .Some(held) { walked = try gates.emitted_stage(held, mut peaks, watch, log, placed) }
+        let red: Option<GateRed> = match move walked {
+            .Ok(found) => found,
+            .Err(failure) => .Some(.Failed { failure }),
+        }
+        let ended = std.tasks.Task.join_ok(move chain)
+        ended.stages.shipped_order = if ran { stage_of(red) } else { .NotRun }
+        (ended, red)
+    }
+    let out = ended
+    out.emitted = walked
+    out.walks = peaks
+    out
+}
+
+priv fn TableGates.question(gates: TableGates, verb: str, kernel: u64, allocator: bool, finds: bool) -> KernelQuestion {
+    let request = gates.request
+    KernelQuestion { verb: verb.clone(), kernel: request.kernel.clone(), relink_lock: request.relink_lock.clone(), limits: request.seconds.limits(kernel), allocator, timings: true, finds }
+}
+
+/// The replay and then the witnesses, each with its lines.
+priv fn TableGates.chain(gates: TableGates, watch: RunWatch, log: GateLog, placed: PlacedSummaries) -> GatesEnded needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+    let ended = GatesEnded.none()
+    let replayed = try gates.replay_stage(mut ended, watch, log, placed)
+    ended.chain = match move replayed {
+        .Ok(red) => red,
+        .Err(failure) => .Some(.Failed { failure }),
+    }
+    ended.stages.replay = stage_of(ended.chain)
+    if ended.chain.is_some() { return ended }
+    let witnessed = try gates.witness_stage(mut ended, watch, log, placed)
+    ended.chain = match move witnessed {
+        .Ok(red) => red,
+        .Err(failure) => .Some(.Failed { failure }),
+    }
+    ended.stages.witnesses = stage_of(ended.chain)
+    ended
+}
+
+priv fn joined_words(first: [str], rest: [str]) -> Vec<str> {
+    let out = first.to_vec()
+    for word in rest { out.push(word.clone()) }
+    out
+}
+
+/// Words joined by spaces, the empty ones left out.
+priv fn spaced(words: [str]) -> str {
+    let out = ""
+    for word in words {
+        if word.is_empty() { continue }
+        if !out.is_empty() { out.push(" ") }
+        out.push(word)
+    }
+    out
+}
+
+/// The replay with its lines. Answers what it found.
+priv fn TableGates.replay_stage(gates: TableGates, mut ended: GatesEnded, watch: RunWatch, log: GateLog, placed: PlacedSummaries) -> Option<GateRed> needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    log.phase(watch, "replay_strings")?
+    let began = std.sys.Clock.now()
+    let (families, error) = gates.replay(mut ended, watch, log, placed)?
+    let own = RunPeaks { resident: RunPeaks.own().resident, footprint: .None }
+    log.timing(watch, "replay_strings", std.sys.Clock.now() - began, spaced([if families.is_some() { "scope=narrowed" } else { "scope=full" }, own.tokens()]))?
+    let texts: str = "every text"
+    if families is .Some(held) { texts = "${held.len()} families" }
+    log.say(watch, "replay_strings: maximum length ${gates.request.max_length}, $texts")?
+    if error is .Some(finding) { return gate_found("SystemExit", "the string replay found the tables incomplete: $finding") }
+    .None
+}
+
+/// The witnesses with their lines. Answers what they found.
+priv fn TableGates.witness_stage(gates: TableGates, mut ended: GatesEnded, watch: RunWatch, log: GateLog, placed: PlacedSummaries) -> Option<GateRed> needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    log.phase(watch, "rule_witnesses")?
+    let began = std.sys.Clock.now()
+    let (totals, failed) = gates.witness(mut ended, watch, log, placed)?
+    let resident: Option<u64> = .None
+    if ended.witnesses is .Some(peaks) { resident = peaks.resident }
+    log.timing(watch, "rule_witnesses", std.sys.Clock.now() - began, spaced([totals, RunPeaks { resident, footprint: .None }.tokens()]))?
+    if failed > 0 { return gate_found("WitnessError", "$failed rule(s) whose certificate does not fire them; see ${ams_sweep.path_in(gates.request.directory, WITNESS_SUMMARY)}") }
+    .None
+}
+
+/// `failure`, of a kernel that reads the settlement tables of `configs`, with the word that a table was written over for each one whose bytes are not the ones its head line was written with. The kernel names two hashes, which do not say how they came to differ.
+priv fn TableGates.written_over(gates: TableGates, failure: RunFailure, configs: Vec<str>) -> RunFailure needs { std.sys.Fs } {
+    let .Failed { message } = failure else { return failure.clone() }
+    let out = message.clone()
+    for at in 0..gates.tables.len() {
+        let config = gates.request.tables[at]
+        if !configs.contains(config) { continue }
+        let path = gates.settlement_path(config)
+        let read = try std.sys.Fs.read(path)
+        if read is .Ok(held) && ams_kernel.sha256_hex(held) != gates.tables[at].settlement { out.push("; $path was written over after the build that wrote it") }
+    }
+    .Failed { message: out }
+}
+
+/// What replay counts say of a walk.
+@derive(Copy)
+priv enum TextsRead {
+    Right,
+    /// A full walk that has no text.
+    Idle,
+    Wrong,
+}
+
+/// Holds replay counts, in the order of [`REPLAY_COUNTS`], to the texts that a walk of `split` takes and leaves out.
+priv fn read_texts(split: Option<TextSplit>, counts: [u64], narrowed: bool) -> TextsRead {
+    let .Some(held) = split else { return .Wrong }
+    if held.walked != counts[0] || held.skipped != counts[2] { return .Wrong }
+    if counts[0] == 0 && counts[1] == 0 { return if narrowed { .Right } else { .Idle } }
+    if counts[0] > 0 && counts[1] > 0 { .Right } else { .Wrong }
+}
+
+/// Holds one configuration's replay counts, in the order of [`REPLAY_COUNTS`], to how many texts a walk of the ones that name a rune of each of `groups` takes and leaves out. A walk meets a text and settles a window, but for a combination's on a walk `narrowed` to some families, which may have no text of its own among theirs. Which texts it took is the kernel's word.
+priv fn TableGates.counted_texts(gates: TableGates, config: str, counts: [u64], groups: [Vec<str>], narrowed: bool) fails { BuildError } {
+    let texts = counts[0]
+    let windows = counts[1]
+    let skipped = counts[2]
+    let longest = gates.request.max_length
+    let split = gates.symbols.split(longest, groups)
+    match read_texts(split, counts, narrowed) {
+        .Right => { return },
+        .Idle => fail build_failure("no text of up to $longest symbols names a letter of every set of $config, so a full walk checks nothing of it"),
+        .Wrong => {},
+    }
+    let wanted = if split is .Some(held) { "texts=${held.walked} skipped=${held.skipped}" } else { "texts past counting" }
+    fail build_failure("replay-strings answered $config with texts=$texts windows=$windows skipped=$skipped on a ${if narrowed { "narrowed" } else { "full" }} walk, over ${gates.symbols.count} symbols up to length $longest, which come to $wanted")
+}
+
+/// Walks the texts naming `families`, or every text, of the configurations or, with `combined`, of the combinations of the stylistic sets, which are held to the one table for them, and answers each one's counts, or the finding.
+priv fn TableGates.walk_strings(gates: TableGates, combined: bool, families: Option<Vec<str>>, mut ended: GatesEnded, watch: RunWatch, log: GateLog) -> Replayed needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let verb = "replay-strings"
+    let request = gates.request
+    let configs = if combined { gates.combination_names() } else { request.configs.clone() }
+    let read: Vec<str> = if combined { [ams_kernel.EVERY_SET.clone()] } else { configs.clone() }
+    let words: Vec<str> = [request.directory.clone(), "--configs=${std.text.join(configs, ",")}", "--max-length=${request.max_length}", "--threads=${request.threads.replay}", "--answer-groups"]
+    if combined { words.push("--rules=${ams_kernel.EVERY_SET}") }
+    for config in read { words.push(gates.held(config)) }
+    for mode in request.modes { words.push(mode.clone()) }
+    if families is .Some(held) { words.push("--families=${std.text.join(held, ",")}") }
+    words.push("--timings")
+    let own = watch.branch()
+    defer own.release()
+    let question = gates.question(verb, request.seconds.replay, true, true)
+    let tried = try ask_kernel(question, [LabeledInput { label: "the spec", input: .Bytes { bytes: gates.spec.clone() } }], .None, { paths => joined_words([paths[0].clone()], words) }, own)
+    let answer = gates.answered(move tried, read)?
+    if answer.finding is .Some(finding) { return Replayed { finding: .Some(finding.clone()), counted: [] } }
+    let counted = gates.replay_counts(verb, answer.stdout, configs, combined, families) catch { BuildError { message } => fail run_failure(message) }
+    log.forward(watch, answer.lines)?
+    let told: Option<ReplayPeaks> = .Some(ReplayPeaks { walks: std.num.min(request.threads.replay, configs.len()), peaks: answer.peaks })
+    if combined { ended.combinations = told } else { ended.replay = told }
+    Replayed { finding: .None, counted }
+}
+
+/// The answer of a kernel that reads the settlement tables of `read`, or its failure as [`TableGates.written_over`] tells it.
+priv fn TableGates.answered(gates: TableGates, move tried: Result<KernelAnswer, RunFailure>, read: Vec<str>) -> KernelAnswer needs { std.sys.Fs } fails { RunFailure } {
+    match move tried {
+        .Ok(answer) => answer,
+        .Err(failure) => fail gates.written_over(failure, read),
+    }
+}
+
+/// The counts of the replay's answer, held to what was asked.
+priv fn TableGates.replay_counts(gates: TableGates, verb: str, stdout: str, configs: Vec<str>, combined: bool, families: Option<Vec<str>>) -> Vec<GateCounts> fails { BuildError } {
+    let answers = json_lines(verb, stdout, ["config", "texts", "windows", "skipped", "symbols", "groups"])?
+    check_answered(verb, answers, configs)?
+    let counted: Vec<GateCounts> = []
+    for at in 0..configs.len() {
+        let doc = answers[at]
+        let counts = counts_at(verb, doc, REPLAY_COUNTS)?
+        let groups: Vec<Vec<str>> = if combined { gates.combinations[at].groups.clone() } else { [] }
+        if families is .Some(held) { groups.push(held.clone()) }
+        let symbols = ams_sweep.field_of(doc, doc.root, "symbols")
+        let listed = ams_sweep.field_of(doc, doc.root, "groups")
+        if !is_the_count(doc, symbols, gates.symbols.count) || !gates.symbols.reads_as(doc, listed, groups) {
+            fail build_failure("replay-strings answered ${configs[at]} for texts that name other letters than it was asked to walk: symbols=${ams_sweep.json_value_text_of_build(doc, symbols)} groups=${ams_sweep.json_value_text_of_build(doc, listed)}")
+        }
+        gates.counted_texts(configs[at], counts, groups, families.is_some())?
+        counted.push(GateCounts { config: configs[at].clone(), counts })
+    }
+    counted
+}
+
+/// The replay and its record, the configurations' and then, once it has found nothing, the combinations'. Answers the families it walked and its finding.
+priv fn TableGates.replay(gates: TableGates, mut ended: GatesEnded, watch: RunWatch, log: GateLog, placed: PlacedSummaries) -> (Option<Vec<str>>, Option<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let request = gates.request
+    let imports = imports_digest(request.tables, gates.tables)
+    let families = gates.families(imports)
+    let walks = true
+    if families is .Some(held) { walks = !held.is_empty() }
+    let error: Option<str> = .None
+    let counted: Vec<GateCounts> = []
+    let combined: Vec<GateCounts> = []
+    if walks {
+        let first = gates.walk_strings(false, families, mut ended, watch, log)?
+        error = first.finding.clone()
+        counted = first.counted
+        if error.is_none() && !gates.combinations.is_empty() {
+            let second = gates.walk_strings(true, families, mut ended, watch, log)?
+            error = second.finding.clone()
+            combined = second.counted
+        }
+    }
+    if combined.is_empty() { for one in gates.combinations { combined.push(GateCounts { config: one.token.clone(), counts: [] }) } }
+    for one in counted { for value in one.counts { check_summary_count(value) catch { BuildError { message } => fail run_failure(message) } } }
+    for one in combined { for value in one.counts { check_summary_count(value) catch { BuildError { message } => fail run_failure(message) } } }
+    let pen = ams_sweep.JsonPen.new(ams_sweep.dumps_form(true, .Some(2)))
+    pen.begin_map()
+    pen.key("format")
+    pen.text(REPLAY_FORMAT)
+    pen.key("max_length")
+    pen.count(request.max_length)
+    pen.key("families")
+    push_opt_texts(mut pen, families)
+    pen.key("walked")
+    pen.bool(walks)
+    pen.key("configs")
+    push_gate_counts(mut pen, REPLAY_COUNTS, counted, [])
+    if request.every_set() {
+        pen.key(COMBINATIONS_KEY)
+        push_gate_counts(mut pen, REPLAY_COUNTS, combined, [])
+    }
+    pen.key("structure")
+    pen.text(request.structure)
+    pen.key("runes")
+    pen.begin_map()
+    for one in request.runes {
+        pen.key(one.name)
+        pen.text(one.value)
+    }
+    pen.end_map()
+    pen.key("imports")
+    pen.text(imports)
+    pen.key("pass")
+    pen.bool(error.is_none())
+    pen.key("error")
+    pen.opt_text(error)
+    pen.end_map()
+    watch.check()?
+    let text = pen.take()
+    text.push("\n")
+    put_fresh(ams_sweep.path_in(request.directory, REPLAY_SUMMARY), std.bytes.of_str(text)) catch { BuildError { message } => fail run_failure(message) }
+    placed.add(REPLAY_SUMMARY)
+    (families, error)
+}
+
+/// Writes a summary that is left in place when it holds the same bytes.
+priv fn TableGates.write_summary(gates: TableGates, name: str, mut pen: ams_sweep.JsonPen, watch: RunWatch, placed: PlacedSummaries) needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, ams_sweep.Posix } fails { RunFailure } {
+    watch.check()?
+    let text = pen.take()
+    text.push("\n")
+    let target = ams_sweep.path_in(gates.request.directory, name)
+    let bytes = std.bytes.of_str(text)
+    watch.put_back(name)
+    let outcome = output_outcome(target, bytes)
+    if outcome != .Kept {
+        ams_sweep.make_directories(gates.request.directory) catch { std.os.Errno { code } => fail run_failure("${gates.request.directory}: ${ams_sweep.errno_text(std.os.Errno { code })}") }
+        put_fresh(target, bytes) catch { BuildError { message } => fail run_failure(message) }
+    }
+    gates.counts.count(match outcome { .Changed => .Changed, .Written => .Written, .Kept => .Kept }, bytes.len())
+    placed.add(name)
+}
+
+/// The witnesses and their summary. Answers the counts on the stage's line, and how many rules failed, the summary's listed ones at most.
+priv fn TableGates.witness(gates: TableGates, mut ended: GatesEnded, watch: RunWatch, log: GateLog, placed: PlacedSummaries) -> (str, u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let verb = "witness-rules"
+    let request = gates.request
+    let inputs: Vec<LabeledInput> = [LabeledInput { label: "the spec", input: .Bytes { bytes: gates.spec.clone() } }]
+    let words: Vec<str> = [request.directory.clone(), "--configs=${std.text.join(request.configs, ",")}"]
+    if request.every_set() { words.push("--${ams_kernel.EVERY_SET}") }
+    for at in 0..gates.tables.len() {
+        let config = request.tables[at]
+        let text = certificates_text(config, gates.tables[at].certificates) catch { BuildError { message } => fail run_failure(message) }
+        inputs.push(LabeledInput { label: "$config's certificates", input: .Bytes { bytes: std.bytes.of_str(text).clone() } })
+    }
+    for config in request.tables { words.push(gates.held(config)) }
+    let own = watch.branch()
+    defer own.release()
+    let question = gates.question(verb, request.seconds.witnesses, false, false)
+    let tried = try ask_kernel(question, move inputs, .None, { paths =>
+        let certificates: Vec<str> = []
+        for at in 0..request.tables.len() { certificates.push("--certificates=${request.tables[at]}=${paths[at + 1]}") }
+        certificates.push("--threads=${request.threads.witnesses}")
+        for mode in request.modes { certificates.push(mode.clone()) }
+        certificates.push("--timings")
+        joined_words(joined_words([paths[0].clone()], words), certificates)
+    }, own)
+    let answer = gates.answered(move tried, request.tables)?
+    log.forward(watch, answer.lines)?
+    let failures: Vec<Vec<str>> = []
+    let counted = gates.witness_counts(verb, answer.stdout, mut failures) catch { BuildError { message } => fail run_failure(message) }
+    ended.witnesses = .Some(answer.peaks)
+    let first = first_failures(failures)
+    for one in counted { for value in one.counts { check_summary_count(value) catch { BuildError { message } => fail run_failure(message) } } }
+    let pen = ams_sweep.JsonPen.new(ams_sweep.dumps_form(true, .Some(2)))
+    pen.begin_map()
+    pen.key("pass")
+    pen.bool(first.is_empty())
+    pen.key("configs")
+    push_gate_counts(mut pen, WITNESS_COUNTS, counted, failures)
+    pen.key("failures")
+    pen.texts(first)
+    pen.end_map()
+    gates.write_summary(WITNESS_SUMMARY, mut pen, watch, placed)?
+    let totals: Vec<str> = []
+    for place in 0..WITNESS_COUNTS.len() {
+        let total: u64 = 0
+        for one in counted {
+            if one.counts[place] > std.u64.MAX - total { fail run_failure("$verb's ${WITNESS_COUNTS[place]} are past counting") }
+            total += one.counts[place]
+        }
+        totals.push("${WITNESS_COUNTS[place]}=$total")
+    }
+    (std.text.join(totals, " "), first.len())
+}
+
+/// The counts of the witnesses' answer and each configuration's failures, held to the tables.
+priv fn TableGates.witness_counts(gates: TableGates, verb: str, stdout: str, mut failures: Vec<Vec<str>>) -> Vec<GateCounts> fails { BuildError } {
+    let answers = json_lines(verb, stdout, ["config", "rules", "witnessed", "guards", "failures"])?
+    check_answered(verb, answers, gates.request.tables)?
+    let counted: Vec<GateCounts> = []
+    for at in 0..gates.tables.len() {
+        let doc = answers[at]
+        let config = gates.request.tables[at]
+        let counts = counts_at(verb, doc, WITNESS_COUNTS)?
+        let node = ams_sweep.field_of(doc, doc.root, "failures")
+        let listed: Vec<str> = []
+        let whole = doc.kind(node) == .Array
+        if whole {
+            for place in 0..doc.len(node) {
+                let item = doc.item(node, place)
+                if doc.kind(item) == .String { listed.push(doc.text(item).to_owned()) } else { whole = false }
+            }
+        }
+        if !whole { fail build_failure("$verb answered $config's failures with other than a list of lines") }
+        check_witnessed(config, counts, listed.len(), gates.tables[at])?
+        counted.push(GateCounts { config: config.clone(), counts })
+        failures.push(move listed)
+    }
+    counted
+}
+
+/// The walks of an order, with their lines. Answers what they found.
+priv fn TableGates.emitted_stage(gates: TableGates, shipped: ShippedOrder, mut peaks: Vec<WalkPeaks>, watch: RunWatch, log: GateLog, placed: PlacedSummaries) -> Option<GateRed> needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    log.phase(watch, "emitted_order")?
+    let began = std.sys.Clock.now()
+    let error = gates.emitted(shipped, mut peaks, watch, log, placed)?
+    log.timing(watch, "emitted_order", std.sys.Clock.now() - began, "")?
+    if error is .Some(finding) { return gate_found("SystemExit", "the shipped settlement order answers a row differently from its table: $finding") }
+    .None
+}
+
+/// What the walks of one order share.
+priv struct OrderCrew {
+    next: u64,
+    /// The first place whose walk ended without passing.
+    red: u64,
+    ended: Vec<Option<Result<OrderWalk, RunFailure>>>,
+}
+
+/// Every configuration's walk and their summary. Answers the finding.
+priv fn TableGates.emitted(gates: TableGates, shipped: ShippedOrder, mut peaks: Vec<WalkPeaks>, watch: RunWatch, log: GateLog, placed: PlacedSummaries) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let configs = gates.request.tables
+    let contexts: Vec<u64> = []
+    for config in configs {
+        let found = shipped.contexts.len()
+        for at in 0..shipped.contexts.len() { if found == shipped.contexts.len() && shipped.contexts[at].name == config { found = at } }
+        if found == shipped.contexts.len() { fail run_failure("the shipped order holds no context for $config") }
+        contexts.push(found)
+    }
+    for context in shipped.contexts { if !configs.contains(context.name) { fail run_failure("the shipped order holds a context for ${context.name}, which is not among the tables the gates walk") } }
+    let rules = order_rules(shipped.order) catch { BuildError { message } => fail run_failure(message) }
+    raise_descriptor_limit()
+    // The walks are taken up in order, and none after one that has ended without passing, so whichever ends first the ones before it all run.
+    let none: Vec<Option<Result<OrderWalk, RunFailure>>> = []
+    for _ in configs { none.push(.None) }
+    let crew = Mutex.new(OrderCrew { next: 0, red: std.u64.MAX, ended: none })
+    let _ = std.tasks.run_workers(std.num.min(gates.request.threads.walks, configs.len())) { _ => gates.walk_orders(crew, shipped, contexts, rules, watch, log) }
+    let OrderCrew { ended, .. } = Mutex.into_inner(move crew)
+    // Every walk that ended clean tells its peaks, one after the first in order that did not among them.
+    for at in 0..ended.len() { if ended[at] is .Some(.Ok(.Clean { peaks: held, .. })) { peaks.push(WalkPeaks { config: configs[at].clone(), peaks: held }) } }
+    let counted: Vec<GateCounts> = []
+    let error: Option<str> = .None
+    for one in move ended {
+        match move one {
+            .Some(.Ok(.Clean { counted: walk, .. })) => counted.push(walk),
+            .Some(.Ok(.Found { finding })) => {
+                error = .Some(finding)
+                break
+            },
+            .Some(.Err(failure)) => fail failure,
+            .None => fail run_failure("${configs[counted.len()]}'s walk never ran"),
+        }
+    }
+    for one in counted { for value in one.counts { check_summary_count(value) catch { BuildError { message } => fail run_failure(message) } } }
+    let pen = ams_sweep.JsonPen.new(ams_sweep.dumps_form(true, .Some(2)))
+    pen.begin_map()
+    pen.key("pass")
+    pen.bool(error.is_none())
+    pen.key("configs")
+    push_gate_counts(mut pen, WALK_COUNTS, counted, [])
+    pen.key("error")
+    pen.opt_text(error)
+    pen.key("rules")
+    pen.count(rules)
+    pen.end_map()
+    gates.write_summary(EMITTED_SUMMARY, mut pen, watch, placed)?
+    error
+}
+
+/// Takes up walks until there are none left to take up.
+priv fn TableGates.walk_orders(gates: TableGates, crew: Mutex<OrderCrew>, shipped: ShippedOrder, contexts: [u64], rules: u64, watch: RunWatch, log: GateLog) needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+    loop {
+        let place = crew.with { mut state =>
+            let taken = state.next
+            state.next += 1
+            if taken > state.red { std.u64.MAX } else { taken }
+        }
+        if place >= contexts.len() { return }
+        let outcome = try gates.walk_order(gates.request.tables[place], shipped.order, rules, shipped.contexts[contexts[place]].value, watch, log)
+        let held: Option<Result<OrderWalk, RunFailure>> = .Some(move outcome)
+        crew.with { mut state =>
+            let clean = held is .Some(.Ok(.Clean { .. }))
+            if !clean && place < state.red { state.red = place }
+            state.ended[place] = std.mem.replace(mut held, .None)
+        }
+    }
+}
+
+/// One configuration's walk of `order` under its `context`, with its line.
+priv fn TableGates.walk_order(gates: TableGates, config: str, order: str, rules: u64, context: str, watch: RunWatch, log: GateLog) -> OrderWalk needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let verb = "replay-emitted"
+    let began = std.sys.Clock.now()
+    let request = gates.request
+    let output = windows_output(config)
+    let at = head_path(request.directory, output)
+    let found = read_head(request.directory, output) catch { PartsError { message, .. } => fail run_failure("$at: $message") }
+    let .Some(head) = found else { fail run_failure("$at: no such head") }
+    if head.stamp(WINDOWS_INPUTS_STAMP) != .Some(request.inputs.clone()) { fail run_failure("$at: another build's head has taken its place") }
+    let opened = open_parts(request.directory, head, false) catch { PartsError { message, .. } => fail run_failure("$at: $message") }
+    // The question that is asked of the kernel closes the parts, whichever way it ends.
+    let inputs: Vec<LabeledInput> = [
+        LabeledInput { label: "the shipped order", input: .Bytes { bytes: std.bytes.of_str(order).clone() } },
+        LabeledInput { label: "$config's context", input: .Bytes { bytes: std.bytes.of_str(context).clone() } },
+    ]
+    let segments: Vec<u64> = []
+    for number in 1..head.part_count() {
+        inputs.push(LabeledInput { label: head.part(number).name.clone(), input: .Part { fd: opened.handles[number], head: head.clone(), number } })
+        segments.push(head.part(number).rows)
+    }
+    let stdin: Option<LabeledInput> = .Some(LabeledInput { label: head.base.name.clone(), input: .Whole { fd: opened.handles[0] } })
+    let words: Vec<str> = ["-", "--config=$config", "--table=${gates.settlement_path(config)}", gates.held(config)]
+    let own = watch.branch()
+    defer own.release()
+    let question = gates.question(verb, request.seconds.walk, false, true)
+    let tried = try ask_kernel(question, move inputs, move stdin, { paths =>
+        let rest: Vec<str> = ["--order=${paths[0]}", "--order-rules=$rules", "--context=${paths[1]}", "--base-rows=${head.base.rows}"]
+        let parts: Vec<str> = []
+        for at in 0..segments.len() { parts.push("${paths[at + 2]}:${segments[at]}") }
+        if !parts.is_empty() { rest.push("--segments=${std.text.join(parts, ",")}") }
+        rest.push("--timings")
+        joined_words(words, rest)
+    }, own)
+    let answer = gates.answered(move tried, [config.clone()])?
+    if answer.finding is .Some(finding) { return .Found { finding: finding.clone() } }
+    log.forward(watch, answer.lines)?
+    let counts = walk_counts(verb, answer.stdout, config, head.base.rows, segments) catch { BuildError { message } => fail run_failure(message) }
+    let tail: Vec<str> = []
+    for place in 0..WALK_COUNTS.len() { tail.push("${WALK_COUNTS[place]}=${counts[place]}") }
+    tail.push("parts=${1 + segments.len()}")
+    log.timing(watch, "emitted_order[$config]", std.sys.Clock.now() - began, std.text.join(tail, " "))?
+    .Clean { counted: GateCounts { config: config.clone(), counts }, peaks: answer.peaks }
+}
+
+/// The counts of a walk's answer, held to the rows it was fed.
+priv fn walk_counts(verb: str, stdout: str, config: str, base: u64, segments: [u64]) -> Vec<u64> fails { BuildError } {
+    let answers = json_lines(verb, stdout, ["config", "rows", "checked_per_member", "open_rows", "continued"])?
+    check_answered(verb, answers, [config.clone()])?
+    let counts = counts_at(verb, answers[0], WALK_COUNTS)?
+    check_walked(config, counts, base, segments)?
+    counts
+}

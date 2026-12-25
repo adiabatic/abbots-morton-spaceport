@@ -15,6 +15,9 @@ from engine.tools import cycle_timings as ct
 from engine.tools import memory_budget, write_meter
 from engine.tools.write_meter import Member, WriteReading
 
+# The journal lines here are the Rust programs'; engine/test_programs.py covers the ones that name Blood.
+pytestmark = pytest.mark.usefixtures("rust_programs")
+
 
 def _result(name="build", rc=0, stdout="", stderr="", elapsed=1.0):
     return SimpleNamespace(name=name, returncode=rc, stdout=stdout, stderr=stderr, elapsed=elapsed)

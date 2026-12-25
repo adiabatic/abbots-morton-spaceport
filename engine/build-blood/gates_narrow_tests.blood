@@ -1,0 +1,192 @@
+// The tests of what a replay may leave out: the runes each rune's records read, the imports' digest, the count of a walk's texts, and the record a narrowed walk starts from.
+namespace ams_build
+
+priv const MINI_SPEC: str = "fixtures/mini-spec.json"
+
+priv fn mini_index() -> ams_kernel.Index needs { std.sys.Fs } fails { ams_kernel.IngestError } { ams_kernel.Index.new(ams_kernel.parse_spec(whole_text(MINI_SPEC))?) }
+
+/// The mini fixture's index with a record of `kind` on each rune of `named` that names the other rune in `against`.
+priv fn index_against(named: [(str, str)], kind: str) -> ams_kernel.Index needs { std.sys.Fs } fails { ams_kernel.IngestError } {
+    let doc = read_fixture("../mini-spec.json")
+    let runes = at_key(doc, doc.root, "runes")
+    let edits: Vec<JsonEdit> = []
+    let sample = doc.item(at_key(doc, at_key(doc, at_key(doc, runes, "qsPea"), "policy"), "extend"), 0)
+    for (rune, other) in named {
+        let policy = at_key(doc, at_key(doc, runes, rune), "policy")
+        let record = ""
+        push_edited(doc, sample, [JsonEdit { path: ["kind"], value: .Some("\"$kind\"") }, JsonEdit { path: ["against"], value: .Some("[\"$other\",null]") }], 0, mut record)
+        edits.push(JsonEdit { path: ["runes", rune.clone(), "policy", kind.clone(), "${doc.len(at_key(doc, policy, kind))}"], value: .Some(record) })
+    }
+    ams_kernel.Index.new(ams_kernel.parse_spec(edited_json(doc, edits))?)
+}
+
+priv fn reads_of(closure: [RuneReads], rune: str) -> Vec<str> {
+    for entry in closure { if entry.rune == rune { return entry.reads.clone() } }
+    []
+}
+
+/// Whether a document lists the one group of ·It and ·Pea. None for one that is no JSON.
+priv fn group_reads(symbols: ReplaySymbols, text: str) -> Option<bool> {
+    let doc = (try parse_json_bytes(std.bytes.of_str(text))).ok()?
+    .Some(symbols.reads_as(doc, doc.root, [["qsIt", "qsPea"]]))
+}
+
+test "a walk's texts are counted from the families" {
+    provide { std.sys.Host } {
+        let symbols = ReplaySymbols.of(mini_index()?)?
+        assert symbols.count == 12
+        // 11 texts of one symbol and 121 of two leave ·It out. ·Tea+Oy is named by ·Tea and by ·Oy: 10 and 100 texts hold neither.
+        for (longest, families, walked, skipped) in [
+            (2u64, "qsIt", 24u64, 132u64),
+            (1, "qsIt", 1, 11),
+            (2, "qsTea_qsOy", 46, 110),
+            (2, "qsOy qsTea_qsOy", 46, 110),
+            (3, "qsIt qsTea_qsOy", 1065, 819),
+        ] {
+            assert symbols.split(longest, [std.text.split(families, " ")]) == .Some(TextSplit { walked, skipped })
+        }
+        let none: Vec<str> = []
+        assert symbols.split(2, [none]) == .Some(TextSplit { walked: 0, skipped: 156 })
+        assert symbols.split(2, []) == .Some(TextSplit { walked: 156, skipped: 0 })
+        assert symbols.split(2, [["qsZoo"]]).is_none()
+        assert symbols.split(18, []).is_none()
+    }
+}
+
+test "a combination's texts are counted from its groups" {
+    provide { std.sys.Host } {
+        let symbols = ReplaySymbols.of(mini_index()?)?
+        // ·It·Pea and ·Pea·It.
+        assert symbols.split(2, [["qsIt"], ["qsPea"]]) == .Some(TextSplit { walked: 2, skipped: 154 })
+        assert symbols.split(1, [["qsIt"], ["qsPea"]]) == .Some(TextSplit { walked: 0, skipped: 12 })
+        // ·It alone and doubled hold a letter of both groups; the others pair ·It or ·May with ·Pea, ·It or ·May.
+        assert symbols.split(1, [["qsIt", "qsPea"], ["qsIt", "qsMay"]]) == .Some(TextSplit { walked: 1, skipped: 11 })
+        assert symbols.split(2, [["qsIt", "qsPea"], ["qsIt", "qsMay"]]) == .Some(TextSplit { walked: 26, skipped: 130 })
+        assert symbols.split(2, [["qsPea"], ["qsIt", "qsPea"], ["qsIt", "qsMay"]]) == .Some(TextSplit { walked: 4, skipped: 152 })
+        assert symbols.split(2, [["qsZoo"], ["qsIt"]]).is_none()
+    }
+}
+
+test "an answer's groups are the ones that were asked for, with the places of their symbols" {
+    provide { std.sys.Host } {
+        let symbols = ReplaySymbols.of(mini_index()?)?
+        let places: Vec<u64> = []
+        for (rune, named) in symbols.naming { if rune == "qsIt" || rune == "qsPea" { for place in named { places.push(place) } } }
+        places.sort()
+        assert places.len() == 2
+        let good = "[{\"families\":[\"qsIt\",\"qsPea\"],\"positions\":[${places[0]},${places[1]}]"
+        good.push("}]")
+        assert group_reads(symbols, good) == .Some(true)
+        for (from, to) in [
+            ("[{", "[7,{"), ("}]", "},7]"), (good.clone(), "[]"), (good.clone(), "{\"a\":${good[1..good.len() - 1]}}"), (good.clone(), "[7]"), ("\"families\"", "\"more\":1,\"families\""), ("\"families\"", "\"family\""), ("\"positions\"", "\"places\""),
+            ("[\"qsIt\",\"qsPea\"]", "{\"a\":\"qsIt\",\"b\":\"qsPea\"}"), ("\"qsPea\"]", "\"qsPea\",\"qsTea\"]"), (",\"qsPea\"", ""), ("\"qsPea\"", "\"qsTea\""), ("\"qsPea\"", "7"),
+            ("[${places[0]},${places[1]}]", "{\"a\":${places[0]},\"b\":${places[1]}}"), (",${places[1]}]", "]"), (",${places[1]}]", ",${places[1]},11]"), (",${places[1]}]", ",${places[1] + 1}]"), (",${places[1]}]", ",\"${places[1]}\"]"), (",${places[1]}]", ",${places[1]}.0]"),
+        ] {
+            let text = good.replace(from, to)
+            assert text != good && group_reads(symbols, text) == .Some(false)
+        }
+    }
+}
+
+test "every rune closes over itself and a ligature over its trailing component" {
+    provide { std.sys.Host } {
+        let closure = rune_closure(mini_index()?)
+        assert closure.len() == 11
+        for letter in ["qsPea", "qsTea", "qsDay", "qsSee", "qsMay", "qsLow", "qsIt", "qsOy", "qsUtter"] { assert reads_of(closure, letter) == [letter.clone()] }
+        assert reads_of(closure, "qsTea_qsOy") == ["qsOy", "qsTea_qsOy"]
+        assert reads_of(closure, "qsDay_qsUtter") == ["qsDay_qsUtter", "qsUtter"]
+    }
+}
+
+test "a record against a rune joins the closure with all it reads" {
+    provide { std.sys.Host } {
+        for kind in ["refuse", "prefer", "extend", "contract", "resolve"] {
+            assert reads_of(rune_closure(index_against([("qsMay", "qsDay_qsUtter")], kind)?), "qsMay") == ["qsDay_qsUtter", "qsMay", "qsUtter"]
+        }
+        let round = rune_closure(index_against([("qsMay", "qsPea"), ("qsPea", "qsIt"), ("qsIt", "qsMay"), ("qsLow", "qsZoo")], "resolve")?)
+        for rune in ["qsMay", "qsPea", "qsIt"] { assert reads_of(round, rune) == ["qsIt", "qsMay", "qsPea"] }
+        assert reads_of(round, "qsLow") == ["qsLow"]
+    }
+}
+
+test "the imports' digest is of the configurations in the order of their names" {
+    let held = GateTable { rules: 0, settlement: "", certificates: [], imports: [["qsPea", "qsTea.full", "qsMay@", "#NA", "#NA", "#NA", "qsPea.half", "default"]] }
+    let none = GateTable { rules: 0, settlement: "", certificates: [], imports: [] }
+    // The digest that `run_build.imports_digest` gives the same tables.
+    let digest = "86e90adaeda9e68d82d0e8268c5faebaab8bb57eeae8a3ca2aed5b38e2847b0d"
+    assert imports_digest(["ss03", "default"], [held.clone(), none.clone()]) == digest
+    assert imports_digest(["default", "ss03"], [none.clone(), held.clone()]) == digest
+    assert imports_digest(["default", "ss03"], [none.clone(), none.clone()]) != digest
+    assert imports_digest(["default", "ss03"], [held, none]) != digest
+}
+
+priv const SMALL_RECORD: str = "{\"format\":\"ams-replay/1\",\"max_length\":4,\"families\":null,\"walked\":true,\"configs\":{},\"structure\":\"s1\",\"runes\":{\"a\":\"1\",\"b\":\"2\",\"c\":\"3\"},\"imports\":\"i1\",\"pass\":true,\"error\":null}"
+
+/// The families a replay walks when `b` reads `a` and `c` nothing, with these digests, `a=1` and so on.
+priv fn small_families(record: str, digests: [str], combinations: [str]) -> Option<Vec<str>> fails { ams_kernel.JsonError } {
+    let closure: Vec<RuneReads> = [RuneReads { rune: "a", reads: ["a"] }, RuneReads { rune: "b", reads: ["a", "b"] }, RuneReads { rune: "c", reads: ["c"] }]
+    let runes: Vec<NamedText> = []
+    for one in digests { runes.push(NamedText { name: one[0..1].clone(), value: one[2..].clone() }) }
+    let previous: Option<ams_kernel.Json> = .None
+    if !record.is_empty() { previous = .Some(ams_kernel.parse_json(record)?) }
+    replay_families(closure, previous, "s1", runes, "i1", combinations)
+}
+
+test "only what moved and what reads it is walked" {
+    let none: Vec<str> = []
+    assert small_families(SMALL_RECORD, ["a=1", "b=2", "c=3"], [])? == .Some(none.clone())
+    assert small_families(SMALL_RECORD, ["a=9", "b=2", "c=3"], [])? == .Some(["a", "b"])
+    assert small_families(SMALL_RECORD, ["c=9", "b=2", "a=1"], [])? == .Some(["c"])
+    // A digest of no rune of the spec moves nothing, and a rune the record lacks is one that moved.
+    assert small_families(SMALL_RECORD, ["a=1", "b=2", "c=3", "n=4"], [])? == .Some(none)
+    assert small_families(SMALL_RECORD.replace(",\"c\":\"3\"", ""), ["a=1", "b=2", "c=3"], [])? == .Some(["c"])
+}
+
+test "combinations the last replay did not cover are walked whole" {
+    let digests: Vec<str> = ["a=1", "b=2", "c=3"]
+    let none: Vec<str> = []
+    assert small_families(SMALL_RECORD, digests, ["ss03+ss05", "ss05+ss07"])?.is_none()
+    let covered = SMALL_RECORD.replace("\"structure\"", "\"$COMBINATIONS_KEY\":{\"ss03+ss05\":{},\"ss05+ss07\":{}},\"structure\"")
+    assert small_families(covered, digests, ["ss03+ss05", "ss05+ss07"])? == .Some(none.clone())
+    assert small_families(covered, digests, ["ss03+ss05"])?.is_none()
+    assert small_families(covered, digests, ["ss03+ss05", "ss03+ss07"])?.is_none()
+    assert small_families(covered, digests, [])? == .Some(none)
+}
+
+test "a record that is no base walks every text" {
+    let digests: Vec<str> = ["a=1", "b=2", "c=3"]
+    assert small_families("", digests, [])?.is_none()
+    for (from, to) in [
+        ("ams-replay/1", "ams-replay/0"),
+        ("\"pass\":true", "\"pass\":false"),
+        ("\"pass\":true", "\"pass\":\"true\""),
+        ("\"s1\"", "\"s0\""),
+        ("\"i1\"", "\"i2\""),
+        ("{\"a\":\"1\",\"b\":\"2\",\"c\":\"3\"}", "null"),
+        ("{\"a\":\"1\",\"b\":\"2\",\"c\":\"3\"}", "[\"a\"]"),
+        ("\"c\":\"3\"", "\"c\":\"3\",\"gone\":\"4\""),
+        ("\"pass\":true,", ""),
+        ("\"format\":\"ams-replay/1\",", ""),
+        ("\"structure\":\"s1\",", ""),
+        ("\"imports\":\"i1\",", ""),
+        ("\"runes\":{\"a\":\"1\",\"b\":\"2\",\"c\":\"3\"},", ""),
+    ] {
+        let record = SMALL_RECORD.replace(from, to)
+        assert record != SMALL_RECORD
+        assert small_families(record, digests, [])?.is_none()
+    }
+}
+
+test "a record that is not there or does not read or holds a key twice is none" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ams-gates-narrow")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = ams_sweep.path_in(dir.path(), REPLAY_SUMMARY)
+        assert read_replay_record(path).is_none()
+        assert read_replay_record(dir.path()).is_none()
+        for (text, reads) in [("{\"pass\": true}", true), ("{\"pass\": true, \"pass\": true}", false), ("{\"pass\": true", false), ("[]", false), ("", false)] {
+            put_text(path, text)?
+            assert read_replay_record(path).is_some() == reads
+        }
+    }
+}

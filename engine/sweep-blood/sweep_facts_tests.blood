@@ -1,0 +1,53 @@
+// The reader of a facts file, over one small document and edits of it.
+namespace ams_sweep
+
+/// Facts of three glyphs and three symbols, with every field filled in.
+priv const SMALL_FACTS: str = r#"{"format":"ams-sweep-facts/2","glyphs":["space","a","b"],"advances":[100,300,400],"outlines":[0,1,1],"anchors":[[null,null],[null,[300,0]],[[0,-50],null]],"kern":{"leading":{"a":"L","zzz":"L"},"following":{"b":"F"},"values":[["L","F",-50]]},"boundary_glyphs":["space","periodcentered"],"splitters":[32,8204],"alphabet":[32,97,98],"cells":[["qsA.half","a"]],"overlay":{"features":["ss10"],"labels":["space","a.ss10","b.ss10"]},"cosmetic":[[["ss06"],[["a","a.ss06"]]],[["ss07","ss06","ss07"],[]]]}"#
+
+/// What reading the small facts says once `from` is `to` in them.
+priv fn facts_refusal(from: str, to: str) -> str {
+    let edited = SMALL_FACTS.replace(from, to)
+    assert edited != SMALL_FACTS
+    let _ = read_facts(edited) catch { SweepError { message } => return message }
+    "read"
+}
+
+test "a facts file reads into its tables by glyph id" {
+    let facts = read_facts(SMALL_FACTS)?
+    assert facts.advances == [100, 300, 400] && facts.outlines == [0, 1, 1] && facts.boundary == [true, false, false]
+    assert facts.splitters == [32, 8204] && facts.alphabet == [32, 97, 98] && facts.splits(8204) && !facts.splits(97)
+    let .Some(anchors) = facts.anchors else { assert false }
+    assert anchors[0] == NO_ANCHORS
+    assert !anchors[1].enters && anchors[1].exits && anchors[1].exit_x == 300 && anchors[1].exit_y == 0
+    assert anchors[2].enters && !anchors[2].exits && anchors[2].entry_x == 0 && anchors[2].entry_y == -50
+    let .Some(kern) = facts.kern else { assert false }
+    assert kern.between(1, 2) == .Some(-50) && kern.between(2, 1).is_none()
+    assert facts.cells.lookup("qsA.half") == .Some("a")
+    let .Some(overlay) = facts.overlay else { assert false }
+    assert overlay.features == ["ss10"] && overlay.labels == ["space", "a.ss10", "b.ss10"]
+    assert facts.cosmetic.len() == 2 && facts.cosmetic[0].renames.lookup("a") == .Some("a.ss06") && facts.cosmetic[1].features == ["ss06", "ss07"]
+}
+
+test "facts may have no anchors, kern or overlay" {
+    let bare = SMALL_FACTS.replace("[[null,null],[null,[300,0]],[[0,-50],null]]", "null").replace(r#"{"leading":{"a":"L","zzz":"L"},"following":{"b":"F"},"values":[["L","F",-50]]}"#, "null")
+    let facts = read_facts(bare.replace(r#"{"features":["ss10"],"labels":["space","a.ss10","b.ss10"]}"#, "null"))?
+    assert facts.anchors.is_none() && facts.kern.is_none() && facts.overlay.is_none()
+    assert read_facts(SMALL_FACTS.replace(r#"[[["ss06"],[["a","a.ss06"]]],[["ss07","ss06","ss07"],[]]]"#, "[]"))?.cosmetic.is_empty()
+}
+
+test "malformed facts are refused by what is wrong with them" {
+    assert facts_refusal("[100,300,400]", "[100,300]") == "the facts' advances hold 2 entries for 3 glyphs"
+    assert facts_refusal("[100,300,400]", "[100,3.0,400]") == "the facts' advances holds 3.0, which is not an integer"
+    assert facts_refusal(r#""space","a","b"],"adv"#, r#""space","a","a"],"adv"#) == r#"the facts name the glyph "a" twice"#
+    assert facts_refusal("facts/2", "facts/1") == r#"the facts are "ams-sweep-facts/1", not "ams-sweep-facts/2""#
+    assert facts_refusal(r#""kern":"#, r#""kerning":"#) == r#"the facts have no "kern""#
+    assert facts_refusal(r#","cosmetic":"#, r#","cosmetics":"#) == r#"the facts have no "cosmetic""#
+    assert facts_refusal(r#","b.ss10"]"#, "]") == "the facts' overlay labels hold 2 entries for 3 symbols"
+    assert facts_refusal(r#"["ss07","ss06","ss07"]"#, r#"["ss06"]"#) == r#"the facts give the cosmetic features {"ss06"} twice"#
+    assert facts_refusal("[null,[300,0]]", "[null,[300]]") == "the facts' anchors holds [300], which is not an [x, y] point"
+    assert facts_refusal("[32,97,98]", "[32,97,55296]") == "the facts' alphabet holds 55296, which is not a code point"
+    assert facts_refusal(r#"["qsA.half","a"]"#, r#"{"k":[1E5,true]}"#) == r#"the facts' cells is not a list"#
+    assert facts_refusal(r#"["qsA.half","a"]"#, r#"["qsA.half",{"k":[1E5,2e-7,true]}]"#) == r#"the facts' cells holds {"k":[1e+5,2e-7,true]}, which is not a string"#
+    assert facts_refusal(r#"[["qsA.half","a"]]"#, r#"[["x","a"],["x","b"]]"#) == r#"the facts name the cell "x" twice"#
+    assert facts_refusal("]]]}", "]]]").starts_with("the facts are not JSON: EOF while parsing an object")
+}

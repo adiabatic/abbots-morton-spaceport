@@ -1,0 +1,945 @@
+// The loader's rules, one store per rule: each test loads a small rune store and checks the issue's path, line and message, or what the loaded spec holds.
+namespace ams_spec
+
+test "a minimal rune loads and dumps" {
+    provide { std.sys.Host } {
+        let spec = it(IT).spec()?
+        assert spec.rune("qsIt")?.ductus.lookup("sole") == .Some("A vertical stroke.\n")
+        let dumped = documents(spec)?
+        assert dumped.spec.starts_with("{\"format\":\"ams-spec/1\",\"runes\":{\"qsIt\":{\"name\":\"qsIt\",\"codepoint\":58992,")
+        assert dumped.spec.ends_with("}\n")
+        assert dumped.kern.ends_with("}\n")
+        assert dumped.extras.ends_with("}\n")
+    }
+}
+
+test "a forbidden stance id is refused" {
+    provide { std.sys.Host } {
+        assert it(IT.replace("sole", "before-day")).issue("pen motions")?.path.starts_with("stances.before-day")
+    }
+}
+
+test "a lone stance and a lone motion must be sole" {
+    provide { std.sys.Host } {
+        let stance = replaced_once(IT, "  sole:\n    motion", "  bar:\n    motion")?
+        assert it(stance).issue("single-stance rune must name its only stance 'sole'")?.path == "stances.bar"
+        let motion = IT.replace("  sole: |", "  bar: |").replace("motion: sole", "motion: bar")
+        assert it(motion).issue("single-motion ductus must name its only motion 'sole'")?.path == "ductus.bar"
+    }
+}
+
+test "sole is reserved for one stance" {
+    provide { std.sys.Host } {
+        let text = "rune: qsIt\ncodepoint: 0xE670\nductus:\n  full: |\n    A.\n  grounded: |\n    B.\nstances:\n  full:\n    motion: full\n    bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"#\"]\n  sole:\n    motion: grounded\n    bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"#\"]\n"
+        assert it(text).issue("reserved for the only stance")?.path == "stances.sole"
+    }
+}
+
+test "ductus parity holds both ways" {
+    provide { std.sys.Host } {
+        assert it(IT.replace("motion: sole", "motion: pole")).issue("not in the ductus")?.message.contains("'pole'")
+        let extra = IT.replace("ductus:\n", "ductus:\n  pole: |\n    Another stroke.\n")
+        assert it(extra).issue("ductus parity")?.path == "ductus.pole"
+    }
+}
+
+test "a list as a motion is reported, not raised" {
+    provide { std.sys.Host } {
+        let store = it(IT.replace("motion: sole", "motion: [sole]"))
+        assert store.issue("expected string")?.message == "expected string, got list (['sole'])"
+        assert store.issue("not in the ductus")?.message == "stance 'sole' names motion ['sole'], which is not in the ductus"
+    }
+}
+
+test "a refusal may not read past its right neighbor" {
+    provide { std.sys.Host } {
+        let text = with_policy("  refuse:\n  - {exit: baseline, when: {right: {family: qsDay, then: {family: qsMay}}}}\n")
+        assert it(text).issue("right.then is forbidden")?.message.contains("decidable one position to the left")
+    }
+}
+
+/// ·It's own family behind `hops` letters, as a chain of `then:` conditions.
+priv fn chain(hops: u64) -> str {
+    let node: str = "{family: qsIt}"
+    for _ in 0..hops { node = "{family: qsDay, then: $node}" }
+    node
+}
+
+test "a right chain reaches at most three letters past the neighbor" {
+    provide { std.sys.Host } {
+        for hops in 3..5 {
+            let store = it(with_policy("  prefer:\n  - cell: {exit: none}\n    over: {exit: baseline}\n    when: {right: ${chain(hops)}}\n"))
+            if hops == 3 { store.loads()? } else { assert store.issue("at most three letters past")?.path == "policy.prefer[0].when.right" }
+        }
+    }
+}
+
+test "every reference resolves against the registry" {
+    provide { std.sys.Host } {
+        let family = with_policy("  refuse:\n  - {exit: baseline, when: {right: {family: qsBogus}}}\n")
+        assert it(family).issue("unknown family 'qsBogus'")?.path.ends_with(".family")
+        let class = with_policy("  refuse:\n  - {exit: baseline, when: {right: {class: nope}}}\n")
+        assert it(class).issue("unknown class 'nope'")?.message.contains("not a rune-local group")
+        let stance = it(with_policy("  refuse:\n  - {stance: bogus, exit: baseline, when: {right: {family: qsDay}}}\n")).only_issue()?
+        assert stance.path == "policy.refuse[0].stance" && stance.message == "record names unknown stance 'bogus'"
+        let trait_named = it(with_policy("  refuse:\n  - {exit: baseline, when: {left: {except: [{trait: half}]}}}\n")).only_issue()?
+        assert trait_named.path == "policy.refuse[0].when.left.except[0].trait"
+        assert trait_named.message == "trait qualifiers in conditions are not representable in the frozen model contract (Condition has no trait axis); use a predicate class or a rune-local group"
+    }
+}
+
+test "a family list out of code-point order is refused at its line" {
+    provide { std.sys.Host } {
+        let line: str = "  - {stance: sole, when: {right: {family: [qsMay, qsDay]}}}"
+        let text = with_policy("  prefer:\n$line\n")
+        let issue = Store.of(ligature_registry()).rune("qsIt", text).issue("code-point order")?
+        assert issue.path == "policy.prefer[0].when.right.family"
+        assert issue.message.contains("qsDay belongs before qsMay; write [qsDay, qsMay]")
+        assert issue.line == line_of(text, line)?
+    }
+}
+
+test "a word condition needs the user's why" {
+    provide { std.sys.Host } {
+        let text = with_policy("  prefer:\n  - {stance: sole, when: {word: initial}}\n")
+        assert it(text).issue("never by where a letter sits in its word")?.path == "policy.prefer[0].when.word"
+        it(with_policy("  prefer:\n  - {stance: sole, when: {word: initial}, why: The Manual says so.}\n")).loads()?
+    }
+}
+
+test "a prefer's over needs a cell" {
+    provide { std.sys.Host } {
+        let text = with_policy("  prefer:\n  - {over: {exit: baseline}, stance: sole}\n")
+        assert it(text).issue("takes effect only beside a cell")?.path == "policy.prefer[0].over"
+    }
+}
+
+test "the code point must match the registry" {
+    provide { std.sys.Host } {
+        let issue = it(IT.replace("codepoint: 0xE670", "codepoint: 0xE671")).issue("disagrees with the registry's")?
+        assert issue.message.starts_with("codepoint 0xE671 disagrees with the registry's 0xE670")
+    }
+}
+
+test "every drawing has a height class" {
+    provide { std.sys.Host } {
+        let short = it(replaced_once(IT, "    - \"#\"\n", "")?).issue("has no height class")?
+        assert short.message.starts_with("a drawing of 5 rows at y_offset 0")
+        let sibling = IT.replace("    surface:", "    bitmaps:\n      tall: {bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"#\", \"#\", \"#\", \"#\"]}\n    surface:")
+        assert it(sibling).issue("a sibling drawing redraws")?.path == "stances.sole.bitmaps.tall.bitmap"
+    }
+}
+
+// A row holds `#` for ink and spaces, in every drawing the loader reads: a stance's, a `bitmaps:` sibling's, `mono`'s, a cosmetic set's and a kern glyph's. Any other character is refused at its row.
+test "a pixel is ink or blank in every drawing" {
+    provide { std.sys.Host } {
+        let pattern: str = "does not match required pattern '^[# ]*$$'"
+        check_refused(replaced_once(IT, "    - \"#\"\n    - \"#\"\n", "    - \"#\"\n    - \"$$\"\n")?, "stances.sole.bitmap[1]", "'$$' $pattern")?
+        check_refused(
+            IT.replace("    surface:\n", "    bitmaps:\n      cut: {bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"1\"]}\n    surface:\n"),
+            "stances.sole.bitmaps.cut.bitmap[5]",
+            "'1' $pattern",
+        )?
+        check_refused(
+            "${IT}mono:\n  bitmap: [\"#####\", \"#####\", \"##.##\", \"#####\", \"#####\", \"#####\"]\n",
+            "mono.bitmap[2]",
+            "'##.##' $pattern",
+        )?
+        check_refused(
+            "${IT}cosmetic:\n- {feature: ss06, stance: sole, bitmap: [\"X\", \"#\", \"#\", \"#\", \"#\", \"#\"]}\n",
+            "cosmetic[0].bitmap[0]",
+            "'X' $pattern",
+        )?
+    }
+}
+
+test "a pixel of a kern glyph is ink or blank" {
+    provide { std.sys.Host } {
+        let store = Store.of("${REGISTRY}kern_glyphs: [period]\n").rune("qsIt", IT)
+        let glyphs: str = "glyphs:\n  period.prop:\n    bitmap:\n    - \"#\"\n"
+        store.file("punctuation.yaml", "$glyphs    - \"#\"\n").loads()?
+        let issue = store.file("punctuation.yaml", "$glyphs    - \"$$\"\n").issue("kern glyph")?
+        assert issue.path == "glyphs.period.prop.bitmap[1]"
+        assert issue.line == .Some(5)
+        assert issue.message == "the kern glyph 'period' has '$$' in its row '$$', where a pixel is `#` for ink or a space for blank"
+    }
+}
+
+test "a rune keeps one extend record per shape" {
+    provide { std.sys.Host } {
+        let extend: str = "  extend:\n  - {exit: baseline, by: 1, when: {right: {family: qsDay}}}\n  - {exit: baseline, by: 1, when: {right: {family: qsDay}}}\n"
+        assert it(with_policy(extend)).issue("repeats policy.extend[0]; delete it")?.path == "policy.extend[1]"
+        let widen = it(with_policy("  extend:\n  - {exit: baseline, by: 1, when: {right: {family: qsDay}}}\n  - {exit: baseline, by: 1, when: {right: {family: qsMay}}}\n"))
+        let issue = widen.issue("a rune keeps one record per shape")?
+        assert issue.path == "policy.extend[1].when.right.family"
+        assert issue.message.contains("so add qsMay to policy.extend[0].when.right.family")
+    }
+}
+
+test "an extend target two stances offer is ambiguous" {
+    provide { std.sys.Host } {
+        let text = "rune: qsIt\ncodepoint: 0xE670\nductus:\n  full: |\n    A.\n  half: |\n    B.\nstances:\n  full:\n    motion: full\n    bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"#\"]\n    surface: {exits: {baseline: {x: 1}}}\n  half:\n    motion: half\n    bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"#\"]\n    surface: {exits: {baseline: {x: 1}}}\npolicy:\n  extend:\n  - {exit: baseline, by: 1, when: {right: {family: qsDay}}}\n"
+        assert it(text).issue("extend target is ambiguous")?.message.contains("stances ['full', 'half'] all offer exit 'baseline'")
+    }
+}
+
+test "errors carry lines and collect across files" {
+    provide { std.sys.Host } {
+        let bad = IT.replace("    motion: sole\n", "    motion: sole\n    bogus: 1\n")
+        let store = it(bad).rune("qsMay", "rune: qsMay\n")
+        let unknown = store.issue("unknown key 'bogus' (closed vocabulary; expected one of [")?
+        assert unknown.path == "stances.sole.bogus"
+        assert unknown.line == line_of(bad, "    bogus: 1")?
+        assert store.issue("missing required key 'ductus'")?.file == "runes/qsMay.yaml"
+        assert LoadError.Spec(store.issues()?).message().contains("runes/qsIt.yaml:9 at stances.sole.bogus: unknown key 'bogus'")
+    }
+}
+
+test "keys must be strings" {
+    provide { std.sys.Host } {
+        let scalar = it(IT.replace("    motion: sole\n", "    motion: sole\n    17: x\n")).issue("keys must be strings")?
+        assert scalar.path == "stances.sole.17"
+        assert scalar.message == "keys must be strings, got 17"
+        let collection = it(IT.replace("    motion: sole\n", "    motion: sole\n    ? [a]\n    : x\n")).issue("collection key")?
+        assert collection.message == "keys must be strings, got collection key '[a]'"
+    }
+}
+
+test "rune-local groups resolve and warn" {
+    provide { std.sys.Host } {
+        let text = with_policy("  groups:\n    vetoes:\n      union: [{family: qsDay, trait: half}, family: qsMay]\n")
+        let store = it(text)
+        assert store.spec()?.rune("qsIt")?.policy.groups.lookup("vetoes") == .Some(NameSet.of(["qsDay", "qsMay"]))
+        assert store.load()?.warnings[0].ends_with("policy.groups.vetoes carries a trait/stance qualifier; the frozen model resolves groups at family grain, so the qualifier is widened away")
+    }
+}
+
+test "a resolve names a record and needs its why" {
+    provide { std.sys.Host } {
+        let tiebreak = with_policy("  resolve:\n  - {at: {right: {family: qsDay}}, pick: {exit: none}, why: tie.}\n")
+        assert it(tiebreak).issue("resolve tiebreak form (at:)")?.path.starts_with("policy.resolve[0]")
+        let unknown = with_policy("  resolve:\n  - {against: {rune: qsMay, id: x}, pick: {exit: none}, why: tie.}\n")
+        assert it(unknown).issue("resolve names unknown rune 'qsMay' in against:")?.path == "policy.resolve[0]"
+    }
+}
+
+test "the rune's name matches its file" {
+    provide { std.sys.Host } {
+        let store = Store.of(REGISTRY).rune("qsMay", IT)
+        assert store.issue("does not match its file name")?.message == "rune 'qsIt' does not match its file name 'qsMay'"
+    }
+}
+
+test "a left bitmap resolves to the stance whose sole drawing it is" {
+    provide { std.sys.Host } {
+        let text = with_policy("  prefer:\n  - {stance: sole, when: {left: {family: qsDay, bitmap: sole}}}\n")
+        let left = it(text).rune("qsDay", day()).spec()?.rune("qsIt")?.first_left(.Prefer)?
+        assert left.stance == ["sole"]
+        let both = with_policy("  prefer:\n  - {stance: sole, when: {left: {family: qsDay, bitmap: sole, stance: sole}}}\n")
+        assert it(both).rune("qsDay", day()).issue("name the same axis")?.path == "policy.prefer[0].when.left.bitmap"
+    }
+}
+
+test "pad_left binds a padded copy on the stance's exit" {
+    provide { std.sys.Host } {
+        let rune = it(with_policy("  pad_left:\n  - {by: 2, when: {right: {family: qsDay}}}\n")).spec()?.rune("qsIt")?
+        let padded = rune.sole()?.bitmaps.lookup("padded-left-2") ?? Bitmap { rows: [], y_offset: 0 }
+        assert padded.rows[0] == "  #"
+        let records = rune.policy.records(.Contract)
+        assert records.len() == 1
+        assert records[0].bind == .Some("padded-left-2")
+        assert records[0].exit == .Some("baseline")
+        assert records[0].provenance.path == "policy.pad_left[0]"
+    }
+}
+
+test "pad_left pads at most the most columns" {
+    provide { std.sys.Host } {
+        let padding: str = with_policy("  pad_left:\n  - {by: BY, when: {right: {family: qsDay}}}\n")
+        it(padding.replace("BY", "4096")).loads()?
+        check_refused(padding.replace("BY", "4097"), "policy.pad_left[0].by", "pad_left by 4097 pads more than 4096 columns")?
+    }
+}
+
+test "kern is the last key and names what the runes hold" {
+    provide { std.sys.Host } {
+        assert it(IT.replace("ductus:", "kern: []\nductus:")).issue("kern: is the last key")?.path == "kern"
+        let stance = it("${IT}kern:\n- {stance: nope, right: {family: qsIt}, by: -1}\n")
+        assert stance.issue("kern record names unknown stance 'nope' of qsIt")?.path == "kern[0].stance"
+        let follower = it("${IT}kern:\n- {right: {family: qsMay}, by: -1}\n")
+        assert follower.issue("has no rune file")?.path == "kern[0].right.family"
+        let groups = with_policy("  groups:\n    others: {union: [{family: qsMay}]}\n")
+        let outside = it("${groups}kern:\n- {right: {family: qsIt, class: others}, by: -1}\n- {right: {class: can-enter-at-baseline, except: [{family: qsIt, class: others}]}, by: -2}\n- {right: {family: qsIt, class: can-enter-at-baseline}, by: -3}\n")
+        let paths: Vec<str> = []
+        for issue in outside.issues()? {
+            if issue.message.contains("kern follower 'qsIt' is not in the class 'others' beside it") { paths.push(issue.path.clone()) }
+        }
+        assert paths == ["kern[0].right.family", "kern[1].right.except[0].family"]
+        let payload = kern_payload_json(it("${IT}kern:\n- {right: {family: qsIt}, by: -1, why: tight.}\n").spec()?)?
+        assert payload.contains("\"by\":-1,\"stance\":null,\"entry\":null,\"bitmap\":null,\"why\":\"tight.\",\"provenance\":[")
+    }
+}
+
+test "a right-facing list that leaves out a ligature is held to the ledger" {
+    provide { std.sys.Host } {
+        let text = with_policy("  contract:\n  - {exit: baseline, by: 1, when: {right: {family: [qsDay, qsMay]}}}\n")
+        let line: str = "- {rune: qsIt, record: {kind: contract, exit: baseline, by: 1}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsIt}"
+        let store = Store.of(ligature_registry()).rune("qsDay_qsIt", LIGATURE)
+        let issue = store.rune("qsIt", text).with_ledger("").issue("names qsDay but leaves out qsDay_qsIt")?
+        assert issue.path == "policy.contract[0].when.right.family"
+        assert issue.message.ends_with("ligature-omissions.yaml:\n$line")
+        store.rune("qsIt", text).with_ledger("$line\n").loads()?
+        assert store.rune("qsIt", IT).with_ledger("$line\n").issue("this entry matches no omission")?.path == "[0]"
+    }
+}
+
+test "a ledger the reader refuses is its one issue" {
+    provide { std.sys.Host } {
+        let text = with_policy("  contract:\n  - {exit: baseline, by: 1, when: {right: {family: [qsDay, qsMay]}}}\n")
+        for ledger in ["- [\n", "- a\n- a: 1\n  a: 2\n"] {
+            let issue = Store.of(ligature_registry()).rune("qsIt", text).rune("qsDay_qsIt", LIGATURE).with_ledger(ledger).only_issue()?
+            assert issue.reader
+            assert issue.file == "ligature-omissions.yaml"
+        }
+    }
+}
+
+test "a ligature takes its trailing component's outgoing stroke" {
+    provide { std.sys.Host } {
+        let plain = LIGATURE.replace("    outgoing: {exception: The drawing keeps no trailing stroke.}\n", "")
+        let store = Store.of(ligature_registry()).rune("qsIt", IT)
+        let spec = store.rune("qsDay_qsIt", "$plain      exits: {baseline: {x: 1}}\n").spec()?
+        assert spec.rune("qsDay_qsIt")?.kern.inherits.lookup("sole") == .Some("sole")
+        let lost = store.rune("qsDay_qsIt", plain).issue("preserved outgoing join loses surface.exits.baseline")?
+        assert lost.path == "stances.sole.outgoing"
+    }
+}
+
+test "left conditions name the ligatures that end in their families" {
+    provide { std.sys.Host } {
+        let text = with_policy("  prefer:\n  - {stance: sole, when: {left: {family: qsIt}}}\n")
+        let spec = Store.of(ligature_registry()).rune("qsIt", text).rune("qsDay_qsIt", LIGATURE).spec()?
+        assert spec.rune("qsIt")?.first_left(.Prefer)?.family == ["qsIt", "qsDay_qsIt"]
+    }
+}
+
+test "a cosmetic record redraws a stance at its size" {
+    provide { std.sys.Host } {
+        let six: str = "\"#\", \"#\", \"#\", \"#\", \"#\", \"#\""
+        let spec = it("${IT}cosmetic:\n- {feature: ss06, stance: sole, bitmap: [$six]}\n").spec()?
+        assert extras_json(spec).contains("\"cosmetic\":{\"qsIt\":[{\"rune\":\"qsIt\",\"feature\":\"ss06\",\"stance\":\"sole\"")
+        assert !spec_bytes(spec)?.contains("ss06\",\"stance")
+        let capability = it("${IT}cosmetic:\n- {feature: ss04, stance: sole, bitmap: [$six]}\n")
+        assert capability.issue("is not a cosmetic set")?.path == "cosmetic[0].feature"
+        let taller = it("${IT}cosmetic:\n- {feature: ss06, stance: sole, bitmap: [$six, \"#\", \"#\", \"#\"]}\n")
+        assert taller.issue("a cosmetic drawing keeps its stance's size")?.path == "cosmetic[0].bitmap"
+    }
+}
+
+test "a YAML error is one issue at the parser's line" {
+    provide { std.sys.Host } {
+        let issue = it("rune: qsIt\n  bad: [\n").only_issue()?
+        assert issue.path == ""
+        assert issue.line == .Some(2)
+        assert issue.message == "mapping values are not allowed in this context"
+        assert issue.file == "runes/qsIt.yaml"
+    }
+}
+
+test "a key written twice is refused at its second line" {
+    provide { std.sys.Host } {
+        let issue = it(IT.replace("    motion: sole\n", "    motion: sole\n    motion: sole\n")).issue("already in this mapping")?
+        assert issue.message == "the key 'motion' is already in this mapping, at line 8"
+        assert issue.path == "stances.sole"
+        assert issue.line == .Some(9)
+        assert issue.reader
+    }
+}
+
+/// Checks that ·It with `old` written `new` is refused by the reader, at `line` and saying `message`.
+priv fn reader_refuses(old: str, new: str, line: i64, message: str) needs { std.sys.Fs, std.test.Asserts } fails { Unexpected } {
+    let issue = it(IT.replace(old, new)).only_issue()?
+    std.test.assert_msg(issue.reader && issue.file == "runes/qsIt.yaml", "the reader refuses the rune file")
+    std.test.assert_eq("the line", issue.line, Option<i64>.Some(line))
+    std.test.assert_eq_str("the message", issue.message, message)
+}
+
+test "what the two YAML versions read differently is refused at its line" {
+    provide { std.sys.Host } {
+        let exit: str = "baseline: {x: 1, unjoined: safe}"
+        reader_refuses(exit, "baseline: {x: 010, unjoined: safe}", 20, "the integer 010 has a leading zero: write it without leading zeros, or quoted if a string is meant")?
+        reader_refuses(exit, "baseline: {x: 18446744073709551616, unjoined: safe}", 20, "the integer 18446744073709551616 is outside the 64-bit range")?
+        reader_refuses(exit, "baseline: {x: !!int 1, unjoined: safe}", 20, "the tag !!int is not allowed: write the value without it")?
+        reader_refuses("rune: qsIt\n", "%YAML 1.2\n---\nrune: qsIt\n", 1, "the directive '%YAML 1.2' is not allowed: remove it")?
+    }
+}
+
+test "an expansion past the node budget is one issue" {
+    provide { std.sys.Host } {
+        let laughs: str = "${IT}x0: &x0 [x, x, x, x, x, x, x, x, x, x]\n"
+        for level in 1..9 {
+            let refs: Vec<str> = []
+            for _ in 0..10 { refs.push("*x${level - 1}") }
+            laughs.push("x$level: &x$level [${std.text.join(refs, ", ")}]\n")
+        }
+        let issue = it(laughs).only_issue()?
+        assert issue.message == "the document's aliases expand it past $MAX_NODES nodes"
+        assert issue.reader
+    }
+}
+
+test "scalars read by the YAML 1.2 core schema" {
+    provide { std.sys.Host } {
+        let yes = it(IT.replace("baseline: {x: 0}", "baseline: {x: 0, selectable: yes}")).issue("expected boolean")?
+        assert yes.path == "stances.sole.surface.entries.baseline.selectable"
+        assert yes.message == "expected boolean, got str ('yes')"
+        let exit: str = "baseline: {x: 1, unjoined: safe}"
+        let octal = it(IT.replace(exit, "baseline: {x: 0o12, unjoined: safe}")).spec()?.rune("qsIt")?.sole()?
+        assert octal.surface.exits.values_view()[0].x == 10
+        let underscored = it(IT.replace(exit, "baseline: {x: 1_0, unjoined: safe}"))
+        assert underscored.issue("expected integer")?.message == "expected integer, got str ('1_0')"
+        it(with_policy("  prefer:\n  - {stance: sole, when: {word: initial}, why: 2001-12-14}\n")).loads()?
+        let merged = it(IT.replace(exit, "baseline: {<<: {x: 1}, unjoined: safe}"))
+        assert merged.issue("unknown key '<<'")?.path.ends_with("exits.baseline.<<")
+    }
+}
+
+/// The refusal of a narrowing, or the empty text for one that is not refused.
+priv fn narrowing_refusal(store: Store, names: [str]) -> str needs { std.sys.Fs } fails { Unexpected } {
+    let spec = store.spec()?
+    try {
+        narrowed(move spec, NameSet.of(names))?
+        ""
+    } catch { SpecError { issues } => LoadError.Spec(issues).message() }
+}
+
+test "the switch narrows to exactly the named runes" {
+    provide { std.sys.Host } {
+        let store = Store.of(ligature_registry()).rune("qsIt", IT).rune("qsDay_qsIt", LIGATURE)
+        assert narrowing_refusal(store, [])? == "AMS_RUNES: names no runes"
+        assert narrowing_refusal(store, ["qsIt", "qsNope"])? == "AMS_RUNES: names runes the store does not hold: qsNope"
+        assert narrowing_refusal(store, ["qsDay_qsIt"])? == "AMS_RUNES: names ligatures without every component they name: qsDay_qsIt"
+        let small = narrowed(store.spec()?, NameSet.of(["qsIt"]))?
+        assert small.narrowed
+        assert small.runes.len() == 1 && small.runes.contains("qsIt")
+        assert !narrowed(it(IT).spec()?, NameSet.of(["qsIt"]))?.narrowed
+        assert switch_runes(" qsMay,, qsIt ,qsMay").names == ["qsIt", "qsMay"]
+    }
+}
+
+test "a file the reader refuses is one issue and the others still load" {
+    provide { std.sys.Host } {
+        let store = it(IT.replace("motion: sole", "motion: pole")).rune("qsMay", "rune: qsMay\n  bad: [\n")
+        let unread: u64 = 0
+        for issue in store.issues()? {
+            if issue.file == "runes/qsMay.yaml" && issue.path.is_empty() { unread += 1 }
+            assert !issue.message.contains("must be a YAML mapping")
+        }
+        assert unread == 1
+        assert !store.issue("not in the ductus")?.path.is_empty()
+    }
+}
+
+test "a ligature of more than two letters is refused" {
+    provide { std.sys.Host } {
+        let store = Store.of("$REGISTRY  qsDay_qsIt: {sequence: [qsDay, qsIt, qsIt]}\n").rune("qsIt", IT)
+        let issue = store.rune("qsDay_qsIt", LIGATURE.replace("[qsDay, qsIt]", "[qsDay, qsIt, qsIt]")).issue("do not support")?
+        assert issue.path == "sequence"
+        assert issue.line == .Some(2)
+        assert issue.message == "a ligature of 3 letters: the tables do not support one of more than two yet"
+        assert issue.file == "runes/qsDay_qsIt.yaml"
+        Store.of(ligature_registry()).rune("qsIt", IT).rune("qsDay_qsIt", LIGATURE).loads()?
+    }
+}
+
+/// ·It with one resolve, beside a ·May whose policy holds a prefer `keep-low` and a contract `pull-back`.
+priv fn resolving(against: str, pick: str) -> Store {
+    let records: str = "policy:\n  prefer:\n  - {id: keep-low, cell: {exit: baseline}}\n  contract:\n  - {id: pull-back, exit: baseline, by: 1, when: {right: {family: qsDay}}}\n"
+    it(with_policy("  resolve:\n  - against: $against\n    pick: $pick\n    why: tie.\n")).rune("qsMay", "${may()}$records")
+}
+
+test "a resolve's pick names a cell" {
+    provide { std.sys.Host } {
+        let low: str = "{rune: qsMay, id: keep-low}"
+        let spec = resolving(low, "{stance: sole, entry: none, exit: baseline}").spec()?
+        assert spec.rune("qsIt")?.policy.records(.Resolve).len() == 1
+        for (pick, path, message) in [
+            ("{exits: baseline}", "policy.resolve[0].pick.exits", "unknown key 'exits' (closed vocabulary; expected one of ['entry', 'exit', 'stance'])"),
+            ("{}", "policy.resolve[0].pick", "must have at least 1 keys"),
+            ("{exit: }", "policy.resolve[0].pick.exit", "must be one of ['baseline', 'x-height', 'y6', 'top', 'none'], got None"),
+        ] {
+            let issue = resolving(low, pick).only_issue()?
+            std.test.assert_eq_str(pick, issue.path, path)
+            std.test.assert_eq_str(pick, issue.message, message)
+            assert issue.file == "runes/qsIt.yaml" && issue.line.is_some()
+        }
+    }
+}
+
+/// ·May of the stances `loop` and `flat` and ·It of `sole`, each with a prefer `low`, and a resolve against the other's: ·May's where `held` says so, over a window whose first letter `when` reads the right of.
+priv fn picking(held: str, when: str, stance: str) -> Store fails { Unexpected } {
+    let prefer: str = "policy:\n  prefer:\n  - {id: low, cell: {exit: baseline}}\n"
+    let loop_ = may().replace("stances:\n  sole:", "stances:\n  loop:")
+    let at = loop_.find("  loop:") catch { std.NotFound { .. } => fail Unexpected { what: "no stance loop" } }
+    let flat = loop_[at..].clone().replace("  loop:", "  flat:")
+    let first: str = "$IT$prefer"
+    let second: str = "$loop_$flat$prefer  order: [loop, flat]\n"
+    let other: str = if held == "qsIt" { "qsMay" } else { "qsIt" }
+    let resolve: str = "  resolve:\n  - {against: {rune: $other, id: low}, ${when}pick: {stance: $stance}, why: tie.}\n"
+    if held == "qsIt" { first.push(resolve) } else { second.push(resolve) }
+    it(first).rune("qsMay", second)
+}
+
+test "a resolve's pick is a stance of the first letter" {
+    provide { std.sys.Host } {
+        let of_may: str = "qsMay, whose stances are ['loop', 'flat']"
+        let of_it: str = "qsIt, whose stances are ['sole']"
+        // The file that holds the resolve, its `when:`, and the letters its `pick:` may be a cell of, as the message lists them.
+        for (held, when, letters) in [
+            ("qsMay", "when: {right: {family: qsIt}}, ", of_may.clone()),
+            ("qsMay", "when: {right: {family: qsMay}}, ", of_it.clone()),
+            ("qsIt", "when: {right: {family: qsMay}}, ", of_it.clone()),
+            ("qsIt", "when: {right: {family: qsIt}}, ", of_may.clone()),
+            ("qsIt", "when: {right: {except: [{family: qsMay}]}}, ", of_may.clone()),
+            ("qsIt", "when: {right: {except: [{family: qsIt}]}}, ", of_it.clone()),
+            ("qsIt", "when: {right: {family: [qsMay, qsIt]}}, ", "$of_it; nor of $of_may"),
+            ("qsIt", "", "$of_it; nor of $of_may"),
+            ("qsMay", "when: {right: {class: can-enter-at-baseline}}, ", "$of_may; nor of $of_it"),
+        ] {
+            for (stance, of) in [("flat", of_may.clone()), ("sole", of_it.clone()), ("half", "no letter")] {
+                let store = picking(held, when, stance)?
+                if letters.contains(of) {
+                    store.loads()?
+                    continue
+                }
+                let issue = store.only_issue()?
+                std.test.assert_eq_str("$held $when", issue.path, "policy.resolve[0].pick.stance")
+                std.test.assert_eq_str("$held $when", issue.message, "stance '$stance' is no stance of $letters: a pick: is the cell of the first of the two letters")
+            }
+        }
+    }
+}
+
+test "a resolve names a prefer by its id" {
+    provide { std.sys.Host } {
+        let pick: str = "{exit: baseline}"
+        assert resolving("{rune: qsMay}", pick).issue("missing required key 'id'")?.path == "policy.resolve[0].against.id"
+        let contract = resolving("{rune: qsMay, id: pull-back}", pick).issue("names qsMay's contract")?
+        assert contract.path == "policy.resolve[0].against.id"
+        assert contract.message == "resolve's against: names qsMay's contract record 'pull-back', and a resolve settles only a conflict between two prefers: name the prefer that conflicts"
+        assert resolving("{rune: qsMay, id: keep-lower}", pick).issue("has no record with id 'keep-lower'")?.path == "policy.resolve[0]"
+    }
+}
+
+/// What a chain ended early does to a record or an exception that never applies as written, or that already applies.
+priv fn ended_chain(what: str, applies: bool) -> str {
+    if applies { return "$what already applies whatever letter comes next, so ending its chain there changes nothing" }
+    "as written $what never applies, and with its chain ended there it applies whatever letter comes next"
+}
+
+test "a record decided by two letters takes one then" {
+    provide { std.sys.Host } {
+        for (owner, path, text) in [
+            ("an extend", "policy.extend[0].when.right", with_policy("  extend:\n  - {exit: baseline, by: 1, WHEN}\n")),
+            ("a contract", "policy.contract[0].when.right", with_policy("  contract:\n  - {exit: baseline, by: 1, WHEN}\n")),
+            ("a pad_left", "policy.pad_left[0].when.right", with_policy("  pad_left:\n  - {by: 1, WHEN}\n")),
+            ("an unlock", "stances.sole.surface.unlocks[0].when.right", with_unlock("{feature: ss04, exit: x-height, WHEN}")),
+        ] {
+            for carried in [false, true] {
+                for hops in 1..3 {
+                    let node = if carried { "{family: qsDay, except: [${chain(hops)}]}" } else { chain(hops) }
+                    let store = it(text.replace("WHEN", "when: {right: $node}"))
+                    if hops == 1 {
+                        store.loads()?
+                        continue
+                    }
+                    let issue = store.issue("only one letter past")?
+                    let effect = if carried { ended_chain("the exception", owner != "an unlock") } else { ended_chain("the record", owner == "an unlock") }
+                    std.test.assert_eq_str(owner, issue.path, path)
+                    std.test.assert_eq_str(owner, issue.message, "$owner is decided by the two letters that follow, so its right-side then: chain may reach only one letter past the immediate right neighbor, counting hops carried by except: entries: end the chain there; $effect")
+                }
+            }
+        }
+    }
+}
+
+// The letter before offers its join after a check that sees one letter past this rune, so an unlock that check depends on reads no further.
+test "an unlock the letter before depends on takes no then" {
+    provide { std.sys.Host } {
+        let hop: str = "{family: qsDay, then: {family: qsIt}}"
+        let carried: str = "{family: qsDay, except: [{family: qsDay, then: {family: qsIt}}]}"
+        let two_hops: str = "{family: qsDay, then: {family: qsDay, then: {family: qsIt}}}"
+        let path: str = "stances.sole.surface.unlocks[0].when.right"
+        let entry: str = "an entry unlock must be decidable one position to the left of the rune it opens, because the letter before offers the join and sees only one letter past this rune, so right.then is forbidden on it: name only the next letter here, and have the letter before stand down with a prefer, which may read further"
+        let pairing: str = "this pairing unlock is the stance's only way to take baseline without a further unlock or join, so it must be decidable one position to the left, and right.then is forbidden on it: allow baseline with exit: none, or name only the next letter here"
+        let both_joined: str = "pairing: {entry: baseline, exit: baseline}"
+        let never_joined: str = "{entry: baseline, exit: baseline}"
+        let never_alone: str = "{entry: baseline, exit: none}"
+        for (rows, grant, message) in [
+            ("", "entry: x-height", entry),
+            ("      pairings: {never: [$never_joined, $never_alone]}\n", both_joined.clone(), pairing.clone()),
+            ("      pairings: {never: [$never_joined, $never_alone]}\n", "pairing: {entry: baseline, exit: none}", pairing.clone()),
+            ("      pairings: {only: [{entry: none, exit: none}]}\n", both_joined.clone(), pairing.clone()),
+            ("      pairings: {never: [$never_joined]}\n      require: [exit]\n", both_joined.clone(), pairing.clone()),
+        ] {
+            let unlock: str = "$IT$rows      unlocks:\n      - {feature: ss04, $grant, when: {right: RIGHT}}\n"
+            for right in [hop.clone(), carried.clone(), two_hops.clone()] { check_refused(unlock.replace("RIGHT", right), path, message)? }
+            it(unlock.replace("RIGHT", "{family: qsDay}")).loads()?
+        }
+        for (rows, grant) in [
+            ("", "exit: x-height"),
+            ("      pairings: {never: [$never_joined]}\n", both_joined.clone()),
+            ("      pairings: {only: [$never_alone, {entry: none, exit: none}]}\n", both_joined.clone()),
+            ("      pairings: {never: [{entry: none, exit: baseline}]}\n", "pairing: {entry: none, exit: baseline}"),
+        ] {
+            let unlock: str = "$IT$rows      unlocks:\n      - {feature: ss04, $grant, when: {right: RIGHT}}\n"
+            it(unlock.replace("RIGHT", hop)).loads()?
+            it(unlock.replace("RIGHT", carried)).loads()?
+            assert it(unlock.replace("RIGHT", two_hops)).issue("only one letter past")?.path == path
+        }
+    }
+}
+
+test "each chain past the second letter has its own sentence" {
+    provide { std.sys.Host } {
+        let long: str = "then: {family: qsDay, then: {family: qsIt}}"
+        let deeper: str = "the exception to the exception"
+        for (right, extended, unlocked) in [
+            (
+                "{family: qsDay, $long, except: [{family: qsDay, $long}]}",
+                "${ended_chain("the record", false)}; ${ended_chain("the exception", true)}",
+                "${ended_chain("the record", true)}; ${ended_chain("the exception", false)}",
+            ),
+            (
+                "{family: qsDay, except: [{family: qsDay, except: [{family: qsDay, $long}]}]}",
+                ended_chain(deeper, false),
+                ended_chain(deeper, true),
+            ),
+        ] {
+            let extend = it(with_policy("  extend:\n  - {exit: baseline, by: 1, when: {right: $right}}\n")).issue("only one letter past")?
+            assert extend.message.ends_with("end the chain there; $extended")
+            let unlock = it(with_unlock("{feature: ss04, exit: x-height, when: {right: $right}}")).issue("only one letter past")?
+            assert unlock.message.ends_with("end the chain there; $unlocked")
+        }
+    }
+}
+
+/// ·It with one contract that reads its left.
+priv fn reading_left(left: str) -> str {
+    with_policy("  contract:\n  - entry: baseline\n    by: 1\n    when:\n      left:\n$left")
+}
+
+/// That ·It, beside a ·Day of two stances and a ·May of one.
+priv fn after_the_left(left: str) -> Store fails { Unexpected } {
+    let full = day().replace("stances:\n  sole:", "stances:\n  full:")
+    let at = full.find("  full:") catch { std.NotFound { .. } => fail Unexpected { what: "no stance full" } }
+    let half = full[at..].clone().replace("  full:", "  half:")
+    it(reading_left(left)).rune("qsDay", "$full$half").rune("qsMay", may())
+}
+
+test "a left condition's stance is one its letters have" {
+    provide { std.sys.Host } {
+        for left in [
+            "        family: qsDay\n        stance: half\n",
+            "        class: can-enter-at-baseline\n        stance: half\n",
+            "        stance: half\n",
+            "        family: [qsDay, qsMay]\n        except:\n        - {family: qsDay, stance: half}\n",
+            "        family: qsDay\n        except:\n        - {stance: half}\n",
+            "        family: [qsDay, qsMay]\n        except:\n        - {stance: half}\n",
+        ] {
+            after_the_left(left)?.loads()?
+        }
+        let of_day: str = "qsDay, whose stances are ['full', 'half']"
+        for (left, at, line, message) in [
+            ("        family: qsDay\n        stance: hlf\n", "stance", "        stance: hlf", "stance 'hlf' is no stance of $of_day"),
+            ("        family: [qsDay, qsMay, qsIt]\n        stance: half\n", "stance", "        stance: half", "stance 'half' is no stance of qsMay, whose stances are ['sole']; nor of qsIt, whose stances are ['sole']"),
+            ("        class: can-enter-at-baseline\n        stance: hlf\n", "stance", "        stance: hlf", "stance 'hlf' is no stance of any letter in can-enter-at-baseline"),
+            ("        stance: hlf\n", "stance", "        stance: hlf", "stance 'hlf' is no stance of any letter"),
+            ("        family: qsDay\n        except:\n        - {stance: sole}\n", "except[0].stance", "        - {stance: sole}", "stance 'sole' is no stance of $of_day"),
+            ("        family: [qsDay, qsMay]\n        except:\n        - {stance: hlf}\n", "except[0].stance", "        - {stance: hlf}", "stance 'hlf' is no stance of $of_day; nor of qsMay, whose stances are ['sole']"),
+        ] {
+            let issue = after_the_left(left)?.only_issue()?
+            std.test.assert_eq_str(left, issue.path, "policy.contract[0].when.left.$at")
+            std.test.assert_eq_str(left, issue.message, message)
+            std.test.assert_eq(left, issue.line, line_of(reading_left(left), line)?)
+        }
+    }
+}
+
+/// ·It with a contract after `left`, beside ·Day, ·Utter and their ligature of the stances `full` and `half`.
+priv fn after_a_ligature(left: str) -> Store fails { Unexpected } {
+    let utter = IT.replace("qsIt", "qsUtter").replace("0xE670", "0xE67A")
+    let full = IT.replace("rune: qsIt", "rune: qsDay_qsUtter").replace("codepoint: 0xE670", "sequence: [qsDay, qsUtter]").replace("stances:\n  sole:", "stances:\n  full:\n    outgoing: {stance: sole}")
+    let at = full.find("  full:") catch { std.NotFound { .. } => fail Unexpected { what: "no stance full" } }
+    let half = full[at..].clone().replace("  full:", "  half:")
+    let ligature: str = "$full${half}policy:\n  order: [full, half]\n"
+    let registry = REGISTRY.replace("  qsMay:", "  qsUtter: {codepoint: 0xE67A}\n  qsDay_qsUtter: {sequence: [qsDay, qsUtter]}\n  qsMay:")
+    let text = with_policy("  contract:\n  - {entry: baseline, by: 1, when: {left: $left}}\n")
+    Store.of(registry).rune("qsIt", text).rune("qsDay", day()).rune("qsUtter", utter).rune("qsDay_qsUtter", ligature)
+}
+
+test "a left family stands for the ligatures that end in it" {
+    provide { std.sys.Host } {
+        for left in [
+            "{family: qsDay_qsUtter, stance: half}",
+            "{family: qsUtter, stance: half}",
+            "{family: qsUtter, except: [{stance: half}]}",
+            "{family: qsUtter, except: [{family: qsDay_qsUtter, stance: half}]}",
+        ] {
+            after_a_ligature(left)?.loads()?
+        }
+        let spec = after_a_ligature("{family: qsUtter, stance: half}")?.spec()?
+        assert spec.rune("qsIt")?.first_left(.Contract)?.family == ["qsUtter", "qsDay_qsUtter"]
+        for (left, at, message) in [
+            ("{family: qsUtter, except: [{family: qsUtter, stance: half}]}", "except[0].stance", "stance 'half' is no stance of qsUtter, whose stances are ['sole']; qsDay_qsUtter has it, and family: names a ligature only by its own name"),
+            ("{family: qsUtter, stance: hlf}", "stance", "stance 'hlf' is no stance of qsUtter, whose stances are ['sole']"),
+            ("{family: qsUtter, except: [{stance: hlf}]}", "except[0].stance", "stance 'hlf' is no stance of qsUtter, whose stances are ['sole']"),
+        ] {
+            let issue = after_a_ligature(left)?.issue("is no stance of qsUtter")?
+            std.test.assert_eq_str(left, issue.path, "policy.contract[0].when.left.$at")
+            std.test.assert_eq_str(left, issue.message, message)
+        }
+    }
+}
+
+test "every place a left condition stands has its stance checked" {
+    provide { std.sys.Host } {
+        let scoped = IT.replace("baseline: {x: 0}", "baseline: {x: 0, from: [{family: qsIt, stance: half}]}")
+        assert it(scoped).issue("is no stance of qsIt")?.path == "stances.sole.surface.entries.baseline.from[0].stance"
+        let unlock = with_unlock("{feature: ss04, exit: x-height, when: {left: {family: qsIt, stance: half}}}")
+        assert it(unlock).issue("is no stance of qsIt")?.path == "stances.sole.surface.unlocks[0].when.left.stance"
+        // A family the store holds no rune of is passed over, as in a store of a few runes.
+        it(unlock.replace("family: qsIt", "family: qsDay")).loads()?
+    }
+}
+
+test "an except on the right names letters and no stance" {
+    provide { std.sys.Host } {
+        let refuse = with_policy("  refuse:\n  - when:\n      right:\n        family: qsDay\n        except:\n        - ATOM\n")
+        let toward = IT.replace("unjoined: safe}", "unjoined: safe, toward: [{family: qsDay, except: [ATOM]}]}")
+        it(refuse.replace("ATOM", "{family: qsDay}")).loads()?
+        it(toward.replace("ATOM", "{class: can-enter-at-baseline}")).loads()?
+        let message: str = "unknown key 'stance' (closed vocabulary; expected one of ['class', 'family'])"
+        check_refused(refuse.replace("ATOM", "{family: qsDay, stance: half}"), "policy.refuse[0].when.right.except[0].stance", message)?
+        check_refused(toward.replace("ATOM", "{family: qsDay, stance: half}"), "stances.sole.surface.exits.baseline.toward[0].except[0].stance", message)?
+    }
+}
+
+test "a code point is one entry's" {
+    provide { std.sys.Host } {
+        for (repeated, message) in [
+            ("qsMay: {codepoint: 0xE653}", "code point 0xE653 is already qsDay's; give qsMay its own"),
+            ("qsMay: {codepoint: 0x20}", "code point 0x0020 is already space's; give qsMay its own"),
+        ] {
+            let registry = REGISTRY.replace("qsMay: {codepoint: 0xE665}", repeated)
+            let issue = Store.of(registry).rune("qsIt", IT).only_issue()?
+            assert issue.path == "families.qsMay.codepoint"
+            std.test.assert_eq_str(repeated, issue.message, message)
+            assert issue.line == line_of(registry, "  $repeated")?
+        }
+    }
+}
+
+test "a whole store holds a file for every family" {
+    provide { std.sys.Host } {
+        // The name a rune file has to end in, `.yaml`, is what ·May's lacks.
+        let store = it(IT).rune("qsDay", day()).file("runes/qsMay.yml", "rune: qsMay\n")
+        store.loads()?
+        store.whole = true
+        let issue = store.only_issue()?
+        assert issue.path == "families.qsMay"
+        assert issue.file == "script.yaml"
+        assert issue.line == line_of(REGISTRY, "  qsMay: {codepoint: 0xE665}")?
+        assert issue.message == "qsMay has no rune file: runes holds no qsMay.yaml. Add the file, or take qsMay out of the registry"
+        store.rune("qsMay", may()).loads()?
+    }
+}
+
+test "a prefer names what it favors" {
+    provide { std.sys.Host } {
+        check_refused(
+            with_policy("  prefer:\n  - {when: {right: {family: qsDay}}}\n"),
+            "policy.prefer[0]",
+            "a prefer favors a stance: or a cell:, and this one names neither, so it would favor nothing: say which it favors, or delete it",
+        )?
+        it(with_policy("  prefer:\n  - {stance: sole}\n")).loads()?
+    }
+}
+
+test "a contract's by stands alone" {
+    provide { std.sys.Host } {
+        let sibling = IT.replace("    surface:", "    bitmaps:\n      short: {bitmap: [\" \", \"#\", \"#\", \"#\", \"#\", \"#\"]}\n    surface:")
+        let contract: str = "${sibling}policy:\n  contract:\n  - {exit: baseline, KEYS, when: {right: {family: qsDay}}}\n"
+        for keys in ["by: 1", "trim: 1", "bind: short", "bind: short, trim: 1"] { it(contract.replace("KEYS", keys)).loads()? }
+        let path: str = "policy.contract[0].by"
+        let ignored: str = "when it has one, so this by: is ignored: delete it, or keep it alone"
+        check_refused(contract.replace("KEYS", "by: 1, trim: 1"), path, "a contract takes its shape from trim: $ignored")?
+        check_refused(contract.replace("KEYS", "by: 1, trim: 1, bind: short"), path, "a contract takes its shape from bind: and trim: $ignored")?
+    }
+}
+
+test "an extend's ok holds its own by" {
+    provide { std.sys.Host } {
+        let extend = with_policy("  extend:\n  - {exit: baseline, by: 2, ok: OK, when: {right: {family: qsDay}}}\n")
+        it(extend.replace("OK", "[2, 2]")).loads()?
+        it(extend.replace("OK", "[0, 3]")).loads()?
+        let path: str = "policy.extend[0].ok"
+        check_refused(extend.replace("OK", "[3, 1]"), path, "ok: [3, 1] runs backwards and accepts no extension: write the smaller number first")?
+        check_refused(extend.replace("OK", "[0, 1]"), path, "ok: [0, 1] leaves out this record's own by: 2, the extension it adds: widen the range or change the by:")?
+    }
+}
+
+priv fn twice(kind: str, first: str, second: str) -> str { with_policy("  $kind:\n  - $first\n  - $second\n") }
+
+test "a record written twice is refused" {
+    provide { std.sys.Host } {
+        let after: str = "when: {right: {family: qsDay}}"
+        let listed: str = "when: {right: {family: [qsDay]}}"
+        let prefer: str = "{stance: sole, $after}"
+        let extend: str = "{exit: baseline, by: 1, $after}"
+        for (text, path, first) in [
+            (twice("refuse", "{$after}", "{$after}"), "policy.refuse[1]", "policy.refuse[0]"),
+            (twice("refuse", "{$after}", "{id: no-day, $after, why: It is ugly.}"), "policy.refuse[1]", "policy.refuse[0]"),
+            (twice("prefer", prefer, prefer), "policy.prefer[1]", "policy.prefer[0]"),
+            (twice("extend", extend, "{exit: baseline, by: 1, $after, why: Again.}"), "policy.extend[1]", "policy.extend[0]"),
+            ("${IT}kern:\n- {right: {family: qsDay}, by: -1}\n- {right: {family: qsDay}, by: -1}\n", "kern[1]", "kern[0]"),
+            (
+                with_unlock("{feature: ss04, exit: x-height}\n      - {feature: ss04, exit: x-height, why: Both.}"),
+                "stances.sole.surface.unlocks[1]",
+                "stances.sole.surface.unlocks[0]",
+            ),
+        ] {
+            check_refused(text, path, "$path repeats $first and changes nothing; delete one of the two")?
+        }
+        for (kind, first, second) in [
+            ("refuse", "{$after}", "{$listed}"),
+            ("prefer", prefer.clone(), "{stance: sole, mode: yields-to-joins, $after}"),
+            ("extend", extend.clone(), "{exit: baseline, by: 1, ok: [1, 1], $listed}"),
+            ("extend", extend.clone(), "{exit: baseline, by: 1, $listed}"),
+            (
+                "extend",
+                "{exit: baseline, by: 1, when: {right: {except: [{family: qsDay}]}}}",
+                "{exit: baseline, by: 1, when: {right: {except: [{family: [qsDay]}]}}}",
+            ),
+        ] {
+            let issue = it(twice(kind, first, second)).only_issue()?
+            assert issue.path == "policy.$kind[1]"
+            assert issue.message.contains("[1] repeats policy.")
+        }
+        it(twice("refuse", "{$after}", "{exit: baseline, $after}")).loads()?
+        it(twice("prefer", prefer, "{stance: sole, mode: absolute, $after, why: Always.}")).loads()?
+        // The kern editor checks a save that repeats a hand-written list, then drops the repeat.
+        it("${IT}kern:\n- {right: {family: [qsIt]}, by: -1}\n- {right: {family: qsIt}, by: -1}\n").loads()?
+    }
+}
+
+test "a boundary stands beside no letter" {
+    provide { std.sys.Host } {
+        let refuse = with_policy("  refuse:\n  - when: {SIDE}\n")
+        it(refuse.replace("SIDE", "left: {is: boundary}")).loads()?
+        for (side, key, boundary, name) in [
+            ("left: {is: boundary, family: qsDay}", "left.family", "boundary", "family"),
+            ("left: {is: namer-dot, class: can-enter-at-baseline}", "left.class", "namer-dot", "class"),
+            ("left: {is: boundary, joined_at: none}", "left.joined_at", "boundary", "joined_at"),
+            ("left: {is: boundary, stroke: diagonal}", "left.stroke", "boundary", "stroke"),
+            ("right: {is: boundary, stroke: diagonal}", "right.stroke", "boundary", "stroke"),
+        ] {
+            check_refused(
+                refuse.replace("SIDE", side),
+                "policy.refuse[0].when.$key",
+                "is: $boundary matches a boundary and $name: only a letter, and no neighbor is both, so this condition matches nothing: keep one of the two",
+            )?
+        }
+    }
+}
+
+// Past a boundary every further hop reads as the end of the text, so a `then:` stands beside no `is:`, wherever in a right condition the two are; an `is:` at the end of a letter's chain stands.
+test "a then stands beside no boundary" {
+    provide { std.sys.Host } {
+        let message: str = "a then: beside is: can never see a letter, because past a boundary every further hop reads as the end of the text, whatever letters follow: drop the then:, or the is:"
+        let prefer = with_policy("  prefer:\n  - {stance: sole, when: {right: {RIGHT}}}\n")
+        let right: str = "policy.prefer[0].when.right"
+        for boundary in ["boundary", "namer-dot"] {
+            let beside: str = "is: $boundary, then: {family: qsDay}"
+            check_refused(prefer.replace("RIGHT", beside), "${right}.then", message)?
+            check_refused(prefer.replace("RIGHT", "is: $boundary, then: {is: boundary}"), "${right}.then", message)?
+            check_refused(prefer.replace("RIGHT", "family: qsDay, then: {$beside}"), "${right}.then.then", message)?
+            check_refused(prefer.replace("RIGHT", "except: [{family: qsDay}, {$beside}]"), "${right}.except[1].then", message)?
+            check_refused(with_policy("  extend:\n  - {exit: baseline, by: 1, when: {right: {$beside}}}\n"), "policy.extend[0].when.right.then", message)?
+            check_refused(with_unlock("{feature: ss04, exit: x-height, when: {right: {$beside}}}"), "stances.sole.surface.unlocks[0].when.right.then", message)?
+            for allowed in [
+                "is: $boundary",
+                "family: qsDay, then: {is: $boundary}",
+                "family: qsDay, then: {family: qsDay, then: {is: $boundary}}",
+                "family: qsDay, except: [{family: qsDay, then: {is: $boundary}}]",
+                "except: [{is: $boundary}], then: {family: qsDay}",
+            ] {
+                it(prefer.replace("RIGHT", allowed)).loads()?
+            }
+        }
+    }
+}
+
+test "a joined_x needs its joined" {
+    provide { std.sys.Host } {
+        check_refused(
+            IT.replace("baseline: {x: 0}", "baseline: {x: 0, joined_x: 1}"),
+            "stances.sole.surface.entries.baseline.joined_x",
+            "joined_x: is the anchor's column in the drawing joined: names, and this row has no joined:, so nothing reads it: add the joined: or delete this",
+        )?
+    }
+}
+
+/// ·It with a rune-local group `vetoes`, beside ·Day.
+priv fn vetoing(parts: str) -> Store { it(with_policy("  groups:\n    vetoes: {$parts}\n")).rune("qsDay", day()) }
+
+test "a minus takes out letters the union has and leaves some" {
+    provide { std.sys.Host } {
+        let spec = vetoing("union: [{class: can-enter-at-baseline}], minus: [{family: qsDay}]").spec()?
+        assert spec.rune("qsIt")?.policy.groups.lookup("vetoes") == .Some(NameSet.of(["qsIt"]))
+        for (parts, path, message) in [
+            ("union: [{family: qsIt}], minus: [{family: qsDay}]", "minus[0].family", "qsDay is not in this group's union:, so taking it out changes nothing: delete it here"),
+            ("union: [{family: qsMay}], minus: [{class: can-enter-at-baseline}]", "minus[0].class", "no letter in can-enter-at-baseline is in this group's union:, so taking the class out changes nothing: delete it here"),
+            ("union: [{family: qsIt}], minus: [{class: can-enter-at-baseline}]", "minus", "this minus: takes every letter out of vetoes, so a condition that names the group matches nothing"),
+            ("minus: [{family: qsDay}]", "union", "missing required key 'union'"),
+        ] {
+            let issue = vetoing(parts).only_issue()?
+            std.test.assert_eq_str(parts, issue.path, "policy.groups.vetoes.$path")
+            std.test.assert_eq_str(parts, issue.message, message)
+        }
+        // ·May has no rune in the store, so whether a class holds it is unknown.
+        vetoing("union: [{class: can-enter-at-baseline}], minus: [{family: qsMay}]").loads()?
+    }
+}
+
+test "every row of a drawing is one width" {
+    provide { std.sys.Host } {
+        let bowl = IT.replace("    - \"#\"\n", "    - \"# \"\n")
+        let ragged: str = "[\"#\", \"# \", \"# \", \"# \", \"# \", \"# \"]"
+        for (text, path) in [
+            (replaced_once(bowl, "    - \"# \"\n", "    - \"#\"\n")?, "stances.sole.bitmap[0]"),
+            ("${bowl}mono:\n  bitmap: $ragged\n", "mono.bitmap[0]"),
+            (bowl.replace("    surface:", "    bitmaps:\n      short: {bitmap: $ragged}\n    surface:"), "stances.sole.bitmaps.short.bitmap[0]"),
+            ("${bowl}cosmetic:\n- {feature: ss06, stance: sole, bitmap: $ragged}\n", "cosmetic[0].bitmap[0]"),
+        ] {
+            check_refused(text, path, "row '#' is 1 wide, where most rows of this drawing are 2 wide: every row takes the drawing's whole width, blanks included")?
+        }
+    }
+}
+
+// A ligature's resolve that rules out, on its right, the rune it is against only ever narrows the cell of the letter before the ligature, so the ligature's inherited joins do not depend on it. An exception that asks for more than a letter's name rules nothing out.
+test "a ligature's resolve may read its left where it settles the letter before" {
+    provide { std.sys.Host } {
+        let plain = LIGATURE.replace("    outgoing: {exception: The drawing keeps no trailing stroke.}\n", "")
+        let resolve: str = "$plain      exits: {baseline: {x: 1}}\npolicy:\n  resolve:\n  - against: {rune: qsMay, id: low}\n    pick: {exit: none}\n    why: A reason.\n    when: {left: {family: qsMay}, right: RIGHT}\n"
+        let store = Store.of(ligature_registry()).rune("qsIt", IT).rune("qsMay", "${may()}policy:\n  prefer:\n  - {id: low, cell: {exit: baseline}}\n")
+        for right in ["{family: qsIt}", "{except: [{family: qsMay}]}", "{except: [{class: can-enter-at-baseline}]}"] {
+            store.rune("qsDay_qsIt", resolve.replace("RIGHT", right)).loads()?
+        }
+        for right in ["{family: qsMay}", "{except: [{family: qsIt}]}", "{except: [{family: qsMay, then: {family: qsIt}}]}"] {
+            let issue = store.rune("qsDay_qsIt", resolve.replace("RIGHT", right)).only_issue()?
+            std.test.assert_eq_str(right, issue.path, "policy.resolve[0]")
+            std.test.assert_msg(issue.message.starts_with("this record can change where qsDay_qsIt.sole joins the next letter"), right)
+        }
+    }
+}

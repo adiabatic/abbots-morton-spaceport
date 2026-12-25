@@ -1,4 +1,4 @@
-"""How the pipeline runs the two subcommands of `ams-build` that start kernels and replace a build's files: `build_exec.follow`, which runs either to its end, `table_build_exec` over `build-tables` and `run_build_exec` over `run`. In most of these tests a shell script stands in for the binary, so what they hold is this side of the boundary: the lines handed on as they come, the message of a run that fails, a run that is stopped and one that has to be killed, the answers taken and the ones refused, and the widths the requests ask for. `TestTheRealBinaries` runs whole builds of the mini fixture. The rest of the binary's side is its own tests' (`engine/build-rs/tests/run_build.rs`, `engine/build-rs/tests/table_build.rs`); `engine/test_run_build_green.py` holds what `run_build.full_run` does with an answer."""
+"""How the pipeline runs the two subcommands of `ams-build` that start kernels and replace a build's files: `build_exec.follow`, which runs either to its end, `table_build_exec` over `build-tables` and `run_build_exec` over `run`. In most of these tests a shell script stands in for the binary, so what they hold is this side of the boundary: the lines handed on as they come, the message of a run that fails, a run that is stopped and one that has to be killed, the answers taken and the ones refused, and the widths the requests ask for. `TestTheRealBinaries` runs whole builds of the mini fixture. The rest of the binary's side is its own tests' (`engine/build-blood/run_build_tests.blood`, `run_trial_tests.blood` and `run_whole_tests.blood`, and `engine/build-blood/table_build_tests.blood` and `table_command_tests.blood`); `engine/test_run_build_green.py` holds what `run_build.full_run` does with an answer."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def stand_in(monkeypatch, tmp_path):
     """Puts a shell script in the binary's place, whose text each call replaces."""
     path = tmp_path / "ams-build"
     monkeypatch.setattr(build_exec, "BINARY", path)
-    # Another worker's build of the binary itself holds the real one, for as long as cargo takes.
+    # Another worker's build of the binary itself holds the real one, for as long as the compiler takes.
     monkeypatch.setattr(build_exec, "LOCK_PATH", tmp_path / "relink.lock")
 
     def put(script: str) -> None:
@@ -554,7 +554,7 @@ def _files(directory: Path) -> dict[str, bytes]:
 
 
 class TestTheRealBinaries:
-    """Builds of the mini fixture by the real binaries, from the request a bare run writes (`run_build.run_request`), which the crate's own tests run over a stand-in for the kernel."""
+    """Builds of the mini fixture by the real binaries, from the request a bare run writes (`run_build.run_request`), which the build package's own tests run over a stand-in for the kernel."""
 
     @pytest.fixture(scope="class")
     def builds(self, tmp_path_factory):

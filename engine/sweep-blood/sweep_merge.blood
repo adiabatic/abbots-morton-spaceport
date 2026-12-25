@@ -1,0 +1,469 @@
+// What the units of `sweep-run` answer, merged: each configuration's units in unit order, then the configurations in the request's order, the summary file and the answer. So neither depends on how many units ran at once or on the order they ended in.
+//
+// Every sum of counts is checked. One that passes 64 bits, or a summary's that passes 63, fails the run with the unit and the field it names.
+//
+// **The summary file** is an indented JSON object: `font`, `sequences`, `shaping_runs`, `divergences`, `divergences_by_kind`, `pass` and `notes`, the comparison modes that the units used. Every configuration of an exhaustive sweep is counted as sweeping the same texts, so `sequences` is the first one's; in the targeted mode it is the sum.
+//
+// **The answer** is one line of JSON. `summary` is the summary file's `sequences`, `shaping_runs`, `divergences`, `pass` and `notes`, with the kept divergences as lines in `divergence_exemplars` where there are any. `sequences_by_config` and `results` give each configuration's own count and merged result, a result as a unit answers it ([`UnitResult.json`]) with an empty `notes`. `peaks` is each configuration's highest unit peak and `driver_peak` the driver's `footprint` and `resident`, all in bytes. `units` and `width` are how many units ran, and how many at once. `targeted` is as a plan answers it (`sweep_request.blood`).
+namespace ams_sweep
+
+/// The `format` of a run's answer.
+priv const RUN_ANSWER_FORMAT: str = "ams-sweep-run/1"
+
+/// A kind of divergence and how many there are.
+@derive(Eq)
+pub struct KindTotal {
+    pub kind: str,
+    pub count: u64,
+}
+
+/// A kind's first divergence: its text's length and rank, and its place among that text's divergences.
+@derive(Eq)
+pub struct FirstSeen {
+    pub kind: str,
+    pub length: u64,
+    pub rank: Rank,
+    pub within: u64,
+}
+
+priv fn rank_order(a: Rank, b: Rank) -> std.Ordering { if a.hi == b.hi { a.lo.cmp(b.lo) } else { a.hi.cmp(b.hi) } }
+
+/// The order of two kinds' first divergences in the sweep.
+priv fn seen_order(a: FirstSeen, b: FirstSeen) -> std.Ordering {
+    if a.length != b.length { return a.length.cmp(b.length) }
+    let ranks = rank_order(a.rank, b.rank)
+    if ranks == .Equal { a.within.cmp(b.within) } else { ranks }
+}
+
+/// One configuration's result, a unit's or the merge of its units'.
+@derive(Eq)
+pub struct ConfigResult {
+    pub config: str,
+    pub sequences: u64,
+    pub shaping_runs: u64,
+    pub by_kind: Vec<KindTotal>,
+    pub first_seen: Vec<FirstSeen>,
+    pub exemplars: Vec<Exemplar>,
+    pub modes: Vec<str>,
+}
+
+pub fn ConfigResult.new(config: str) -> ConfigResult { ConfigResult { config: config.clone(), sequences: 0, shaping_runs: 0, by_kind: [], first_seen: [], exemplars: [], modes: [] } }
+
+/// A number's digits as a rank, or None for a number with a sign, a fraction or an exponent and for one past 128 bits.
+priv fn parse_rank(digits: str) -> Option<Rank> {
+    let rank = Rank { hi: 0, lo: 0 }
+    for at in 0..digits.len() {
+        let b = digits.byte(at)
+        if b < '0' || b > '9' { return .None }
+        let .Some(next) = rank.then(10, (b - '0').to_u64()) else { return .None }
+        rank = next
+    }
+    .Some(rank)
+}
+
+priv fn result_rank(doc: ams_kernel.Json, node: u32, what: str) -> Rank fails { SweepError } {
+    let rank: Option<Rank> = if doc.kind(node) == .Number { parse_rank(doc.text(node)) } else { .None }
+    let .Some(read) = rank else { fail sweep_failure("$what is ${json_line(doc, node)}, which is no count") }
+    read
+}
+
+priv fn result_count(doc: ams_kernel.Json, node: u32, what: str) -> u64 fails { SweepError } {
+    let rank = result_rank(doc, node, what)?
+    if rank.hi != 0 { fail sweep_failure("$what is too large") }
+    rank.lo
+}
+
+priv fn exemplar_text(doc: ams_kernel.Json, node: u32, key: str) -> str fails { SweepError } {
+    let held = field_of(doc, node, key)
+    if doc.kind(held) != .String { fail sweep_failure("an exemplar's $key is not a string") }
+    doc.text(held).to_owned()
+}
+
+priv const RESULT_FIELDS: [str; 7] = ["config", "sequences", "shaping_runs", "divergences_by_kind", "first_seen", "exemplars", "modes"]
+priv const EXEMPLAR_FIELDS: [str; 7] = ["text", "position", "expected", "got", "kind", "length", "rank"]
+
+/// Reads a unit's answer, the document [`UnitResult.json`] writes, keeping the order of its kinds.
+pub fn decode_result(answer: [u8]) -> ConfigResult fails { SweepError } {
+    let source = read_answer_text(answer)?
+    let doc = ams_kernel.parse_json(source) catch { ams_kernel.JsonError { message } => fail sweep_failure(message) }
+    check_run_record(doc, doc.root, "the result", RESULT_FIELDS)?
+    let result = ConfigResult.new("")
+    let kinds = field_of(doc, doc.root, "divergences_by_kind")
+    if doc.kind(kinds) != .Object { fail sweep_failure("divergences_by_kind is not an object") }
+    for at in 0..doc.len(kinds) {
+        let kind = doc.key(kinds, at).to_owned()
+        let count = result_count(doc, doc.value(kinds, at), kind)?
+        result.by_kind.push(KindTotal { kind, count })
+    }
+    let seen = field_of(doc, doc.root, "first_seen")
+    if doc.kind(seen) != .Object { fail sweep_failure("first_seen is not an object") }
+    for at in 0..doc.len(seen) {
+        let kind = doc.key(seen, at).to_owned()
+        let place = doc.value(seen, at)
+        if doc.kind(place) != .Array || doc.len(place) != 3 { fail sweep_failure("first_seen.$kind is not [length, rank, within]") }
+        let length = result_count(doc, doc.item(place, 0), kind)?
+        let rank = result_rank(doc, doc.item(place, 1), kind)?
+        let within = result_count(doc, doc.item(place, 2), kind)?
+        result.first_seen.push(FirstSeen { kind, length, rank, within })
+    }
+    let kept = field_of(doc, doc.root, "exemplars")
+    if doc.kind(kept) != .Array { fail sweep_failure("exemplars is not a list") }
+    for at in 0..doc.len(kept) {
+        let one = doc.item(kept, at)
+        check_run_record(doc, one, "an exemplar", EXEMPLAR_FIELDS)?
+        let text = exemplar_text(doc, one, "text")?
+        let place = field_of(doc, one, "position")
+        let position: Option<i64> = if doc.kind(place) == .Number { try std.num.parse_i64(doc.text(place)) } else { .None }
+        let .Some(slot) = position else { fail sweep_failure("an exemplar's position is not an integer") }
+        result.exemplars.push(Exemplar {
+            text,
+            position: slot,
+            expected: exemplar_text(doc, one, "expected")?,
+            got: exemplar_text(doc, one, "got")?,
+            kind: exemplar_text(doc, one, "kind")?,
+            length: result_count(doc, field_of(doc, one, "length"), "an exemplar's length")?,
+            rank: result_rank(doc, field_of(doc, one, "rank"), "an exemplar's rank")?,
+        })
+    }
+    let modes = field_of(doc, doc.root, "modes")
+    if doc.kind(modes) != .Array { fail sweep_failure("modes is not a list") }
+    for at in 0..doc.len(modes) {
+        let mode = doc.item(modes, at)
+        if doc.kind(mode) != .String { fail sweep_failure("a mode is not a string") }
+        result.modes.push(doc.text(mode).to_owned())
+    }
+    let config = field_of(doc, doc.root, "config")
+    if doc.kind(config) != .String { fail sweep_failure("config is not a string") }
+    result.config = doc.text(config).to_owned()
+    result.sequences = result_count(doc, field_of(doc, doc.root, "sequences"), "sequences")?
+    result.shaping_runs = result_count(doc, field_of(doc, doc.root, "shaping_runs"), "shaping_runs")?
+    result
+}
+
+/// Where the first bytes that are no character begin, or the end.
+priv fn first_flaw(bytes: [u8], from: u64) -> u64 {
+    let at = from
+    while at < bytes.len() {
+        let width: u64 = 1
+        while width <= 4 && !(at + width <= bytes.len() && std.bytes.is_valid_utf8_range(bytes, at, at + width)) { width += 1 }
+        if width > 4 { break }
+        at += width
+    }
+    at
+}
+
+/// An answer's bytes as text. A string of it that is not UTF-8 is refused as serde_json refuses it: at the first bytes of the string that are no character, unless the document is broken before the string's end.
+priv fn read_answer_text(answer: [u8]) -> str fails { SweepError } {
+    if std.bytes.is_valid_utf8(answer) { return std.text.from_utf8_lossy(answer) }
+    // The bytes past ASCII give way to a mark, one for one, so that every place stays where it is, up to the end of the first string that is not UTF-8.
+    let masked: Vec<u8> = []
+    let opened: Option<u64> = .None
+    let escaped = false
+    let flawed = false
+    let flaw: u64 = 0
+    for at in 0..answer.len() {
+        let b = answer[at]
+        masked.push(if b < 128 { b } else { '?' })
+        if escaped {
+            escaped = false
+        } else if opened is .Some(start) {
+            if b == '\\' { escaped = true }
+            if b == '"' {
+                flawed = !std.bytes.is_valid_utf8_range(answer, start, at)
+                opened = .None
+                if flawed {
+                    flaw = first_flaw(answer, start)
+                    break
+                }
+            }
+        } else if b == '"' {
+            opened = .Some(at)
+        }
+    }
+    let read = try ams_kernel.parse_json(std.text.from_utf8_lossy(masked))
+    if read is .Err(error) && !(flawed && error.message.starts_with("EOF while")) { fail sweep_failure(error.message) }
+    let line: u64 = 1
+    let start: u64 = 0
+    for at in 0..flaw {
+        if masked[at] == '\n' {
+            line += 1
+            start = at + 1
+        }
+    }
+    fail sweep_failure("invalid unicode code point at line $line column ${flaw + 1 - start}")
+}
+
+/// The sum of two counts, or the failure that names whose count of what passes 64 bits.
+priv fn summed(total: u64, count: u64, whose: str, field: str) -> u64 fails { SweepError } {
+    let .Some(sum) = sum_of(total, count) else { fail sweep_failure("$whose: its $field, $count, summed with what came before it, passes what a count holds") }
+    sum
+}
+
+/// Adds to a kind's count. A kind that is not counted yet goes last.
+priv fn add_kind(mut counts: Vec<KindTotal>, kind: str, count: u64, whose: str) fails { SweepError } {
+    for at in 0..counts.len() {
+        if counts[at].kind != kind { continue }
+        counts[at].count = summed(counts[at].count, count, whose, "${ams_kernel.debug_str(kind)} count")?
+        return
+    }
+    counts.push(KindTotal { kind: kind.clone(), count })
+}
+
+/// Adds the modes that are not there yet, and leaves them all sorted.
+priv fn add_modes(mut modes: Vec<str>, more: [str]) {
+    for mode in more { if !modes.contains(mode) { modes.push(mode.clone()) } }
+    modes.sort()
+}
+
+/// The sum of a configuration's units, which are added in unit order.
+pub struct ConfigMerge {
+    priv merged: ConfigResult,
+    priv counts: Vec<KindTotal>,
+    priv seen: Vec<FirstSeen>,
+}
+
+pub fn ConfigMerge.new(config: str) -> ConfigMerge { ConfigMerge { merged: ConfigResult.new(config), counts: [], seen: [] } }
+
+/// Adds a unit's result. `unit` names the unit in a failure.
+pub fn ConfigMerge.add(mut merge: ConfigMerge, unit: str, result: ConfigResult) fails { SweepError } {
+    if result.config != merge.merged.config { fail sweep_failure("$unit answered for ${result.config}") }
+    merge.merged.sequences = summed(merge.merged.sequences, result.sequences, unit, "sequences")?
+    merge.merged.shaping_runs = summed(merge.merged.shaping_runs, result.shaping_runs, unit, "shaping_runs")?
+    for total in result.by_kind { add_kind(mut merge.counts, total.kind, total.count, unit)? }
+    for first in result.first_seen {
+        let held: Option<u64> = .None
+        for at in 0..merge.seen.len() { if merge.seen[at].kind == first.kind { held = .Some(at) } }
+        if held is .Some(at) {
+            if seen_order(first, merge.seen[at]) == .Less { merge.seen[at] = first.clone() }
+        } else {
+            merge.seen.push(first.clone())
+        }
+    }
+    for exemplar in result.exemplars { merge.merged.exemplars.push(exemplar.clone()) }
+    add_modes(mut merge.merged.modes, result.modes)
+}
+
+/// The merged result: the kinds in the order of their first divergences, and the first exemplars in the sweep's order.
+pub fn ConfigMerge.finish(move merge: ConfigMerge) -> ConfigResult fails { SweepError } {
+    let ConfigMerge { merged, counts, seen } = merge
+    let order: Vec<FirstSeen> = []
+    for total in counts {
+        let found = false
+        for first in seen {
+            if first.kind != total.kind { continue }
+            order.push(first.clone())
+            found = true
+        }
+        if !found { fail sweep_failure("${merged.config}: the kind ${total.kind} is counted with no first appearance") }
+    }
+    order.sort_by() { a, b => seen_order(a, b) }
+    for first in order { for total in counts { if total.kind == first.kind { merged.by_kind.push(total.clone()) } } }
+    merged.first_seen = move order
+    merged.exemplars.sort_by() { a, b => if a.length == b.length { rank_order(a.rank, b.rank) } else { a.length.cmp(b.length) } }
+    merged.exemplars.truncate(EXEMPLAR_LIMIT)
+    merged
+}
+
+/// The whole sweep's result, which the summary file is written from.
+pub struct SweepSummary {
+    pub font: str,
+    pub sequences: u64,
+    pub shaping_runs: u64,
+    pub by_kind: Vec<KindTotal>,
+    /// The divergences of every kind.
+    pub divergences: u64,
+    /// The kept divergences as lines.
+    pub exemplar_lines: Vec<str>,
+    pub notes: Vec<str>,
+}
+
+/// A kept divergence as the summary's line.
+priv fn exemplar_line(config: str, exemplar: Exemplar) -> str {
+    let points: Vec<str> = []
+    for point in exemplar.text.chars() {
+        let named = point_text(point)
+        points.push(named[2..named.len()].clone())
+    }
+    "$config ${std.text.join(points, ":")} position ${exemplar.position} [${exemplar.kind}] expected ${exemplar.expected} got ${exemplar.got}"
+}
+
+/// Merges the configurations' results in the order given. The sequences are one configuration's, since each sweeps the same texts, or in the targeted mode the sum.
+pub fn summarize_results(font: str, results: [ConfigResult], targeted: bool) -> SweepSummary fails { SweepError } {
+    let summary = SweepSummary { font: font.clone(), sequences: if results.is_empty() { 0 } else { results[0].sequences }, shaping_runs: 0, by_kind: [], divergences: 0, exemplar_lines: [], notes: [] }
+    for result in results {
+        let whose = "${result.config}'s merged result"
+        summary.shaping_runs = summed(summary.shaping_runs, result.shaping_runs, whose, "shaping_runs")?
+        for total in result.by_kind { add_kind(mut summary.by_kind, total.kind, total.count, whose)? }
+        for exemplar in result.exemplars { if summary.exemplar_lines.len() < EXEMPLAR_LIMIT { summary.exemplar_lines.push(exemplar_line(result.config, exemplar)) } }
+        add_modes(mut summary.notes, result.modes)
+    }
+    if targeted {
+        summary.sequences = 0
+        for result in results { summary.sequences = summed(summary.sequences, result.sequences, "${result.config}'s merged result", "sequences")? }
+    }
+    for total in summary.by_kind { summary.divergences = summed(summary.divergences, total.count, "the summary", "${ams_kernel.debug_str(total.kind)} divergences")? }
+    summary
+}
+
+/// Writes a count, or refuses one that the summary's reader could not hold.
+priv fn write_summary_count(mut pen: JsonPen, value: u64, field: str) fails { SweepError } {
+    if value > std.i64.MAX.to_u64() { fail sweep_failure("the summary's $field, $value, is more than it writes") }
+    pen.count(value)
+}
+
+/// The summary file's text.
+pub fn SweepSummary.file_text(summary: SweepSummary) -> str fails { SweepError } {
+    // The kinds are written after the counts and checked before them.
+    let kinds = JsonPen.at_level(dumps_form(true, .Some(2)), 1)
+    kinds.begin_map()
+    for total in summary.by_kind {
+        kinds.key(total.kind)
+        write_summary_count(mut kinds, total.count, "${ams_kernel.debug_str(total.kind)} count")?
+    }
+    kinds.end_map()
+    let pen = JsonPen.new(dumps_form(true, .Some(2)))
+    pen.begin_map()
+    pen.key("font")
+    pen.text(summary.font)
+    pen.key("sequences")
+    write_summary_count(mut pen, summary.sequences, "sequences")?
+    pen.key("shaping_runs")
+    write_summary_count(mut pen, summary.shaping_runs, "shaping_runs")?
+    pen.key("divergences")
+    write_summary_count(mut pen, summary.divergences, "divergences")?
+    pen.key("divergences_by_kind")
+    pen.raw(kinds.take())
+    pen.key("pass")
+    pen.bool(summary.divergences == 0)
+    pen.key("notes")
+    pen.texts(summary.notes)
+    pen.end_map()
+    "${pen.take()}\n"
+}
+
+/// A configuration's highest unit peak, in bytes.
+@derive(Copy)
+pub struct ConfigPeak {
+    pub config: u64,
+    pub bytes: u64,
+}
+
+/// What the run held: each configuration's peak in the request's order, and the driver's own.
+pub struct RunPeaks {
+    pub configs: Vec<ConfigPeak>,
+    pub footprint: u64,
+    pub resident: u64,
+}
+
+/// The answer of a run, one line.
+pub fn answer_line(request: RunRequest, work: SweepWork, summary: SweepSummary, results: [ConfigResult], peaks: RunPeaks) -> str {
+    let pen = JsonPen.new(COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(RUN_ANSWER_FORMAT)
+    pen.key("summary")
+    pen.begin_map()
+    pen.key("sequences")
+    pen.count(summary.sequences)
+    pen.key("shaping_runs")
+    pen.count(summary.shaping_runs)
+    pen.key("divergences")
+    pen.count(summary.divergences)
+    pen.key("pass")
+    pen.bool(summary.divergences == 0)
+    pen.key("notes")
+    pen.texts(summary.notes)
+    if !summary.exemplar_lines.is_empty() {
+        pen.key("divergence_exemplars")
+        pen.texts(summary.exemplar_lines)
+    }
+    pen.end_map()
+    pen.key("sequences_by_config")
+    pen.begin_map()
+    for result in results {
+        pen.key(result.config)
+        pen.count(result.sequences)
+    }
+    pen.end_map()
+    pen.key("results")
+    pen.begin_list()
+    for result in results { write_result(mut pen, result) }
+    pen.end_list()
+    pen.key("peaks")
+    pen.begin_map()
+    for peak in peaks.configs {
+        pen.key(request.configs[peak.config].name)
+        pen.count(peak.bytes)
+    }
+    pen.end_map()
+    pen.key("driver_peak")
+    pen.begin_map()
+    pen.key("footprint")
+    pen.count(peaks.footprint)
+    pen.key("resident")
+    pen.count(peaks.resident)
+    pen.end_map()
+    pen.key("units")
+    pen.count(work.units.len())
+    pen.key("width")
+    pen.count(request.width(work.units.len()))
+    pen.key("targeted")
+    write_targeted(mut pen, work)
+    pen.end_map()
+    "${pen.take()}\n"
+}
+
+/// Writes one merged result. Its `notes`, which no unit gives, are an empty list.
+priv fn write_result(mut pen: JsonPen, result: ConfigResult) {
+    pen.begin_map()
+    pen.key("config")
+    pen.text(result.config)
+    pen.key("sequences")
+    pen.count(result.sequences)
+    pen.key("shaping_runs")
+    pen.count(result.shaping_runs)
+    pen.key("divergences_by_kind")
+    pen.begin_map()
+    for total in result.by_kind {
+        pen.key(total.kind)
+        pen.count(total.count)
+    }
+    pen.end_map()
+    pen.key("first_seen")
+    pen.begin_map()
+    for first in result.first_seen {
+        pen.key(first.kind)
+        pen.begin_list()
+        pen.count(first.length)
+        pen.raw(first.rank.text())
+        pen.count(first.within)
+        pen.end_list()
+    }
+    pen.end_map()
+    pen.key("exemplars")
+    pen.begin_list()
+    for exemplar in result.exemplars {
+        pen.begin_map()
+        pen.key("text")
+        pen.text(exemplar.text)
+        pen.key("position")
+        pen.int(exemplar.position)
+        pen.key("expected")
+        pen.text(exemplar.expected)
+        pen.key("got")
+        pen.text(exemplar.got)
+        pen.key("kind")
+        pen.text(exemplar.kind)
+        pen.key("length")
+        pen.count(exemplar.length)
+        pen.key("rank")
+        pen.raw(exemplar.rank.text())
+        pen.end_map()
+    }
+    pen.end_list()
+    pen.key("notes")
+    pen.texts([])
+    pen.key("modes")
+    pen.texts(result.modes)
+    pen.end_map()
+}

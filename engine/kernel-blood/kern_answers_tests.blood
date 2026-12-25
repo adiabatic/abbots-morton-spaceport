@@ -1,0 +1,94 @@
+// The order a kern request's breaks are found in, the first broken invariant of several, and whole answer lines.
+namespace ams_kernel
+
+/// The word's breaks come first, then the ZWNJ's, the overlay's and the kern glyphs', and a break has its configurations in the order they reached it: `ss03` breaks ·It from ·Tea in a join row, and `default` across a ZWNJ.
+test "the merged breaks keep the order they are found in" {
+    let sketch = kern_sketch(break_cells())
+    sketch.marks = [("period", [])]
+    sketch.tables = [("default", [], beside_json([["it"], ["tea"], ["tea"], ["tea"], ["tea"], ["tea"]])), ("ss03", ["it tea break"], beside_json([["no"], ["tea"], ["tea"], ["tea"], ["tea"], ["tea"]]))]
+    sketch.copies = [("qsTea.ss10", 4)]
+    let collection = sketch.collection(kern_index(true)?)?
+    assert collection.configs == ["default", "ss03", "ss10", "ss12"]
+    let merged = collection.collect()?
+    // The period is cell 6. The run edge's cells beside it come before the ZWNJ's.
+    assert breaks_text(merged).starts_with("0-4:1,0 3-4:1 4-4:2,3 4-6:0,1,2,3 0-6:0")
+    let (word, zwnj, overlay) = (collection.collect_reach(.Word)?, collection.collect_reach(.Zwnj)?, collection.collect_reach(.Overlay)?)
+    assert "${breaks_text(word)} ".contains("0-4:1 ") && "${breaks_text(word)} ".contains("6-6:0,1 ")
+    assert "${breaks_text(zwnj)} ".contains("0-4:0 ")
+    assert overlay.find(0, 4).is_none() && "${breaks_text(overlay)} ".contains("4-6:2,3 ")
+    for pair in merged.pairs { assert word.find(pair.0, pair.1).is_some() || zwnj.find(pair.0, pair.1).is_some() || overlay.find(pair.0, pair.1).is_some() }
+}
+
+test "of several broken invariants a join row's is reported first, then an ss10 source's, then a ZWNJ cell's" {
+    let index = kern_index(true)?
+    let sketch = kern_sketch(break_cells())
+    let beside = beside_json([["it.ex"], ["tea"], [], [], [], []])
+    sketch.copies = [("qsIt.ss10", 1)]
+    sketch.tables = [("default", ["it.ex tea break"], beside.clone())]
+    assert break_fault(sketch, index).contains("join row")
+    sketch.tables = [("default", [], beside)]
+    assert break_fault(sketch, index).contains("copies it.en")
+    sketch.copies = []
+    assert break_fault(sketch, index).contains("settles before a ZWNJ")
+}
+
+test "an answer names each configuration list once, the empty one first" {
+    let sketch = kern_sketch(break_cells())
+    sketch.tables = [("default", ["it tea break"], beside_json([["it"], ["tea"], [], [], [], []]))]
+    sketch.copies = [("qsNo.ss10", 3)]
+    assert answer_of(sketch)?.starts_with(r#"{"configs":["default","ss10","ss12"],"sets":[[],[0],[1,2]],"breaks":[[0,4,1],[3,3,2]]"#)
+}
+
+test "an answer carries the breaks, the sides, each cell's sides and the pairs with their deciders" {
+    let record = kern_record_json("qsIt", r#"family=["qsTea"]"#, -1, "", 0)
+    assert answer_of(pair_sketch(false, [record], [], ["qsIt.sole qsTea.full break"]))? == std.text.join([
+        r#"{"configs":["default","ss10","ss12"],"sets":[[],[0],[1,2]],"breaks":[[0,4,1],[5,5,2]]"#,
+        r#""sides":[["qsIt","leading",null,null,null,false],["period","leading",null,null,null,false],["qsTea","following",null,null,null,false],["period","following",null,null,null,false]]"#,
+        r#""leading":[[0,0],[5,1]]"#, r#""following":[[4,2],[5,3]]"#, r#""pairs":[[0,2,-1,[[0,false]],1,[0]],[1,3,0,[],2,[1]]]}"#,
+    ], ",")
+}
+
+/// Neither break shares a cell with the other, so nothing says which face the record tells apart.
+test "values that differ between breaks with no cell in common split both faces" {
+    let request = side_request([
+        plain_cell("qsNo", "loop", "", "", "a"), plain_cell("qsNo", "flipped", "", "", "b"), plain_cell("qsTea", "full", "", "", "c"), plain_cell("qsTea", "half", "", "", "d"),
+    ])?
+    let cells = KernCells.new(kern_index(true)?, request)?
+    let pairs: Vec<(u32, u32)> = [(0, 2), (1, 3)]
+    let found = narrowed_sides(request, cells, pairs, [0, 1], [0, -1], find_sides(request, cells, pairs, Set.new()))
+    assert sides_text(request, found, .Leading) == "1 qsNo[flipped]; 0 qsNo[loop]"
+    assert sides_text(request, found, .Following) == "2 qsTea[full]; 3 qsTea[half]"
+}
+
+/// Of four breaks between two leading cells and two following ones, the odd one's row or column says which face to split.
+test "one cell that meets two values splits the face across from it alone" {
+    let request = side_request([
+        plain_cell("qsNo", "loop", "", "", "a"), plain_cell("qsNo", "flipped", "", "", "b"), plain_cell("qsTea", "full", "", "", "c"), plain_cell("qsTea", "half", "", "", "d"),
+    ])?
+    let cells = KernCells.new(kern_index(true)?, request)?
+    // ·No looped alone meets both of ·Tea's cells, then ·Tea full alone both of ·No's.
+    let one_left: Vec<(u32, u32)> = [(0, 2), (0, 3)]
+    let across = narrowed_sides(request, cells, one_left, [0, 1], [0, -1], find_sides(request, cells, one_left, Set.new()))
+    assert sides_text(request, across, .Leading) == "0 qsNo" && sides_text(request, across, .Following) == "2 qsTea[full]; 3 qsTea[half]"
+    let one_right: Vec<(u32, u32)> = [(0, 2), (1, 2)]
+    let before = narrowed_sides(request, cells, one_right, [0, 1], [0, -1], find_sides(request, cells, one_right, Set.new()))
+    assert sides_text(request, before, .Leading) == "1 qsNo[flipped]; 0 qsNo[loop]" && sides_text(request, before, .Following) == "2 qsTea"
+}
+
+test "a record matches a cell by the drawing it is bound to" {
+    let sketch = record_sketch(true, [], [])
+    sketch.blocks = [("qsTea", [kern_record_json("qsTea", "", 1, "bitmap=padded-left-1", 0)], "{}")]
+    // ·Tea's three cells, the last of them bound to the drawing.
+    assert decided_text(sketch, [(4, 0), (5, 0), (6, 0)])[0] == "0[] 0[] 1[0]"
+}
+
+test "no letter settles beside a boundary in a spec whose runes have no code point, nor beside a ZWNJ in one without the token" {
+    let empty = beside_json([[], [], [], [], [], []])
+    let sketch = kern_sketch(break_cells())
+    sketch.marks = [("period", []), ("periodcentered", []), ("periodcentered.lowered", [])]
+    sketch.tables = [("default", [], empty.clone())]
+    assert break_fault(sketch, kern_index(true)?) != "" && break_fault(sketch, kern_index(false)?) == ""
+    sketch.marks = []
+    let zwnj = "\"zwnj\":{\"codepoint\":8204,\"splits_runs\":false},"
+    assert break_fault(sketch, kern_index(true)?).contains("ZWNJ") && break_fault(sketch, index_of_dump(swapped(kern_dump(true), zwnj, ""))) == ""
+}

@@ -80,7 +80,7 @@ def _collects_pin_pages(config: pytest.Config) -> bool:
 
 
 def _build_sweep() -> None:
-    """Build the sweep binary the pin items check the pins in (`sweep_binary.ensure_built`), so the workers this controller starts find it built (`pytest_configure_node`) and run no cargo of their own. A build that fails stops the session with its message. A session whose targets reach no pin page builds nothing here; a test of it that runs the binary builds it in its own process."""
+    """Build the sweep binary the pin items check the pins in (`sweep_binary.ensure_built`), so the workers this controller starts find it built (`pytest_configure_node`) and compile nothing of their own. A build that fails stops the session with its message. A session whose targets reach no pin page builds nothing here; a test of it that runs the binary builds it in its own process."""
     from engine.tools import sweep_binary
 
     try:

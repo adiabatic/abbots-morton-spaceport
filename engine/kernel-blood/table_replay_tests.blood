@@ -1,0 +1,116 @@
+// Tests of the string replay over the tables a build files: each configuration's own table, and the table for every set held to every combination of the sets.
+namespace ams_kernel
+
+/// Builds the tables of some configurations into a directory.
+priv fn filed_tables(index: Index, tokens: [str], every_set: bool, outdir: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { RunError } {
+    let _ = build_all(index, configs_of(index, tokens), every_set, plain_plan(outdir), 2)?
+}
+
+/// Replays some configurations over every text up to a length, against their own tables or the one for every set.
+priv fn replay_filed(index: Index, tokens: [str], every_set: bool, outdir: str, longest: u64) -> Vec<ReplayReport> needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { RunError } {
+    let settlements = Settlements { directory: outdir.clone(), sha256: [] }
+    let out: Vec<ReplayReport> = []
+    for answer in replay_configs(index, configs_of(index, tokens), PLAIN_MODES, settlements, every_set, TextSet.all(longest), 2, Diagnostics { timings: false, cache_stats: false })? { out.push(answer.report.clone()) }
+    out
+}
+
+priv const SOME_SETS: [str; 6] = ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07"]
+priv const OTHER_SETS: [str; 10] = [
+    "ss03+ss04", "ss03+ss07", "ss04+ss05", "ss04+ss07", "ss05+ss07", "ss03+ss04+ss05", "ss03+ss04+ss07", "ss03+ss05+ss07", "ss04+ss05+ss07", "ss03+ss04+ss05+ss07",
+]
+
+/// The wrong rule is for a window only a text under `ss03` and `ss04` has, so no single set finds it, and neither does a larger combination, whose texts must name a letter of each of its sets.
+test "a wrong rule in the table for every set is found by the one combination that reads it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("ams-replay-sets")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let index = index_of_dump(busy_dump())
+        filed_tables(index, ["default"], true, dir.path())?
+        for sets in [SOME_SETS.to_vec(), OTHER_SETS.to_vec()] { for report in replay_filed(index, sets, true, dir.path(), 4)? { assert report.texts > 0 } }
+        let path = "${dir.path()}/settlement-every-set.tsv"
+        let lines = std.sys.Fs.read_text(path)?.split("\n")
+        let changed: Vec<str> = []
+        for at in 0..lines.len() {
+            if at == 2 { changed.push("qsPea\t-\tqsTea@ss03\tqsIt@ss04\t-\t-\tqsPea.wrong\t-\tfixture") }
+            changed.push(lines[at].clone())
+        }
+        std.sys.write_text(path, std.text.join(changed, "\n"))?
+        replay_filed(index, SOME_SETS, true, dir.path(), 4)?
+        for token in OTHER_SETS {
+            let said = if (try replay_filed(index, [token.clone()], true, dir.path(), 4)).err() is .Some(error) {
+                assert error.finding
+                error.message.clone()
+            } else { "" }
+            assert said.is_empty() == (token != "ss03+ss04")
+            if !said.is_empty() { assert said.starts_with(token) && said.contains("replay disagreement") && !said.contains("@") }
+        }
+    }
+}
+
+test "a combination walks the texts that name a letter of each of its sets" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("ams-replay-own")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let index = index_of_dump(busy_dump())
+        filed_tables(index, ["default"], true, dir.path())?
+        let symbols = alphabet(index)?.len()
+        let all = symbols + symbols * symbols
+        let wanted: Vec<(str, u64)> = [("default", all), ("ss03", 2 * symbols), ("ss03+ss05", 2 * symbols), ("ss03+ss04", 2), ("ss03+ss04+ss05", 2)]
+        for item in wanted {
+            let report = replay_filed(index, [item.0.clone()], true, dir.path(), 2)?[0].clone()
+            assert report.texts == item.1 && report.texts + report.skipped == all
+        }
+        // `ss07` only gates another set's unlock here, so it gives no letter a copy, and no text is its own.
+        let gated = unlock_json("null", "null", "null", when_json([("feature", "\"ss07\"")]))
+        let idle = index_of_dump(dump_json([sole_letter("qsPea", ["baseline"], ["x-height"], [gated], []), sole_letter("qsTea", ["baseline"], ["baseline"], [], [])], true, []))
+        let .Some(error) = (try replay_filed(idle, ["ss03+ss07"], true, dir.path(), 2)).err() else { assert false }
+        assert !error.finding && error.message.contains("ss07")
+    }
+}
+
+/// ·It exits at the x-height before any letter, any letter and then ·May, and at the baseline before any other text, and ·Pea has a form of its own under `ss04` and another under `ss03` and `ss04`. Each of those two answers another one of `default`'s windows before ·May and ·Pea wrongly. From that window alone, one folds a rule that joins ·It at the x-height and the other a rule with the same slots that joins it at the baseline, so each needs the other's window, and both read the letter after ·Pea.
+test "two configurations that would shorten their rules to one key answer every text" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("ams-one-key")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let any = name_list(["qsIt", "qsMay", "qsPea"])
+        let third = condition_json([("family", name_list(["qsMay"]))])
+        let right = condition_json([("family", any.clone()), ("then", condition_json([("family", any), ("then", third)]))])
+        let high = gated_json("prefer", [("right", right)], [("cell", mapping([("exit", "\"x-height\"")]))])
+        let index = index_of_dump(dump_json([
+            sole_letter("qsIt", [], ["baseline", "x-height"], [], [("prefer", list_of([high]))]), sole_letter("qsMay", ["baseline", "x-height"], [], [], []),
+            sole_letter("qsPea", ["baseline", "x-height"], [], [set_unlock("ss04", "null", "null"), set_unlock("ss03", "null", "null")], []),
+        ], true, []))
+        let tokens = ["default", "ss04", "ss03+ss04"]
+        filed_tables(index, tokens, false, dir.path())?
+        for report in replay_filed(index, tokens, false, dir.path(), 6)? { assert report.texts > 0 }
+    }
+}
+
+/// Before a boundary, ·Tea prefers its x-height exit toward ·Pea under `ss03`, so a rule holds ·Pea where the rows hold it with ·Tea in one class.
+test "a rule that holds part of a class answers each of its letters" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("ams-part-of-class")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let safe: [(str, str); 1] = [("unjoined", "\"safe\"")]
+        let high = mapping([row_json("x-height", safe)])
+        let sides: [(str, str); 2] = [("entries", high.clone()), ("exits", high.clone())]
+        let tall_never = "{\"never\":[{\"entry\":\"baseline\",\"exit\":\"baseline\"},{\"entry\":\"x-height\",\"exit\":\"baseline\"},{\"entry\":\"x-height\",\"exit\":\"x-height\"},{\"entry\":\"none\",\"exit\":\"baseline\"}],\"only\":null}"
+        let base_never = "{\"never\":[{\"entry\":\"x-height\",\"exit\":\"x-height\"}],\"only\":null}"
+        let tall = stance_json("tall", [sides[0].clone(), sides[1].clone(), ("pairings", tall_never)], [])
+        let base = stance_json("base", [sides[0].clone(), sides[1].clone(), ("pairings", base_never)], [])
+        let right = condition_json([("family", name_list(["qsPea"])), ("then", condition_json([("is_token", "\"boundary\"")]))])
+        let prefer = record_json([("kind", "\"prefer\""), ("when", when_json([("right", right), ("feature", "\"ss03\"")])), ("cell", mapping([("exit", "\"x-height\"")])), ("mode", "\"absolute\"")])
+        let index = index_of_dump(dump_json([rune_json("qsPea", [stance_json("bare", [], []), tall], []), rune_json("qsTea", [base], [("policy", policy_json([("prefer", list_of([prefer]))]))])], true, []))
+        filed_tables(index, ["default", "ss03"], false, dir.path())?
+        let both: Vec<str> = ["qsPea", "qsTea"]
+        assert std.sys.Fs.read_text("${dir.path()}/windows-ss03.tsv")?.lines()[0].contains("[\"${class_label(both)}\",[\"qsPea\",\"qsTea\"]]")
+        let part = false
+        for line in std.sys.Fs.read_text("${dir.path()}/settlement-ss03.tsv")?.lines() {
+            let cells = line.split("\t")
+            if cells.len() > 4 && cells[4] == "qsPea" { part = true }
+        }
+        assert part
+        for report in replay_filed(index, ["default", "ss03"], false, dir.path(), 6)? { assert report.texts > 0 }
+    }
+}

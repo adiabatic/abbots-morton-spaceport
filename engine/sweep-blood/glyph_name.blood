@@ -1,0 +1,134 @@
+// A compiled glyph's name, read into what the pin checker asserts of it ([`GlyphName.parse`]): the base, the stance, the entry and exit heights, the adjustments, and the copy.
+//
+// A rune glyph's name, one that starts with `qs`, is a raw glyph's or a cell's. A raw glyph's is the bare rune, then the stylistic sets of a copy (`ss` and two digits, several joined by `_`), then `noentry` on a locked copy. A cell's is its label, `rune.stance[.en-yN][.ex-yN][.adjustment…]`, with a cosmetic copy's one set last. The part after the rune tells them apart, since no stance is named `noentry` or `ssNN`. Any other glyph's name counts up to its first dot.
+namespace ams_sweep
+
+/// The suffix of a raw glyph's locked copy.
+priv const RAW_LOCKED_SUFFIX: str = "noentry"
+
+/// The adjustment of a cell's locked form, and the modifier that asserts either.
+pub const LOCKED_ADJUSTMENT: str = "locked"
+
+/// A glyph's name and its parts. A height is its decimal digits without leading zeros, so that two are equal exactly when they name the same number, however large.
+@derive(Eq)
+pub struct GlyphName {
+    pub name: str,
+    pub base: str,
+    /// The stance, which a raw glyph has none of.
+    pub stance: Option<str>,
+    pub entry: Option<str>,
+    pub exit: Option<str>,
+    pub adjustments: Vec<str>,
+    /// The stylistic sets a raw copy stands for, or the one a cell's copy is drawn for.
+    pub features: Vec<str>,
+    pub locked: bool,
+}
+
+/// A number's digits without leading zeros, or None for a text that is not all digits.
+pub fn height_digits(digits: str) -> Option<str> {
+    if digits.is_empty() { return .None }
+    let start = digits.len() - 1
+    for at in 0..digits.len() {
+        let b = digits.byte(at)
+        if b < '0' || b > '9' { return .None }
+        if b != '0' && at < start { start = at }
+    }
+    .Some(digits[start..].clone())
+}
+
+/// Whether a part is `ss` and two digits.
+priv fn is_set_part(part: str) -> bool { part.len() == 4 && part.starts_with("ss") && height_digits(part[2..].clone()).is_some() }
+
+/// Whether a part is stylistic sets joined by `_`.
+priv fn is_copy_part(part: str) -> bool {
+    for set in part.split("_") { if !is_set_part(set) { return false } }
+    true
+}
+
+/// The height of a part `en-yN` or `ex-yN`, whose side is `side`.
+pub fn height_part(part: str, side: str) -> Option<str> {
+    if part.len() > 4 && part.starts_with(side) && part.byte(2) == '-' && part.byte(3) == 'y' { height_digits(part[4..].clone()) } else { .None }
+}
+
+/// Whether a part is one of some words, a hyphen and a number.
+priv fn is_numbered(part: str, words: [str]) -> bool {
+    for word in words {
+        if part.len() > word.len() + 1 && part.starts_with(word) && part.byte(word.len()) == '-' && height_digits(part[word.len() + 1..].clone()).is_some() { return true }
+    }
+    false
+}
+
+/// Whether a part extends, contracts or trims a side by a number of pixels.
+pub fn is_adjustment(part: str) -> bool { is_numbered(part, ["en-ext", "en-con", "en-trim", "ex-ext", "ex-con"]) }
+
+/// Whether a part extends a side.
+pub fn is_extension(part: str) -> bool { is_numbered(part, ["en-ext", "ex-ext"]) }
+
+/// Parses a compiled glyph's name. A rune glyph's name that is neither a raw glyph's nor a cell's is refused.
+pub fn GlyphName.parse(name: str) -> GlyphName fails { SweepError } {
+    let parts = name.split(".")
+    let out = GlyphName { name: name.clone(), base: parts[0].clone(), stance: .None, entry: .None, exit: .None, adjustments: [], features: [], locked: false }
+    if !name.starts_with("qs") || parts.len() == 1 { return out }
+    let at: u64 = 1
+    let copied = is_copy_part(parts[1])
+    if copied || parts[1] == RAW_LOCKED_SUFFIX {
+        if copied {
+            out.features = parts[1].split("_")
+            at += 1
+        }
+        if at < parts.len() && parts[at] == RAW_LOCKED_SUFFIX {
+            out.locked = true
+            at += 1
+        }
+        if at != parts.len() { fail sweep_failure("${repr(name)} is a raw glyph's copy with parts after its sets and lock") }
+        return out
+    }
+    out.stance = .Some(parts[1].clone())
+    at = 2
+    if at < parts.len() && height_part(parts[at], "en") is .Some(height) {
+        out.entry = .Some(height.clone())
+        at += 1
+    }
+    if at < parts.len() && height_part(parts[at], "ex") is .Some(height) {
+        out.exit = .Some(height.clone())
+        at += 1
+    }
+    let end = parts.len()
+    if end > at && is_set_part(parts[end - 1]) {
+        out.features.push(parts[end - 1].clone())
+        end -= 1
+    }
+    for place in at..end {
+        let part = parts[place].clone()
+        if height_part(part, "en").is_some() || height_part(part, "ex").is_some() { fail sweep_failure("${repr(name)} names a height out of the label's order") }
+        if part == LOCKED_ADJUSTMENT { out.locked = true }
+        out.adjustments.push(part)
+    }
+    out
+}
+
+/// Appends a text as JSON, or null.
+pub fn push_json_option(mut out: str, text: Option<str>) { if text is .Some(held) { ams_kernel.push_json_str(mut out, held) } else { out.push("null") } }
+
+/// Appends the parse of a glyph's name as a JSON object, or an object of the refusal's message.
+pub fn push_glyph_name(mut out: str, name: str) {
+    let read = try GlyphName.parse(name)
+    match read {
+        .Ok(parsed) => {
+            out.push("{\"base\":")
+            ams_kernel.push_json_str(mut out, parsed.base)
+            out.push(",\"stance\":")
+            push_json_option(mut out, parsed.stance)
+            out.push(",\"entry\":${parsed.entry ?? "null"},\"exit\":${parsed.exit ?? "null"},\"adjustments\":")
+            ams_kernel.push_json_strs(mut out, parsed.adjustments)
+            out.push(",\"features\":")
+            ams_kernel.push_json_strs(mut out, parsed.features)
+            out.push(",\"locked\":${parsed.locked}")
+        },
+        .Err(error) => {
+            out.push("{\"error\":")
+            ams_kernel.push_json_str(mut out, error.message)
+        },
+    }
+    out.push("}")
+}

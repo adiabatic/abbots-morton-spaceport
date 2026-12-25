@@ -1,0 +1,341 @@
+// The texts of a unit, its checks and its result, over a font of six invented glyphs and no shaper.
+namespace ams_sweep
+
+/// A slot of the test font.
+priv fn slot_at(id: u32, cluster: u32, x_advance: i32, x_offset: i32) -> Glyph { Glyph { id, cluster, x_advance, y_advance: 0, x_offset, y_offset: 0 } }
+
+priv fn raised_slot(id: u32, cluster: u32, x_advance: i32, y_offset: i32) -> Glyph { Glyph { id, cluster, x_advance, y_advance: 0, x_offset: 0, y_offset } }
+
+priv fn alone_slot(id: u32, x_advance: i32, x_offset: i32) -> SplitSlot { SplitSlot { id, x_advance, x_offset, y_offset: 0 } }
+
+/// The test font's kern: `a` kerns before `b` by -50, `b` before `a` by 0, and nothing else is a facing pair.
+priv fn letters_kern() -> Kern {
+    let kern = Kern.new([NO_SIDE, NO_SIDE, 0, 2, NO_SIDE, NO_SIDE], [NO_SIDE, NO_SIDE, 3, 1, NO_SIDE, NO_SIDE])
+    kern.put(0, 1, -50)
+    kern.put(2, 3, 0)
+    kern
+}
+
+/// Glyphs 0 to 5: `space`, `uni200C`, `a`, `b`, `periodcentered.lowered` and `periodcentered`. `a` leaves at height 0, 300 past its origin, and `b` is entered at its origin.
+priv fn letters_facts() -> Facts {
+    let glyphs: Vec<str> = ["space", "uni200C", "a", "b", "periodcentered.lowered", "periodcentered"]
+    let ids: Map<str, u32> = Map.new()
+    for at in 0..glyphs.len() { ids.insert(glyphs[at].clone(), at.to_u32()) }
+    let anchors: Vec<Anchors> = Vec.filled(6, NO_ANCHORS)
+    anchors[2] = Anchors { exits: true, exit_x: 300, ..NO_ANCHORS }
+    anchors[3] = Anchors { enters: true, ..NO_ANCHORS }
+    Facts {
+        glyphs, ids: move ids, advances: [100, 0, 300, 400, 200, 200], outlines: [0, 1, 2, 3, 4, 4], anchors: .Some(move anchors), kern: .Some(letters_kern()), boundary: [true, true, false, false, true, true],
+        splitters: [0x20, 0x200C], alphabet: [0x20, 0x61, 0x62, 0x200C], cells: Map.new(), overlay: .None, cosmetic: [],
+    }
+}
+
+/// A sink on a text of the test alphabet, given by its symbols' places.
+priv fn sink_on(positions: [u32]) -> Divergences {
+    let sink = Divergences.new(4)
+    sink.begin([0x20, 0x61, 0x62, 0x200C], positions)
+    sink
+}
+
+priv fn hidden_in(sink: Divergences, shaped: [Glyph]) -> Vec<bool> {
+    let out: Vec<bool> = [true]
+    mark_hidden(sink.text, shaped, mut out)
+    out
+}
+
+/// The sink's kept divergences, each as `kind@position: expected / got`.
+priv fn told(sink: Divergences) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in sink.result.exemplars { out.push("${one.kind}@${one.position}: ${one.expected} / ${one.got}") }
+    out
+}
+
+/// Every text of some length, each as the digits of its places.
+priv fn length_texts(length: u64, last: Option<u32>, wanted: Vec<Vec<bool>>) -> Vec<str> {
+    let texts = LengthTexts.new(3, length, last)
+    let out: Vec<str> = []
+    while texts.advance(wanted) {
+        let text: str = ""
+        for position in texts.positions { text.push("$position") }
+        out.push(text)
+    }
+    assert !texts.advance(wanted)
+    out
+}
+
+test "the texts of a length come in product order and hold a symbol of every group" {
+    assert length_texts(1, .Some(2), []) == ["2"] && length_texts(1, .None, []) == ["0", "1", "2"]
+    assert length_texts(3, .Some(1), []) == ["001", "011", "021", "101", "111", "121", "201", "211", "221"]
+    let twos: Vec<Vec<bool>> = [[false, false, true]]
+    assert length_texts(3, .Some(0), twos) == ["020", "120", "200", "210", "220"] && length_texts(2, .Some(2), twos).len() == 3
+    let groups: Vec<Vec<bool>> = [[true, false, false], [false, true, true]]
+    assert length_texts(2, .None, groups) == ["01", "02", "10", "20"] && length_texts(2, .Some(1), groups) == ["01"]
+    let nothing = LengthTexts.new(0, 2, .None)
+    assert !nothing.advance([])
+}
+
+/// What reading a list over the test alphabet says.
+priv fn list_refusal(input: str) -> str {
+    let _ = read_text_list(input, [0x20, 0x61, 0x62, 0x200C]) catch { SweepError { message } => return message }
+    "read"
+}
+
+/// The code point `61` so many times on one line.
+priv fn repeated_a(count: u64) -> str {
+    let out: str = ""
+    for _ in 0..count { out.push("61 ") }
+    out
+}
+
+test "a list of texts reads a line at a time" {
+    let list = read_text_list("62 61 200C 20\r\n61\n61 62\n61", [0x20, 0x61, 0x62, 0x200C])?
+    assert list.len() == 4 && list.longest() == 4
+    assert list.at(0) == [2, 1, 3, 0] && list.at(1) == [1] && list.at(2) == [1, 2] && list.at(3) == [1]
+    let none = read_text_list("", [0x20])?
+    assert none.len() == 0 && none.longest() == 0
+    assert list_refusal("61\n\n") == "line 2 holds no code point"
+    assert list_refusal("61\n6x\n") == "line 2: \"6x\" is not a code point in hexadecimal"
+    assert list_refusal("61\nD800\n").starts_with("line 2: ")
+    assert list_refusal("61 63\n") == "line 1: U+0063 is not a symbol of the facts' alphabet"
+    assert list_refusal(repeated_a(64)) == "line 1 holds 64 code points, too many to rank over 4 symbols" && list_refusal(repeated_a(63)) == "read"
+}
+
+test "a rank is counted in 128 bits" {
+    assert rank_fits(47, 23) && !rank_fits(47, 24) && rank_fits(1, 0xFFFF_FFFF) && !rank_fits(1, 0x1_0000_0000)
+    let most = Rank { hi: std.u64.MAX, lo: std.u64.MAX }
+    assert most.text() == "340282366920938463463374607431768211455" && Rank { hi: 1, lo: 0 }.text() == "18446744073709551616" && Rank { hi: 0, lo: 0 }.text() == "0"
+    assert Rank { hi: 0, lo: std.u64.MAX }.then(10, 9) == .Some(Rank { hi: 9, lo: std.u64.MAX }) && most.then(1, 1).is_none()
+}
+
+test "the tally keeps the first divergences whole and where each kind first appears" {
+    let sink = Divergences.new(4)
+    for _ in 0..25 {
+        sink.begin([0x20, 0x61, 0x62, 0x200C], [1, 2, 0])
+        sink.append("name", 0) { ("x", "y") }
+    }
+    sink.begin([0x20, 0x61, 0x62, 0x200C], [2, 1])
+    sink.append("gap", 2) { ("no", "no") }
+    sink.append("kern", 1) { ("no", "no") }
+    assert sink.result.exemplars.len() == EXEMPLAR_LIMIT
+    let whole = sink.result.json("de\u{E9}p")
+    let one = "{\"text\":\"ab \",\"position\":0,\"expected\":\"x\",\"got\":\"y\",\"kind\":\"name\",\"length\":3,\"rank\":24"
+    assert whole.starts_with("{\"config\":\"de\\u00e9p\",\"sequences\":0,\"shaping_runs\":0,\"divergences_by_kind\":{\"name\":25,\"gap\":1,\"kern\":1},\"first_seen\":{\"name\":[3,24,0],\"gap\":[2,9,0],\"kern\":[2,9,1]},\"exemplars\":[$one")
+    assert whole.ends_with("],\"modes\":[]}") && !whole.contains("no")
+}
+
+test "a listed text is ranked by its symbols and not by its place in the list" {
+    let alphabet = [0x20u32, 0x61, 0x62, 0x200C]
+    let list = read_text_list("62 61\n61\n20 62 61\n62 61\n", alphabet)?
+    let sink = Divergences.new(4)
+    let kinds = ["gap", "name", "gap", "kern"]
+    for at in 0..4 {
+        sink.begin(alphabet, list.at(at))
+        sink.append(kinds[at], 0) { ("x", "y") }
+    }
+    let ranks: Vec<str> = []
+    for one in sink.result.exemplars { ranks.push("${one.length} ${one.rank.text()}") }
+    assert ranks == ["2 9", "1 1", "3 9", "2 9"]
+    assert sink.result.json("c").contains("\"divergences_by_kind\":{\"gap\":2,\"name\":1,\"kern\":1},\"first_seen\":{\"gap\":[2,9,0],\"name\":[1,1,0],\"kern\":[2,9,0]}")
+}
+
+/// What the names check tells of ·a, a ZWNJ and the lowered dot, against some expected names.
+priv fn names_told(expected: [str], mut dropped: bool) -> Vec<str> {
+    let facts = letters_facts()
+    let names = Names.new(facts)
+    let wanted: Vec<u32> = []
+    for name in expected { wanted.push(names.expected(facts, name)) }
+    let sink = sink_on([1, 3, 0])
+    let shaped = [slot_at(2, 0, 300, 0), slot_at(0, 1, 0, 0), slot_at(4, 2, 200, 0)]
+    let hidden = hidden_in(sink, shaped)
+    assert hidden == [false, true, false]
+    check_glyph_names(shaped, hidden, wanted, names, facts, mut sink)
+    dropped = sink.result.zwnj_dropped
+    told(sink)
+}
+
+test "names compare with every ZWNJ slot alike, or without them where the counts differ" {
+    let dropped = true
+    assert names_told(["a", "uni200C", "periodcentered.lowered"], mut dropped).is_empty() && !dropped
+    assert names_told(["a", "zwnj", "periodcentered"], mut dropped) == ["name@2: periodcentered / periodcentered.lowered"]
+    assert names_told(["a", "b", "periodcentered.lowered"], mut dropped) == ["name@1: b / <zwnj>"]
+    assert names_told(["a.absent", "zwnj", "periodcentered.lowered"], mut dropped) == ["name@0: a.absent / a"] && !dropped
+    assert names_told(["a", "periodcentered.lowered"], mut dropped).is_empty() && dropped
+    assert names_told(["a", "b"], mut dropped) == ["name@1: b / periodcentered.lowered"] && dropped
+    assert names_told(["a"], mut dropped) == ["length@-1: 1 glyphs / 3 glyphs"] && !dropped
+}
+
+test "the first slot off its height is a divergence" {
+    let facts = letters_facts()
+    let sink = sink_on([1, 2, 2])
+    check_heights([slot_at(2, 0, 300, 0), slot_at(3, 1, 400, 0)], facts, mut sink)
+    assert told(sink).is_empty()
+    check_heights([slot_at(2, 0, 300, 0), raised_slot(3, 1, 400, -50), raised_slot(3, 2, 400, 50)], facts, mut sink)
+    assert told(sink) == ["height@1: y offset 0 (b) / y offset -50"]
+    let raised = sink_on([1, 2, 2])
+    check_heights([slot_at(2, 0, 300, 0), slot_at(3, 1, 400, 0), raised_slot(3, 2, 400, 50)], facts, mut raised)
+    assert told(raised) == ["height@2: y offset 0 (b) / y offset 50"]
+}
+
+/// What the join check tells of `a` with an advance and `b` with a y offset, where `b` is entered at a height.
+priv fn gap_told(advance: i32, y_offset: i32, entry_y: i64) -> Vec<str> {
+    let facts = letters_facts()
+    let sink = sink_on([1, 2])
+    let anchors: Vec<Anchors> = Vec.filled(6, NO_ANCHORS)
+    anchors[2] = Anchors { exits: true, exit_x: 300, ..NO_ANCHORS }
+    anchors[3] = Anchors { enters: true, entry_y, ..NO_ANCHORS }
+    check_join_gaps([slot_at(2, 0, advance, 0), raised_slot(3, 1, 400, y_offset)], anchors, facts, mut sink)
+    told(sink)
+}
+
+test "a join whose points are apart is a gap, at the height its slots put them at" {
+    assert gap_told(300, 0, 0).is_empty() && gap_told(350, 0, 0) == ["gap@0: gap 0 at junction (exit (300, 0)) / entry (350, 0) (a -> b)"]
+    assert gap_told(350, 50, 0).is_empty() && gap_told(350, 0, -50).is_empty() && gap_told(350, 50, -50).len() == 1
+}
+
+/// What the break check tells of some slots, with the anchors or without them.
+priv fn breaks_told(positions: [u32], shaped: [Glyph], joins: bool) -> Vec<str> {
+    let facts = letters_facts()
+    let sink = sink_on(positions)
+    let .Some(kern) = facts.kern else { return [] }
+    let none: Option<Vec<Anchors>> = .None
+    check_break_advances(shaped, hidden_in(sink, shaped), if joins { facts.anchors.clone() } else { none }, kern, facts, mut sink)
+    told(sink)
+}
+
+test "a break advances by its glyph's advance and its kern" {
+    let joined = [slot_at(2, 0, 300, 0), slot_at(3, 1, 400, 0)]
+    assert breaks_told([1, 2], joined, true).is_empty()
+    assert breaks_told([1, 2], joined, false) == ["kern@0: advance 250 (a: hmtx plus kern -50) / advance 300"]
+    // Across a ZWNJ the letters kern as they do side by side.
+    assert breaks_told([1, 3, 2], [slot_at(2, 0, 250, 0), slot_at(1, 1, 0, 0), slot_at(3, 2, 400, 0)], false).is_empty()
+    assert breaks_told([1, 3, 2], [slot_at(2, 0, 300, 0), slot_at(1, 1, 0, 0), slot_at(3, 2, 400, 0)], false).len() == 1
+    // A space ends the kern, and so does the end of the text.
+    assert breaks_told([1, 0, 2], [slot_at(2, 0, 300, 0), slot_at(0, 1, 100, 0), slot_at(3, 2, 400, 0)], false).is_empty()
+    assert breaks_told([1, 0, 2], [slot_at(2, 0, 250, 0), slot_at(0, 1, 100, 0), slot_at(3, 2, 400, 0)], false) == ["kern@0: advance 300 (a: hmtx plus kern 0) / advance 250"]
+    assert breaks_told([2, 1], [slot_at(3, 0, 350, 0), slot_at(2, 1, 300, 0)], false) == ["kern@0: advance 400 (b: hmtx plus kern 0) / advance 350"]
+    assert breaks_told([1, 3], [slot_at(2, 0, 300, 0), slot_at(1, 1, 0, 0)], false).is_empty()
+    assert breaks_told([2, 1], [slot_at(3, 0, 400, 0), slot_at(2, 1, 350, 0)], false) == ["kern@1: advance 300 (a: hmtx plus kern 0) / advance 350"]
+    assert breaks_told([2, 2], [slot_at(3, 0, 400, 0), slot_at(3, 1, 400, 0)], false) == ["kern-side@0: a facing pair in kern-classes.json for b | b / no facing pair of their sides"]
+}
+
+test "two letters whose points are at two heights kern, and a letter without a side is a missed break" {
+    let facts = letters_facts()
+    let joined = [slot_at(2, 0, 300, 0), slot_at(3, 1, 400, 0)]
+    let apart: Vec<Anchors> = Vec.filled(6, NO_ANCHORS)
+    apart[2] = Anchors { exits: true, exit_x: 300, ..NO_ANCHORS }
+    apart[3] = Anchors { enters: true, entry_y: 250, ..NO_ANCHORS }
+    let sink = sink_on([1, 2])
+    check_break_advances(joined, [false, false], .Some(apart), letters_kern(), facts, mut sink)
+    assert told(sink) == ["kern@0: advance 250 (a: hmtx plus kern -50) / advance 300"]
+    // `b` has no side towards what follows it.
+    let sideless = Kern.new([NO_SIDE, NO_SIDE, 0, NO_SIDE, NO_SIDE, NO_SIDE], [NO_SIDE, NO_SIDE, 3, 1, NO_SIDE, NO_SIDE])
+    sideless.put(0, 1, -50)
+    let missed = sink_on([2, 1])
+    check_break_advances([slot_at(3, 0, 400, 0), slot_at(2, 1, 300, 0)], [false, false], .None, sideless, facts, mut missed)
+    assert told(missed) == ["kern-side@0: a facing pair in kern-classes.json for b | a / no facing pair of their sides"]
+}
+
+test "a boundary's glyph kerns once it has a side" {
+    let boundary = [true, true, false, false, true, true]
+    let kern = Kern.new([NO_SIDE, NO_SIDE, 0, NO_SIDE, NO_SIDE, 4], [NO_SIDE, NO_SIDE, 3, NO_SIDE, NO_SIDE, 5])
+    kern.put(0, 5, -50)
+    kern.put(4, 3, -100)
+    kern.put(4, 5, -7)
+    let dotted = [slot_at(2, 0, 250, 0), slot_at(5, 1, 200, 0), slot_at(5, 2, 200, 0), slot_at(2, 3, 300, 0), slot_at(4, 4, 200, 0)]
+    assert kern_after(dotted, 0, 1, kern, boundary) == .Some(-50) && kern_after(dotted, 2, 3, kern, boundary) == .Some(-100)
+    assert kern_after(dotted, 1, 2, kern, boundary) == .Some(0) && kern_after(dotted, 3, 4, kern, boundary) == .Some(0) && kern_after(dotted, 4, 5, kern, boundary) == .Some(0)
+    let missed = Kern.new([NO_SIDE, NO_SIDE, 0, NO_SIDE, NO_SIDE, NO_SIDE], [NO_SIDE, NO_SIDE, NO_SIDE, NO_SIDE, NO_SIDE, 5])
+    assert kern_after(dotted, 0, 1, missed, boundary).is_none()
+}
+
+/// What the split-buffer check tells of `a`, a ZWNJ and `b`, against some slots shaped alone.
+priv fn split_told(split: [SplitSlot], facts: Facts) -> Vec<str> {
+    let sink = sink_on([1, 3, 2])
+    let whole = [slot_at(2, 0, 250, 0), slot_at(1, 1, 0, 0), slot_at(3, 2, 400, 0)]
+    check_split_buffer(whole, hidden_in(sink, whole), split, facts, mut sink)
+    told(sink)
+}
+
+test "a text matches its segments shaped alone, less the kern across a ZWNJ" {
+    let facts = letters_facts()
+    assert split_told([alone_slot(2, 300, 0), alone_slot(3, 400, 0)], facts).is_empty()
+    assert split_told([alone_slot(2, 300, 0), alone_slot(3, 400, 50)], facts) == ["split@1: b (split halves) / b (full)"]
+    assert split_told([alone_slot(3, 300, 0), alone_slot(3, 400, 50)], facts) == ["split@0: b (split halves) / a (full)"]
+    assert split_told([alone_slot(2, 300, 0), SplitSlot { id: 3, x_advance: 400, x_offset: 0, y_offset: 50 }], facts) == ["split@1: b (split halves) / b (full)"]
+    assert split_told([alone_slot(2, 300, 0)], facts) == ["split-length@-1: 1 glyphs (split) / 2 glyphs (full)"]
+    facts.kern = .None
+    assert split_told([alone_slot(2, 300, 0), alone_slot(3, 400, 0)], facts) == ["split@0: a (split halves) / a (full)"]
+}
+
+priv fn isolated_told(positions: [u32], shaped: [Glyph], facts: Facts) -> Vec<str> {
+    let sink = sink_on(positions)
+    check_isolated_positions(shaped, hidden_in(sink, shaped), facts, mut sink)
+    told(sink)
+}
+
+test "an overlay slot stands at the pen with its advance and its kern" {
+    let facts = letters_facts()
+    assert isolated_told([1, 3, 2], [slot_at(2, 0, 250, 0), slot_at(1, 1, 0, 0), slot_at(3, 2, 400, 0)], facts).is_empty()
+    assert isolated_told([1, 2], [slot_at(2, 0, 300, 0), slot_at(3, 1, 400, 0)], facts) == ["overlay-position@0: offset (0, 0) advance 250 (a) / offset (0, 0) advance 300"]
+    assert isolated_told([2], [slot_at(3, 0, 400, 50)], facts) == ["overlay-position@0: offset (0, 0) advance 400 (b) / offset (50, 0) advance 400"]
+    assert isolated_told([2], [raised_slot(3, 0, 400, 7)], facts) == ["overlay-position@0: offset (0, 0) advance 400 (b) / offset (0, 7) advance 400"]
+    assert isolated_told([1, 3, 2], [slot_at(2, 0, 250, 0), slot_at(1, 1, 5, 0), slot_at(3, 2, 400, 0)], facts) == ["overlay-position@1: offset (0, 0) advance 0 (uni200C) / offset (0, 0) advance 5"]
+    assert isolated_told([2, 2], [slot_at(3, 0, 400, 0), slot_at(3, 1, 400, 0)], facts)[0].starts_with("kern-side@0")
+    facts.kern = .None
+    assert isolated_told([1, 2], [slot_at(2, 0, 300, 0), slot_at(3, 1, 400, 0)], facts).is_empty()
+}
+
+/// The kind of a unit, or what refuses it.
+priv fn kind_told(facts: Facts, features: str, settled: str, windows: Option<u64>, texts: UnitTexts) -> str {
+    let plan = UnitPlan {
+        config: "c", features: name_list(features) ?? [], settle_features: name_list(settled) ?? [], memo_windows: windows, simulated_prospect: true, follower_prefer_slots: true, progress: false, cache_stats: false,
+    }
+    let kind = facts.kind_of(plan, texts) catch { SweepError { message } => return message }
+    match kind { .Settlement => "settlement", .Overlay => "overlay", .Cosmetic(at) => "cosmetic $at" }
+}
+
+priv fn some_lengths(last: Option<u32>, triggers: Vec<Vec<u32>>) -> UnitTexts { UnitTexts.Lengths(Lengths { max_length: 2, last, triggers: triggers.clone() }) }
+
+test "a unit's features decide its kind and what it may be asked for" {
+    let facts = letters_facts()
+    facts.overlay = .Some(Overlay { features: ["ss10"], labels: [] })
+    facts.cosmetic = [Cosmetic { features: ["ss06", "ss07"], renames: Map.new() }]
+    let every = some_lengths(.None, [])
+    let ending = some_lengths(.Some(0x61), [])
+    let triggered = some_lengths(.None, [[0x61]])
+    let list = UnitTexts.List(read_text_list("61", [0x61])?)
+    let overlay = "an overlay unit settles nothing and sweeps every text up to its maximum length: it takes no --texts=, --triggers=, --settle-features= or --memo-windows="
+    assert kind_told(facts, "ss10", "", .None, ending) == "overlay" && kind_told(facts, "ss06,ss10", "", .None, every) == "overlay"
+    assert kind_told(facts, "ss10", "", .None, list) == overlay && kind_told(facts, "ss10", "", .None, triggered) == overlay
+    assert kind_told(facts, "ss10", "ss10", .None, every) == overlay && kind_told(facts, "ss10", "", .Some(9), every) == overlay
+    let cosmetic = "a cosmetic configuration's unit, whose --features= differ from its --settle-features=, is swept whole up to its maximum length: it takes no --texts=, --last= or --triggers="
+    assert kind_told(facts, "ss07,ss06", "ss07", .Some(9), every) == "cosmetic 0"
+    assert kind_told(facts, "ss06,ss07", "ss07", .None, list) == cosmetic && kind_told(facts, "ss06,ss07", "ss07", .None, ending) == cosmetic && kind_told(facts, "ss06,ss07", "ss07", .None, triggered) == cosmetic
+    assert kind_told(facts, "ss07,ss03,ss06", "ss03,ss07", .None, every) == "the facts give no cosmetic renames for the features ss07,ss03,ss06"
+    facts.cosmetic.push(Cosmetic { features: ["ss06"], renames: Map.new() })
+    assert kind_told(facts, "ss07,ss03,ss06", "ss03,ss07", .None, every) == "cosmetic 1" && kind_told(facts, "ss06,ss07", "ss07", .None, every) == "cosmetic 0"
+    assert kind_told(facts, "ss07,ss03", "ss03,ss07", .Some(9), list) == "settlement" && kind_told(facts, "", "", .None, triggered) == "settlement"
+}
+
+test "a sweep names its three files, its texts and its unit" {
+    let .Some(request) = plan_sweep([
+        "spec", "--max-length=5", "facts", "font", "--last=U+E652", "--features=ss03,ss05", "--settle-features=ss03", "--triggers=U+E650,U+E670", "--triggers=U+E652", "--memo-windows=7", "--config=ss03+ss05", "--follower-prefer-slots-off", "--progress", "--lifeline=/dev/fd/3",
+    ]) else { assert false }
+    assert request.spec == "spec" && request.facts == "facts" && request.font == "font" && request.list.is_none() && request.lifeline == .Some("/dev/fd/3")
+    assert request.lengths.max_length == 5 && request.lengths.last == .Some(0xE652) && request.lengths.triggers == [[0xE650, 0xE670], [0xE652]]
+    let unit = request.unit
+    assert unit.config == "ss03+ss05" && unit.features == ["ss03", "ss05"] && unit.settle_features == ["ss03"] && unit.memo_windows == .Some(7)
+    assert unit.simulated_prospect && !unit.follower_prefer_slots && unit.progress && !unit.cache_stats
+    let .Some(listed) = plan_sweep(["s", "f", "o", "--texts=-", "--memo-windows=9"]) else { assert false }
+    assert listed.list == .Some("-") && listed.unit.config == "default" && listed.unit.memo_windows == .Some(9) && listed.unit.follower_prefer_slots
+}
+
+test "a malformed sweep is a usage error" {
+    let strays: Vec<str> = [
+        "--max-length=4", "--last=e652", "--last=U+E65", "--last=U+D800", "--features=", "--features=ss03,,ss05", "--triggers=U+E650,", "--memo-windows=0", "--memo-windows=+3", "--config=", "--lifeline=", "--no-kern", "--texts=-", "more",
+    ]
+    for stray in strays { assert plan_sweep(["s", "f", "o", "--max-length=3", stray.clone()]).is_none() }
+    for stray in ["--last=U+E652", "--triggers=U+E650", "--texts=-", "--max-length=3"] { assert plan_sweep(["s", "f", "o", "--texts=-", stray.clone()]).is_none() }
+    assert plan_sweep(["s", "f", "o"]).is_none() && plan_sweep(["s", "f", "--max-length=3"]).is_none() && plan_sweep(["s", "f", "o", "--texts="]).is_none()
+    assert plan_sweep(["s", "f", "o", "--max-length=3", "--progress", "--progress"]).is_none() && plan_sweep(["s", "f", "o", "--max-length=3", "--progress"]).is_some()
+}

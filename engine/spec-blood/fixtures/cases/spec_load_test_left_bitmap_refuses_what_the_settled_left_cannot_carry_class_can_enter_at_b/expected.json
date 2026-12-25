@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay.yaml:30 at policy.extend[0].when.left.bitmap: bitmap: needs family: beside it, naming the runes whose drawing this is",
+  "issues": [
+   {
+    "file": "runes/qsDay.yaml",
+    "path": "policy.extend[0].when.left.bitmap",
+    "line": 30,
+    "message": "bitmap: needs family: beside it, naming the runes whose drawing this is"
+   }
+  ]
+ }
+}

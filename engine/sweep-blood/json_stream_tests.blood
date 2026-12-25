@@ -1,0 +1,61 @@
+namespace ams_sweep
+
+/// The keys of an object, with `text` read as a string and any other value passed over, or the refusal.
+priv fn keys_and_text(move bytes: Vec<u8>) -> str {
+    try {
+        let (r, s) = JsonStream.of_bytes(move bytes)
+        let out = ""
+        let key = ""
+        let text = ""
+        r.open_map(s, "an object")?
+        let first = true
+        while r.next_key(s, mut first, mut key)? {
+            r.colon(s)?
+            out.push("$key ")
+            if key == "text" {
+                r.read_text(s, "a string", mut text)?
+                out.push("<$text> ")
+            } else { r.skip(s)? }
+        }
+        r.close_map(s)?
+        r.finish(s)?
+        out
+    } catch { SweepError { message } => message.clone() }
+}
+
+priv fn stream_of(text: str) -> str { keys_and_text(std.bytes.of_str(text)) }
+
+test "an object is read front to back, and what is passed over is still checked" {
+    assert stream_of(" {\"a\" : [1, -2.5e3, {\"b\": null}], \"text\":\"x\\u00e9\\ud83d\\ude00\\n\" , \"c\":true}\n") == "a text <xé😀\n> c "
+    assert stream_of("{}") == "" && stream_of("[]") == "invalid type: sequence, expected an object at line 1 column 0"
+    assert stream_of("{\"a\":[1,]}") == "expected value at line 1 column 9"
+    assert stream_of("{\"a\":01}") == "invalid number at line 1 column 7"
+    assert stream_of("{\"a\":1} x") == "trailing characters at line 1 column 9"
+    assert stream_of("{\"a\":\n nul}") == "expected ident at line 2 column 5"
+}
+
+test "a string's kind, escapes and end are checked where they stand" {
+    assert stream_of("{\"text\":3}") == "invalid type: integer `3`, expected a string at line 1 column 9"
+    assert stream_of("{\"text\":\"\\ud800\"}") == "unexpected end of hex escape at line 1 column 16"
+    assert stream_of("{\"text\":\"a\tb\"}") == "control character (\\u0000-\\u001F) found while parsing a string at line 1 column 11"
+    assert stream_of("{\"text\":\"ab") == "EOF while parsing a string at line 1 column 11"
+}
+
+test "a byte that is not UTF-8 is refused only in a string that is read" {
+    assert keys_and_text(b"{\"a\":\"x\xff\",\"text\":\"y\"}".to_vec()) == "a text <y> "
+    assert keys_and_text(b"{\"text\":\"xy\xffz\"}".to_vec()) == "invalid unicode code point at line 1 column 12"
+}
+
+/// A text read as a count of at most 32 bits, or the refusal.
+priv fn count_told(text: str) -> str {
+    try {
+        let (r, s) = JsonStream.of_bytes(std.bytes.of_str(text))
+        "${r.read_u32(s)?}"
+    } catch { SweepError { message } => message.clone() }
+}
+
+test "a number that is no count is told as the float serde_json makes of it" {
+    assert count_told("4294967295") == "4294967295"
+    assert count_told("18446744073709610576").contains("floating point `1.8446744073709613e+19`, expected u32")
+    assert count_told("1e999").starts_with("number out of range")
+}

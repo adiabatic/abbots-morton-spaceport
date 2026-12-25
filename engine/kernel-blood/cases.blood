@@ -1,0 +1,228 @@
+// Case replay for the `settle-cases` subcommand. Each input line is a tab-separated case line, and each output line is that line, a tab, and this kernel's case result, so a line that was skipped, reordered or settled out of turn cannot pass as the result of the one that was sent.
+//
+// A case line has thirteen fields: the left's kind and its record (rune, stance, entry, exit, comma-joined adjustments, junction, extension, all seven empty for a left with none), then the rune being settled and the four raw slots after it, each a rune name or the kind of a boundary or unknown slot. A field that does not fit stops the run, so a misread case never gives a wrong result.
+//
+// A result is the trace as one JSON object: the settled cell, the prospect, the tiebreak flag, the notes and what fired, then the deciding stage, the runner-up, the ranked candidates and the eliminations, which record how the decision was reached. A window that does not settle gives a `raise` bucket and a message in its place.
+namespace ams_kernel
+
+pub struct CaseError { pub message: str }
+
+/// The bucket a settlement error is sorted into: a conflict of either kind has its own, and every other error is unreachable.
+pub fn SettleErrorKind.bucket(kind: SettleErrorKind) -> str {
+    match kind {
+        .Incomparable => "E-INCOMPARABLE",
+        .Ambiguous => "E-AMBIGUOUS",
+        _ => "E-UNREACHABLE",
+    }
+}
+
+pub const CASE_FIELDS: u64 = 13
+
+/// One case: the window to settle, and the left's whole record for an error that names it.
+pub struct Case {
+    pub left: Left,
+    pub record: Option<Settled>,
+    pub token: Token,
+    pub slots: Slots,
+}
+
+priv fn bad(message: str) -> CaseError { CaseError { message: message.clone() } }
+
+priv fn symbol(index: Index, name: str, what: str) -> Sym fails { CaseError } {
+    let .Some(found) = index.sym_of(name) else { fail bad("$what names $name, which this spec never mentions") }
+    found
+}
+
+/// The code of a height field: zero for an empty one, and `NO_HEIGHT` for a name that is no height of the spec, which only a label that has to print it minds.
+priv fn height_field(index: Index, name: str, what: str) -> u32 fails { CaseError } {
+    if name.is_empty() { return 0 }
+    let code = index.names.height(symbol(index, name, what)?)
+    if code == 0 { NO_HEIGHT } else { code }
+}
+
+/// The code of a height that the spec does not declare.
+pub const NO_HEIGHT: u32 = 31
+
+priv fn letter_of(index: Index, field: str, what: str) -> Token fails { CaseError } {
+    let name = symbol(index, field, what)?
+    if index.letter(name) is .Some(token) { return token }
+    for item in index.spec.root.registry.families {
+        if item.0 == name { fail bad("$what names $field, which has no code, since the kernel has codes for $MAX_RUNES families") }
+    }
+    fail bad("$what names no registered family: $field")
+}
+
+/// Reads one adjustments token.
+priv fn parse_adjustment(index: Index, token: str) -> Adjustment fails { CaseError } {
+    if token == "locked" { return Adjustment.of(.Locked, .Entry, 0) }
+    let unrecognized = "unrecognized adjustments token: ${debug_str(token)}"
+    let .Some(parts) = split_once(token, "-") else { fail bad(unrecognized) }
+    if (parts.0 != "en" && parts.0 != "ex") || parts.1.is_empty() { fail bad(unrecognized) }
+    let side: Side = if parts.0 == "en" { .Entry } else { .Exit }
+    let operation = parts.1.clone()
+    let argument = ""
+    if split_once(parts.1, "-") is .Some(inner) {
+        operation = inner.0.clone()
+        argument = inner.1.clone()
+    }
+    if operation == "bind" {
+        let .Some(bitmap) = index.sym_of(argument) else { fail bad("$token binds $argument, which this spec never mentions") }
+        return Adjustment.of(.Bind, side, bitmap.id.to_i64())
+    }
+    let .Some(by) = parse_integer(argument) else { fail bad(unrecognized) }
+    let form: AdjustmentForm = match operation {
+        "ext" => .Extend,
+        "con" => .Contract,
+        "trim" => .Trim,
+        _ => { fail bad(unrecognized) },
+    }
+    if by > MAX_PIXELS || by < -MAX_PIXELS { fail bad("the adjustment $token moves a connector by more pixels than the $MAX_PIXELS that the kernel can settle at most") }
+    Adjustment.of(form, side, by)
+}
+
+/// The first adjustments token that does not read is refused after the cell's own names, so the outcome is held until then.
+priv fn parse_adjustments(index: Index, field: str) -> Vec<u64> fails { CaseError } {
+    let out: Vec<u64> = []
+    if field.is_empty() { return out }
+    for token in field.split(",") { out.push(parse_adjustment(index, token)?.bits) }
+    out
+}
+
+/// Reads the seven fields of a left's record. A letter's record has to be a cell the spec offers; a boundary's is carried for a message to name.
+priv fn parse_settled(index: Index, kind: TokenKind, fields: [str]) -> Settled fails { CaseError } {
+    let adjusted = try parse_adjustments(index, fields[4])
+    let .Some(extension) = parse_integer(fields[6]) else { fail bad("the left's extension is not an integer: ${debug_str(fields[6])}") }
+    let rune = symbol(index, fields[0], "the left cell's rune")?
+    let stance = symbol(index, fields[1], "the left cell's stance")?
+    let entry = height_field(index, fields[2], "the left cell's entry")?
+    let exit = height_field(index, fields[3], "the left cell's exit")?
+    let adjustments: Vec<u64> = match adjusted {
+        .Ok(read) => read.clone(),
+        .Err(error) => { fail error.clone() },
+    }
+    let junction = height_field(index, fields[5], "the left's junction")?
+    let code = index.names.code(rune)
+    let ordinal = index.names.stance(stance)
+    if kind == .Letter && (code == 0 || ordinal == 0 || junction == NO_HEIGHT) {
+        let at = if fields[5].is_empty() { "none" } else { fields[5].clone() }
+        fail bad("a letter left settles into a cell of a registered family in a declared stance at a height the spec offers, and ${fields[0]}.${fields[1]} at $at does not")
+    }
+    let cell = cell_bits(code, ordinal, entry, exit)
+    Settled { head: settled_head(cell, junction, extension), adjustments }
+}
+
+/// One raw slot: the kind of a boundary or unknown slot, or else a rune's name.
+priv fn parse_token(index: Index, field: str) -> Token fails { CaseError } {
+    let .Some(kind) = kind_of_text(field) else { return letter_of(index, field, "a right slot")? }
+    let .Some(token) = token_of_kind(kind) else { fail bad("a right slot spells its rune name, not the kind `letter`") }
+    token
+}
+
+/// Reads one case line.
+pub fn parse_case(index: Index, line: str) -> Case fails { CaseError } {
+    let fields = line.split("\t")
+    if fields.len() != CASE_FIELDS { fail bad("a case is $CASE_FIELDS tab-separated fields, and this line has ${fields.len()}") }
+    let .Some(kind) = kind_of_text(fields[0]) else { fail bad("the left's kind names no known kind: ${fields[0]}") }
+    let left = Left.boundary(kind)
+    let record: Option<Settled> = .None
+    if fields[1].is_empty() {
+        for i in 2..8 { if !fields[i].is_empty() { fail bad("a left with no rune carries no record, and this one spells one") } }
+    } else {
+        let settled = parse_settled(index, kind, fields[1..8])?
+        left = if kind == .Letter { Left.of(settled) } else { Left.recorded_boundary(kind, settled.junction() != 0, settled.extension()) }
+        record = .Some(move settled)
+    }
+    let token = letter_of(index, fields[8], "the input rune")?
+    let slots = Slots.new(parse_token(index, fields[9])?, parse_token(index, fields[10])?, parse_token(index, fields[11])?, parse_token(index, fields[12])?)
+    Case { left, record, token, slots }
+}
+
+/// Replays a whole case file through one engine in file order. The engine is shared, so later cases reuse its memos, which changes no result.
+pub fn replay_cases(mut e: Engine, cx: Cx, text: str) -> str fails { CaseError } {
+    let out = ""
+    let from: u64 = 0
+    let number: u64 = 0
+    while from < text.len() {
+        let end = (try text.find_from("\n", from)).ok() ?? text.len()
+        let line = text[from..end].clone()
+        // A carriage return is part of the line end only where a newline follows it.
+        if end < text.len() && line.ends_with("\r") { line = line[..line.len() - 1].clone() }
+        from = end + 1
+        number += 1
+        let case = parse_case(cx.index, line) catch { CaseError { message } => fail bad("line $number: $message") }
+        out.push(line)
+        out.push("\t")
+        push_result(mut e, cx, case, mut out)
+        out.push("\n")
+    }
+    out
+}
+
+/// Appends one case's result.
+priv fn push_result(mut e: Engine, cx: Cx, case: Case, mut out: str) {
+    let index = cx.index
+    let tried = try e.explain(cx, case.left, case.token, case.slots)
+    match tried {
+        .Ok(trace) => push_trace(e, index, trace, mut out),
+        .Err(error) => {
+            let named = if case.record is .Some(record) { error.naming(index, record) } else { error.clone() }
+            out.push("{\"raise\":")
+            push_json_str(mut out, named.kind.bucket())
+            out.push(",\"message\":")
+            push_json_str(mut out, named.message)
+            out.push("}")
+        },
+    }
+}
+
+priv fn push_candidate(mut out: str, index: Index, cell: Candidate) {
+    out.push("[")
+    push_json_str(mut out, index.stance_text(cell.stance()))
+    out.push(",")
+    push_height(mut out, index, cell.entry())
+    out.push(",")
+    push_height(mut out, index, cell.junction())
+    out.push(",${cell.order()},${cell.exit_index()}]")
+}
+
+priv fn push_trace(e: Engine, index: Index, trace: Trace, mut out: str) {
+    out.push("{\"settled\":")
+    push_settled(mut out, index, settled_of(e.settled_words(trace.settled())))
+    out.push(",\"prospect\":${trace.prospect()},\"joint_tiebreak\":${trace.joint_tiebreak()},\"notes\":[")
+    let notes = e.notes_of(trace.notes())
+    for i in 0..notes.len() {
+        if i > 0 { out.push(",") }
+        push_json_str(mut out, notes[i].text(index))
+    }
+    out.push("],\"fired\":[")
+    let fired = e.delta_of(trace.effects())
+    for i in 0..fired.len() {
+        if i > 0 { out.push(",") }
+        push_json_str(mut out, index.pointer_text(fired[i]))
+    }
+    out.push("],\"decided_stage\":")
+    push_json_str(mut out, trace.stage().text())
+    out.push(",\"runner_up\":")
+    if e.ranking.runner_up == NO_CANDIDATE { out.push("null") } else { push_candidate(mut out, index, e.ranking.runner_up) }
+    out.push(",\"ranked\":[")
+    for i in 0..e.ranking.ranked.len() {
+        let entry = e.ranking.ranked[i]
+        if i > 0 { out.push(",") }
+        out.push("[")
+        push_candidate(mut out, index, entry.candidate)
+        out.push(",${entry.join_count},${entry.prospect}]")
+    }
+    out.push("],\"eliminations\":[")
+    let gone = e.eliminated(e.ranking.eliminated)
+    for i in 0..gone.len() {
+        if i > 0 { out.push(",") }
+        out.push("[")
+        push_json_str(mut out, gone[i].stage.text())
+        out.push(",")
+        push_json_str(mut out, gone[i].text(index))
+        out.push(",")
+        if gone[i].pointer == 0 { out.push("null") } else { push_json_str(mut out, index.pointer_text(gone[i].pointer)) }
+        out.push("]")
+    }
+    out.push("]}")
+}

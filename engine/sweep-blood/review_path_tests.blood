@@ -1,0 +1,47 @@
+namespace ams_sweep
+
+priv const TEA_WINDOW: str = "|#EDGE|#EDGE|#NA|#NA|"
+
+/// The witnesses of the one change that some rows and a last window of ·Tea with ss03 on make under ss03 and ss04.
+priv fn tea_witnesses(rows: str, left: str) -> str needs { std.sys.Host, std.tasks.Tasks, Posix } fails { SweepError, std.sys.IoError, std.os.Errno } {
+    let (_, combinations) = mini_combinations()?
+    let text = "$KEPT_ROWS${rows.replace("*", "#NA|#NA|#NA")} qsTea@ss03|$left$TEA_WINDOW"
+    let made = combined_lines(combinations, "${text}qsTea.x", "${text}qsTea.y", [])?
+    if made.len() != 3 { return "${made.len()} lines" }
+    made[2].clone()
+}
+
+test "a combination's path is the cheapest over its own names, and keeps the groups of every letter" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        // The only ·It is two letters before the window.
+        assert tea_witnesses("qsIt@ss04|#EDGE|qsOy|*|qsIt.b qsOy|qsIt.b|qsTea@ss03|*|qsOy.b", "qsOy.b")? == "ss03+ss04: qsTea@ss03 qsTea.x qsTea.y 1: qsTea@ss03 qsOy.b #EDGE #EDGE * *: qsIt@ss04 qsOy qsTea@ss03"
+        // The shorter way is through ·It with ss04 off.
+        assert tea_witnesses("qsIt|#EDGE|qsOy|*|qsIt.d qsOy|qsIt.d|qsTea@ss03|*|qsOy.c qsIt@ss04|#EDGE|qsMay|*|qsIt.c qsMay|qsIt.c|qsOy|*|qsMay.c qsOy|qsMay.c|qsTea@ss03|*|qsOy.c", "qsOy.c")? == "ss03+ss04: qsTea@ss03 qsTea.x qsTea.y 1: qsTea@ss03 qsOy.c #EDGE #EDGE * *: qsIt@ss04 qsMay qsOy qsTea@ss03"
+        // A ligature costs its two letters, whichever is reached first.
+        assert tea_witnesses("qsBay_qsDay|#EDGE|qsIt@ss04|*|qsBay.z qsDay|#EDGE|qsIt@ss04|*|qsBay.z qsPea|#EDGE|qsIt@ss04|*|qsPea.z qsPea_qsDay|#EDGE|qsIt@ss04|*|qsPea.z qsIt@ss04|qsBay.z|qsTea@ss03|*|qsIt.c qsIt@ss04|qsPea.z|qsTea@ss03|*|qsIt.c", "qsIt.c")? == "ss03+ss04: qsTea@ss03 qsTea.x qsTea.y 1: qsTea@ss03 qsIt.c #EDGE #EDGE * *: qsDay qsIt@ss04 qsTea@ss03"
+    }
+}
+
+test "a reading keeps no window of the one before it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let combinations = Combination.all(test_markers(["qsTea ss03", "qsIt ss04"]), test_markers(["qsTea ss03 ss05", "qsIt ss04"]), combined_view())?
+        let old = "qsIt@ss04|#EDGE|qsTea@ss03|#NA|#NA|#NA|qsIt.a qsIt@ss04|#EDGE|qsTea|#NA|#NA|#NA|qsIt.a qsTea|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.x qsTea@ss03|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.x"
+        let new = "qsIt@ss04|#EDGE|qsTea|#NA|#NA|#NA|qsIt.a qsIt@ss04|#EDGE|qsTea@ss03|#NA|#NA|#NA|qsIt.a qsIt@ss04|#EDGE|qsTea@ss05|#NA|#NA|#NA|qsIt.a qsIt@ss04|#EDGE|qsTea@ss03_ss05|#NA|#NA|#NA|qsIt.a qsTea|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.x qsTea@ss03|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.w qsTea@ss05|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.v qsTea@ss03_ss05|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.y"
+        let made = combined_lines(combinations, old, new, [])?
+        let under: Vec<str> = []
+        for line in made { if !line.starts_with("table: ") { under.push(line.clone()) } }
+        assert under == [
+            "6 3 0 3",
+            "ss03+ss04: qsTea@ss03 qsTea.x qsTea.w 1: qsTea@ss03 qsIt.a #EDGE #EDGE * *: qsIt@ss04 qsTea@ss03",
+            "ss04+ss05: qsTea@ss05 qsTea.x qsTea.v 1: qsTea@ss05 qsIt.a #EDGE #EDGE * *: qsIt@ss04 qsTea@ss05",
+            "ss03+ss04+ss05: qsTea@ss03_ss05 qsTea.x qsTea.y 1: qsTea@ss03_ss05 qsIt.a #EDGE #EDGE * *: qsIt@ss04 qsTea@ss03_ss05",
+        ]
+    }
+}
+
+test "a regrouped row belongs to a combination that has any of its members" {
+    let (_, combinations) = mini_combinations()?
+    let entry = combined_entry(.Regrouped, "qsMay", "qsIt", "-", "-")
+    entry.paired = [combined_entry(.Removed, "qsMay", "qsIt", "qsMay.a", "-"), combined_entry(.Added, "qsMay", "qsIt@ss04", "-", "qsMay.a")]
+    assert combinations[0].config == "ss03+ss04" && combinations[0].holds_row(entry)
+}

@@ -1,0 +1,937 @@
+// Checks the settlement order the font ships against one table's rows, for the `replay-emitted` subcommand. The order is the one lookup the emitter writes, and no check of a table alone reads it; the rows are those of one configuration's table, or of `every-set`'s own.
+//
+// Each row is renamed into the labels the configuration's marker lookups produce, the emitted rules for its input are tried in shipped order, and the first that matches has to give the row's outcome, or the input when none does. A `#NA` after a letter says the window does not carry that slot, so the row claims its outcome for every label there and in every later slot, and the walk checks every such continuation. The continuations at a slot are the labels the candidate rules name there, less class tokens, the context's foreign labels and the raw labels its renames replace, and one more that stands for every label none of them names and for the end of the run.
+//
+// A deep slot that holds a class token is checked against the whole class. A class that a rule's slot contains whole matches through its token; one that the slot contains only in part makes the walk try the row once a member, and each member has to get the row's outcome. A rule can hold part of a class because the order also has rules folded from other tables, whose classes differ, and rules that answer rows a configuration took from another.
+//
+// The rows arrive in key order, so the rules that admit a row's left and then its first lookahead are found once for each run of rows that share them, and a row is read only from the first field in which it differs from the one before it. Only a row whose deciding rule constrains the open slot or a later one takes the continuation search. Each distinct class of the emitted rules is one row of bits over the labels, so a slot is tested by one bit.
+namespace ams_kernel
+
+/// The marker of the windows payloads this kernel reads.
+priv const SHIPPED_WINDOWS_FORMAT: str = "ams-windows/3"
+
+priv const SHIPPED_WINDOWS_COLUMNS: str = "input\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome"
+
+/// What one walk checked: the rows, how many of them it tried member by member, how many leave a slot open after a letter, and how many of those took the continuation search.
+@derive(Copy, std.Eq)
+pub struct ShippedReport {
+    pub rows: u64 = 0,
+    pub checked_per_member: u64 = 0,
+    pub open_rows: u64 = 0,
+    pub continued: u64 = 0,
+}
+
+/// One deep class: its token and its members as raw labels.
+pub struct ShippedClass {
+    pub token: str,
+    pub members: Vec<str>,
+}
+
+/// How one configuration's marker lookups relabel its table's rows: each raw label with the copy that replaces it, the deep classes of the rows, and the labels the shipped lookup can name that this configuration's stream never carries.
+pub struct ShippedContext {
+    pub renames: Vec<(str, str)>,
+    pub classes: Vec<ShippedClass>,
+    pub foreign: Vec<str>,
+}
+
+/// The end of the line that starts at `at`, which moves past the line's end. A carriage return is part of the line end only before a newline.
+priv fn text_line_end(text: [u8], mut at: u64) -> u64 {
+    let start = at
+    let newline = std.bytes.find_byte(text, start, text.len(), '\n')
+    if newline == text.len() {
+        at = newline
+        return newline
+    }
+    at = newline + 1
+    if newline > start && text[newline - 1] == '\r' { newline - 1 } else { newline }
+}
+
+/// Part of a text already known to be UTF-8, cut at ASCII characters.
+priv fn field_text(bytes: [u8]) -> str { std.bytes.to_str(bytes) catch { std.Malformed { .. } => { assert false } } }
+
+/// Parses a context file, one tab-separated record a line: `rename`, a raw label and its copy; `class`, a token and its members with a space between them; or `foreign` and a label.
+pub fn read_shipped_context(text: str) -> ShippedContext fails { RunError } {
+    let context = ShippedContext { renames: [], classes: [], foreign: [] }
+    let at: u64 = 0
+    let number: u64 = 0
+    while at < text.len() {
+        let start = at
+        let end = text_line_end(text, mut at)
+        number += 1
+        let line = text[start..end].clone()
+        let fields = line.split("\t")
+        let named = fields.len() > 1 && !fields[1].is_empty()
+        if fields.len() == 3 && named && !fields[2].is_empty() && fields[0] == "rename" {
+            context.renames.push((fields[1].clone(), fields[2].clone()))
+        } else if fields.len() == 3 && named && !fields[2].is_empty() && fields[0] == "class" {
+            context.classes.push(ShippedClass { token: fields[1].clone(), members: fields[2].split(" ") })
+        } else if fields.len() == 2 && named && fields[0] == "foreign" {
+            context.foreign.push(fields[1].clone())
+        } else {
+            fail failed("context line $number is not a rename, class, or foreign record: ${debug_str(line)}")
+        }
+    }
+    context
+}
+
+/// The labels of one walk, each text once, by an id in the order first met.
+priv struct RowLabels {
+    bytes: Vec<u8>,
+    ends: Vec<u64>,
+    /// Open addressing over the ids: the high half of a text's hash above its id plus one, zero for a free slot.
+    slots: Vec<u64>,
+}
+
+/// The id of the label for a slot the window does not carry, after the run edge's.
+priv const ROW_NA: u32 = 1
+
+/// The ids below this one are the labels that are not letters.
+priv const ROW_LETTERS: u32 = 5
+
+priv fn RowLabels.new() -> RowLabels {
+    let labels = RowLabels { bytes: [], ends: [], slots: std.Vec.filled(1024, 0) }
+    for text in [EDGE_LABEL, NA_LABEL, SPACE_LABEL, ZWNJ_LABEL, NAMER_DOT_LABEL] { labels.intern(text) }
+    labels
+}
+
+priv fn RowLabels.len(l: RowLabels) -> u64 { l.ends.len() }
+
+@inline
+priv fn RowLabels.bytes_of(l: RowLabels, id: u32) -> [u8] from { l } {
+    let start = if id == 0 { 0 } else { l.ends[id - 1] }
+    l.bytes[start..l.ends[id]]
+}
+
+priv fn RowLabels.text(l: RowLabels, id: u32) -> str { field_text(l.bytes_of(id)) }
+
+@inline
+@overflow(wrap)
+priv fn row_label_hash(text: [u8]) -> u64 {
+    let length = text.len()
+    let h: u64 = length * 0x9E37_79B9_7F4A_7C15
+    if length < 8 {
+        let rest: u64 = 0
+        for b in text { rest = (rest << 8) | b.to_u64() }
+        return scramble(h ^ rest)
+    }
+    let at: u64 = 0
+    while at + 8 < length {
+        h = (h ^ std.bytes.load_u64_le(text, at)) * 0xD6E8_FEB8_6659_FD93
+        h = h ^ (h >> 32)
+        at += 8
+    }
+    // The last word overlaps the one before it when the length is no multiple of eight.
+    scramble(h ^ std.bytes.load_u64_le(text, length - 8))
+}
+
+priv fn RowLabels.intern(mut l: RowLabels, text: [u8]) -> u32 {
+    let hash = row_label_hash(text)
+    let mark = hash & 0xFFFF_FFFF_0000_0000
+    let last = l.slots.len() - 1
+    let at = hash & last
+    while l.slots[at] != 0 {
+        let held = l.slots[at]
+        if (held & 0xFFFF_FFFF_0000_0000) == mark {
+            let id = (held & 0xFFFF_FFFF).to_u32() - 1
+            if std.bytes.eq(l.bytes_of(id), text) { return id }
+        }
+        at = (at + 1) & last
+    }
+    let id = l.ends.len().to_u32()
+    l.bytes.push_bytes(text)
+    l.ends.push(l.bytes.len())
+    l.slots[at] = mark | (id.to_u64() + 1)
+    if l.ends.len() * 2 > l.slots.len() { l.widen() }
+    id
+}
+
+priv fn RowLabels.widen(mut l: RowLabels) {
+    let last = l.slots.len() * 2 - 1
+    l.slots = std.Vec.filled(last + 1, 0)
+    for id in 0..l.ends.len() {
+        let hash = row_label_hash(l.bytes_of(id.to_u32()))
+        let at = hash & last
+        while l.slots[at] != 0 { at = (at + 1) & last }
+        l.slots[at] = (hash & 0xFFFF_FFFF_0000_0000) | (id + 1)
+    }
+}
+
+/// The five context slots of a rule, in the order a window holds them after its input: the left, then the four lookaheads.
+priv const WINDOW_SLOTS: u64 = 5
+
+/// The first of the two slots that can hold a class token.
+priv const DEEP_SLOT: u64 = 3
+
+/// One emitted rule prepared for matching: its place in the shipped order, its outcome, and the set of labels each slot admits, zero for a slot it does not constrain.
+@derive(Copy)
+priv struct EmittedRule {
+    position: u32,
+    outcome: u32,
+    sets: [u32; 5],
+    /// The slot past the last one the rule constrains.
+    reach: u32,
+}
+
+/// Whether the rule constrains none of its slots from `slot` on, so that it matches every continuation from there.
+@inline
+priv fn EmittedRule.blind_from(rule: EmittedRule, slot: u64) -> bool { slot >= rule.reach }
+
+/// The emitted rules, each input's together and in shipped order, over sets of labels.
+priv struct EmittedRules {
+    rules: Vec<EmittedRule>,
+    /// Where each label's rules start, by its id, with the end of the last ones at the end.
+    starts: Vec<u32>,
+    /// How many labels the sets are over. A label met later is in none of them.
+    width: u64,
+    words: u64,
+    /// Each set's row of bits over the labels, a class's token in the set when all of the class's members are.
+    bits: Vec<u64>,
+    class_words: u64,
+    /// For each set, the classes it contains only in part.
+    partial: Vec<u64>,
+    /// Each label's place among the classes plus one, zero for a label that is no class's token.
+    class_of: Vec<u32>,
+}
+
+@inline
+priv fn EmittedRules.has(e: EmittedRules, set: u32, label: u32) -> bool {
+    if label >= e.width { return false }
+    (e.bits[set.to_u64() * e.words + (label >> 6).to_u64()] >> (label & 63).to_u64()) & 1 == 1
+}
+
+/// Whether a set contains the class whose token `label` is, but only in part.
+priv fn EmittedRules.has_part(e: EmittedRules, set: u32, label: u32) -> bool {
+    if label >= e.width || e.class_of[label] == 0 { return false }
+    let ordinal = (e.class_of[label] - 1).to_u64()
+    (e.partial[set.to_u64() * e.class_words + ordinal / 64] >> (ordinal % 64)) & 1 == 1
+}
+
+/// How a rule meets a window. A rule that turns a class token away at a deep slot whose set contains the class in part, after admitting every slot before it, answers `PARTIAL` plus the slot.
+priv const REFUSED: u64 = 0
+priv const ADMITTED: u64 = 1
+priv const PARTIAL: u64 = 8
+
+/// Whether a rule admits a window at the slots from `from` up to `end`.
+@inline
+priv fn EmittedRules.admits(e: EmittedRules, rule: EmittedRule, window: [u32; 5], from: u64, end: u64) -> u64 {
+    let slot = from
+    while slot < end {
+        let set = rule.sets[slot]
+        if set != 0 && !e.has(set, window[slot]) {
+            if slot >= DEEP_SLOT && e.has_part(set, window[slot]) { return PARTIAL + slot }
+            return REFUSED
+        }
+        slot += 1
+    }
+    ADMITTED
+}
+
+/// One set as the rules name it: a distinct list of labels, at the slots before the deep ones or at the deep ones, where class tokens join it.
+priv struct SetLists {
+    lists: ListPool<u32>,
+    near: Vec<u32>,
+    deep: Vec<u32>,
+    /// The list and the kind of each set, from the first one on; the unconstrained slot's zero has no list.
+    made: Vec<(u32, bool)>,
+}
+
+priv fn SetLists.set_of(mut s: SetLists, members: [u32], deep: bool) -> u32 {
+    let list = s.lists.intern(members)
+    while s.near.len() < s.lists.len() {
+        s.near.push(0)
+        s.deep.push(0)
+    }
+    let held = if deep { s.deep[list] } else { s.near[list] }
+    if held != 0 { return held }
+    s.made.push((list, deep))
+    let set = s.made.len().to_u32()
+    if deep { s.deep[list] = set } else { s.near[list] = set }
+    set
+}
+
+/// Prepares the rules of an order. `ids` gives the walk's id of each label of the order's pool, and `labels` has every label the rules, the classes and the context name.
+priv fn EmittedRules.new(order: RuleTable, ids: [u32], labels: RowLabels, classes: [ShippedClassIds]) -> EmittedRules {
+    let width = labels.len()
+    let sets = SetLists { lists: ListPool.new(), near: [], deep: [], made: [] }
+    let starts: Vec<u32> = std.Vec.filled(width + 1, 0)
+    for rule in order.rules { starts[ids[rule.input] + 1] += 1 }
+    for at in 1..starts.len() { starts[at] += starts[at - 1] }
+    let next = starts.clone()
+    let rules: Vec<EmittedRule> = std.Vec.filled(order.rules.len(), EmittedRule { position: 0, outcome: 0, sets: [0; 5], reach: 0 })
+    let members: Vec<u32> = []
+    for position in 0..order.rules.len() {
+        let rule: view Rule = order.rules[position]
+        let made = EmittedRule { position: position.to_u32(), outcome: ids[rule.outcome], sets: [0; 5], reach: 0 }
+        for slot in 0..WINDOW_SLOTS {
+            if !rule.slots[slot].constrained { continue }
+            members.clear()
+            for member in rule.slots[slot].members { members.push(ids[member]) }
+            members.sort()
+            let kept: u64 = 0
+            for at in 0..members.len() {
+                if at > 0 && members[at] == members[kept - 1] { continue }
+                members[kept] = members[at]
+                kept += 1
+            }
+            members.truncate(kept)
+            made.sets[slot] = sets.set_of(members, slot >= DEEP_SLOT)
+            made.reach = slot.to_u32() + 1
+        }
+        let input = ids[rule.input]
+        rules[next[input]] = made
+        next[input] += 1
+    }
+    let words = (width + 63) / 64
+    let class_words = (classes.len() + 63) / 64
+    let bits: Vec<u64> = std.Vec.filled((sets.made.len() + 1) * words, 0)
+    let partial: Vec<u64> = std.Vec.filled((sets.made.len() + 1) * class_words, 0)
+    for at in 0..sets.made.len() {
+        let (list, deep) = sets.made[at]
+        let row = (at + 1) * words
+        for label in sets.lists.get(list) { set_bit(mut bits, row, label.to_u64()) }
+        if !deep { continue }
+        // The tokens join the set only once every class has been compared with the set as the rule spells it.
+        let whole: Vec<u32> = []
+        for ordinal in 0..classes.len() {
+            let inside: u64 = 0
+            for member in classes[ordinal].members { if (bits[row + (member >> 6).to_u64()] >> (member & 63).to_u64()) & 1 == 1 { inside += 1 } }
+            if inside == classes[ordinal].members.len() {
+                whole.push(classes[ordinal].token)
+            } else if inside > 0 {
+                set_bit(mut partial, (at + 1) * class_words, ordinal)
+            }
+        }
+        for token in whole { set_bit(mut bits, row, token.to_u64()) }
+    }
+    let class_of: Vec<u32> = std.Vec.filled(width, 0)
+    for ordinal in 0..classes.len() { class_of[classes[ordinal].token] = ordinal.to_u32() + 1 }
+    EmittedRules { rules: move rules, starts: move starts, width, words, bits: move bits, class_words, partial: move partial, class_of: move class_of }
+}
+
+@inline
+priv fn set_bit(mut bits: Vec<u64>, row: u64, at: u64) {
+    let one: u64 = 1
+    bits[row + at / 64] |= one << (at % 64)
+}
+
+/// One deep class in the walk's labels, its members as the stream spells them.
+priv struct ShippedClassIds {
+    token: u32,
+    members: Vec<u32>,
+}
+
+/// A label flag: the label is a deep class's token.
+priv const CLASS_LABEL: u8 = 1
+
+/// A label flag: the stream never carries the label, because the context lists it as foreign or a rename replaces it.
+priv const FOREIGN_LABEL: u8 = 2
+
+/// Stands for every label the candidate rules do not name at a slot, and for the end of the run.
+priv const ANY_OTHER: u32 = 0xFFFF_FFFF
+
+/// Stands for no rule of the shipped order.
+priv const NO_EMITTED: u32 = 0xFFFF_FFFF
+
+/// What every continuation of one row must reach: the row's input and outcome, and the window slot its key leaves open.
+@derive(Copy)
+priv struct Goal {
+    input: u32,
+    outcome: u32,
+    from: u64,
+}
+
+/// Where a row with an open slot is answered wrongly: the continuation's labels from the open slot on, how many of them the answer read, none when one rule or the input answers every continuation, and the rule that fired there.
+@derive(Copy)
+priv struct Continuation {
+    path: [u32; 4],
+    depth: u64,
+    fired: u32,
+}
+
+/// What a class kept in part at a slot turned away, where a member was tried.
+@derive(Copy)
+priv struct MemberRefusal {
+    rule: u32,
+    slot: u64,
+    label: u32,
+}
+
+/// How the continuations of one window end: all with the goal's outcome, one of them with another, or a rule that contains the window's class in part.
+@derive(Copy)
+priv enum OpenAnswer {
+    Agreed,
+    Wrong { found: Continuation },
+    Part { refused: MemberRefusal },
+}
+
+/// Checks one configuration's rows against the shipped order.
+pub struct ShippedWalk {
+    priv config: str,
+    /// The configuration's own table, read only to name the table's rule in a disagreement.
+    priv table: RuleTable,
+    /// The rules the font ships, in shipped order.
+    priv order: RuleTable,
+    priv context: ShippedContext,
+    priv labels: RowLabels,
+    priv emitted: EmittedRules,
+    /// Each label as the stream spells it.
+    priv renamed: Vec<u32>,
+    priv flags: Vec<u8>,
+    /// The labels a continuation can hold, as a row of bits.
+    priv carried: Vec<u64>,
+    priv classes: Vec<ShippedClassIds>,
+    priv disagreements: Vec<str>,
+    /// The input, left and first lookahead the two candidate lists are for.
+    priv narrowed: [u32; 3],
+    /// The input's rules that admit the left, and those of them that admit the first lookahead, all of them when that slot is `#NA`.
+    priv by_left: Vec<u32>,
+    priv by_look1: Vec<u32>,
+    /// The candidate rules of each level of the continuation search, one level's after another's.
+    priv lists: Vec<u32>,
+    /// Each level's continuation labels.
+    priv atoms: Vec<u32>,
+    /// Each level's distinct admitted rule sets, each as a key beside the label that first admitted it.
+    priv seen: Vec<(u64, u32)>,
+    priv path: [u32; 4],
+}
+
+pub fn ShippedWalk.new(config: str, move table: RuleTable, move order: RuleTable, move context: ShippedContext) -> ShippedWalk {
+    let labels = RowLabels.new()
+    // The continuation search reads labels in id order and names the first that is answered wrongly, so the order they are interned in is part of the messages.
+    let renames: Vec<(u32, u32)> = []
+    for pair in context.renames { renames.push((labels.intern(pair.0), labels.intern(pair.1))) }
+    let renamed: Vec<u32> = []
+    for id in 0..labels.len() { renamed.push(id.to_u32()) }
+    for pair in renames { renamed[pair.0] = pair.1 }
+    let classes: Vec<ShippedClassIds> = []
+    for class in context.classes {
+        let token = labels.intern(class.token)
+        let members: Vec<u32> = []
+        for member in class.members {
+            let raw = labels.intern(member)
+            members.push(if raw < renamed.len() { renamed[raw] } else { raw })
+        }
+        classes.push(ShippedClassIds { token, members: move members })
+    }
+    let ids: Vec<u32> = Vec.with_capacity(order.labels.len())
+    for id in 0..order.labels.len() { ids.push(labels.intern(order.labels.rule_text(id.to_u32()))) }
+    let foreign: Vec<u32> = []
+    for label in context.foreign { foreign.push(labels.intern(label)) }
+    for id in renamed.len()..labels.len() { renamed.push(id.to_u32()) }
+    let flags: Vec<u8> = std.Vec.filled(labels.len(), 0)
+    for class in classes { flags[class.token] |= CLASS_LABEL }
+    for pair in renames { flags[pair.0] |= FOREIGN_LABEL }
+    for label in foreign { flags[label] |= FOREIGN_LABEL }
+    let emitted = EmittedRules.new(order, ids, labels, classes)
+    let carried: Vec<u64> = std.Vec.filled(emitted.words, 0)
+    for id in 0..labels.len() { if flags[id] == 0 { set_bit(mut carried, 0, id) } }
+    ShippedWalk {
+        config: config.clone(), table: move table, order: move order, context: move context, labels: move labels, emitted: move emitted, renamed: move renamed, flags: move flags, carried: move carried, classes: move classes,
+        disagreements: [], narrowed: [ANY_OTHER; 3], by_left: [], by_look1: [], lists: [], atoms: [], seen: [], path: [ANY_OTHER; 4],
+    }
+}
+
+/// Checks every row of a windows payload: a head line under the format this kernel reads, the column line, then one row a line. A row whose shipped outcome differs from the table's is a disagreement, and the walk stops after a few of them. A payload that is not one, a row without seven fields, and a row that carries a label its context lists as foreign end the walk as errors.
+pub fn ShippedWalk.walk(mut w: ShippedWalk, mut payload: Payload, ports: Ports) -> ShippedReport needs { std.sys.Fs, std.sys.Stdio } fails { RunError } {
+    let line = std.bytes.Bytes.new()
+    read_payload_header(mut payload, ports, mut line)?
+    if !std.bytes.starts_with(line, "# $SHIPPED_WINDOWS_FORMAT\t") { fail failed("not a $SHIPPED_WINDOWS_FORMAT enumeration") }
+    // The head line is megabytes long in a real payload, so its buffer goes before the rows are read.
+    line = std.bytes.Bytes.new()
+    read_payload_header(mut payload, ports, mut line)?
+    if !std.bytes.eq(line.view_range(0, row_length(line)), SHIPPED_WINDOWS_COLUMNS) { fail failed("the second line is not the windows column line") }
+    line = std.bytes.Bytes.new()
+    let report = ShippedReport {}
+    let previous = std.bytes.Bytes.new()
+    let ends: [u64; 7] = [0; 7]
+    let raw: [u32; 7] = [0; 7]
+    let ids: [u32; 7] = [0; 7]
+    loop {
+        let more = payload.next_line(ports, mut line) catch { MergeError { message } => fail failed("reading the enumeration: $message") }
+        if !more { break }
+        let length = row_length(line)
+        let common = std.bytes.common_prefix_len(line.view_range(0, length), previous)
+        let kept: u64 = 0
+        while kept < 6 && ends[kept] < common { kept += 1 }
+        let field = kept
+        let start = if kept == 0 { 0 } else { ends[kept - 1] + 1 }
+        let bytes: [u8] = line.view_range(0, length)
+        for at in start..length {
+            if bytes[at] != '\t' { continue }
+            if field == 6 {
+                field = 7
+                break
+            }
+            ends[field] = at
+            field += 1
+        }
+        if field != 6 { fail failed("row ${report.rows + 1} of the enumeration is not seven fields: ${debug_str(field_text(line.view_range(0, length)))}") }
+        ends[6] = length
+        report.rows += 1
+        let foreign = ANY_OTHER
+        for at in kept..7 {
+            let from = if at == 0 { 0 } else { ends[at - 1] + 1 }
+            let label = w.labels.intern(line.view_range(from, ends[at]))
+            if label >= w.renamed.len() {
+                w.renamed.push(label)
+                w.flags.push(0)
+            }
+            raw[at] = label
+            ids[at] = w.renamed[label]
+            if at != 1 && at != 6 && foreign == ANY_OTHER && (w.flags[ids[at]] & FOREIGN_LABEL) != 0 { foreign = ids[at] }
+        }
+        if foreign != ANY_OTHER { fail failed("${w.config}: row ${row_in_words(row_fields(line, ends))} carries ${w.labels.text(foreign)}, which its context lists as a label its stream never carries") }
+        let from = open_window_slot(raw)
+        w.narrow(ids[0], ids[1], ids[2])
+        let window: [u32; 5] = [ids[1], ids[2], ids[3], ids[4], ids[5]]
+        let wrong = if from == 0 {
+            w.check_closed(ids[0], window, ids[6], mut report)?
+        } else {
+            report.open_rows += 1
+            w.check_open_row(Goal { input: ids[0], outcome: ids[6], from }, window, mut report)?
+        }
+        if wrong is .Some(found) {
+            let sentence = w.disagreement(row_fields(line, ends), found)
+            w.disagreements.push(move sentence)
+            if w.disagreements.len() >= NAMED_DISAGREEMENTS { fail w.finding() }
+        }
+        std.mem.swap(mut line, mut previous)
+        previous.truncate(length)
+        continue
+    }
+    if !w.disagreements.is_empty() { fail w.finding() }
+    report
+}
+
+/// The length of a line without the newlines that end it.
+@inline
+priv fn row_length(line: [u8]) -> u64 {
+    let length = line.len()
+    while length > 0 && line[length - 1] == '\n' { length -= 1 }
+    length
+}
+
+priv fn read_payload_header(mut payload: Payload, ports: Ports, mut line: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Stdio } fails { RunError } {
+    let more = payload.next_line(ports, mut line) catch { MergeError { message } => fail failed("reading the enumeration: $message") }
+    if !more { fail failed("the enumeration ends before its column line") }
+}
+
+/// The window slot a row's raw labels leave open after a letter, or zero for a row that carries every slot up to a boundary or its end.
+@inline
+priv fn open_window_slot(raw: [u32; 7]) -> u64 {
+    if raw[2] == ROW_NA { return 1 }
+    for at in 3..6 { if raw[at] == ROW_NA && raw[at - 1] >= ROW_LETTERS { return at - 1 } }
+    0
+}
+
+/// Finds the candidate rules for a row's input, left and first lookahead, unless the row before it had the same ones.
+@inline
+priv fn ShippedWalk.narrow(mut w: ShippedWalk, input: u32, left: u32, look1: u32) {
+    let same = w.narrowed[0] == input && w.narrowed[1] == left
+    if same && w.narrowed[2] == look1 { return }
+    if !same {
+        w.by_left.clear()
+        if input < w.emitted.width { for at in w.emitted.starts[input]..w.emitted.starts[input + 1] { if w.emitted.passes(at, 0, left) { w.by_left.push(at) } } }
+    }
+    w.by_look1.clear()
+    for i in 0..w.by_left.len() { if look1 == ROW_NA || w.emitted.passes(w.by_left[i], 1, look1) { w.by_look1.push(w.by_left[i]) } }
+    w.narrowed = [input, left, look1]
+}
+
+/// Whether a rule admits a label at one of the slots before the deep ones.
+@inline
+priv fn EmittedRules.passes(e: EmittedRules, at: u32, slot: u64, label: u32) -> bool {
+    let set = e.rules[at].sets[slot]
+    set == 0 || e.has(set, label)
+}
+
+/// The first slot the candidates have not been held to. A first lookahead that is `#NA` narrows nothing.
+@inline
+priv fn unread_slot(window: [u32; 5]) -> u64 { if window[1] == ROW_NA { 1 } else { 2 } }
+
+/// A row answered wrongly: the members it was tried at, if it was tried member by member, the rule that fired, and the continuation it was answered wrongly at.
+@derive(Copy)
+priv struct WrongAnswer {
+    tried: bool,
+    member3: u32,
+    member4: u32,
+    fired: u32,
+    /// The open slot, zero for a row without one.
+    from: u64,
+    found: Continuation,
+}
+
+priv const NO_CONTINUATION: Continuation = Continuation { path: [ANY_OTHER; 4], depth: 0, fired: NO_EMITTED }
+
+/// The outcome of the rule that fired, or the input when none did.
+@inline
+priv fn ShippedWalk.answer(w: ShippedWalk, input: u32, fired: u32) -> u32 { if fired == NO_EMITTED { input } else { w.emitted.rules[fired].outcome } }
+
+/// The first candidate that matches a window, `NO_EMITTED` when none does, or the class it contains only in part.
+@inline
+priv fn ShippedWalk.first(w: ShippedWalk, window: [u32; 5], mut refused: MemberRefusal) -> u32 {
+    let from = unread_slot(window)
+    for at in w.by_look1 {
+        let met = w.emitted.admits(w.emitted.rules[at], window, from, WINDOW_SLOTS)
+        if met == ADMITTED { return at }
+        if met >= PARTIAL {
+            refused = MemberRefusal { rule: at, slot: met - PARTIAL, label: window[met - PARTIAL] }
+            return at
+        }
+    }
+    NO_EMITTED
+}
+
+priv const NOT_REFUSED: MemberRefusal = MemberRefusal { rule: NO_EMITTED, slot: 0, label: 0 }
+
+/// Checks a row whose key carries every slot it reads.
+@inline
+priv fn ShippedWalk.check_closed(mut w: ShippedWalk, input: u32, window: [u32; 5], outcome: u32, mut report: ShippedReport) -> Option<WrongAnswer> fails { RunError } {
+    let refused = NOT_REFUSED
+    let fired = w.first(window, mut refused)
+    if refused.rule == NO_EMITTED {
+        if w.answer(input, fired) == outcome { return .None }
+        return .Some(WrongAnswer { tried: false, member3: 0, member4: 0, fired, from: 0, found: NO_CONTINUATION })
+    }
+    report.checked_per_member += 1
+    w.check_members(input, window, outcome)?
+}
+
+/// Checks a closed row once for every pair of members of its two deep classes.
+priv fn ShippedWalk.check_members(w: ShippedWalk, input: u32, window: [u32; 5], outcome: u32) -> Option<WrongAnswer> fails { RunError } {
+    for member3 in w.members(window[3]) {
+        for member4 in w.members(window[4]) {
+            let refused = NOT_REFUSED
+            let fired = w.first([window[0], window[1], window[2], member3, member4], mut refused)
+            if refused.rule != NO_EMITTED { fail w.member_refused(refused) }
+            if w.answer(input, fired) != outcome { return .Some(WrongAnswer { tried: true, member3, member4, fired, from: 0, found: NO_CONTINUATION }) }
+        }
+    }
+    .None
+}
+
+/// A class's members, or the label alone when it is no class's token.
+priv fn ShippedWalk.members(w: ShippedWalk, label: u32) -> Vec<u32> {
+    if label >= w.emitted.width || w.emitted.class_of[label] == 0 { return [label] }
+    w.classes[w.emitted.class_of[label] - 1].members.clone()
+}
+
+/// Checks every continuation of a row's open slot, once a member of its third lookahead's class when an emitted class contains that class only in part.
+@inline
+priv fn ShippedWalk.check_open_row(mut w: ShippedWalk, goal: Goal, window: [u32; 5], mut report: ShippedReport) -> Option<WrongAnswer> fails { RunError } {
+    let continued = false
+    match w.check_open(goal, window, mut continued) {
+        .Agreed => {
+            if continued { report.continued += 1 }
+            .None
+        },
+        .Wrong { found } => {
+            if continued { report.continued += 1 }
+            .Some(WrongAnswer { tried: false, member3: 0, member4: 0, fired: found.fired, from: goal.from, found })
+        },
+        .Part { refused } => {
+            report.checked_per_member += 1
+            let wrong: Option<WrongAnswer> = .None
+            for member3 in w.members(window[3]) {
+                match w.check_open(goal, [window[0], window[1], window[2], member3, window[4]], mut continued) {
+                    .Agreed => {},
+                    .Wrong { found } => {
+                        wrong = .Some(WrongAnswer { tried: true, member3, member4: window[4], fired: found.fired, from: goal.from, found })
+                        break
+                    },
+                    .Part { refused: again } => fail w.member_refused(again),
+                }
+            }
+            if continued { report.continued += 1 }
+            wrong
+        },
+    }
+}
+
+/// Reads the continuations of a window's open slot. The first candidate that passes the slots before the open one answers every continuation when it constrains nothing from there on, and so does the input when none passes; otherwise it and the later candidates that pass those slots, up to the first that constrains nothing from there on, go to the search.
+@inline
+priv fn ShippedWalk.check_open(mut w: ShippedWalk, goal: Goal, window: [u32; 5], mut continued: bool) -> OpenAnswer {
+    let from = unread_slot(window)
+    let start: u64 = 0
+    let first = NO_EMITTED
+    while start < w.by_look1.len() {
+        let at = w.by_look1[start]
+        let met = w.emitted.admits(w.emitted.rules[at], window, from, goal.from)
+        if met >= PARTIAL { return .Part { refused: MemberRefusal { rule: at, slot: met - PARTIAL, label: window[met - PARTIAL] } } }
+        if met == ADMITTED {
+            first = at
+            break
+        }
+        start += 1
+    }
+    if first == NO_EMITTED || w.emitted.rules[first].blind_from(goal.from) {
+        if w.answer(goal.input, first) == goal.outcome { return .Agreed }
+        return .Wrong { found: Continuation { path: [ANY_OTHER; 4], depth: 0, fired: first } }
+    }
+    continued = true
+    w.lists.clear()
+    for place in start..w.by_look1.len() {
+        let at = w.by_look1[place]
+        let met = w.emitted.admits(w.emitted.rules[at], window, from, goal.from)
+        if met >= PARTIAL { return .Part { refused: MemberRefusal { rule: at, slot: met - PARTIAL, label: window[met - PARTIAL] } } }
+        if met != ADMITTED { continue }
+        w.lists.push(at)
+        if w.emitted.rules[at].blind_from(goal.from) { break }
+    }
+    w.atoms.clear()
+    w.seen.clear()
+    let end = w.lists.len()
+    if w.search(goal, 0, end, goal.from) is .Some(found) { .Wrong { found } } else { .Agreed }
+}
+
+/// Whether a rule admits a continuation label at a slot.
+@inline
+priv fn ShippedWalk.takes(w: ShippedWalk, at: u32, slot: u64, atom: u32) -> bool {
+    let set = w.emitted.rules[at].sets[slot]
+    set == 0 || (atom != ANY_OTHER && w.emitted.has(set, atom))
+}
+
+/// Reads every continuation of the rules in `lists[lo..hi]` from `slot` on and answers the first that does not get the goal's outcome. A continuation's answer is its first candidate's outcome once that rule constrains nothing further, or the input when no candidate is left. Otherwise the candidates are cut after their first rule that constrains nothing from `slot` on, since no later rule is first anywhere, and each label they name at `slot`, and one more for every label they do not, narrows them to the rules that admit it. Two labels that admit the same rules lead to the same answers, so only the first is read.
+priv fn ShippedWalk.search(mut w: ShippedWalk, goal: Goal, lo: u64, hi: u64, slot: u64) -> Option<Continuation> {
+    let first = if lo < hi { w.lists[lo] } else { NO_EMITTED }
+    if slot == WINDOW_SLOTS || first == NO_EMITTED || w.emitted.rules[first].blind_from(slot) {
+        if w.answer(goal.input, first) == goal.outcome { return .None }
+        return .Some(Continuation { path: w.path, depth: slot - goal.from, fired: first })
+    }
+    let reach = lo
+    while reach < hi {
+        reach += 1
+        if w.emitted.rules[w.lists[reach - 1]].blind_from(slot) { break }
+    }
+    let atoms_from = w.atoms.len()
+    let words = w.emitted.words
+    for word in 0..words {
+        let named: u64 = 0
+        for at in lo..reach { named |= w.emitted.bits[w.emitted.rules[w.lists[at]].sets[slot].to_u64() * words + word] }
+        named &= w.carried[word]
+        while named != 0 {
+            w.atoms.push((word * 64 + named.trailing_zeros()).to_u32())
+            named &= named - 1
+        }
+    }
+    w.atoms.push(ANY_OTHER)
+    let atoms_to = w.atoms.len()
+    let seen_from = w.seen.len()
+    let masked = reach - lo <= 64
+    let found: Option<Continuation> = .None
+    for place in atoms_from..atoms_to {
+        let atom = w.atoms[place]
+        let key: u64 = 0
+        for at in lo..reach {
+            let rule = w.lists[at]
+            if !w.takes(rule, slot, atom) { continue }
+            w.lists.push(rule)
+            let one: u64 = 1
+            key = if masked { key | (one << (at - lo)) } else { scramble(key ^ (rule.to_u64() + 1)) }
+        }
+        if w.is_repeat(key, atom, masked, seen_from, lo, reach, slot) {
+            w.lists.truncate(hi)
+            continue
+        }
+        w.seen.push((key, atom))
+        w.path[slot - goal.from] = atom
+        let end = w.lists.len()
+        found = w.search(goal, hi, end, slot + 1)
+        w.lists.truncate(hi)
+        if found.is_some() { break }
+    }
+    w.atoms.truncate(atoms_from)
+    w.seen.truncate(seen_from)
+    found
+}
+
+/// Whether a label admits the same rules as one already read at this level. A key that is a mask says so by itself; a hash only suggests it.
+priv fn ShippedWalk.is_repeat(w: ShippedWalk, key: u64, atom: u32, masked: bool, seen_from: u64, lo: u64, reach: u64, slot: u64) -> bool {
+    for at in seen_from..w.seen.len() {
+        let (held, other) = w.seen[at]
+        if held != key { continue }
+        if masked { return true }
+        let same = true
+        for place in lo..reach { if w.takes(w.lists[place], slot, atom) != w.takes(w.lists[place], slot, other) { same = false } }
+        if same { return true }
+    }
+    false
+}
+
+priv fn ShippedWalk.member_refused(w: ShippedWalk, refused: MemberRefusal) -> RunError {
+    failed("${w.config}: emitted rule ${w.emitted.rules[refused.rule].position} turns ${w.labels.text(refused.label)} away at its ${emitted_slot_name(refused.slot)} as a class, though it is a member label")
+}
+
+/// The seven fields of a row.
+priv fn row_fields(line: [u8], ends: [u64; 7]) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for at in 0..7 {
+        out.push(field_text(line[from..ends[at]]))
+        from = ends[at] + 1
+    }
+    out
+}
+
+priv fn row_in_words(row: [str]) -> str { "(${row[0]}, ${row[1]}, ${row[2]}, ${row[3]}, ${row[4]}, ${row[5]})" }
+
+/// The raw label the table spells where the stream spells `label`. A raw label renamed twice has its last copy alone, as in the rows; of several raw labels with one copy, this is the last in the context.
+priv fn ShippedWalk.spelled(w: ShippedWalk, label: u32) -> str {
+    let text = w.labels.text(label)
+    let last: Map<str, str> = Map.new()
+    for pair in w.context.renames { last.insert(pair.0.clone(), pair.1.clone()) }
+    let out = text.clone()
+    for pair in w.context.renames { if pair.1 == text && (last.get(pair.0) ?? "") == text { out = pair.0.clone() } }
+    out
+}
+
+/// The label the table's rules name where a row names a class token: the class's first member.
+priv fn ShippedWalk.representative(w: ShippedWalk, label: str) -> str {
+    let out = label.clone()
+    for class in w.context.classes { if class.token == label { out = class.members[0].clone() } }
+    out
+}
+
+/// One disagreement in words: the row, the members it was tried at, the continuation it was answered wrongly at, the table's outcome with the table's rule for the same window, and the emitted rule that fired. The table's rule is looked up with raw labels and class members, because that is what the table's rules name, and a continuation label no candidate names is looked up as `#NA`, which no rule names. Where the table's rule gives that continuation another outcome, the sentence says so, which marks a fault in the table's own rules and not in the shipped order.
+priv fn ShippedWalk.disagreement(w: ShippedWalk, row: [str], wrong: WrongAnswer) -> str {
+    let key: Vec<str> = [row[0].clone(), row[1].clone(), row[2].clone(), row[3].clone()]
+    if wrong.tried {
+        key.push(w.spelled(wrong.member3))
+        key.push(w.spelled(wrong.member4))
+    } else {
+        key.push(w.representative(row[4]))
+        key.push(w.representative(row[5]))
+    }
+    let at = if wrong.tried { " tried at (${w.labels.text(wrong.member3)}, ${w.labels.text(wrong.member4)})" } else { "" }
+    let depth = wrong.found.depth
+    if wrong.from != 0 {
+        for slot in wrong.from + 1..KEY_SLOTS {
+            let offset = slot - wrong.from - 1
+            key[slot] = if offset < depth && wrong.found.path[offset] != ANY_OTHER { w.spelled(wrong.found.path[offset]) } else { NA_LABEL }
+        }
+        if depth == 0 {
+            at.push(" at every continuation of its open ${emitted_slot_name(wrong.from)}")
+        } else {
+            let labels: Vec<str> = []
+            for offset in 0..depth { labels.push(if wrong.found.path[offset] == ANY_OTHER { "any other" } else { w.labels.text(wrong.found.path[offset]) }) }
+            at.push(" at the continuation (${std.text.join(labels, ", ")}) of its open ${emitted_slot_name(wrong.from)}")
+        }
+    }
+    let ids: Vec<u32> = []
+    for text in key { ids.push(w.table.labels.find_rule(text)) }
+    let own = " by no rule of its own table"
+    if w.table.first_match(w.table.by_input(), ids) is .Some(position) {
+        let outcome = w.table.labels.rule_text(w.table.rules[position].outcome).to_owned()
+        own = if depth > 0 && outcome != row[6] {
+            ", and its table's rule $position (${emitted_rule_text(w.table, position)}) answers that continuation $outcome"
+        } else {
+            " by its table's rule $position (${emitted_rule_text(w.table, position)})"
+        }
+    }
+    let shipped = "no emitted rule matches, so the input stands"
+    if wrong.fired != NO_EMITTED {
+        let rule = w.emitted.rules[wrong.fired]
+        shipped = "emitted rule ${rule.position} (${emitted_rule_text(w.order, rule.position.to_u64())}) fires first and answers ${w.labels.text(rule.outcome)}"
+    }
+    "${w.config}: row ${row_in_words(row)}$at settles to ${row[6]}$own, but in the shipped order $shipped"
+}
+
+priv fn ShippedWalk.finding(w: ShippedWalk) -> RunError {
+    RunError { message: "${w.disagreements.len()} shipped-order disagreement(s) over the table's rows: ${std.text.join(w.disagreements, "; ")}", finding: true }
+}
+
+priv fn emitted_slot_name(slot: u64) -> str {
+    match slot {
+        0 => "backtrack",
+        1 => "look1",
+        2 => "look2",
+        3 => "look3",
+        _ => "look4",
+    }
+}
+
+/// How many members of a slot a message lists before it counts the rest.
+priv const SPELLED_MEMBERS: u64 = 4
+
+/// One rule in words: the input, the five slots, `any` for one without a constraint, the outcome, and the first provenance pointer, which for an emitted rule names a table rule it was folded from.
+priv fn emitted_rule_text(table: RuleTable, position: u64) -> str {
+    let rule: view Rule = table.rules[position]
+    let out = table.labels.rule_text(rule.input).to_owned()
+    for slot in 0..rule.slots.len() {
+        let held: view RuleSlot = rule.slots[slot]
+        if !held.constrained {
+            out.push(" any")
+            continue
+        }
+        out.push(" [")
+        for at in 0..std.num.min(held.members.len(), SPELLED_MEMBERS) {
+            if at > 0 { out.push(" ") }
+            out.push(table.labels.rule_text(held.members[at]))
+        }
+        if held.members.len() > SPELLED_MEMBERS { out.push(" … ${held.members.len() - SPELLED_MEMBERS} more") }
+        out.push("]")
+    }
+    out.push(" -> ")
+    out.push(table.labels.rule_text(rule.outcome))
+    if !rule.provenance.is_empty() { out.push(", from ${rule.provenance[0]}") }
+    out
+}
+
+/// Reads a `replay-emitted` command line, or answers None for one that is no use of it: it names one windows file, the configuration, the three files and the order's rule count, `--segments=` only beside `--base-rows=`, and the table's hash only for the configuration it walks.
+priv fn plan_emitted(rest: [str]) -> Option<Flags> {
+    let scanned = scan_flags(rest, ["config", "table", "order", "order-rules", "context", "settlement-sha256", "base-rows", "segments", "timings"], true)
+    let .Some(flags) = scanned else { return .None }
+    if flags.positionals.len() != 1 { return .None }
+    for name in ["config", "table", "order", "order-rules", "context"] { if !flags.has(name) { return .None } }
+    if flags.text("segments") is .Some(list) { if !flags.has("base-rows") || parse_parts(list).is_none() { return .None } }
+    let hashes = flags.named_values("settlement-sha256")
+    if hashes.len() > 1 || (hashes.len() == 1 && hashes[0].0 != (flags.text("config") ?? "")) { return .None }
+    .Some(flags.clone())
+}
+
+/// Walks one configuration's rows against the shipped order, from the named file or from standard input for `-`, merged with the segments when `--base-rows=` is given, and writes one JSON line. The table, the order and the context are each read once, front to back, in that order, before the windows, so any of them may be a pipe.
+priv fn replay_emitted(flags: Flags) needs { std.sys.Host } fails { RunError } {
+    let clock = Timings.new(flags.has("timings"))
+    let since = std.sys.Clock.now()
+    let config = flags.text("config") ?? ""
+    let table_path = flags.text("table") ?? ""
+    let order_path = flags.text("order") ?? ""
+    let context_path = flags.text("context") ?? ""
+    let table = read_settlement_at(table_path, flags.named("settlement-sha256", config))?
+    let order_text = read_file(order_path)?
+    let order = read_settlement_tsv(order_text) catch { RunError { message, .. } => fail failed("$order_path: $message") }
+    let wanted = flags.count("order-rules") ?? 0
+    if order.rules.len() != wanted { fail failed("$order_path: the order holds ${order.rules.len()} rules where --order-rules= names $wanted") }
+    order_text = ""
+    let context_text = read_file(context_path)?
+    let context = read_shipped_context(context_text) catch { RunError { message, .. } => fail failed("$context_path: $message") }
+    let walk = ShippedWalk.new(config, move table, move order, move context)
+    let ports = Ports.new()
+    defer Ports.close(move ports)
+    let report = walk_named(mut walk, flags, config, mut ports)?
+    let answer = "{\"config\":"
+    push_json_str(mut answer, config)
+    answer.push(",\"rows\":${report.rows},\"checked_per_member\":${report.checked_per_member},\"open_rows\":${report.open_rows},\"continued\":${report.continued}")
+    answer.push("}\n")
+    write_out(answer)?
+    clock.record("replay_emitted[$config]", since)
+    clock.finish("replay_emitted_total")
+}
+
+/// Opens the windows and the segments the command line names and walks them. What the walk says is put under the windows' path; a part that cannot be opened or started is named by itself.
+priv fn walk_named(mut walk: ShippedWalk, flags: Flags, config: str, mut ports: Ports) -> ShippedReport needs { std.sys.Fs, std.sys.Stdio } fails { RunError } {
+    let windows = flags.positionals[0].clone()
+    let lines = if windows == "-" { LineSource.of_stdin() } else { LineSource.of_port(open_named(windows, mut ports)?) }
+    let payload = if flags.count("base-rows") is .Some(rows) {
+        let segments: Vec<PartRows> = []
+        for part in parse_parts(flags.text("segments") ?? "") ?? [] { segments.push(PartRows { source: LineSource.of_port(open_named(part.path, mut ports)?), rows: part.rows }) }
+        Payload.of_parts(config, PartRows { source: move lines, rows }, move segments, ports) catch { MergeError { message } => fail failed(message) }
+    } else {
+        Payload.of_file(move lines)
+    }
+    walk.walk(mut payload, ports) catch { RunError { message, finding } => fail RunError { message: "$windows: $message", finding } }
+}
+
+priv fn open_named(path: str, mut ports: Ports) -> u64 needs { std.sys.Fs } fails { RunError } {
+    ports.open(path) catch { std.sys.IoError { kind, .. } => fail failed("$path: ${io_text(kind)}") }
+}

@@ -1,20 +1,19 @@
-"""Tests of the emission of the table `every-set`, the one table that covers every combination of the stylistic sets (`engine/build-rs/src/emit_gsub.rs`). Its rules ship in place of the fold of the configurations' tables, so a font of it shapes every combination as settlement over the rune files does, where a font of the fold shapes only the configurations it folds.
+"""Tests of the emission of the table `every-set`, the one table that covers every combination of the stylistic sets (`engine/build-blood/emit_gsub.blood`). Its rules ship in place of the fold of the configurations' tables, so a font of it shapes every combination as settlement over the rune files does, where a font of the fold shapes only the configurations it folds.
 
-The table is the `every-set` fixture of `engine/build-rs/tests/fixtures/make_emit_fixtures.py`: six runes of the rune files, every letter a settlement set changes (·Tea, ·It and ·Owe) and ·Tea's ligature with ·Oy among them. The texts the crate emits from it are that crate's goldens (`engine/build-rs/tests/emit.rs`).
+The table is the `every-set` fixture of `engine/fixtures/make_emit_fixtures.py`: six runes of the rune files, every letter a settlement set changes (·Tea, ·It and ·Owe) and ·Tea's ligature with ·Oy among them. The texts the program emits from it are goldens of the build package (`engine/build-blood/emit_build_tests.blood`).
 """
 
 from __future__ import annotations
 
-import importlib.util
 import itertools
 import json
-import sys
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+from engine.fixtures import make_emit_fixtures as writer
 from engine.pipeline import (
     compile_exec,
     conform,
@@ -29,20 +28,6 @@ from engine.pipeline.model import CellId, ResolvedSpec, marker_glyph_name
 from engine.test_emission import edit_head, walked
 from engine.test_shaper import Shaper
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-WRITER = REPO_ROOT / "engine" / "build-rs" / "tests" / "fixtures" / "make_emit_fixtures.py"
-
-
-def _writer():
-    spec = importlib.util.spec_from_file_location("make_emit_fixtures", WRITER)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules.setdefault("make_emit_fixtures", module)
-    spec.loader.exec_module(module)
-    return module
-
-
-writer = _writer()
 FIXTURE = next(fixture for fixture in writer.FIXTURES if fixture.name == every_set.TABLE)
 STAMP = "every-set-fold"
 # The length of the longest text each font is shaped over. A window reaches four letters ahead, and a text of four letters holds every combination of ·Tea, ·It and ·Owe with a letter to spare.
@@ -56,7 +41,7 @@ BOUNDARY_GLYPHS = {
 
 @dataclass(frozen=True)
 class Built:
-    """The fixture's spec, its build directory, what the crate emits for the table, and the sets settlement reads, sorted."""
+    """The fixture's spec, its build directory, what the build binary emits for the table, and the sets settlement reads, sorted."""
 
     spec: ResolvedSpec
     build: Path
@@ -72,7 +57,7 @@ class Built:
 
 
 def _emission(spec: ResolvedSpec, build: Path) -> fixtures.Emission:
-    """What the crate emits for the fixture's table under `build`."""
+    """What the build binary emits for the fixture's table under `build`."""
     extras = json.loads(FIXTURE.extras.read_text())
     return fixtures.emission(
         spec,
@@ -95,14 +80,14 @@ def built(tmp_path_factory) -> Built:
 
 @pytest.fixture(scope="module")
 def folded(built, tmp_path_factory) -> tuple[Path, fixtures.Emission]:
-    """The same alphabet's tables under the settlement configurations, which the kernel builds, and what the crate emits for their fold."""
+    """The same alphabet's tables under the settlement configurations, which the kernel builds, and what the build binary emits for their fold."""
     out_dir = tmp_path_factory.mktemp("every-set-fold")
     table_build_exec.build_tables(built.spec, out_dir, inputs=STAMP)
     return out_dir, fixtures.emission(built.spec, out_dir, conform.SETTLEMENT_CONFIGS, inputs=STAMP)
 
 
 def _shaper(emission: fixtures.Emission, path: Path) -> Shaper:
-    """The font the crate's compile makes of `emission`."""
+    """The font the build binary's compile makes of `emission`."""
     compile_exec.build_font(emission.glyphs, emission.features(), path)
     return Shaper(path)
 

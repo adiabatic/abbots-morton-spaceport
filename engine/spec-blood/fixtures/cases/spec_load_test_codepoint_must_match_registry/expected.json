@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:2 at codepoint: codepoint 0xE671 disagrees with the registry's 0xE670 for qsIt",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "codepoint",
+    "line": 2,
+    "message": "codepoint 0xE671 disagrees with the registry's 0xE670 for qsIt"
+   }
+  ]
+ }
+}

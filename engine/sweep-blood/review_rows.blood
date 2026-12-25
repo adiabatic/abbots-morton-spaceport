@@ -1,0 +1,329 @@
+// What the review corpus keeps of the table diff (`table_diff.blood`): each configuration's changed settlement rows by the rune of their input, its changed join rows, and the certificates that spell texts. A configuration's diff is read into the book's ids and then dropped.
+//
+// The rows of the table for every combination of the stylistic sets are kept once, each with the list of the combinations it belongs to, since most belong to many.
+namespace ams_sweep
+
+/// The buckets of the changed rows, in the order of their names.
+priv const ROW_BUCKETS: [DiffBucket; 5] = [.Added, .Changed, .ProvenanceOnly, .Regrouped, .Removed]
+
+/// The bit of each bucket, by the order of the names.
+priv const BUCKET_BITS: [u8; 5] = [1, 2, 4, 8, 16]
+
+/// A bucket's place in the order of the names.
+priv fn DiffBucket.place(bucket: DiffBucket) -> u64 {
+    match bucket {
+        .Added => 0,
+        .Changed => 1,
+        .ProvenanceOnly => 2,
+        .Regrouped => 3,
+        .Removed => 4,
+    }
+}
+
+/// What a settlement table gives a row: its outcome, or 0 for a table without the row, its joint flag and its provenance.
+@derive(Copy, Eq)
+pub struct RowValue {
+    pub outcome: u32,
+    pub provenance: u32,
+    pub joint: bool,
+}
+
+/// One changed settlement row. A row that was regrouped is there once for each row it was and is, all in the bucket of the regrouping.
+@derive(Copy)
+pub struct ChangedRow {
+    pub input: u32,
+    /// Each slot's members with a space between them, or 0 for a slot that is not constrained.
+    pub slots: [u32; 5],
+    pub old: RowValue,
+    pub new: RowValue,
+    pub bucket: DiffBucket,
+}
+
+/// The changed rows of one rune under one configuration, a range of the rows. A combination has those rows of its range that [`ChangedRows.belongs`] says are its own.
+@derive(Copy)
+pub struct RowSpan {
+    pub from: u32,
+    pub end: u32,
+    /// How many labels the rows have, a regrouped row under its first one's.
+    pub labels: u32,
+    /// The bit of each bucket that a row other than a provenance-only one is in.
+    pub buckets: u8,
+}
+
+/// How many rows of one configuration changed, by bucket, how many letters did, and how many texts were shaped for them.
+@derive(Copy)
+pub struct ConfigCounts {
+    pub config: u32,
+    pub settlement: [u64; 5],
+    pub joins: [u64; 5],
+    pub letters: u64,
+    pub texts: u64,
+}
+
+/// A certificate as the glyph units read it: its rule's outcome, its text, its configuration, and whether it is the new build's.
+@derive(Copy)
+pub struct OutcomeText {
+    pub outcome: u32,
+    pub text: u32,
+    pub config: u32,
+    pub is_new: bool,
+}
+
+/// Everything the corpus keeps of the diffs it was given.
+pub struct ChangedRows {
+    pub rows: Vec<ChangedRow>,
+    pub spans: Vec<RowSpan>,
+    /// The place of a rune's span under a configuration, by the configuration's name above the rune's.
+    priv span_of: ams_kernel.WordMap<u32>,
+    pub counts: Vec<ConfigCounts>,
+    /// The certificates of the new build's rules that have a text.
+    pub outcomes: Vec<OutcomeText>,
+    /// Where the rows of the table for every combination start, which come last, and the list of the combinations that each of them belongs to.
+    priv combined_from: u64,
+    priv belonging: Vec<u32>,
+    /// The combinations that the scan was not asked about, which have no rows.
+    pub unasked: Vec<u32>,
+}
+
+pub fn ChangedRows.new() -> ChangedRows { ChangedRows { rows: [], spans: [], span_of: ams_kernel.WordMap.new(0), counts: [], outcomes: [], combined_from: std.u64.MAX, belonging: [], unasked: [] } }
+
+/// Whether a row in a configuration's span is one of its rows.
+pub fn ChangedRows.belongs(r: ChangedRows, book: ReviewBook, place: u32, config: u32) -> bool { place.to_u64() < r.combined_from || holds_id(book.lists.get(r.belonging[place.to_u64() - r.combined_from]), config) }
+
+/// The place of a rune's span under a configuration, if any of its rows changed there.
+pub fn ChangedRows.span(r: ChangedRows, config: u32, rune: u32) -> Option<u32> { r.span_of.get(config.to_u64() << 32 | rune.to_u64()) }
+
+/// What the fold reads of one configuration's diff beside its rows.
+pub struct ConfigDiff {
+    pub config: u32,
+    /// The letters with a row that changed in more than its provenance, in the order the diff first has them.
+    pub letters: Vec<u32>,
+    /// The letters with a row that changed in its provenance alone.
+    pub credited: Vec<u32>,
+    /// Each certificate of either table that has a text: the rune of its rule's input, and the text.
+    pub old_certificates: Vec<(u32, u32)>,
+    pub new_certificates: Vec<(u32, u32)>,
+    pub joins: Vec<JoinChange>,
+}
+
+priv fn ReviewBook.row_value(mut b: ReviewBook, value: Option<SettlementValue>) -> RowValue {
+    let .Some(held) = value else { return RowValue { outcome: 0, provenance: 0, joint: false } }
+    RowValue { outcome: b.id(held.outcome), provenance: b.id(held.provenance), joint: held.joint }
+}
+
+priv fn ReviewBook.changed_row(mut b: ReviewBook, entry: SettlementEntry) -> ChangedRow {
+    let slots: [u32; 5] = [0; 5]
+    for slot in 0..5 { if entry.key.slots[slot] != "-" { slots[slot] = b.id(entry.key.slots[slot]) } }
+    ChangedRow { input: b.id(entry.key.input), slots, old: b.row_value(entry.old), new: b.row_value(entry.new), bucket: entry.bucket }
+}
+
+priv fn ReviewBook.join_state(mut b: ReviewBook, value: Option<JoinValue>) -> JoinState {
+    let .Some(held) = value else { return NO_JOIN }
+    JoinState { junction: b.id(held.junction), extension: held.extension }
+}
+
+/// The certificates that have a text, by the rune of their input.
+priv fn ReviewBook.certificate_texts(mut b: ReviewBook, certificates: [RuleCertificate]) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    for certificate in certificates {
+        let .Some(points) = certificate.text else { continue }
+        if !points.is_empty() { out.push((b.id(base_label(certificate.input)), b.texts.intern(points))) }
+    }
+    out
+}
+
+/// The counts of a table whose diff is not added yet.
+priv fn ChangedRows.counts_for(r: ChangedRows, config: u32, name: str) -> ConfigCounts fails { SweepError } {
+    for known in r.counts { if known.config == config { fail sweep_failure("$name is added already: a finder takes each configuration's diff once") } }
+    ConfigCounts { config, settlement: [0; 5], joins: [0; 5], letters: 0, texts: 0 }
+}
+
+/// Counts a diff's join rows and answers them.
+priv fn ReviewBook.join_changes(mut b: ReviewBook, entries: [JoinEntry], mut counts: ConfigCounts) -> Vec<JoinChange> {
+    let out: Vec<JoinChange> = Vec.with_capacity(entries.len())
+    for entry in entries {
+        counts.joins[entry.bucket.place()] += 1
+        out.push(b.join_change(entry))
+    }
+    out
+}
+
+/// The change that a diff's join row makes.
+pub fn ReviewBook.join_change(mut b: ReviewBook, entry: JoinEntry) -> JoinChange { JoinChange { left: b.id(entry.left), right: b.id(entry.right), old: b.join_state(entry.old), new: b.join_state(entry.new) } }
+
+/// Keeps the new build's certificates of a table.
+pub fn ChangedRows.add_outcomes(mut r: ChangedRows, mut book: ReviewBook, change: TableChange) {
+    let config = book.id(change.config)
+    for certificate in change.new {
+        let .Some(points) = certificate.text else { continue }
+        if !points.is_empty() { r.outcomes.push(OutcomeText { outcome: book.id(certificate.outcome), text: book.texts.intern(points), config, is_new: true }) }
+    }
+}
+
+/// Keeps a changed configuration's rows and the new build's certificates, and answers what else the fold reads of it.
+pub fn ChangedRows.add(mut r: ChangedRows, mut book: ReviewBook, change: TableChange) -> ConfigDiff fails { SweepError } {
+    let config = book.id(change.config)
+    let counts = r.counts_for(config, change.config)?
+    let out = ConfigDiff { config, letters: [], credited: [], old_certificates: book.certificate_texts(change.old), new_certificates: book.certificate_texts(change.new), joins: [] }
+    let _ = r.add_rows(mut book, change.settlement, mut counts, mut out)
+    out.joins = book.join_changes(change.joins, mut counts)
+    r.add_outcomes(mut book, change)
+    counts.letters = out.letters.len()
+    r.counts.push(counts)
+    out
+}
+
+/// Keeps the rows of the table for every combination, after every settled configuration's, for the combinations that the scan is asked about, `asked` by their places. `letters` is how many letters the scan is asked for.
+pub fn ChangedRows.add_combined(mut r: ChangedRows, mut book: ReviewBook, change: TableChange, combinations: [Combination], asked: [u64], letters: u64) fails { SweepError } {
+    let config = book.id(change.config)
+    let counts = r.counts_for(config, change.config)?
+    let out = ConfigDiff { config, letters: [], credited: [], old_certificates: [], new_certificates: [], joins: [] }
+    let first = r.spans.len()
+    r.combined_from = r.rows.len()
+    let places = r.add_rows(mut book, change.settlement, mut counts, mut out)
+    let runes = r.spans.len() - first
+    r.belonging = Vec.filled(r.rows.len() - r.combined_from, 0)
+    // By combination and rune: how many labels the rows have and the bits of their buckets, as a span has them.
+    let labels: Vec<u32> = Vec.filled(asked.len() * runes, 0)
+    let buckets: Vec<u8> = Vec.filled(asked.len() * runes, 0)
+    // By label: a bit for each combination that a row with the label belongs to.
+    let words = asked.len() / 64 + 1
+    let seen: Vec<u64> = Vec.filled(places.labels * words, 0)
+    let ids: Vec<u32> = []
+    for at in asked { ids.push(book.id(combinations[at].config)) }
+    let under: Vec<u32> = []
+    for at in 0..change.settlement.len() {
+        let entry: view SettlementEntry = change.settlement[at]
+        let row = places.entries[at]
+        let rune = row.span.to_u64() - first
+        under.clear()
+        for place in 0..asked.len() {
+            if !combinations[asked[place]].holds_row(entry) { continue }
+            under.push(ids[place])
+            let word = row.label.to_u64() * words + place / 64
+            let bit: u64 = 1 << (place % 64)
+            if seen[word] & bit == 0 { labels[place * runes + rune] += 1 }
+            seen[word] = seen[word] | bit
+            if entry.bucket != .ProvenanceOnly { buckets[place * runes + rune] = buckets[place * runes + rune] | BUCKET_BITS[entry.bucket.place()] }
+        }
+        let list = book.lists.intern(under)
+        for place in row.from..row.end { r.belonging[place.to_u64() - r.combined_from] = list }
+    }
+    for place in 0..asked.len() {
+        for rune in 0..runes {
+            if labels[place * runes + rune] == 0 { continue }
+            let whole = r.spans[first + rune]
+            r.span_of.put(ids[place].to_u64() << 32 | places.runes[rune].to_u64(), r.spans.len().to_u32())
+            r.spans.push(RowSpan { from: whole.from, end: whole.end, labels: labels[place * runes + rune], buckets: buckets[place * runes + rune] })
+        }
+    }
+    for combination in combinations {
+        let config = book.id(combination.config)
+        if !holds_id(ids, config) { r.unasked.push(config) }
+    }
+    let _ = book.join_changes(change.joins, mut counts)
+    counts.letters = letters
+    r.counts.push(counts)
+}
+
+/// Where the rows of one of a diff's entries are: its rune's span, its label's number, and the range of its rows.
+@derive(Copy)
+priv struct EntryPlace {
+    span: u32,
+    label: u32,
+    from: u32,
+    end: u32,
+}
+
+/// Where a diff's rows are kept: each entry's place, the rune of each span made for them, and how many labels they have.
+priv struct RowPlaces {
+    entries: Vec<EntryPlace>,
+    runes: Vec<u32>,
+    labels: u64,
+}
+
+/// Keeps a configuration's settlement rows, rune by rune, each rune's in the diff's order, and answers where.
+priv fn ChangedRows.add_rows(mut r: ChangedRows, mut book: ReviewBook, entries: [SettlementEntry], mut counts: ConfigCounts, mut out: ConfigDiff) -> RowPlaces {
+    // Two rows have one label where their slots read alike, and a lone constrained slot among the last two reads alike in either place.
+    let labels: ams_kernel.ListPool<u32> = ams_kernel.ListPool.new()
+    let runes: Vec<u32> = []
+    let first = r.spans.len()
+    let places: Vec<EntryPlace> = Vec.with_capacity(entries.len())
+    for entry in entries {
+        let row = book.changed_row(entry)
+        let rune = book.id(base_label(entry.key.input))
+        let members = std.num.max(entry.paired.len(), 1)
+        counts.settlement[entry.bucket.place()] += members
+        if r.span(out.config, rune).is_none() {
+            r.span_of.put(out.config.to_u64() << 32 | rune.to_u64(), r.spans.len().to_u32())
+            r.spans.push(RowSpan { from: 0, end: 0, labels: 0, buckets: 0 })
+            runes.push(rune)
+        }
+        let at = r.span(out.config, rune) ?? 0
+        // Until every row is counted, a span's end is how many rows it has.
+        r.spans[at].end += members.to_u32()
+        let label: Vec<u32> = [row.input, row.slots[0], row.slots[1], row.slots[2]]
+        for slot in 3..5 { if row.slots[slot] != 0 { label.push(row.slots[slot]) } }
+        let known = labels.len()
+        places.push(EntryPlace { span: at, label: labels.intern(label), from: 0, end: 0 })
+        if labels.len() > known { r.spans[at].labels += 1 }
+        if entry.bucket == .ProvenanceOnly {
+            if !out.credited.contains(rune) { out.credited.push(rune) }
+        } else {
+            if r.spans[at].buckets == 0 { out.letters.push(rune) }
+            r.spans[at].buckets = r.spans[at].buckets | BUCKET_BITS[entry.bucket.place()]
+        }
+    }
+    let next = r.rows.len().to_u32()
+    for at in first..r.spans.len() {
+        let count = r.spans[at].end
+        r.spans[at].from = next
+        r.spans[at].end = next
+        next += count
+    }
+    let none = RowValue { outcome: 0, provenance: 0, joint: false }
+    while r.rows.len() < next.to_u64() { r.rows.push(ChangedRow { input: 0, slots: [0; 5], old: none, new: none, bucket: .Added }) }
+    for place in 0..entries.len() {
+        let entry: view SettlementEntry = entries[place]
+        let at = places[place].span
+        places[place].from = r.spans[at].end
+        for member in 0..std.num.max(entry.paired.len(), 1) {
+            let row = if entry.paired.is_empty() { book.changed_row(entry) } else { book.changed_row(entry.paired[member]) }
+            row.bucket = entry.bucket
+            r.rows[r.spans[at].end] = row
+            r.spans[at].end += 1
+        }
+        places[place].end = r.spans[at].end
+    }
+    RowPlaces { entries: move places, runes, labels: labels.len() + 1 }
+}
+
+/// The list of the buckets that the changed rows of some runes are in under some configurations, or of the kind that says none is.
+pub fn ChangedRows.kinds(r: ChangedRows, mut book: ReviewBook, runes: [u32], configs: [u32]) -> u32 {
+    let held: u8 = 0
+    for config in configs { for rune in runes { if r.span(config, rune) is .Some(at) { held = held | r.spans[at].buckets } } }
+    let names: Vec<str> = []
+    for bucket in ROW_BUCKETS { if held & BUCKET_BITS[bucket.place()] != 0 { names.push(bucket.name()) } }
+    if names.is_empty() { names.push("context") }
+    book.name_list(names)
+}
+
+/// Adds the counts as the manifest records them for the configuration.
+pub fn ConfigCounts.add_to(counts: ConfigCounts, mut doc: JsonDoc) {
+    let _ = doc.begin_map()
+    for (key, held) in [("settlement", counts.settlement), ("joins", counts.joins)] {
+        doc.key(key)
+        let _ = doc.begin_map()
+        for bucket in ROW_BUCKETS {
+            if held[bucket.place()] == 0 { continue }
+            doc.key(bucket.name())
+            let _ = doc.add_count(held[bucket.place()])
+        }
+        doc.end_map()
+    }
+    doc.key("letters")
+    let _ = doc.add_count(counts.letters)
+    doc.key("texts")
+    let _ = doc.add_count(counts.texts)
+    doc.end_map()
+}

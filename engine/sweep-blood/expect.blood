@@ -1,0 +1,404 @@
+// The `data-expect` grammar: [`Grammar.parse`] turns an expect string into tokens and the connections between them, [`reading_at`] gives each reading of its maybe-ligatures, and [`token_char_spans`] maps each token onto the characters of the text it describes. `doc/data-expect.md` explains what each form asserts. This comment specifies the grammar, and [`Grammar.parse`] is the authority on the notation.
+//
+// An expect string, less the whitespace at its ends, is empty, with no tokens, or is read left to right as a token followed by any number of a connection and a token. Whitespace is Unicode's White_Space, which leaves out the information separators U+001C to U+001F.
+//
+// A token is the first of these that matches:
+//
+// - `\X`: a plain token for the character X, which is neither whitespace nor a control character: a backslash before one of those escapes nothing. Its base is X's name in `postscript_glyph_names.yaml`, or `uniXXXX`, with at least four uppercase hexadecimal digits, for a character the map lacks.
+// - `◊space` or `◊ZWNJ`: a plain token with the base `space`. `◊` before any other ASCII letters is an error.
+// - `·` (U+00B7) and a letter's name, then an optional ligature partner, then any number of assertions.
+//   - The name is the first of these that matches: `-ing`; `J`, an optional `'` or `’`, and `ai`; an ASCII capital and any ASCII lowercase letters. The base is `qsIng` for `-ing`, and for any other name `qs` and the name without its apostrophe.
+//   - The partner is `+`, or `+?` or `+|` for a maybe-ligature, and an ASCII capital with any ASCII lowercase letters. A `+` before anything else is no part of the token.
+//   - An assertion is `.name`, `.!name` for its negation, or `.∅` (U+2205) for the isolated glyph, which stands alone and appears once. A name is an ASCII lowercase letter and any ASCII lowercase letters, digits and hyphens. A `.` before anything else is no part of the token.
+//
+// A connection is the first of these that matches, with any whitespace around it: `~x~`, `~b~`, `~t~` or `~6~` for a join at height 5, 0, 8 or 6; `|?|` for a break that the isolation check leaves alone; `?` for a maybe; `|` for a break; and whitespace alone for a join at any height.
+//
+// Anything else where a connection belongs is an error, and so is anything but a token where a token belongs, the end of the string included. The message gives the position, which counts code points of the stripped string, and quotes the rest of that string as Python's `repr` does ([`repr`]).
+//
+// A maybe-ligature is read kept, as one ligature, or split into its two letters, with a maybe between them for `+?` and a break for `+|`, and without the token's assertions. A run holds at most [`MAX_MAYBE_LIGATURES`] of them, and its readings are tried in the order of [`reading_at`]'s combinations: every one kept comes first, and the last one varies fastest. A token covers one character of the text, or two for a ligature, and the variation selectors (U+FE00 to U+FE0F) after it, and the tokens fit a text when together they cover all of it but any variation selectors it starts with ([`token_char_spans`]).
+namespace ams_sweep
+
+/// Whether Unicode's White_Space holds of a character.
+pub fn is_white_space(c: u32) -> bool {
+    if c < 0x80 { return c == ' ' || c >= 9 && c <= 13 }
+    c == 0x85 || c == 0xA0 || c == 0x1680 || c >= 0x2000 && c <= 0x200A || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000
+}
+
+pub fn is_control(c: u32) -> bool { c < ' ' || c >= 0x7F && c <= 0x9F }
+
+/// A text less the whitespace at its ends.
+pub fn trim_text(text: str) -> str {
+    let start = text.len()
+    let end: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let read = std.text.decode_char(text, at)
+        if !is_white_space(read.c) {
+            if at < start { start = at }
+            end = at + read.len
+        }
+        at += read.len
+    }
+    if end == 0 { "" } else { text[start..end].clone() }
+}
+
+/// The words of a text, whitespace between them.
+pub fn words_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word: str = ""
+    for c in text.chars() {
+        if !is_white_space(c) {
+            word.push_scalar(c)
+        } else if !word.is_empty() {
+            out.push(std.mem.take(mut word))
+        }
+    }
+    if !word.is_empty() { out.push(move word) }
+    out
+}
+
+/// The code points of a text.
+pub fn points_of(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in text.chars() {
+        let point: u32 = c
+        out.push(point)
+    }
+    out
+}
+
+/// The text of some code points.
+pub fn text_of_points(points: [u32]) -> str {
+    let out: str = ""
+    for c in points { out.push_scalar(c) }
+    out
+}
+
+/// Whether a character is a variation selector, which belongs to the character before it and is no token's own.
+@inline
+pub fn is_modifier_char(c: u32) -> bool { c >= 0xFE00 && c <= 0xFE0F }
+
+/// How a maybe-ligature's letters stand when it is split: `+?` leaves the connection open and `+|` asserts a break.
+@derive(Copy, Eq)
+pub enum LigMode { Maybe, MaybeBreak }
+
+/// One glyph token.
+@derive(Eq)
+pub struct Token {
+    pub base: str,
+    /// The ligature partner's base.
+    pub lig_base: Option<str>,
+    pub lig_mode: Option<LigMode>,
+    /// The modifiers it asserts.
+    pub variants: Vec<str>,
+    /// The modifiers it negates.
+    pub neg_variants: Vec<str>,
+    /// Whether it asserts the isolated glyph (`.∅`).
+    pub exact_glyph: bool,
+}
+
+priv fn Token.plain(base: str) -> Token { Token { base: base.clone(), lig_base: .None, lig_mode: .None, variants: [], neg_variants: [], exact_glyph: false } }
+
+/// How many characters the token covers, variation selectors aside.
+pub fn Token.char_count(t: Token) -> u64 { if t.lig_base.is_some() { 2 } else { 1 } }
+
+/// The token as the messages quote it: its fields as Python writes a dict.
+pub fn Token.quoted(t: Token) -> str {
+    let mode: Option<str> = if t.lig_mode is .Some(held) { .Some(if held == .Maybe { "maybe" } else { "maybe_break" }) } else { Option.None }
+    let out: str = "{"
+    out.push("'base': ${repr(t.base)}, 'lig_base': ${repr_option(t.lig_base)}, 'lig_mode': ${repr_option(mode)}, ")
+    out.push("'variants': ${repr_list(t.variants)}, 'neg_variants': ${repr_list(t.neg_variants)}, 'exact_glyph': ${repr_bool(t.exact_glyph)}")
+    out.push("}")
+    out
+}
+
+/// What an expect string says of two adjacent tokens.
+@derive(Copy, Eq)
+pub enum Connection {
+    /// A join at any height.
+    Join,
+    Break,
+    /// A break that the isolation check leaves alone.
+    BreakNoIsolation,
+    /// A join at one height, in pixels.
+    Height { y: i64 },
+    Maybe,
+}
+
+/// A parsed expect string: its tokens, and one connection between each pair of adjacent tokens.
+@derive(Eq)
+pub struct ExpectParse {
+    pub tokens: Vec<Token>,
+    pub connections: Vec<Connection>,
+}
+
+/// The grammar over one map of characters to glyph names.
+pub struct Grammar { priv names: Map<u32, str> }
+
+@inline
+priv fn char_at(chars: [u32], at: u64) -> u32 { if at < chars.len() { chars[at] } else { 0xFFFF_FFFF } }
+
+priv fn skip_spaces(chars: [u32], from: u64) -> u64 {
+    let at = from
+    while at < chars.len() && is_white_space(chars[at]) { at += 1 }
+    at
+}
+
+/// A connection with an operator of its own that starts at a place, and where it ends.
+priv fn connection_at(chars: [u32], from: u64) -> Option<(Connection, u64)> {
+    let start = skip_spaces(chars, from)
+    let first = char_at(chars, start)
+    let second = char_at(chars, start + 1)
+    let third = char_at(chars, start + 2)
+    if first == '~' && third == '~' {
+        let y: i64 = if second == 'x' { 5 } else if second == 'b' { 0 } else if second == 't' { 8 } else if second == '6' { 6 } else { return .None }
+        return .Some((Connection.Height { y }, skip_spaces(chars, start + 3)))
+    }
+    if first == '|' && second == '?' && third == '|' { return .Some((Connection.BreakNoIsolation, skip_spaces(chars, start + 3))) }
+    if first == '?' { return .Some((Connection.Maybe, skip_spaces(chars, start + 1))) }
+    if first == '|' { return .Some((Connection.Break, skip_spaces(chars, start + 1))) }
+    .None
+}
+
+@inline
+priv fn is_lower(c: u32) -> bool { c >= 'a' && c <= 'z' }
+
+@inline
+priv fn is_upper(c: u32) -> bool { c >= 'A' && c <= 'Z' }
+
+@inline
+priv fn is_digit_char(c: u32) -> bool { c >= '0' && c <= '9' }
+
+/// The end of a capitalized name that starts at a place.
+priv fn capitalized_at(chars: [u32], at: u64) -> Option<u64> {
+    if !is_upper(char_at(chars, at)) { return .None }
+    let end = at + 1
+    while is_lower(char_at(chars, end)) { end += 1 }
+    .Some(end)
+}
+
+/// The end of a letter's name that starts at a place.
+priv fn letter_name_at(chars: [u32], at: u64) -> Option<u64> {
+    let first = char_at(chars, at)
+    if first == '-' && char_at(chars, at + 1) == 'i' && char_at(chars, at + 2) == 'n' && char_at(chars, at + 3) == 'g' { return .Some(at + 4) }
+    if first == 'J' {
+        let mark = char_at(chars, at + 1)
+        let rest = if mark == '\'' || mark == 0x2019 { at + 2 } else { at + 1 }
+        if char_at(chars, rest) == 'a' && char_at(chars, rest + 1) == 'i' { return .Some(rest + 2) }
+    }
+    capitalized_at(chars, at)
+}
+
+/// A letter's name as its rune's glyph name.
+priv fn letter_to_qs(name: [u32]) -> str {
+    if name[0] == '-' { return "qsIng" }
+    let out: str = "qs"
+    for c in name { if c != '\'' && c != 0x2019 { out.push_scalar(c) } }
+    out
+}
+
+/// The grammar over the map of `postscript_glyph_names.yaml`.
+pub fn Grammar.embedded() -> Grammar fails { SweepError } {
+    let names = read_glyph_names(GLYPH_NAMES_YAML) catch { SweepError { message } => fail sweep_failure("postscript_glyph_names.yaml $message") }
+    Grammar { names }
+}
+
+/// The glyph name an escaped character stands for.
+pub fn Grammar.escaped_glyph(g: Grammar, c: u32) -> str {
+    if g.names.get_view(c) is .Some(name) { return name.to_owned() }
+    let digits: str = ""
+    digits.push_hex_u64(c.to_u64(), 4)
+    "uni${std.text.ascii_upper_str(digits)}"
+}
+
+/// Parses an expect string.
+pub fn Grammar.parse(g: Grammar, expect: str) -> ExpectParse fails { SweepError } {
+    let raw = trim_text(expect)
+    let chars = points_of(raw)
+    let out = ExpectParse { tokens: [], connections: [] }
+    let at: u64 = 0
+    while at < chars.len() {
+        if at > 0 {
+            if connection_at(chars, at) is .Some(found) {
+                out.connections.push(found.0)
+                at = found.1
+            } else {
+                let end = skip_spaces(chars, at)
+                if end == at { fail sweep_failure("Expected connection operator at pos $at: ${repr(text_of_points(chars[at..]))}") }
+                out.connections.push(Connection.Join)
+                at = end
+            }
+        }
+        let first = char_at(chars, at)
+        if first == '\\' && at + 1 < chars.len() && !is_white_space(chars[at + 1]) && !is_control(chars[at + 1]) {
+            out.tokens.push(Token.plain(g.escaped_glyph(chars[at + 1])))
+            at += 2
+            continue
+        }
+        if first == 0x25CA {
+            let end = at + 1
+            while is_lower(char_at(chars, end)) || is_upper(char_at(chars, end)) { end += 1 }
+            if end > at + 1 {
+                let key = text_of_points(chars[at + 1..end])
+                if key != "space" && key != "ZWNJ" { fail sweep_failure("Unknown lozenge name: ◊$key") }
+                out.tokens.push(Token.plain("space"))
+                at = end
+                continue
+            }
+        }
+        let name_end: Option<u64> = if first == 0xB7 { letter_name_at(chars, at + 1) } else { .None }
+        let .Some(end) = name_end else { fail sweep_failure("Expected glyph token at pos $at: ${repr(text_of_points(chars[std.num.min(at, chars.len())..]))}") }
+        let token = Token.plain(letter_to_qs(chars[at + 1..end]))
+        if char_at(chars, end) == '+' {
+            let mark = char_at(chars, end + 1)
+            let mode: Option<LigMode> = if mark == '?' { .Some(.Maybe) } else if mark == '|' { .Some(.MaybeBreak) } else { Option.None }
+            let partner = if mode.is_some() { end + 2 } else { end + 1 }
+            if capitalized_at(chars, partner) is .Some(partner_end) {
+                token.lig_base = .Some(letter_to_qs(chars[partner..partner_end]))
+                token.lig_mode = mode
+                end = partner_end
+            }
+        }
+        at = read_assertions(chars, end, raw, mut token)?
+        out.tokens.push(move token)
+    }
+    out
+}
+
+/// Reads the assertions that start at a place into a token, and answers where they end.
+priv fn read_assertions(chars: [u32], from: u64, raw: str, mut token: Token) -> u64 fails { SweepError } {
+    let at = from
+    while char_at(chars, at) == '.' {
+        let next = at + 1
+        if char_at(chars, next) == 0x2205 {
+            if token.exact_glyph { fail sweep_failure("Exact glyph assertion .∅ appears more than once in ${repr(raw)}") }
+            token.exact_glyph = true
+            at = next + 1
+            continue
+        }
+        let negated = char_at(chars, next) == '!'
+        if negated { next += 1 }
+        if !is_lower(char_at(chars, next)) { break }
+        let end = next + 1
+        while is_lower(char_at(chars, end)) || is_digit_char(char_at(chars, end)) || char_at(chars, end) == '-' { end += 1 }
+        let name = text_of_points(chars[next..end])
+        if negated { token.neg_variants.push(move name) } else { token.variants.push(move name) }
+        at = end
+    }
+    if token.exact_glyph && !(token.variants.is_empty() && token.neg_variants.is_empty()) { fail sweep_failure("Exact glyph assertion .∅ cannot be combined with other variant assertions in ${repr(raw)}") }
+    at
+}
+
+/// The words YAML 1.1 reads as a truth value or as null, which no key of the map may be.
+priv const YAML_WORDS: [str; 25] = ["y", "Y", "yes", "Yes", "YES", "n", "N", "no", "No", "NO", "true", "True", "TRUE", "false", "False", "FALSE", "on", "On", "ON", "off", "Off", "OFF", "null", "Null", "NULL"]
+
+/// Whether a key is a glyph name: an ASCII letter or `_`, then ASCII letters, digits, `_` and `.`, and no word of YAML's.
+priv fn is_map_name(name: str) -> bool {
+    if name.is_empty() { return false }
+    for at in 0..name.len() {
+        let c = name.byte(at).to_u32()
+        if !(is_lower(c) || is_upper(c) || c == '_' || at > 0 && (is_digit_char(c) || c == '.')) { return false }
+    }
+    for word in YAML_WORDS { if word == name { return false } }
+    true
+}
+
+/// An entry line's name and number: a glyph name, `: `, `0x` and hexadecimal digits, and then nothing, or one or more spaces and a comment.
+priv fn glyph_name_entry(line: str) -> Option<(str, u64)> {
+    let colon = line.find(": ") catch { std.NotFound {} => { return .None } }
+    let at = colon + 2
+    if at + 2 > line.len() || line.byte(at) != '0' || line.byte(at + 1) != 'x' { return .None }
+    at += 2
+    let start = at
+    let point: u64 = 0
+    while at < line.len() {
+        let b = line.byte(at)
+        let digit: u64 = if b >= '0' && b <= '9' { (b - '0').to_u64() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u64() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u64() + 10 } else { break }
+        point = point * 16 + digit
+        if point > 0xFFFF_FFFF { return .None }
+        at += 1
+    }
+    if at == start { return .None }
+    let spaces = at
+    while at < line.len() && line.byte(at) == ' ' { at += 1 }
+    if spaces < line.len() && (at == spaces || at == line.len() || line.byte(at) != '#') { return .None }
+    let name = line[0..colon].clone()
+    if is_map_name(name) { .Some((name, point)) } else { Option.None }
+}
+
+/// Reads the text of `postscript_glyph_names.yaml`, whose lines are blank, comments from the first column on, or entries ([`glyph_name_entry`]). Any other line is refused, and so are a name or a number given twice and a number that is no character's.
+pub fn read_glyph_names(text: str) -> Map<u32, str> fails { SweepError } {
+    let out: Map<u32, str> = Map.new()
+    let names: Set<str> = Set.new()
+    let number: u64 = 0
+    for line in text.split("\n") {
+        number += 1
+        if line.starts_with("#") || line.replace(" ", "").is_empty() { continue }
+        let .Some(entry) = glyph_name_entry(line) else { fail sweep_failure("line $number: ${ams_kernel.debug_str(line)} is not a blank line, a comment, or a glyph name, `: ` and a `0x` code point") }
+        let (name, point) = entry
+        let shown: str = "0x"
+        shown.push_hex_u64(point, 1)
+        if !is_scalar(point) { fail sweep_failure("line $number: ${ams_kernel.debug_str(line)} names $shown, which is not a character") }
+        if !names.insert(name.clone()) { fail sweep_failure("line $number: ${ams_kernel.debug_str(line)} names $name a second time") }
+        if out.get_view(point.to_u32()) is .Some(earlier) { fail sweep_failure("line $number: ${ams_kernel.debug_str(line)} names $shown, which $earlier names") }
+        out.insert(point.to_u32(), name)
+    }
+    out
+}
+
+/// The most maybe-ligatures one run may hold. Each doubles the readings, which the checker tries one after another and a failure lists one a line.
+pub const MAX_MAYBE_LIGATURES: u64 = 16
+
+/// Which of a run's tokens are maybe-ligatures. A run of n of them has 2ⁿ readings ([`reading_at`]), and one of more than [`MAX_MAYBE_LIGATURES`] is refused.
+pub fn maybe_ligatures(tokens: [Token]) -> Vec<u64> fails { SweepError } {
+    let out: Vec<u64> = []
+    for at in 0..tokens.len() { if tokens[at].lig_mode.is_some() { out.push(at) } }
+    if out.len() > MAX_MAYBE_LIGATURES { fail sweep_failure("the run holds ${out.len()} maybe-ligatures, and the checker reads at most $MAX_MAYBE_LIGATURES in one run") }
+    out
+}
+
+/// One reading of a run whose maybe-ligatures are at `maybe`. The bits of `combination` say which are split, the first one's bit the highest: a split token becomes its two letters with no assertions, a maybe between them for `+?` and a break for `+|`, and a kept one is a ligature.
+pub fn reading_at(tokens: [Token], connections: [Connection], maybe: [u64], combination: u64) -> ExpectParse {
+    let out = ExpectParse { tokens: Vec.with_capacity(tokens.len() + maybe.len()), connections: Vec.with_capacity(tokens.len() + maybe.len()) }
+    let passed: u64 = 0
+    for at in 0..tokens.len() {
+        let token = tokens[at]
+        if at > 0 { out.connections.push(connections[at - 1]) }
+        let split = false
+        if token.lig_mode.is_some() {
+            passed += 1
+            split = (combination >> (maybe.len() - passed)) & 1 == 1
+        }
+        if !split {
+            let kept = token.clone()
+            kept.lig_mode = .None
+            out.tokens.push(move kept)
+            continue
+        }
+        out.tokens.push(Token.plain(token.base))
+        out.connections.push(if token.lig_mode == .Some(.Maybe) { Connection.Maybe } else { Connection.Break })
+        if token.lig_base is .Some(partner) { out.tokens.push(Token.plain(partner)) }
+    }
+    out
+}
+
+/// The characters each token covers in a text, the variation selectors after its last one among them, as the first and the end of a range. A text that runs out before the last token does, or that has characters left over, is refused.
+pub fn token_char_spans(text: [u32], tokens: [Token]) -> Vec<(u64, u64)> fails { SweepError } {
+    let out: Vec<(u64, u64)> = Vec.with_capacity(tokens.len())
+    let at: u64 = 0
+    for token in tokens {
+        while at < text.len() && is_modifier_char(text[at]) { at += 1 }
+        if at >= text.len() { fail sweep_failure("Not enough input chars for token ${token.quoted()} at char $at") }
+        let start = at
+        let taken: u64 = 0
+        while taken < token.char_count() {
+            if at >= text.len() { fail sweep_failure("Token ${token.quoted()} overruns text at char $at") }
+            if !is_modifier_char(text[at]) { taken += 1 }
+            at += 1
+        }
+        while at < text.len() && is_modifier_char(text[at]) { at += 1 }
+        out.push((start, at))
+    }
+    if at != text.len() { fail sweep_failure("Text not fully consumed by tokens: used $at of ${text.len()} chars") }
+    out
+}

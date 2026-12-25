@@ -1,0 +1,165 @@
+// The request of `ams-build run` ([`parse_run_request`]), which `run_build.blood` describes: the requests of the four subcommands the run does the work of, each parsed and held to its form by that subcommand's own reader, and then held to one another, so that no two parts of a run work on different kernels, sources, tables or files.
+namespace ams_build
+
+priv const RUN_REQUEST_FORMAT: str = "ams-run-build-request/1"
+priv const RUN_FIELDS: [str; 6] = ["format", "outgoing", "tables", "gates", "after_tables", "seconds"]
+/// The kernel mode that settles nothing, which the sections but the table build's leave out.
+priv const DEEP_CLASSES_OFF: str = "--deep-classes-off"
+
+/// Every file the glyph chain's section writes or removes under the directory.
+pub const RUN_OUTPUTS: [str; 11] = ["behavior_classes.json", "Senior-Regular.otf", "Senior-Bold.otf", "Senior.fea", "kern.tsv", "readback_summary.json", "kern-classes.json", "Senior.glyph-facts.json", "pipeline_summary.json", "Senior-Regular.layout-base.json", "kern-inventory.json"]
+
+/// One parsed request.
+pub struct RunRequest {
+    pub outgoing: Option<OutgoingRequest>,
+    pub tables: TableRequest,
+    pub gates: GatesRequest,
+    pub after: AfterRequest,
+    /// How the glyph chain's inventory settles: the flags the kernels are given.
+    pub modes: SettleModes,
+    /// How long the glyph chain may take once every head is committed, in nanoseconds.
+    pub chain: u64,
+}
+
+/// Parses one request.
+pub fn parse_run_request(raw: [u8]) -> RunRequest fails { BuildError } {
+    let doc = request_document(raw, RUN_REQUEST_FORMAT, RUN_FIELDS, [])?
+    settle_numbers(mut doc)
+    let top = doc.root
+    let outgoing: Option<OutgoingRequest> = .None
+    if doc.kind(ams_sweep.field_of(doc, top, "outgoing")) != .Null { outgoing = .Some(parse_outgoing(run_section(doc, "outgoing")) catch { BuildError { message } => fail build_failure("outgoing: $message") }) }
+    let tables = parse_table_build(run_section(doc, "tables")) catch { BuildError { message } => fail build_failure("tables: $message") }
+    let gates = parse_gates_request(run_section(doc, "gates")) catch { BuildError { message } => fail build_failure("gates: $message") }
+    let after = read_after_request(doc, ams_sweep.field_of(doc, top, "after_tables"), true) catch { BuildError { message } => fail build_failure("after_tables: $message") }
+    let limits = ams_sweep.field_of(doc, top, "seconds")
+    check_object(doc, limits, "seconds", ["chain"], [])?
+    let chain = asked_seconds(doc, ams_sweep.field_of(doc, limits, "chain"), "seconds.chain")?
+    let modes = SHIPPED_MODES
+    for mode in gates.modes { let _ = mode_flag(mode, mut modes) }
+    let request = RunRequest { outgoing, tables, gates, after, modes, chain }
+    request.check_agreement()?
+    request.check_outputs()?
+    request
+}
+
+/// The text of one section, as the reader of its subcommand's request takes it.
+priv fn run_section(doc: ams_kernel.Json, field: str) -> Vec<u8> { std.bytes.of_str(ams_sweep.json_value_text_of_build(doc, ams_sweep.field_of(doc, doc.root, field))) }
+
+/// A span of nanoseconds as Rust's debug form of a `Duration` writes it: in the largest unit of a second, a millisecond, a microsecond and a nanosecond that it fills, without a trailing zero.
+priv fn span_text(span: u64) -> str {
+    let (unit, name): (u64, str) = if span >= 1_000_000_000 { (1_000_000_000, "s") } else if span >= 1_000_000 { (1_000_000, "ms") } else if span >= 1000 { (1000, "µs") } else { (1, "ns") }
+    let out = "${span / unit}"
+    let rest = span % unit
+    if rest > 0 {
+        out.push(".")
+        let place = unit / 10
+        while rest > 0 {
+            out.push("${rest / place}")
+            rest = rest % place
+            place = place / 10
+        }
+    }
+    out.push(name)
+    out
+}
+
+priv fn waits_text(relink: u64, grace: u64) -> str { "${span_text(relink)} and ${span_text(grace)}" }
+
+/// Holds one section's value of a field to the table build's.
+priv fn check_said(section: str, field: str, value: str, held: str) fails { BuildError } { if value != held { fail build_failure("$section.$field is ${ams_kernel.debug_str(value)}, where the table build's is ${ams_kernel.debug_str(held)}") } }
+
+/// Holds what two sections both say to be one thing.
+priv fn RunRequest.check_agreement(request: RunRequest) fails { BuildError } {
+    let tables = request.tables
+    let gates = request.gates
+    let chain = request.after.chain
+    let .Some(inputs) = tables.inputs else { fail build_failure("tables.inputs is null, and the gates and the glyph chain read the heads by their stamp") }
+    if gates.shipped.is_some() { fail build_failure("gates.shipped names a path, where the run hands the shipped order over itself") }
+    let settling: Vec<str> = []
+    for mode in tables.modes { if mode != DEEP_CLASSES_OFF { settling.push(mode.clone()) } }
+    let modes = std.text.join(settling, " ")
+    let configs = std.text.join(tables.configs, ",")
+    let waits = waits_text(tables.limits.relink, tables.limits.grace)
+    check_said("gates", "kernel", gates.kernel, tables.kernel)?
+    check_said("gates", "relink_lock", gates.relink_lock, tables.relink_lock)?
+    check_said("gates", "spec", gates.spec, tables.spec)?
+    check_said("gates", "directory", gates.directory, tables.directory)?
+    check_said("gates", "inputs", gates.inputs, inputs)?
+    check_said("after_tables", "chain.inputs", chain.chain.inputs, inputs)?
+    check_said("gates", "configs", std.text.join(gates.configs, ","), configs)?
+    check_said("tables", "settlement_configs", std.text.join(tables.settlement_configs, ","), configs)?
+    check_said("gates", "modes", std.text.join(gates.modes, " "), modes)?
+    check_said("gates", "seconds.relink and seconds.grace", waits_text(gates.seconds.relink, gates.seconds.grace), waits)?
+    if request.outgoing is .Some(asked) {
+        check_said("outgoing", "kernel", asked.kernel, tables.kernel)?
+        check_said("outgoing", "relink_lock", asked.relink_lock, tables.relink_lock)?
+        check_said("outgoing", "spec", asked.spec, tables.spec)?
+        check_said("outgoing", "modes", std.text.join(asked.modes, " "), modes)?
+        check_said("outgoing", "seconds.relink and seconds.grace", waits_text(asked.limits.relink, asked.limits.grace), waits)?
+        for config in tables.configs { if !asked.configs.contains(config) { fail build_failure("outgoing.configs leaves out $config, a configuration the run builds tables for") } }
+    }
+    let every_set = tables.every_set()
+    check_every_set("gates.every_set", gates.every_set(), every_set)?
+    check_every_set("after_tables.chain.emit.ships", if chain.emit is .Some(emit) { emit.every_set } else { false }, every_set)?
+    let paths: Vec<TablePaths> = []
+    for config in tables.tables { paths.push(gate_table_paths(tables.directory, config)) }
+    if chain.chain.tables != paths { fail build_failure("after_tables.chain.tables names other tables than the ones the run builds, ${std.text.join(tables.tables, ", ")}'s in ${tables.directory} in that order") }
+}
+
+priv fn asks_text(asks: bool) -> str { if asks { "asks" } else { "does not ask" } }
+
+priv fn check_every_set(field: str, asked: bool, built: bool) fails { BuildError } { if asked != built { fail build_failure("$field ${asks_text(asked)} for the table ${ams_kernel.EVERY_SET}, where the table build ${asks_text(built)} for it") } }
+
+/// Holds the glyph chain's section to a build's files: it names every one of [`RUN_OUTPUTS`], each at its own name in the directory. One left null would not be written, and an earlier build's would stand beside this one's font.
+priv fn RunRequest.check_outputs(request: RunRequest) fails { BuildError } {
+    let after = request.after
+    let behavior: Option<str> = .None
+    if after.chain.emit is .Some(emit) {
+        for at in 0..EMITTED_TEXTS.len() {
+            let .Some(path) = emit.outputs[at] else { continue }
+            if EMITTED_TEXTS[at] != "behavior_classes" { fail build_failure("after_tables.chain.emit.outputs.${EMITTED_TEXTS[at]} names $path, which no build writes") }
+            behavior = .Some(path.clone())
+        }
+    }
+    let target: Option<str> = .None
+    if after.inventory is .Some(inventory) { target = .Some(inventory.paths.target.clone()) }
+    let outputs = after.outputs
+    let named: Vec<Option<str>> = [
+        behavior, .Some(after.fonts.regular.clone()), .Some(after.fonts.bold.clone()), after.fonts.fea.clone(), .Some(outputs.kern_tsv.clone()), .Some(outputs.readback_summary.clone()),
+        .Some(outputs.kern_classes.clone()), .Some(outputs.glyph_facts.clone()), .Some(outputs.pipeline_summary.clone()), after.leftover.clone(), target,
+    ]
+    for at in 0..RUN_OUTPUTS.len() {
+        let name = RUN_OUTPUTS[at]
+        let own = ams_sweep.path_in(request.tables.directory, name)
+        let .Some(path) = named[at] else { fail build_failure("after_tables names no path for a build's $name, which is $own") }
+        if !spells_the_path(path, own) { fail build_failure("after_tables names $path, where a build's $name is $own") }
+    }
+}
+
+/// Whether two spellings of a path have the same components, which neither a doubled slash, a slash at the end nor a `.` after the first component is.
+pub fn spells_the_path(one: str, other: str) -> bool { one.starts_with("/") == other.starts_with("/") && path_components(one) == path_components(other) }
+
+priv fn path_components(path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let first = !path.starts_with("/")
+    for part in path.split("/") {
+        if part != "" && (part != "." || first) { out.push(part.clone()) }
+        first = false
+    }
+    out
+}
+
+/// Every path the run reads or the caller holds but the tables, each with what names it, the request's at `request_name` and the counts file among them.
+pub fn RunRequest.reads(request: RunRequest, request_name: str) -> Vec<FieldPath> needs { std.sys.Env, std.sys.Fs } {
+    let tables = request.tables
+    let read: Vec<FieldPath> = [field_path("the request", request_name), field_path("spec", tables.spec), field_path("kernel", tables.kernel), field_path("relink_lock", tables.relink_lock), field_path("claims", tables.claims)]
+    if counts_file() is .Some(counts) { read.push(field_path("the counts file", counts.path)) }
+    if request.outgoing is .Some(asked) { read.push(field_path("outgoing.runes", asked.runes)) }
+    if request.after.fonts.glyph_files is .Some(files) { for path in files { read.push(field_path("a glyph file", path)) } }
+    read.push(field_path("glyph_names", request.after.fonts.glyph_names))
+    if request.after.inventory is .Some(inventory) {
+        for page in inventory.paths.pages { read.push(field_path("an inventory page", page.1)) }
+        read.push(field_path("inventory.glyph_names", inventory.paths.glyph_names))
+    }
+    read
+}

@@ -1,0 +1,505 @@
+// `ams-build ligature-outgoing`: the check that each ligature stance keeps the outgoing joins of the trailing component's stance it maps to, which a whole build makes before its tables. The settling is the kernel's (`ams-kernel ligature-outgoing`); this file reads the mappings from the rune files, picks the configurations, and turns the kernel's answer into a count or a refusal.
+//
+// **The request.** `ams-build ligature-outgoing <request> [--settle-answers=<path>] [--timings]` reads one JSON object at a path that may be a pipe the caller hands the binary. It holds exactly these fields:
+//
+// - `kernel`, `relink_lock` and `spec`: as in a table build's request (`table_build.blood`).
+// - `runes`: the directory of the rune files. Only the ligatures' own are read, `<rune>.yaml`, by the spec loader's YAML reader, since the dump carries what the inheritance came to and not the declaration.
+// - `configs`: the configurations to choose from, in the order the check visits them.
+// - `threads`: how many units, a mapping under a configuration, the kernel checks at once; `modes`, the settlement flags.
+// - `seconds`: `{"kernel", "relink", "grace"}` ([`RunLimits`]).
+//
+// `--settle-answers=` names a document of canned answers that the kernel reads instead of settling, which is how a test hands it a stand-in settler.
+//
+// **The check.** Each stance of each ligature is a mapping, in the spec's rune and stance order, but one whose `outgoing:` declares a blanket `exception`, which must give its reason and stand alone, as the rune schema has it. A configuration is visited unless the spec does not register one of its features or one is cosmetic, which settles as the configuration without it does; one under the isolated overlay forms no ligature, and is answered apart.
+//
+// An answer passes when it counts the mappings that were sent, and for each of them under each configuration every window the check is of. A spec with no mapping passes with both counts 0; a run left with no configuration to visit is refused.
+//
+// **The answer.** With `--timings`, `[phase] ligature_outgoing` and, after a check that passes, `[t] ligature_outgoing <secs>s mappings=<n> windows=<n> rss_gb=<peak>` go to standard error. Standard output is one line of compact JSON, `{"format": "ams-ligature-outgoing/1", …}`:
+//
+// - `refused`: null, or `{"class", "bucket", "message"}`: `LigatureOutgoingError` for the first window whose junctions differ, with a null bucket, or `SettleError` for the first the engine refuses with anything but `E-UNREACHABLE`, with the engine's bucket;
+// - `mappings` and `windows`, null for a refusal; `configurations` and `overlay_configurations`, the ones visited and the ones answered apart;
+// - `lines`: the `[t]` line; `kernel` and `driver`: the two processes' peaks.
+//
+// A refusal exits 0. A usage mistake exits 2 with the usage, and everything else 1 with `ams-build: ` and a message on standard error and nothing on standard output. A stop signal kills and reaps the kernel and exits with 128 and the signal's number, whatever failed after it. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end: the exit status says whether there is an answer.
+namespace ams_build
+
+priv const OUTGOING_FORMAT: str = "ams-ligature-outgoing-request/1"
+priv const OUTGOING_VERB: str = "ligature-outgoing"
+priv const OUTGOING_FIELDS: [str; 9] = ["format", "kernel", "relink_lock", "spec", "runes", "configs", "threads", "modes", "seconds"]
+/// The fields that say where a mismatch or a refusal fell, then each one's own.
+priv const MISMATCH_FIELDS: [str; 9] = ["ligature", "stance", "source", "source_stance", "config", "left", "right", "expected", "actual"]
+priv const REFUSAL_FIELDS: [str; 10] = ["ligature", "stance", "source", "source_stance", "config", "left", "right", "projection", "bucket", "message"]
+/// The boundaries each right-hand window is settled after.
+priv const OUTGOING_LEFTS: u64 = 4
+
+/// One parsed request.
+pub struct OutgoingRequest {
+    pub kernel: str,
+    pub relink_lock: str,
+    pub spec: str,
+    pub runes: str,
+    pub configs: Vec<str>,
+    pub threads: u64,
+    pub modes: Vec<str>,
+    pub limits: RunLimits,
+}
+
+pub fn parse_outgoing(raw: [u8]) -> OutgoingRequest fails { BuildError } {
+    let doc = request_document(raw, OUTGOING_FORMAT, OUTGOING_FIELDS, [])?
+    let top = doc.root
+    let seconds = ams_sweep.field_of(doc, top, "seconds")
+    check_object(doc, seconds, "seconds", ["kernel", "relink", "grace"], [])?
+    let kernel = asked_kernel(doc, ams_sweep.field_of(doc, top, "kernel"))?
+    let relink_lock = asked_path(doc, ams_sweep.field_of(doc, top, "relink_lock"), "relink_lock")?
+    let spec = asked_path(doc, ams_sweep.field_of(doc, top, "spec"), "spec")?
+    let runes = asked_path(doc, ams_sweep.field_of(doc, top, "runes"), "runes")?
+    let configs = asked_configs(doc, ams_sweep.field_of(doc, top, "configs"), "configs")?
+    let threads = asked_count(doc, ams_sweep.field_of(doc, top, "threads"), "threads", 1, MOST_THREADS)?
+    let modes = asked_settlement_flags(doc, ams_sweep.field_of(doc, top, "modes"))?
+    OutgoingRequest { kernel, relink_lock, spec, runes, configs, threads, modes, limits: asked_limits(doc, seconds)? }
+}
+
+/// What the command line asks for.
+@derive(Eq)
+priv struct OutgoingAsked {
+    request: str,
+    answers: Option<str>,
+    timings: bool,
+}
+
+priv fn outgoing_asked(rest: [str]) -> OutgoingAsked fails { BadUsage } {
+    let timings = false
+    let answers: Option<str> = .None
+    let paths: Vec<str> = []
+    let flag = "--settle-answers="
+    for argument in rest {
+        if argument == "--timings" {
+            timings = true
+        } else if argument.starts_with(flag) {
+            if argument == flag || answers.is_some() { fail BadUsage { line: .Some("--settle-answers= names one path, once") } }
+            answers = .Some(argument[flag.len()..].clone())
+        } else if argument.starts_with("-") {
+            fail unknown_flag(argument)
+        } else {
+            paths.push(argument.clone())
+        }
+    }
+    if paths.len() != 1 { fail bad_usage() }
+    OutgoingAsked { request: paths[0].clone(), answers, timings }
+}
+
+/// Runs the command, as [`build_tables_command`] runs its own.
+pub fn outgoing_command(rest: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { BadUsage } {
+    let asked = outgoing_asked(rest)?
+    let guard = RunGuard.open()
+    defer guard.close()
+    if guard.refusal is .Some(message) { return guard.ended(.Err(run_failure(message))) }
+    scope {
+        let listener = fork { guard.keep_listening() }
+        defer std.tasks.Task.cancel(move listener)
+        guard.wait_for_listener()
+        guard.ended(try run_outgoing(asked, guard.watch))
+    }
+}
+
+priv fn run_outgoing(asked: OutgoingAsked, watch: RunWatch) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let (text, _) = read_input("the request", asked.request, REQUEST_LIMIT) catch { BuildError { message } => fail run_failure(message) }
+    let request = parse_outgoing(text) catch { BuildError { message } => fail run_failure("${asked.request}: $message") }
+    let grace = request.limits.grace
+    watch.set_grace(grace)
+    let (spec, _) = read_input("the spec dump", request.spec, grace) catch { BuildError { message } => fail run_failure(message) }
+    let answers: Option<Vec<u8>> = .None
+    if asked.answers is .Some(path) {
+        let (canned, _) = read_input("the canned answers", path, grace) catch { BuildError { message } => fail run_failure(message) }
+        answers = .Some(canned)
+    }
+    watch.begin()?
+    let checked = check_outgoing(request, spec, answers, RunLines { timings: asked.timings, limit: grace }, watch)?
+    watch.proceed(true)?
+    answer_run(checked.answer(), grace)?
+}
+
+/// One ligature stance's `outgoing:` declaration, as its rune file states it.
+@derive(Eq)
+pub struct StanceMapping {
+    pub ligature: str,
+    pub stance: str,
+    /// The trailing component's stance it names, or None where it names none.
+    pub source: Option<str>,
+    pub exceptions: Vec<str>,
+    /// Each source provenance with the ligature's own that stands for it.
+    pub replacements: Vec<(str, str)>,
+}
+
+/// A mapping's entries in order. Every key must be a string.
+priv fn rune_members(t: ams_spec.Tree, v: ams_spec.Ref, what: str) -> Vec<ams_spec.Entry> fails { BuildError } {
+    if !t.is_dict(v) { fail build_failure("$what is of the type ${rune_type(t, v)}, not a mapping") }
+    let out: Vec<ams_spec.Entry> = []
+    for at in 0..t.len(v) {
+        let entry = t.entry(v, at)
+        if !t.is_str(entry.key) { fail build_failure("$what has the key ${t.repr(entry.key)}, not a string") }
+        out.push(entry)
+    }
+    out
+}
+
+/// The name of a value's type. A file that holds no document is a null.
+priv fn rune_type(t: ams_spec.Tree, v: ams_spec.Ref) -> str { ams_spec.type_name(if t.is_absent(v) { .None } else { t.kind(v) }) }
+
+priv fn rune_member(t: ams_spec.Tree, v: ams_spec.Ref, key: str, what: str) -> Option<ams_spec.Ref> fails { BuildError } {
+    for entry in rune_members(t, v, what)? { if t.text(entry.key) == key { return .Some(entry.value) } }
+    .None
+}
+
+/// What a rune file declares of `ligature`'s stance `stance`, or None for a blanket exception.
+priv fn declared_mapping(t: ams_spec.Tree, root: ams_spec.Ref, ligature: str, stance: str) -> Option<StanceMapping> fails { BuildError } {
+    let place = "stances.$stance"
+    let .Some(stances) = rune_member(t, root, "stances", "the document")? else { fail build_failure("it has no stances") }
+    let .Some(held) = rune_member(t, stances, stance, "stances")? else { fail build_failure("it has no $place") }
+    let mapping = StanceMapping { ligature: ligature.clone(), stance: stance.clone(), source: .None, exceptions: [], replacements: [] }
+    let .Some(declaration) = rune_member(t, held, "outgoing", place)? else { return .Some(mapping) }
+    let what = "$place.outgoing"
+    let fields = rune_members(t, declaration, what)?
+    for field in fields {
+        if t.text(field.key) != "exception" { continue }
+        // The spec loader's rule for the reason.
+        if !t.is_str(field.value) || ams_spec.strip(t.text(field.value).to_owned()).is_empty() { fail build_failure("$what.exception gives no reason, and only a reason leaves the stance unchecked") }
+        for other in fields { if t.text(other.key) != "exception" { fail build_failure("$what declares ${t.text(other.key)} beside an exception, which stands alone") } }
+        return .None
+    }
+    for field in fields {
+        let key = t.text(field.key).to_owned()
+        let at = "$what.$key"
+        if key == "stance" {
+            if t.kind(field.value) != .None { mapping.source = .Some(rune_text(t, field.value, at)?) }
+        } else if key == "exceptions" {
+            for entry in rune_members(t, field.value, at)? { mapping.exceptions.push(t.text(entry.key).to_owned()) }
+        } else if key == "replacements" {
+            for entry in rune_members(t, field.value, at)? {
+                let source = t.text(entry.key).to_owned()
+                let local = rune_text(t, entry.value, "$at.$source")?
+                mapping.replacements.push((source, local))
+            }
+        } else {
+            fail build_failure("$at is no field of an outgoing declaration")
+        }
+    }
+    .Some(mapping)
+}
+
+priv fn rune_text(t: ams_spec.Tree, v: ams_spec.Ref, what: str) -> str fails { BuildError } {
+    if !t.is_str(v) { fail build_failure("$what is of the type ${rune_type(t, v)}, not a string") }
+    t.text(v).to_owned()
+}
+
+/// What a rune file's text declares of every stance the spec gives `ligature`, less those a blanket exception leaves out.
+priv fn rune_mappings(text: str, ligature: str, stances: [str]) -> Vec<StanceMapping> fails { BuildError } {
+    let t = ams_spec.Tree.new()
+    let read = ams_spec.read_document(text, mut t) catch { ams_spec.YamlError { message, line, .. } => fail build_failure(if line is .Some(number) { "line $number: $message" } else { message.clone() }) }
+    for error in read.key_errors { fail build_failure("${error.path}: ${error.message}") }
+    let out: Vec<StanceMapping> = []
+    for stance in stances { if declared_mapping(t, read.data, ligature, stance)? is .Some(mapping) { out.push(mapping) } }
+    out
+}
+
+/// Every ligature stance of `spec` but the ones a blanket exception leaves out, in its rune and stance order, each declaration read from the rune file `file` gives the text of, by the rune's name. An error of a file names it as `named` does.
+pub fn outgoing_mappings(spec: ams_kernel.Spec, named: (str) -> str from { named }, file: (str) -> Result<str, BuildError> from { file }) -> Vec<StanceMapping> fails { BuildError } {
+    let out: Vec<StanceMapping> = []
+    for entry in spec.root.runes {
+        let .Some(sequence) = entry.1.sequence else { continue }
+        if sequence.is_empty() { continue }
+        let name = spec.symbols.resolve(entry.0).to_owned()
+        let stances: Vec<str> = []
+        for stance in entry.1.stances { stances.push(spec.symbols.resolve(stance.0).to_owned()) }
+        let text = file(name) catch { BuildError { message } => fail build_failure("${named(name)}: $message") }
+        let found = rune_mappings(text, name, stances) catch { BuildError { message } => fail build_failure("${named(name)}: $message") }
+        for mapping in move found { out.push(move mapping) }
+    }
+    out
+}
+
+/// Of `configs`, in order, the ones the check visits and the ones the isolated overlay keeps from it.
+pub fn checked_configurations(spec: ams_kernel.Spec, configs: [str]) -> (Vec<str>, Vec<str>) {
+    let visited: Vec<str> = []
+    let overlaid: Vec<str> = []
+    for config in configs {
+        let known = true
+        let cosmetic = false
+        let isolated = false
+        if config != "default" {
+            for feature in config.split("+") {
+                let held = false
+                for one in spec.root.registry.features {
+                    if spec.symbols.resolve(one.0) != feature { continue }
+                    held = true
+                    if one.1.overlay is .Some(overlay) {
+                        cosmetic = cosmetic || spec.symbols.resolve(overlay) == "cosmetic"
+                        isolated = isolated || spec.symbols.resolve(overlay) == "isolated"
+                    }
+                    break
+                }
+                known = known && held
+            }
+        }
+        if !known || cosmetic { continue }
+        if isolated { overlaid.push(config.clone()) } else { visited.push(config.clone()) }
+    }
+    (visited, overlaid)
+}
+
+/// The kernel's request, a line.
+priv fn kernel_outgoing_request(mapped: [StanceMapping], configs: [str]) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text("ams-outgoing-request/1")
+    pen.key("configs")
+    pen.texts(configs)
+    pen.key("mappings")
+    pen.begin_list()
+    for mapping in mapped {
+        pen.begin_map()
+        pen.key("ligature")
+        pen.text(mapping.ligature)
+        pen.key("stance")
+        pen.text(mapping.stance)
+        pen.key("source")
+        pen.opt_text(mapping.source)
+        pen.key("exceptions")
+        pen.texts(mapping.exceptions)
+        pen.key("replacements")
+        pen.begin_map()
+        for pair in mapping.replacements {
+            pen.key(pair.0)
+            pen.text(pair.1)
+        }
+        pen.end_map()
+        pen.end_map()
+    }
+    pen.end_list()
+    pen.end_map()
+    "${pen.take()}\n"
+}
+
+/// What the check found of one window: the kind of finding, named as the answer's `class` spells it, its engine's bucket and its message.
+@derive(Eq)
+pub struct OutgoingRefusal {
+    pub class: str,
+    pub bucket: Option<str>,
+    pub message: str,
+}
+
+/// What a check that ran to its end came to.
+@derive(Eq)
+pub enum OutgoingOutcome {
+    Clean { mappings: u64, windows: u64 },
+    Refused { refusal: OutgoingRefusal },
+}
+
+/// Where a mismatch or a refusal fell.
+priv struct OutgoingSpot {
+    ligature: str,
+    stance: str,
+    source: str,
+    source_stance: str,
+    config: str,
+    window: str,
+}
+
+/// The place that `row` holds, which must name a mapping that was sent and a configuration that was asked for, or None for any other.
+priv fn outgoing_spot(doc: ams_kernel.Json, row: u32, mapped: [StanceMapping], configs: [str]) -> Option<OutgoingSpot> {
+    let texts: Vec<str> = []
+    for name in ["ligature", "stance", "source", "source_stance", "config", "left"] {
+        let held = ams_sweep.field_of(doc, row, name)
+        if doc.kind(held) != .String { return .None }
+        texts.push(doc.text(held).to_owned())
+    }
+    let right = ams_sweep.field_of(doc, row, "right")
+    if doc.kind(right) != .Array || doc.len(right) != 4 { return .None }
+    let slots: Vec<str> = []
+    for at in 0..4 {
+        let slot = doc.item(right, at)
+        if doc.kind(slot) != .String { return .None }
+        slots.push(doc.text(slot).to_owned())
+    }
+    let sent = false
+    for mapping in mapped { sent = sent || (mapping.ligature == texts[0] && mapping.stance == texts[1] && (mapping.source ?? texts[3]) == texts[3]) }
+    let asked = false
+    for config in configs { asked = asked || config == texts[4] }
+    if !sent || !asked { return .None }
+    .Some(OutgoingSpot {
+        ligature: texts[0].clone(), stance: texts[1].clone(), source: texts[2].clone(), source_stance: texts[3].clone(), config: texts[4].clone(), window: "left=${texts[5]}, right=[${std.text.join(slots, " ")}]",
+    })
+}
+
+/// A lost yield where the source does not join, a lost junction where the ligature does not, a moved junction where both join at different heights.
+priv fn mismatch_message(at: OutgoingSpot, expected: Option<str>, actual: Option<str>) -> str {
+    let kind = "lost outgoing yield"
+    if expected is .Some(height) { kind = if actual is .Some(other) { "moved $height junction to $other" } else { "lost $height junction" } }
+    "${at.ligature}.stances.${at.stance}.outgoing: $kind from ${at.source}.${at.source_stance} under ${at.config}; ${at.window}"
+}
+
+/// Which settlement refused, the ligature as authored or with its source's stroke, then the engine's message unchanged.
+priv fn refused_message(at: OutgoingSpot, authored: bool, message: str) -> str {
+    let settlement = if authored { "as authored" } else { "with ${at.source}.${at.source_stance}'s outgoing stroke" }
+    "${at.ligature}.stances.${at.stance}.outgoing: refused $settlement under ${at.config}; ${at.window}: $message"
+}
+
+/// The members of the one-member object of the document at `key`, exactly `fields`.
+priv fn wrapped_row(doc: ams_kernel.Json, key: str, fields: [str]) -> Option<u32> {
+    if doc.kind(doc.root) != .Object || doc.len(doc.root) != 1 { return .None }
+    let .Some(row) = doc.field(doc.root, key) else { return .None }
+    if doc.kind(row) != .Object || doc.len(row) != fields.len() { return .None }
+    for field in fields { if doc.field(row, field).is_none() { return .None } }
+    .Some(row)
+}
+
+/// A height, or a null: None for any other value.
+priv fn asked_height(doc: ams_kernel.Json, row: u32, key: str) -> Option<Option<str>> {
+    let held = ams_sweep.field_of(doc, row, key)
+    match doc.kind(held) {
+        .Null => .Some(.None),
+        .String => .Some(.Some(doc.text(held).to_owned())),
+        _ => .None,
+    }
+}
+
+/// The kernel's answer: its counts of mappings and windows, or what it found. `each` is how many windows the check is of for one mapping under one configuration.
+priv fn outgoing_answer(stdout: str, mapped: [StanceMapping], configs: [str], each: u64) -> OutgoingOutcome fails { BuildError } {
+    let newline = std.bytes.find_byte(stdout, 0, stdout.len(), '\n')
+    if stdout.is_empty() || newline != stdout.len() - 1 { fail build_failure("$OUTGOING_VERB answered other than one line") }
+    let line = stdout[0..newline].clone()
+    let doc = unique_json(std.bytes.of_str(line)) catch { ams_kernel.JsonError { message } => fail build_failure("the kernel's $OUTGOING_VERB answer is not JSON: $message") }
+    if wrapped_row(doc, "mismatch", MISMATCH_FIELDS) is .Some(row) {
+        let spot = outgoing_spot(doc, row, mapped, configs)
+        let .Some(at) = spot else { fail stray_answer(line) }
+        let .Some(expected) = asked_height(doc, row, "expected") else { fail stray_answer(line) }
+        let .Some(actual) = asked_height(doc, row, "actual") else { fail stray_answer(line) }
+        if expected == actual { fail stray_answer(line) }
+        return .Refused { refusal: OutgoingRefusal { class: "LigatureOutgoingError", bucket: .None, message: mismatch_message(at, expected, actual) } }
+    }
+    if wrapped_row(doc, "refusal", REFUSAL_FIELDS) is .Some(row) {
+        let spot = outgoing_spot(doc, row, mapped, configs)
+        let .Some(at) = spot else { fail stray_answer(line) }
+        let projection = ams_sweep.field_of(doc, row, "projection")
+        let authored = ams_sweep.is_the_text(doc, projection, "actual")
+        let bucket = ams_sweep.field_of(doc, row, "bucket")
+        let message = ams_sweep.field_of(doc, row, "message")
+        if (!authored && !ams_sweep.is_the_text(doc, projection, "expected")) || doc.kind(bucket) != .String || doc.kind(message) != .String { fail stray_answer(line) }
+        return .Refused { refusal: OutgoingRefusal { class: "SettleError", bucket: .Some(doc.text(bucket).to_owned()), message: refused_message(at, authored, doc.text(message).to_owned()) } }
+    }
+    let counts: Vec<u64> = []
+    if doc.kind(doc.root) == .Object && doc.len(doc.root) == 2 {
+        for name in ["mappings", "windows"] { if doc.field(doc.root, name) is .Some(node) { if ams_sweep.as_count(doc, node) is .Some(count) { counts.push(count) } } }
+    }
+    if counts.len() != 2 { fail stray_answer(line) }
+    let sent = mapped.len()
+    if counts[0] != sent { fail build_failure("$OUTGOING_VERB counted ${counts[0]} mappings where $sent were sent") }
+    let wanted: u64 = 0
+    let all: Option<u64> = try { std.u64.checked_mul(std.u64.checked_mul(sent, configs.len())?, each)? }
+    if all is .Some(count) && count <= std.i64.MAX.to_u64() { wanted = count } else { fail build_failure("$OUTGOING_VERB's windows are past every count an answer holds") }
+    if counts[1] != wanted { fail build_failure("$OUTGOING_VERB counted ${counts[1]} windows over $sent mappings under ${configs.len()} configurations, which have $wanted") }
+    .Clean { mappings: sent, windows: wanted }
+}
+
+priv fn stray_answer(line: str) -> BuildError {
+    let opening: str = ""
+    let taken: u64 = 0
+    for c in line.chars() {
+        if taken == 200 { break }
+        opening.push_char(c)
+        taken += 1
+    }
+    build_failure("$OUTGOING_VERB answered ${ams_kernel.debug_str(opening)} where one {mappings, windows}, {mismatch} or {refusal} line over the mappings and the configurations sent was asked for")
+}
+
+/// What a check came to, as **The answer** gives it.
+pub struct CheckedOutgoing {
+    pub outcome: OutgoingOutcome,
+    pub configurations: Vec<str>,
+    pub overlay_configurations: Vec<str>,
+    pub lines: Vec<str>,
+    pub kernel: RunPeaks,
+}
+
+/// The answer's text, but for its newline.
+priv fn CheckedOutgoing.answer(checked: CheckedOutgoing) -> str needs { ams_sweep.Posix, std.sys.Process } {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text("ams-ligature-outgoing/1")
+    pen.key("refused")
+    let counts: Option<(u64, u64)> = .None
+    match checked.outcome {
+        .Clean { mappings, windows } => {
+            pen.null()
+            counts = .Some((mappings, windows))
+        },
+        .Refused { refusal } => {
+            pen.begin_map()
+            pen.key("class")
+            pen.text(refusal.class)
+            pen.key("bucket")
+            pen.opt_text(refusal.bucket)
+            pen.key("message")
+            pen.text(refusal.message)
+            pen.end_map()
+        },
+    }
+    pen.key("mappings")
+    if counts is .Some(held) { pen.count(held.0) } else { pen.null() }
+    pen.key("windows")
+    if counts is .Some(held) { pen.count(held.1) } else { pen.null() }
+    pen.key("configurations")
+    pen.texts(checked.configurations)
+    pen.key("overlay_configurations")
+    pen.texts(checked.overlay_configurations)
+    pen.key("lines")
+    pen.texts(checked.lines)
+    pen.key("kernel")
+    checked.kernel.push(mut pen)
+    pen.key("driver")
+    RunPeaks.own().push(mut pen)
+    pen.end_map()
+    pen.take()
+}
+
+/// The text of a rune file, its path left out of its error.
+priv fn rune_file_text(path: str, limit: u64) -> str needs { ams_sweep.Posix, std.sys.Fs, std.sys.Clock } fails { BuildError } {
+    let (raw, _) = read_input("the rune file", path, limit) catch { BuildError { message } => fail build_failure(if message.starts_with("$path: ") { message[path.len() + 2..].clone() } else { message.clone() }) }
+    if ams_kernel.utf8_flaw(raw) is .Some(flaw) { fail build_failure("$flaw") }
+    std.text.from_utf8_lossy(raw)
+}
+
+/// Runs the check that `request` asks for over the dump `spec`, each window's result read from the canned `answers` where there are any.
+pub fn check_outgoing(request: OutgoingRequest, spec: [u8], answers: Option<Vec<u8>>, lines: RunLines, watch: RunWatch) -> CheckedOutgoing needs { ams_sweep.Posix, KernelPosix, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } fails { RunFailure } {
+    if lines.timings { lines.write(watch, "[phase] ligature_outgoing")? }
+    let began = std.sys.Clock.now()
+    if ams_kernel.utf8_flaw(spec) is .Some(flaw) { fail run_failure("${request.spec}: $flaw") }
+    let parsed = ams_kernel.parse_spec(std.text.from_utf8_lossy(spec)) catch { ams_kernel.IngestError { message } => fail run_failure("${request.spec}: $message") }
+    let mapped = outgoing_mappings(parsed, { rune => ams_sweep.path_in(request.runes, "$rune.yaml") }, { rune => try rune_file_text(ams_sweep.path_in(request.runes, "$rune.yaml"), request.limits.grace) }) catch { BuildError { message } => fail run_failure(message) }
+    let (configurations, overlay_configurations) = checked_configurations(parsed, request.configs)
+    let index = ams_kernel.Index.within(move parsed) catch { ams_kernel.IngestError { message } => fail run_failure("${request.spec}: $message") }
+    let rights = ams_kernel.right_windows(index) catch { ams_kernel.OutgoingError { message } => fail run_failure("${request.spec}: $message") }
+    if configurations.is_empty() { fail run_failure("the spec leaves the ligature outgoing check no configuration of ${std.text.join(request.configs, ", ")}") }
+    let inputs: Vec<LabeledInput> = [LabeledInput { label: "the spec", input: .Bytes { bytes: spec.to_vec() } }]
+    if answers is .Some(canned) { inputs.push(LabeledInput { label: "the canned answers", input: .Bytes { bytes: canned.clone() } }) }
+    let stdin = LabeledInput { label: "the request", input: .Bytes { bytes: std.bytes.of_str(kernel_outgoing_request(mapped, configurations)) } }
+    let question = KernelQuestion { verb: OUTGOING_VERB, kernel: request.kernel.clone(), relink_lock: request.relink_lock.clone(), limits: request.limits, allocator: false, timings: false, finds: false }
+    let answer = ask_kernel(question, move inputs, .Some(move stdin), { paths =>
+        let words: Vec<str> = [paths[0].clone(), "-", "--threads=${request.threads}"]
+        for mode in request.modes { words.push(mode.clone()) }
+        for path in paths[1..] { words.push("--settle-answers=$path") }
+        words
+    }, watch)?
+    let outcome = outgoing_answer(answer.stdout, mapped, configurations, rights.len() * OUTGOING_LEFTS) catch { BuildError { message } => fail run_failure(message) }
+    let written: Vec<str> = []
+    if outcome is .Clean { mappings, windows } { written.push(lines.timing(watch, "ligature_outgoing", std.sys.Clock.now() - began, outgoing_tokens(mappings, windows, answer.peaks.resident))?) }
+    CheckedOutgoing { outcome, configurations, overlay_configurations, lines: written, kernel: answer.peaks }
+}
+
+/// The tokens of the `[t] ligature_outgoing` line: how many mappings and windows a clean check covered, and its kernel's peak.
+priv fn outgoing_tokens(mappings: u64, windows: u64, resident: Option<u64>) -> str {
+    let peak = RunPeaks { resident, footprint: .None }.tokens()
+    "mappings=$mappings windows=$windows${if peak.is_empty() { "" } else { " " }}$peak"
+}

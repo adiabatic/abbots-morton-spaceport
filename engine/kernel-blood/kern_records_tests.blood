@@ -1,0 +1,152 @@
+// Tests of the kern records: matching, tiers, precedence and the two record errors.
+namespace ams_kernel
+
+/// ·It (0) and entered (1), ·No looped (2) and flipped (3), ·Tea full (4), half (5) and half bound to `padded-left-1` and exiting at the x-height (6), and the ligature (7). A kern glyph's cells come after them.
+priv fn record_cells() -> Vec<str> {
+    [
+        plain_cell("qsIt", "sole", "", "", "a"), plain_cell("qsIt", "sole", "baseline", "", "b"), plain_cell("qsNo", "loop", "", "", "c"),
+        plain_cell("qsNo", "flipped", "", "", "d"), plain_cell("qsTea", "full", "", "", "e"), plain_cell("qsTea", "half", "", "", "f"),
+        drawn_cell("qsTea", "half", "", "x-height", ["ex-bind-padded-left-1"], ["#"], "g"), plain_cell("qsIt_qsNo", "joined", "", "", "h"),
+    ]
+}
+
+/// What the sketch's records come to over some breaks, each in `default`, in the order given: each break's value and its deciders' positions, `-2[0]`, a `*` for one inherited, then the errors.
+priv fn decided_text(sketch: KernSketch, pairs: Vec<(u32, u32)>) -> Vec<str> {
+    let made = try decide_over(sketch, pairs)
+    if made is .Ok(out) { out.clone() } else { ["the sketch does not resolve"] }
+}
+
+priv fn decide_over(sketch: KernSketch, pairs: Vec<(u32, u32)>) -> Vec<str> fails { KernFault } {
+    let index = kern_index(true) catch { IngestError { message } => fail KernFault { message } }
+    let collection = sketch.collection(index)?
+    let cells = KernCells.new(index, collection.request)?
+    let records = KernRecords.new(index, collection.request)
+    let breaks = Breaks.new()
+    let ordered: Vec<u32> = []
+    for (left, right) in pairs {
+        ordered.push(breaks.len().to_u32())
+        breaks.add(left, right, 0)
+    }
+    let decided = records.decide(index, collection, cells, breaks, ordered)?
+    let values: Vec<str> = []
+    for at in 0..breaks.len() {
+        let positions: Vec<str> = []
+        for class in decided.classes(at) { positions.push("${records.position(class)}") }
+        values.push("${decided.by[at]}[${std.text.join(positions, ",")}]${if decided.inherited(at) { "*" } else { "" }}")
+    }
+    let out: Vec<str> = [std.text.join(values, " ")]
+    for issue in decided.issues { out.push("${issue.code} ${issue.message}") }
+    out
+}
+
+/// A sketch over the cells above with the records of ·It and of ·No.
+priv fn record_sketch(narrowed: bool, it: Vec<str>, no: Vec<str>) -> KernSketch {
+    let sketch = kern_sketch(record_cells())
+    sketch.narrowed = narrowed
+    sketch.blocks = [("qsIt", it.clone(), "{}"), ("qsNo", no.clone(), "{}")]
+    sketch
+}
+
+test "a record is described in its keys' order" {
+    let hole = fill(r#"except_=[{"family":["qsIt","qsTea"],"klass":"shorts","stance":null,"exit":"none","bitmap":null,"except_":[],"glyph":[]}]"#, [])
+    let it = kern_record_json("qsIt", r#"glyph=["period","comma"]"#, 3, "", 1)
+    let no = kern_record_json("qsNo", "family=[\"qsTea\"];stance=\"half\";$hole", -2, "stance=flipped;entry=baseline;bitmap=low", 0)
+    let request = parse_kern_request(record_sketch(false, [it], [no]).text())?
+    assert describe_kern_record(request.symbols, request.runes[1].kern.records[0]) == "{stance: flipped, entry: baseline, bitmap: low, right: {family: qsTea, stance: half, except: [{family: [qsIt, qsTea], class: shorts, exit: none}]}, by: -2}"
+    assert describe_kern_record(request.symbols, request.runes[0].kern.records[0]) == "{right: {glyph: [period, comma]}, by: 3}"
+    assert kern_place_text(request.symbols, request.runes[1].kern.records[0]) == "qsNo.yaml:kern[0]"
+}
+
+test "a record matches on every key it sets" {
+    let followers: Vec<(str, str)> = [
+        (r#"family=["qsTea"]"#, "456"), (r#"klass="shorts""#, "0"), (r#"klass="mine""#, "456"), (r#"klass="nowhere""#, ""), (r#"stance="half""#, "56"),
+        (r#"exit="x-height""#, "6"), (r#"exit="none""#, "023457"), (r#"bitmap="padded-left-1""#, "6"), (r#"glyph=["period"]"#, "8"),
+        (r#"family=["qsTea"];except_=[{"family":[],"klass":null,"stance":"half","exit":null,"bitmap":null,"except_":[],"glyph":[]}]"#, "4"), ("", "0234567"),
+    ]
+    for (right, wanted) in followers {
+        let sketch = record_sketch(true, [kern_record_json("qsIt", right, 1, "", 0)], [])
+        sketch.marks = [("period", [])]
+        let found: str = ""
+        for cell in [0u32, 2, 3, 4, 5, 6, 7, 8] { if decided_text(sketch, [(0, cell)])[0] == "1[0]" { found.push("$cell") } }
+        assert found == wanted
+    }
+    for (own, wanted) in [("entry=baseline", "0[] 1[0]"), ("entry=none", "1[0] 0[]"), ("stance=sole", "1[0] 1[0]"), ("stance=half", "0[] 0[]"), ("bitmap=low", "0[] 0[]")] {
+        assert decided_text(record_sketch(true, [kern_record_json("qsIt", "", 1, own, 0)], []), [(0, 4), (1, 4)])[0] == wanted
+    }
+}
+
+test "the narrower record decides and values never add" {
+    let sketch = record_sketch(false, [], [
+        kern_record_json("qsNo", r#"family=["qsTea"]"#, -2, "", 0), kern_record_json("qsNo", r#"family=["qsTea"]"#, 0, "stance=flipped", 1),
+        kern_record_json("qsNo", r#"family=["qsTea"];stance="half""#, -1, "stance=flipped", 2),
+    ])
+    assert decided_text(sketch, [(2, 4), (3, 4), (3, 5), (0, 4)]) == ["-2[0] 0[1] -1[2] 0[]"]
+}
+
+test "records that disagree and do not nest are incomparable" {
+    let own = kern_record_json("qsNo", r#"family=["qsTea","qsIt"]"#, -1, "stance=flipped", 0)
+    let pairs: Vec<(u32, u32)> = [(2, 4), (3, 4), (3, 0)]
+    assert decided_text(record_sketch(false, [], [own.clone(), kern_record_json("qsNo", r#"family=["qsTea"]"#, -2, "", 1)]), pairs)[1] == "E-KERN-INCOMPARABLE qsNo.yaml:kern[0] {stance: flipped, right: {family: [qsTea, qsIt]}, by: -1} and qsNo.yaml:kern[1] {right: {family: qsTea}, by: -2} both match qsNo.flipped | qsTea.full (default) with different values, and neither one's breaks lie inside the other's; narrow one so its breaks lie inside the other's, give both the same value, or remove one"
+    // Two that agree never conflict, and both decide.
+    assert decided_text(record_sketch(false, [], [own, kern_record_json("qsNo", r#"family=["qsTea"]"#, -1, "", 1)]), pairs) == ["-1[1] -1[0,1] -1[0]"]
+    let same = decided_text(record_sketch(false, [kern_record_json("qsIt", r#"family=["qsTea"]"#, -1, "", 0), kern_record_json("qsIt", r#"family=["qsTea","qsNo"]"#, -2, "", 1)], []), [(0, 4)])
+    assert same.len() == 2 && same[1].contains("they match exactly the same breaks")
+}
+
+test "a record that matches no break is unmatched, and a narrowed spec reports none" {
+    let it: Vec<str> = [kern_record_json("qsIt", r#"family=["qsTea"]"#, -1, "", 0), kern_record_json("qsIt", r#"family=["qsDay"]"#, -1, "", 1), kern_record_json("qsIt", r#"family=["qsNo"]"#, -1, "", 2), kern_record_json("qsIt", r#"glyph=["comma"]"#, -1, "", 3)]
+    let found = decided_text(record_sketch(false, it, []), [(0, 2)])
+    assert found.len() == 4 && found[2].contains("kern[1]") && found[3].contains("kern[3]")
+    assert found[1] == "E-KERN-UNMATCHED qsIt.yaml:kern[0] {right: {family: qsTea}, by: -1} matches no break in any configuration: every pair it names joins, or the two never meet; remove it or correct what it names"
+    assert decided_text(record_sketch(true, it, []), [(0, 2)]) == ["-1[2]"]
+}
+
+test "a ligature inherits its trailing component's records below its own" {
+    let sketch = record_sketch(false, [], [
+        kern_record_json("qsNo", r#"family=["qsTea"]"#, -1, "stance=loop", 0), kern_record_json("qsNo", r#"family=["qsNo"]"#, -3, "", 1), kern_record_json("qsNo", r#"family=["qsIt"]"#, -2, "", 2),
+        kern_record_json("qsNo", r#"family=["qsNo"]"#, -2, "entry=baseline", 3), kern_record_json("qsNo", r#"family=["qsTea","qsIt"]"#, -4, "stance=loop;bitmap=wide", 4),
+    ])
+    sketch.blocks.push(("qsIt_qsNo", [kern_record_json("qsIt_qsNo", r#"family=["qsIt"]"#, -5, "", 0)], r#"{"joined":"loop"}"#))
+    let found = decided_text(sketch, [(7, 4), (7, 0)])
+    assert found[0] == "-1[0]* -5[5]" && found.len() == 4
+    assert found[1].contains("kern[1] ") && found[1].contains(", nor through the ligature stances that inherit it (qsIt_qsNo.joined): every")
+    assert found[2].contains("kern[3] ") && found[2].contains("configuration: every") && found[3].contains("kern[4] ") && found[3].contains("configuration: every")
+}
+
+test "a kern glyph takes its groups below its own records, the narrowest first" {
+    let sketch = kern_sketch(record_cells())
+    sketch.marks = [("period", [kern_record_json("period", r#"family=["qsIt"]"#, -1, "", 0)]), ("comma", [])]
+    sketch.groups = [
+        ("marks", ["period", "comma"], [kern_record_json("marks", r#"family=["qsTea"]"#, -3, "", 0), kern_record_json("marks", r#"family=["qsNo"]"#, -4, "", 1)]),
+        ("dots", ["period"], [kern_record_json("dots", r#"family=["qsTea"]"#, -2, "", 0)]),
+    ]
+    assert decided_text(sketch, [(8, 0), (8, 4), (9, 4), (8, 2), (9, 0)]) == ["-1[0] -2[3] -3[1] -4[2] 0[]"]
+}
+
+test "a narrowed spec orders records by their keys" {
+    let no: Vec<str> = [kern_record_json("qsNo", r#"family=["qsTea"]"#, -2, "", 0), kern_record_json("qsNo", r#"family=["qsTea"]"#, -1, "stance=flipped", 1), kern_record_json("qsNo", r#"family=["qsTea"];stance="full""#, -3, "", 2)]
+    let index = kern_index(true)?
+    let request = parse_kern_request(record_sketch(true, [], no).text())?
+    let records = KernRecords.new(index, request)
+    assert records.keys_inside(request, 1, 0) && !records.keys_inside(request, 0, 1) && records.keys_inside(request, 2, 0)
+    assert !records.keys_inside(request, 1, 2) && !records.keys_inside(request, 2, 1) && !records.keys_inside(request, 0, 0)
+    assert decided_text(record_sketch(true, [], no), [(3, 4)]) == ["-1[1]"]
+    assert decided_text(record_sketch(false, [], no), [(3, 4)]).len() == 4
+}
+
+test "records equal in every field are one record" {
+    let twice = kern_record_json("qsIt", r#"family=["qsTea"]"#, -1, "", 0)
+    let found = decided_text(record_sketch(false, [twice.clone(), kern_record_json("qsIt", r#"family=["qsNo"]"#, -2, "", 1), twice.clone()], []), [(0, 4)])
+    // The block lists the record twice, so its break does too.
+    assert found[0] == "-1[0,0]" && found.len() == 2
+    assert decided_text(record_sketch(false, [twice.clone(), twice.clone()], []), [(0, 2)]).len() == 2
+}
+
+test "a list lies strictly inside another when it is shorter and the other holds it" {
+    let outer: Vec<u32> = [1, 4, 6, 9, 12, 40, 41, 90]
+    let cases: Vec<(Vec<u32>, bool)> = [([], true), ([1], true), ([90], true), ([1, 6, 41, 90], true), ([0], false), ([5], false), ([91], false), ([4, 9, 13], false)]
+    for (inner, wanted) in cases {
+        assert ranks_inside(inner, outer) == wanted
+    }
+    assert !ranks_inside(outer, outer) && !ranks_inside([1], [])
+}

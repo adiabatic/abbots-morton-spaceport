@@ -1,0 +1,912 @@
+// What a table build keeps of a configuration's window rows, and the files it is kept in.
+//
+// For the output `windows-<config>.tsv.gz` a directory holds the head `<output>.head`, a JSON document that names every part with its size and SHA-256 on disk, its rows and their unpacked bytes; the base `<output>.<generation>.base`, a whole payload; the segments `<output>.<generation>.<n>.delta`, each a header line and the rows that differ from the parts before it; and the head file `windows-<config>.head.json.gz`, the payload's head line, whose name, size and SHA-256 the head records among its stamps. All but the head are gzip files.
+//
+// Every file is made under a staging name with `O_EXCL` and renamed to its own, so a reader finds each file whole and a stopped writer leaves only staging files, or parts that no head lists, for the next one to delete. Nothing is synced to the disk first: what holds, holds against a stopped process and not against a loss of power. The order of a pass and what each of its steps may leave is `windows_route.blood`'s.
+//
+// A head, a segment's header and a claim are read strictly: a count is an integer from 0 to 2^63 - 1 and is written as one, so that this writer never writes a head it would refuse.
+namespace ams_build
+
+/// The format of a segment's header line.
+pub const SEGMENT_FORMAT: str = "ams-row-delta-segment/1"
+/// The one way parts merge.
+pub const MERGE_KEY: str = "key"
+/// The segments at which an output's fold is due whatever their size.
+pub const SEGMENT_CAP: u64 = 16
+/// The segments past its cap at which an output folds whether or not it holds the pass's fold.
+pub const FOLD_OVERRUN: u64 = 5
+/// The variable that names the artifact cycle's run, which every process of a pass inherits.
+pub const CYCLE_RUN_ENV: str = "AMS_CYCLE_RUN"
+/// The variable that names the cycle's counts file for its pass.
+pub const OUTPUT_COUNTS_ENV: str = "AMS_OUTPUT_COUNTS"
+/// What a staging file's name ends in, and a head file's.
+pub const STAGING_SUFFIX: str = ".partial"
+pub const HEAD_FILE_STAGING_SUFFIX: str = ".tmp"
+/// The head's stamp of the digest of the table's own rows.
+pub const TABLE_DIGEST_STAMP: str = "table_digest"
+
+/// A payload's second line.
+pub const WINDOWS_COLUMN_LINE: str = "input\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\n"
+/// The most bytes of a segment's first line that a header check reads. A header line is about a hundred.
+priv const HEADER_LINE_LIMIT: u64 = 65_536
+/// The highest count a head records.
+priv const LAST_COUNT: u64 = 9_223_372_036_854_775_807
+/// How many bytes of a line are skipped at a time.
+priv const HASH_PIECE: u64 = 262_144
+
+/// What kind of refusal a [`PartsError`] is.
+@derive(Copy, Eq)
+pub enum PartsFault {
+    /// A head, or one of its parts, that cannot be trusted. A plan answers it with a new base.
+    Head,
+    /// Something else that is not as it must be.
+    Value,
+    /// A file that is not there.
+    Missing,
+    /// Any other failure of the system's.
+    Io,
+}
+
+pub struct PartsError {
+    pub fault: PartsFault,
+    pub message: str,
+}
+
+pub fn head_fault(message: str) -> PartsError { PartsError { fault: .Head, message: message.clone() } }
+
+pub fn value_fault(message: str) -> PartsError { PartsError { fault: .Value, message: message.clone() } }
+
+/// The failure of a system call over `path`.
+pub fn parts_errno(path: str, error: std.os.Errno) -> PartsError {
+    PartsError { fault: if error.code == std.os.ENOENT { .Missing } else { .Io }, message: "$path: ${path_told(path, ams_sweep.errno_text(error))}" }
+}
+
+pub fn parts_io(path: str, kind: std.sys.IoKind) -> PartsError {
+    PartsError { fault: if kind == .NotFound { .Missing } else { .Io }, message: "$path: ${path_told(path, ams_kernel.io_text(kind))}" }
+}
+
+/// Which file a name or a descriptor leads to and how that file stood: its device and inode, its size, and when it was last written.
+@derive(Copy, Eq)
+pub struct FileId {
+    pub device: u64,
+    pub inode: u64,
+    pub size: u64,
+    pub written: i64,
+}
+
+pub fn FileId.of(found: std.sys.Stat) -> FileId { FileId { device: found.dev, inode: found.inode, size: found.len, written: found.modified.ns } }
+
+/// The file a reader of `path` opens, or None where there is none.
+pub fn FileId.at(path: str) -> Option<FileId> needs { std.sys.Fs } fails { PartsError } {
+    let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    match found {
+        .Ok(stat) => .Some(FileId.of(stat)),
+        .Err(error) => {
+            if error.kind == .NotFound { return .None }
+            fail parts_io(path, error.kind)
+        },
+    }
+}
+
+/// What the system says of an open file.
+priv fn stat_open(fd: i32) -> std.sys.Stat needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.os.from_raw(fd)
+    let found = try std.sys.Fs.stat_fd(file)
+    let _ = std.os.into_raw(move file)
+    match found {
+        .Ok(stat) => stat,
+        .Err(error) => fail error,
+    }
+}
+
+priv fn file_id_of(path: str, fd: i32) -> FileId needs { std.sys.Fs } fails { PartsError } {
+    FileId.of(stat_open(fd) catch { std.sys.IoError { kind, .. } => fail parts_io(path, kind) })
+}
+
+priv fn close_file(fd: i32) needs { ams_sweep.Posix } { if fd >= 0 { let _ = ams_sweep.Posix.close(fd) } }
+
+/// Opens a regular file to read it and answers its descriptor, which the caller closes, with which file it is. Anything else that stands there is refused.
+priv fn open_part_file(path: str) -> (i32, FileId) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let fd = ams_sweep.open_file(path, std.os.O_RDONLY | std.os.O_NONBLOCK, 0) catch { std.os.Errno { code } => fail parts_errno(path, std.os.Errno { code }) }
+    let found = try stat_open(fd)
+    match found {
+        .Ok(stat) => {
+            if stat.kind == .File { return (fd, FileId.of(stat)) }
+            close_file(fd)
+            fail PartsError { fault: .Io, message: "$path: not a regular file" }
+        },
+        .Err(error) => {
+            close_file(fd)
+            fail parts_io(path, error.kind)
+        },
+    }
+}
+
+/// The bytes of a regular file.
+pub fn read_part_file(path: str) -> Vec<u8> needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let (fd, file) = open_part_file(path)?
+    defer close_file(fd)
+    let bytes: Vec<u8> = []
+    loop {
+        let from = bytes.len()
+        bytes.resize_u8(from + (if from < file.size { file.size - from } else { 0 }) + 1, 0)
+        let count = read_file_at(fd, mut bytes, from, from) catch { std.os.Errno { code } => fail parts_errno(path, std.os.Errno { code }) }
+        bytes.truncate(from + count)
+        if count == 0 { return bytes }
+    }
+}
+
+/// Deletes `path` where it is there, and answers whether it was.
+pub fn remove_if_there(path: str) -> bool needs { ams_sweep.Posix } fails { PartsError } {
+    let removed = try ams_sweep.unlink_file(path)
+    if removed is .Err(error) {
+        if error.code == std.os.ENOENT { return false }
+        fail parts_errno(path, error)
+    }
+    true
+}
+
+/// Deletes `path` while it is still `file` itself, neither another file nor a link, and answers whether it was.
+priv fn remove_own(path: str, file: FileId) -> bool needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let found = try std.sys.Fs.lstat(path)
+    match found {
+        .Ok(stat) => if FileId.of(stat) == file { remove_if_there(path)? } else { false },
+        .Err(error) => {
+            if error.kind == .NotFound { return false }
+            fail parts_io(path, error.kind)
+        },
+    }
+}
+
+/// Makes a file at `path`, where nothing may be, and opens it for writing.
+priv fn create_new_file(path: str) -> i32 needs { ams_sweep.Posix } fails { std.os.Errno } {
+    ams_sweep.open_file(path, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL, 0o666)?
+}
+
+/// Makes the staging file `path`, once whatever a killed writer left there is unlinked, so that nothing is written through a link.
+priv fn create_staging(path: str) -> i32 needs { ams_sweep.Posix } fails { PartsError } {
+    let _ = remove_if_there(path)?
+    create_new_file(path) catch { std.os.Errno { code } => fail parts_errno(path, std.os.Errno { code }) }
+}
+
+/// Writes `bytes` into the open staging file `staging` and closes it. A write that fails deletes the file.
+priv fn write_staged(staging: str, fd: i32, bytes: [u8]) needs { ams_sweep.Posix } fails { PartsError } {
+    let wrote = try ams_sweep.write_whole(fd, bytes)
+    close_file(fd)
+    if wrote is .Err(error) {
+        ams_sweep.remove_file_quietly(staging)
+        fail parts_errno(staging, error)
+    }
+}
+
+/// Renames a staging file over `target`, or deletes it where that fails.
+priv fn rename_staged(staging: str, target: str) needs { ams_sweep.Posix } fails { PartsError } {
+    let renamed = try ams_sweep.rename_file(staging, target)
+    if renamed is .Err(error) {
+        ams_sweep.remove_file_quietly(staging)
+        fail parts_errno(target, error)
+    }
+}
+
+/// The name a file at `target` is staged under.
+pub fn staging_path(target: str) -> str { "$target$STAGING_SUFFIX" }
+
+/// Puts a staging file of `text` beside `target`, whole, for [`place_text`] to give its name.
+pub fn stage_text(target: str, text: str) -> str needs { ams_sweep.Posix } fails { PartsError } {
+    let staging = staging_path(target)
+    let fd = create_staging(staging)?
+    write_staged(staging, fd, std.bytes.of_str(text))?
+    staging
+}
+
+priv fn create_parent(target: str) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let .Some(above) = ams_sweep.parent_path(target) else { return }
+    ams_sweep.make_directories(above) catch { std.os.Errno { code } => fail parts_errno(above, std.os.Errno { code }) }
+}
+
+/// `repr` of a JSON value as Python holds it.
+priv fn push_json_repr(mut out: str, doc: ams_kernel.Json, node: u32) {
+    match doc.kind(node) {
+        .Null => out.push("None"),
+        .True => out.push("True"),
+        .False => out.push("False"),
+        .Number => ams_sweep.push_json_value(mut out, doc, node),
+        .String => out.push(repr_text(doc.text(node))),
+        .Array => {
+            out.push("[")
+            for at in 0..doc.len(node) {
+                if at > 0 { out.push(", ") }
+                push_json_repr(mut out, doc, doc.item(node, at))
+            }
+            out.push("]")
+        },
+        .Object => {
+            out.push("{")
+            for at in 0..doc.len(node) {
+                if at > 0 { out.push(", ") }
+                out.push(repr_text(doc.key(node, at)))
+                out.push(": ")
+                push_json_repr(mut out, doc, doc.value(node, at))
+            }
+            out.push("}")
+        },
+    }
+}
+
+/// `repr` of a value, `None` where there is none.
+priv fn json_repr(doc: ams_kernel.Json, node: Option<u32>) -> str {
+    let .Some(held) = node else { return "None" }
+    let out = ""
+    push_json_repr(mut out, doc, held)
+    out
+}
+
+/// `str` of a value: a string as itself, and any other as its `repr`.
+priv fn json_str(doc: ams_kernel.Json, node: Option<u32>) -> str {
+    if node is .Some(held) && doc.kind(held) == .String { return doc.text(held).to_owned() }
+    json_repr(doc, node)
+}
+
+/// The string an object holds under `key`, or None where it holds anything else.
+pub fn json_text_at(doc: ams_kernel.Json, node: u32, key: str) -> Option<str> {
+    if doc.kind(node) != .Object { return .None }
+    let .Some(held) = doc.field(node, key) else { return .None }
+    if doc.kind(held) == .String { .Some(doc.text(held).to_owned()) } else { .None }
+}
+
+/// The count an object holds under `key`, or None where it holds anything else.
+priv fn json_count_at(doc: ams_kernel.Json, node: u32, key: str) -> Option<u64> {
+    if doc.kind(node) != .Object { return .None }
+    let .Some(held) = doc.field(node, key) else { return .None }
+    ams_sweep.as_count(doc, held)
+}
+
+/// Whether an object holds the string `text` under `key`.
+priv fn holds_text(doc: ams_kernel.Json, node: u32, key: str, text: str) -> bool {
+    if doc.kind(node) != .Object { return false }
+    let .Some(held) = doc.field(node, key) else { return false }
+    ams_sweep.is_the_text(doc, held, text)
+}
+
+/// Why bytes that are not all UTF-8 are no JSON document: the first fault, with its place.
+priv fn flawed_json(raw: [u8]) -> str {
+    let (reader, text) = ams_sweep.JsonStream.of_bytes(raw.to_vec())
+    let r = reader
+    let walked = try {
+        walk_json(mut r, text)?
+        r.finish(text)?
+    }
+    let fault = "invalid unicode code point"
+    let .Err(error) = walked else { return fault }
+    // The place told for such a text is the end of its string, where the reader stands.
+    if error.message.starts_with(fault) { r.refuse_value(text, fault).message.clone() } else { error.message.clone() }
+}
+
+/// Goes past one value and reads each string in it.
+priv fn walk_json(mut r: ams_sweep.JsonStream, text: str) fails { ams_sweep.SweepError } {
+    let held: str = ""
+    let first = true
+    match r.next_byte(text) {
+        '{' => {
+            r.open_map(text, "")?
+            while r.next_key(text, mut first, mut held)? {
+                r.colon(text)?
+                walk_json(mut r, text)?
+            }
+            r.close_map(text)?
+        },
+        '[' => {
+            r.open_list(text, "")?
+            while r.more(text, mut first)? { walk_json(mut r, text)? }
+            r.close_list(text)?
+        },
+        '"' => r.read_text(text, "", mut held)?,
+        _ => r.skip(text)?,
+    }
+}
+
+/// Reads bytes as one JSON document.
+pub fn parse_json_bytes(raw: [u8]) -> ams_kernel.Json fails { ams_kernel.JsonError } {
+    let text = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => fail ams_kernel.JsonError { message: flawed_json(raw) } }
+    let doc = ams_kernel.parse_json(text)?
+    settle_numbers(mut doc)
+    doc
+}
+
+/// The count after `count`, for the generation or the content that a later head records.
+priv fn following(count: u64, what: str) -> u64 fails { PartsError } {
+    if count >= LAST_COUNT { fail value_fault("no $what follows $count in a head") }
+    count + 1
+}
+
+priv fn check_recorded(count: u64) fails { PartsError } {
+    if count > LAST_COUNT { fail value_fault("$count is past what a head records") }
+}
+
+pub fn head_name(output: str) -> str { "$output.head" }
+
+pub fn base_name(output: str, generation: u64) -> str { "$output.$generation.base" }
+
+pub fn segment_name(output: str, generation: u64, number: u64) -> str { "$output.$generation.$number.delta" }
+
+pub fn head_path(directory: str, output: str) -> str { ams_sweep.path_in(directory, head_name(output)) }
+
+/// One part as a head lists it.
+@derive(Eq)
+pub struct Part {
+    pub name: str,
+    /// Its size and its SHA-256 on disk.
+    pub size: u64,
+    pub sha256: str,
+    /// How many rows it holds, and their unpacked bytes.
+    pub rows: u64,
+    pub rows_bytes: u64,
+}
+
+priv fn push_part(mut pen: ams_sweep.JsonPen, part: Part) fails { PartsError } {
+    for count in [part.size, part.rows, part.rows_bytes] { check_recorded(count)? }
+    pen.begin_map()
+    pen.key("name")
+    pen.text(part.name)
+    pen.key("size")
+    pen.count(part.size)
+    pen.key("sha256")
+    pen.text(part.sha256)
+    pen.key("rows")
+    pen.count(part.rows)
+    pen.key("rows_bytes")
+    pen.count(part.rows_bytes)
+    pen.end_map()
+}
+
+/// The value a part's entry holds under `key`, held to be a string, or otherwise a count a head records.
+priv fn part_field(doc: ams_kernel.Json, node: u32, key: str, is_text: bool) -> u32 fails { PartsError } {
+    let .Some(held) = doc.field(node, key) else { fail head_fault("a head lists a part it does not describe: KeyError(${repr_text(key)})") }
+    let fits = if is_text { doc.kind(held) == .String } else { ams_sweep.as_count(doc, held) is .Some(count) && count <= LAST_COUNT }
+    if !fits { fail head_fault("a head lists a part whose $key is ${json_repr(doc, .Some(held))}") }
+    held
+}
+
+priv fn parse_part(doc: ams_kernel.Json, node: Option<u32>) -> Part fails { PartsError } {
+    let .Some(entry) = node else { fail head_fault("a head lists a part as None") }
+    if doc.kind(entry) != .Object { fail head_fault("a head lists a part as ${json_repr(doc, node)}") }
+    let name = part_field(doc, entry, "name", true)?
+    let size = part_field(doc, entry, "size", false)?
+    let sha256 = part_field(doc, entry, "sha256", true)?
+    let rows = part_field(doc, entry, "rows", false)?
+    let rows_bytes = part_field(doc, entry, "rows_bytes", false)?
+    Part {
+        name: doc.text(name).to_owned(), size: ams_sweep.as_count(doc, size) ?? 0, sha256: doc.text(sha256).to_owned(),
+        rows: ams_sweep.as_count(doc, rows) ?? 0, rows_bytes: ams_sweep.as_count(doc, rows_bytes) ?? 0,
+    }
+}
+
+/// One output's head: the parts whose rows together are the output's, and what the build stamped on them.
+@derive(Eq)
+pub struct Head {
+    pub output: str,
+    pub generation: u64,
+    /// A count that moves whenever the rows do.
+    pub content: u64,
+    /// The stamps, an object as compact JSON with its keys in their written order.
+    pub stamps: str,
+    pub base: Part,
+    pub segments: Vec<Part>,
+}
+
+/// How many parts a head lists: the base and then the segments.
+pub fn Head.part_count(head: Head) -> u64 { head.segments.len() + 1 }
+
+/// A head's part by its number: 0 is the base, and `n` is segment `n`.
+pub fn Head.part(head: Head, number: u64) -> view Part from { head } { if number == 0 { head.base } else { head.segments[number - 1] } }
+
+/// Whether a head lists a part of this name.
+pub fn Head.lists(head: Head, name: str) -> bool {
+    for number in 0..head.part_count() { if head.part(number).name == name { return true } }
+    false
+}
+
+/// The stamp under `key` where it is a string.
+pub fn Head.stamp(head: Head, key: str) -> Option<str> {
+    let doc = ams_kernel.parse_json(head.stamps) catch { ams_kernel.JsonError { .. } => { return .None } }
+    json_text_at(doc, doc.root, key)
+}
+
+/// The rows bytes of the segments together.
+priv fn segment_rows_bytes(head: Head) -> u64 {
+    let sum: u64 = 0
+    for at in 0..head.segments.len() {
+        let bytes = head.segments[at].rows_bytes
+        sum = if bytes > std.u64.MAX - sum { std.u64.MAX } else { sum + bytes }
+    }
+    sum
+}
+
+/// Writes a stamp as `json.dumps` does. A number that is no integer of 64 bits is refused, since its text would be Python's to choose.
+priv fn push_stamp(mut pen: ams_sweep.JsonPen, doc: ams_kernel.Json, node: u32) fails { PartsError } {
+    match doc.kind(node) {
+        .Null => pen.null(),
+        .True => pen.bool(true),
+        .False => pen.bool(false),
+        .String => pen.text(doc.text(node)),
+        .Number => {
+            let whole: Option<i64> = try std.num.parse_i64(doc.text(node))
+            let .Some(number) = whole else { fail value_fault("a head's stamps hold the number ${json_repr(doc, .Some(node))}, which no writer writes") }
+            pen.int(number)
+        },
+        .Array => {
+            pen.begin_list()
+            for at in 0..doc.len(node) { push_stamp(mut pen, doc, doc.item(node, at))? }
+            pen.end_list()
+        },
+        .Object => {
+            pen.begin_map()
+            for at in 0..doc.len(node) {
+                pen.key(doc.key(node, at))
+                push_stamp(mut pen, doc, doc.value(node, at))?
+            }
+            pen.end_map()
+        },
+    }
+}
+
+/// The text of a head's file: `json.dumps(…, indent=1)` and a newline.
+pub fn Head.document(head: Head) -> str fails { PartsError } {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.INDENTED)
+    check_recorded(head.generation)?
+    check_recorded(head.content)?
+    pen.begin_map()
+    pen.key("format")
+    pen.text(WINDOWS_HEAD_FORMAT)
+    pen.key("output")
+    pen.text(head.output)
+    pen.key("generation")
+    pen.count(head.generation)
+    pen.key("content")
+    pen.count(head.content)
+    pen.key("stamps")
+    let stamps = ams_kernel.parse_json(head.stamps) catch { ams_kernel.JsonError { message } => fail value_fault("a head's stamps are not JSON: $message") }
+    push_stamp(mut pen, stamps, stamps.root)?
+    pen.key("base")
+    push_part(mut pen, head.base)?
+    pen.key("segments")
+    pen.begin_list()
+    for at in 0..head.segments.len() { push_part(mut pen, head.segments[at])? }
+    pen.end_list()
+    pen.key("merge")
+    pen.text(MERGE_KEY)
+    pen.end_map()
+    let text = pen.take()
+    text.push("\n")
+    text
+}
+
+/// The generation or the content that a head names.
+priv fn head_count(doc: ams_kernel.Json, name: str, key: str) -> u64 fails { PartsError } {
+    let .Some(count) = json_count_at(doc, doc.root, key) else { fail head_fault("$name names no generation") }
+    if count > LAST_COUNT { fail head_fault("$name names the $key $count, past the last a head records") }
+    count
+}
+
+/// The head that `raw` holds, which must be `output`'s.
+pub fn parse_head(raw: [u8], output: str) -> Head fails { PartsError } {
+    let name = head_name(output)
+    let doc = parse_json_bytes(raw) catch { ams_kernel.JsonError { message } => fail head_fault("$name does not parse: $message") }
+    let top = doc.root
+    if !holds_text(doc, top, "format", WINDOWS_HEAD_FORMAT) { fail head_fault("$name is not an $WINDOWS_HEAD_FORMAT head") }
+    if !holds_text(doc, top, "output", output) { fail head_fault("$name names the output ${json_repr(doc, doc.field(top, "output"))}") }
+    let stamps = doc.field(top, "stamps") ?? top
+    let segments = doc.field(top, "segments") ?? top
+    if stamps == top || doc.kind(stamps) != .Object || doc.kind(segments) != .Array { fail head_fault("$name holds no stamps or no segment list") }
+    let generation = head_count(doc, name, "generation")?
+    let content = head_count(doc, name, "content")?
+    if !holds_text(doc, top, "merge", MERGE_KEY) { fail head_fault("$name merges its parts by ${json_repr(doc, doc.field(top, "merge"))}") }
+    let base = parse_part(doc, doc.field(top, "base"))?
+    let listed: Vec<Part> = []
+    for at in 0..doc.len(segments) { listed.push(parse_part(doc, .Some(doc.item(segments, at)))?) }
+    if base.name != base_name(output, generation) { fail head_fault("$name lists ${base.name} as generation $generation's base") }
+    for at in 0..listed.len() {
+        if listed[at].name != segment_name(output, generation, at + 1) { fail head_fault("$name lists ${listed[at].name} as segment ${at + 1} of generation $generation") }
+    }
+    Head { output: output.clone(), generation, content, stamps: ams_sweep.json_value_text_of_build(doc, stamps), base: move base, segments: move listed }
+}
+
+/// The head of `output` under `directory`, or None where there is none.
+pub fn read_head(directory: str, output: str) -> Option<Head> needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let raw = try read_part_file(head_path(directory, output))
+    match raw {
+        .Ok(bytes) => .Some(parse_head(bytes, output)?),
+        .Err(error) => {
+            if error.fault == .Missing { return .None }
+            fail PartsError { fault: error.fault, message: error.message.clone() }
+        },
+    }
+}
+
+/// The SHA-256 of an open regular file.
+priv fn hash_open(fd: i32) -> str needs { ams_sweep.Posix } fails { std.os.Errno } {
+    let hash = std.crypto.Sha256.new()
+    let piece: Vec<u8> = Vec.zeroed_u8(PIPE_PIECE)
+    let place: u64 = 0
+    loop {
+        let count = read_file_at(fd, mut piece, 0, place)?
+        if count == 0 { return ams_sweep.hex_of(hash.finish()) }
+        hash.update(piece.view_range(0, count))
+        place += count
+    }
+}
+
+/// The SHA-256 of a regular file, and which file it was as its read began, so that a write during or after the read shows as another.
+pub fn hashed_file(path: str) -> (str, FileId) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let (fd, file) = open_part_file(path)?
+    defer close_file(fd)
+    let sha256 = hash_open(fd) catch { std.os.Errno { code } => fail parts_errno(path, std.os.Errno { code }) }
+    (sha256, file)
+}
+
+/// The SHA-256 of a regular file.
+pub fn parts_file_sha256(path: str) -> str needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let (sha256, _) = hashed_file(path)?
+    sha256
+}
+
+/// The parts a head lists, each open. An open file outlives a later writer's delete of its name.
+pub struct OpenParts {
+    /// The descriptors in the head's order. Whoever takes the list closes them.
+    pub handles: Vec<i32>,
+    /// Each part's file as it stood before it was read.
+    pub files: Vec<FileId>,
+}
+
+pub fn OpenParts.close(mut opened: OpenParts) needs { ams_sweep.Posix } {
+    for fd in opened.handles { close_file(fd) }
+    opened.handles.clear()
+}
+
+/// Opens one part of a head and checks it, for [`open_parts`].
+priv fn open_checked_part(directory: str, part: Part, sha256: bool) -> (i32, FileId) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let path = ams_sweep.path_in(directory, part.name)
+    let (fd, file) = open_part_file(path) catch {
+        PartsError { fault, message } => {
+            if fault == .Missing { fail head_fault("${part.name} is missing") }
+            fail PartsError { fault, message: message.clone() }
+        },
+    }
+    errdefer close_file(fd)
+    if file.size != part.size { fail head_fault("${part.name} is not the ${part.size} bytes its head records") }
+    if sha256 {
+        let digest = hash_open(fd) catch { std.os.Errno { code } => fail parts_errno(path, std.os.Errno { code }) }
+        if digest != part.sha256 { fail head_fault("${part.name} does not hash to the sha256 its head records") }
+    }
+    (fd, file)
+}
+
+/// Opens every part that `head` lists and checks it against what the head records: its size always, and its SHA-256 where `sha256` says so. A part that is missing or differs is a [`PartsFault.Head`].
+pub fn open_parts(directory: str, head: Head, sha256: bool) -> OpenParts needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let opened = OpenParts { handles: [], files: [] }
+    for number in 0..head.part_count() {
+        let one = try open_checked_part(directory, head.part(number), sha256)
+        match one {
+            .Ok(found) => {
+                opened.handles.push(found.0)
+                opened.files.push(found.1)
+            },
+            .Err(error) => {
+                opened.close()
+                fail PartsError { fault: error.fault, message: error.message.clone() }
+            },
+        }
+    }
+    opened
+}
+
+/// What a write came to, as the cycle counts it.
+@derive(Copy, Eq)
+pub enum WriteOutcome {
+    /// Written after a compare found other bytes or no file.
+    Changed,
+    /// Written with no compare.
+    Written,
+    /// Left in place.
+    Kept,
+}
+
+/// The pass's counts file, where there is one, to which each write here adds its line: the outcome, a tab and the bytes. It is never created here, and a line that cannot be written is lost without failing the write it counts.
+pub struct OutputCounts { priv path: Option<str> }
+
+/// No counts file.
+pub fn OutputCounts.none() -> OutputCounts { OutputCounts { path: .None } }
+
+pub fn OutputCounts.at(path: str) -> OutputCounts { OutputCounts { path: .Some(path.clone()) } }
+
+/// The file that [`OUTPUT_COUNTS_ENV`] names, if it names one.
+pub fn OutputCounts.from_env() -> OutputCounts needs { std.sys.Env } { OutputCounts { path: std.sys.Env.var_non_empty(OUTPUT_COUNTS_ENV) } }
+
+priv fn OutputCounts.append(counts: OutputCounts, line: str) needs { ams_sweep.Posix } {
+    let .Some(path) = counts.path else { return }
+    let fd = ams_sweep.open_file(path, std.os.O_WRONLY | std.os.O_APPEND | std.os.O_NONBLOCK, 0) catch { std.os.Errno { .. } => { return } }
+    let _ = try ams_sweep.write_whole(fd, std.bytes.of_str(line))
+    close_file(fd)
+}
+
+pub fn OutputCounts.count(counts: OutputCounts, outcome: WriteOutcome, bytes: u64) needs { ams_sweep.Posix } {
+    let name = match outcome {
+        .Changed => "changed",
+        .Written => "written",
+        .Kept => "kept",
+    }
+    counts.append("$name\t$bytes\n")
+}
+
+/// Counts that `output` was written whole again outside a fold or a first build.
+pub fn OutputCounts.note_rewritten(counts: OutputCounts, output: str) needs { ams_sweep.Posix } { counts.append("rewritten\t$output\n") }
+
+/// What writing `text` over `target` comes to: [`WriteOutcome.Kept`] over a regular file that holds it already.
+priv fn compared(target: str, text: str) -> WriteOutcome needs { ams_sweep.Posix, std.sys.Fs } {
+    let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(target))
+    let .Ok(stat) = found else { return .Changed }
+    if stat.kind != .File { return .Written }
+    if stat.len != text.len() { return .Changed }
+    let held = read_part_file(target) catch { PartsError { .. } => { return .Changed } }
+    if std.bytes.eq(held, std.bytes.of_str(text)) { .Kept } else { .Changed }
+}
+
+/// Gives the staging file that [`stage_text`] made of `text` its name, and counts the write. Whoever must be asked first is asked between the two, and deletes the staging file where the answer is no.
+pub fn place_text(staging: str, target: str, text: str, counts: OutputCounts) needs { ams_sweep.Posix } fails { PartsError } {
+    rename_staged(staging, target)?
+    counts.count(.Written, text.len())
+}
+
+/// A part on its way into its staging file, by a writer that fills it with [`StagedPart.write`].
+pub struct StagedPart {
+    name: str,
+    target: str,
+    staging: str,
+    fd: i32,
+    writer: GzipWriter,
+}
+
+/// Starts one part, `name` under `directory`. The gzip header names `gzip_name`, or nothing where that is empty.
+priv fn start_part(directory: str, name: str, gzip_name: str) -> StagedPart needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let target = ams_sweep.path_in(directory, name)
+    create_parent(target)?
+    let staging = staging_path(target)
+    let fd = create_staging(staging)?
+    let started = try GzipWriter.start(fd, gzip_name)
+    match move started {
+        .Ok(writer) => StagedPart { name: name.clone(), target, staging, fd, writer: move writer },
+        .Err(error) => {
+            close_file(fd)
+            ams_sweep.remove_file_quietly(staging)
+            fail parts_errno(staging, error)
+        },
+    }
+}
+
+/// Packs lines into a part.
+pub fn StagedPart.write(mut part: StagedPart, bytes: [u8]) needs { ams_sweep.Posix } fails { PartsError } {
+    part.writer.write(bytes) catch { std.os.Errno { code } => fail parts_errno(part.staging, std.os.Errno { code }) }
+}
+
+/// Gives up a part that is not whole.
+pub fn StagedPart.abandon(mut part: StagedPart) needs { ams_sweep.Posix } {
+    close_file(part.fd)
+    ams_sweep.remove_file_quietly(part.staging)
+}
+
+pub fn StagedPart.finish(mut part: StagedPart) -> (str, FileId) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let sha256 = part.writer.finish() catch { std.os.Errno { code } => fail parts_errno(part.staging, std.os.Errno { code }) }
+    (sha256, file_id_of(part.staging, part.fd)?)
+}
+
+/// Ends a part that holds `rows` rows of `rows_bytes` bytes and gives it its name, and answers it as a head lists it, with the file it was written as.
+pub fn StagedPart.place(mut part: StagedPart, rows: u64, rows_bytes: u64, counts: OutputCounts) -> (Part, FileId) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let ended = try part.finish()
+    match ended {
+        .Err(error) => {
+            part.abandon()
+            fail PartsError { fault: error.fault, message: error.message.clone() }
+        },
+        .Ok(done) => {
+            close_file(part.fd)
+            rename_staged(part.staging, part.target)?
+            counts.count(.Written, part.writer.size)
+            (Part { name: part.name.clone(), size: part.writer.size, sha256: done.0.clone(), rows, rows_bytes }, done.1)
+        },
+    }
+}
+
+/// A segment's header line: its format, output, generation and number, and how it merges.
+pub fn segment_header(output: str, generation: u64, number: u64) -> str fails { PartsError } {
+    check_recorded(generation)?
+    let pen = ams_sweep.JsonPen.new(ams_sweep.dumps_form(true, .None))
+    pen.begin_map()
+    pen.key("format")
+    pen.text(SEGMENT_FORMAT)
+    pen.key("output")
+    pen.text(output)
+    pen.key("generation")
+    pen.count(generation)
+    pen.key("segment")
+    pen.count(number)
+    pen.key("merge")
+    pen.text(MERGE_KEY)
+    pen.end_map()
+    let line = pen.take()
+    line.push("\n")
+    line
+}
+
+/// Holds a segment's header line to the head that lists it.
+pub fn check_segment_header(line: [u8], output: str, generation: u64, number: u64) fails { PartsError } {
+    let doc = parse_json_bytes(line) catch { ams_kernel.JsonError { message } => fail head_fault("segment $number has no header: $message") }
+    let top = doc.root
+    if !holds_text(doc, top, "format", SEGMENT_FORMAT) { fail head_fault("segment $number is not an $SEGMENT_FORMAT segment") }
+    if !holds_text(doc, top, "output", output) || json_count_at(doc, top, "generation") != .Some(generation) || json_count_at(doc, top, "segment") != .Some(number) {
+        fail head_fault("$output lists segment $number of generation $generation, whose header names segment ${json_str(doc, doc.field(top, "segment"))} of generation ${json_str(doc, doc.field(top, "generation"))}")
+    }
+    if !holds_text(doc, top, "merge", MERGE_KEY) { fail head_fault("$output merges by $MERGE_KEY, and segment $number's header says it merges by ${json_str(doc, doc.field(top, "merge"))}") }
+}
+
+/// Reads past a whole payload's head line, and answers whether it opens with this format's marker and what follows it, as far as the column line reaches. The head line, megabytes of JSON, is never held whole.
+priv fn read_payload_header(mut reader: GzipPartReader) -> (bool, Vec<u8>) needs { ams_sweep.Posix } fails { BuildError } {
+    let marker = reader.read_exactly(WINDOWS_LINE_MARKER.len())?
+    if !std.bytes.eq(marker, std.bytes.of_str(WINDOWS_LINE_MARKER)) { return (false, []) }
+    loop {
+        let piece = reader.read_line(HASH_PIECE)?
+        if piece.is_empty() || piece[piece.len() - 1] == '\n' { break }
+    }
+    (true, reader.read_line(WINDOWS_COLUMN_LINE.len() + 1)?)
+}
+
+/// Reads past the lines before the rows of a head's part `number`, 0 for the base and `n` for segment `n`, and refuses them unless they are what the head expects. The plan checks every part so, and a part's rows are fed on after the same check, so no feed refuses a part that the plan let through.
+pub fn strip_header(mut reader: GzipPartReader, head: Head, number: u64) needs { ams_sweep.Posix } fails { PartsError } {
+    let name = head.part(number).name.clone()
+    if number == 0 {
+        let (marked, columns) = read_payload_header(mut reader) catch { BuildError { message } => fail PartsError { fault: .Io, message: "$name: $message" } }
+        if !marked { fail value_fault("$name: not a ams-windows/3 enumeration") }
+        if !std.bytes.eq(columns, std.bytes.of_str(WINDOWS_COLUMN_LINE)) { fail value_fault("$name: window columns are not ${repr_text_tuple(WINDOWS_COLUMN_LINE.trim().split("\t"))}") }
+        return
+    }
+    let line = reader.read_line(HEADER_LINE_LIMIT) catch { BuildError { message } => fail PartsError { fault: .Io, message: "$name: $message" } }
+    check_segment_header(line, head.output, head.generation, number)?
+}
+
+/// Whether every open part passes its header check.
+priv fn parts_read(opened: OpenParts, head: Head) -> bool needs { ams_sweep.Posix } {
+    for number in 0..opened.handles.len() {
+        let reader = GzipPartReader.new(opened.handles[number])
+        let passed = try strip_header(mut reader, head, number)
+        if passed.is_err() { return false }
+    }
+    true
+}
+
+/// Whether the writer that finds `head` writes the next generation's base, once it holds the pass's fold. `cap` is the output's segment cap.
+pub fn fold_due(head: Head, cap: u64) -> bool { !head.segments.is_empty() && (segment_rows_bytes(head) >= head.base.rows_bytes || head.segments.len() >= cap) }
+
+/// Whether `head` is so far past its cap that its writer folds whether or not it holds the pass's fold.
+pub fn fold_forced(head: Head, cap: u64) -> bool { head.segments.len() >= cap + FOLD_OVERRUN }
+
+priv fn all_digits(text: str) -> bool {
+    for at in 0..text.len() { if text.byte(at) < '0' || text.byte(at) > '9' { return false } }
+    !text.is_empty()
+}
+
+/// Whether a text is two runs of digits with a dot between them.
+priv fn two_numbers(text: str) -> bool {
+    let dot = text.find(".") catch { NotFound { .. } => { return false } }
+    all_digits(text[0..dot]) && all_digits(text[dot + 1..])
+}
+
+/// Whether `name` is the name of a base or a segment of `output`.
+priv fn is_part_name(name: str, output: str) -> bool {
+    if !name.starts_with("$output.") { return false }
+    let rest = name[output.len() + 1..]
+    if rest.ends_with(".base") { return all_digits(rest[0..rest.len() - 5]) }
+    rest.ends_with(".delta") && two_numbers(rest[0..rest.len() - 6])
+}
+
+/// Deletes these files of a directory in the order of their names.
+priv fn remove_names(directory: str, mut names: Vec<str>) needs { ams_sweep.Posix } fails { PartsError } {
+    names.sort()
+    for at in 0..names.len() { let _ = remove_if_there(ams_sweep.path_in(directory, names[at]))? }
+}
+
+/// Every name in a directory.
+priv fn names_in(directory: str) -> Vec<str> needs { std.sys.Fs } fails { PartsError } {
+    let names: Vec<str> = []
+    let entries = std.sys.Fs.list(directory) catch { std.sys.IoError { kind, .. } => fail parts_io(directory, kind) }
+    for at in 0..entries.len() { names.push(entries[at].name.clone()) }
+    names
+}
+
+/// Deletes every base and segment of `output` under `directory` that `head` does not list, all of them where there is no head, and answers their names. A staging file is no part and stays.
+pub fn remove_unlisted(directory: str, output: str, head: Option<Head>) -> Vec<str> needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let names: Vec<str> = []
+    let held = names_in(directory)?
+    for at in 0..held.len() {
+        if !is_part_name(held[at], output) { continue }
+        if head is .Some(listing) && listing.lists(held[at]) { continue }
+        names.push(held[at].clone())
+    }
+    remove_names(directory, mut names)?
+    names
+}
+
+/// Deletes every staging file of `output`'s parts and head, which only a killed writer leaves, and answers their names. A writer does this before it writes anything of `output`, while no other writes it.
+pub fn remove_staging(directory: str, output: str) -> Vec<str> needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let head = head_name(output)
+    let names: Vec<str> = []
+    let held = names_in(directory)?
+    for at in 0..held.len() {
+        if !held[at].ends_with(STAGING_SUFFIX) { continue }
+        let staged = held[at][0..held[at].len() - STAGING_SUFFIX.len()]
+        if staged == head || is_part_name(staged, output) { names.push(held[at].clone()) }
+    }
+    remove_names(directory, mut names)?
+    names
+}
+
+/// The name of one configuration's window rows as an output.
+pub fn windows_output(config: str) -> str { "windows-$config.tsv.gz" }
+
+pub fn windows_head_path(directory: str, config: str) -> str { head_path(directory, windows_output(config)) }
+
+pub fn head_file_name(config: str) -> str { "windows-$config.head.json.gz" }
+
+/// One configuration's head file.
+pub fn windows_head_file(directory: str, config: str) -> str { ams_sweep.path_in(directory, head_file_name(config)) }
+
+/// The name one configuration's head file is staged under. Every stamped build of the configuration writes it again.
+pub fn head_file_staging(directory: str, config: str) -> str { "${windows_head_file(directory, config)}$HEAD_FILE_STAGING_SUFFIX" }
+
+/// One configuration's windows head. Where there is none it is the refusal of a missing file.
+pub fn windows_head(directory: str, config: str) -> Head needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let found = read_head(directory, windows_output(config))?
+    match move found {
+        .Some(head) => move head,
+        .None => fail PartsError { fault: .Missing, message: "${windows_head_path(directory, config)}: no windows head" },
+    }
+}
+
+/// One configuration's windows head, and its head file's line, once the head file is checked against the name, the size and the SHA-256 that the head records. A head file that differs is one that a build wrote and never committed a head over.
+pub fn read_head_line(directory: str, config: str) -> (Head, Vec<u8>) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let head = windows_head(directory, config)?
+    let name = head_file_name(config)
+    let doc = ams_kernel.parse_json(head.stamps) catch { ams_kernel.JsonError { message } => fail value_fault(message) }
+    let recorded = doc.field(doc.root, WINDOWS_HEAD_FILE_STAMP) ?? doc.root
+    if recorded == doc.root || !holds_text(doc, recorded, "name", name) { fail value_fault("${head_name(head.output)} names no head file $name") }
+    let raw = read_part_file(windows_head_file(directory, config))?
+    if json_count_at(doc, recorded, "size") != .Some(raw.len()) || !holds_text(doc, recorded, "sha256", ams_kernel.sha256_hex(raw)) {
+        fail value_fault("$name is not the head file its head records: the build that wrote it never committed")
+    }
+    let line = unpack_member(raw) catch { BuildError { message } => fail value_fault("$name: $message") }
+    let end = std.bytes.find_byte(line, 0, line.len(), '\n')
+    if end < line.len() { line.truncate(end + 1) }
+    (head, line)
+}
+
+/// How a configuration's head line opens under a stamp.
+priv fn head_line_opening(config: str, inputs: str) -> str {
+    let opening = WINDOWS_LINE_MARKER
+    opening.push("{\"config\":\"$config\",\"inputs\":\"$inputs\",")
+    opening
+}
+
+/// `line`, one configuration's head line stamped `stamped`, stamped `inputs` instead: the line the kernel writes for the same table under that stamp, byte for byte, since the kernel writes the configuration and then the stamp first. A value that JSON would have to escape is refused.
+pub fn restamped_head_line(line: [u8], config: str, stamped: str, inputs: str) -> Vec<u8> fails { PartsError } {
+    for value in [config.clone(), stamped.clone(), inputs.clone()] {
+        for at in 0..value.len() {
+            let b = value.byte(at)
+            if b < ' ' || b > '~' || b == '"' || b == '\\' { fail value_fault("${repr_text(value)} is not a value the head line can be re-stamped with in place") }
+        }
+    }
+    let old = head_line_opening(config, stamped)
+    if line.len() < old.len() || !std.bytes.eq(line[0..old.len()], std.bytes.of_str(old)) { fail value_fault("the $config head line does not open with its configuration and the stamp ${repr_text(stamped)}") }
+    let restamped = std.bytes.Bytes.with_capacity(line.len() + inputs.len())
+    restamped.push_str(head_line_opening(config, inputs))
+    restamped.push_bytes(line[old.len()..])
+    std.bytes.Bytes.into_vec(move restamped)
+}
+

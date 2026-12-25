@@ -1,0 +1,18 @@
+lookup qs_kern_value_m50 {
+    pos [period] <0 0 -50 0>;
+} qs_kern_value_m50;
+lookup qs_kern_value_p50 {
+    pos [qsTea.full qsTea.full.locked] <0 0 50 0>;
+} qs_kern_value_p50;
+@qs_kern_lead_0 = [period];
+@qs_kern_follow_0_0 = [qsIt.sole qsIt.sole.locked qsIt.sole.locked.ss06 qsIt.sole.ss06 qsIt.ss10];
+@qs_kern_lead_1 = [qsTea.full qsTea.full.locked];
+@qs_kern_follow_1_0 = [qsPea.full qsPea.full.locked qsPea.half.ex-y5 qsPea.half.ex-y5.locked qsPea.half.ex-y6 qsPea.half.ex-y6.locked qsPea.ss10];
+feature kern {
+    lookup qs_kern {
+        pos @qs_kern_lead_0' lookup qs_kern_value_m50 @qs_kern_follow_0_0;
+        pos @qs_kern_lead_0' lookup qs_kern_value_m50 uni200C @qs_kern_follow_0_0;
+        pos @qs_kern_lead_1' lookup qs_kern_value_p50 @qs_kern_follow_1_0;
+        pos @qs_kern_lead_1' lookup qs_kern_value_p50 uni200C @qs_kern_follow_1_0;
+    } qs_kern;
+} kern;

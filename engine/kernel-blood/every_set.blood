@@ -1,0 +1,275 @@
+// The letters a stylistic set changes, and the copies that stand for them in the spec of the table `every-set`, whose one enumeration, with every set on, covers every combination of the sets.
+//
+// A letter a set changes is a marker rune: some stance of it has an unlock, or one of its own policy records is gated on a set that no rune's unlock names. In the every-set spec (derive.blood) a marker rune becomes one rune for each subset of its sets, its copies, the bare rune first for the empty subset. A copy is named `<rune>@<set>_<set>`, so the letters of a window say which sets are on and nothing else in the window does.
+//
+// The letters of one text always agree on the sets, while the enumeration also visits windows that mix them, such as `qsTea@ss05` before `qsTea`. [`LetterCombinations`] tells the two kinds apart.
+namespace ams_kernel
+
+/// The table's name, where a configuration's table has its token.
+pub const EVERY_SET: str = "every-set"
+
+/// What stands between a rune's name and its sets in a copy's name.
+pub const COPY_SEPARATOR: str = "@"
+
+/// The most sets that may rename letters: a [`LetterCombinations`] holds a bit a combination in four bytes.
+pub const MOST_SETS: u64 = 5
+
+/// A letter some sets change, with those sets in name order.
+pub struct Marker {
+    pub rune: Sym,
+    pub sets: Vec<Sym>,
+}
+
+priv fn add_unlock_sets(rune: Rune, mut sets: Vec<Sym>) {
+    for held in rune.stances {
+        for unlock in held.1.surface.unlocks { if !sets.contains(unlock.feature) { sets.push(unlock.feature) } }
+    }
+}
+
+priv fn sort_by_text(index: Index, mut names: Vec<Sym>) { names.sort_by() { a, b => index.resolve(a).cmp(index.resolve(b)) } }
+
+/// The texts of some symbols, in their order.
+pub fn texts_of(index: Index, names: [Sym]) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in names { out.push(index.resolve(name).to_owned()) }
+    out
+}
+
+/// Each marker rune with its sets, in the runes' order: the sets its unlocks name, whatever an unlock's own `when:`, and each set one of its own policy records is gated on and no rune's unlock names.
+pub fn marker_features(index: Index) -> Vec<Marker> {
+    let unlocked: Vec<Sym> = []
+    for entry in index.spec.root.runes { add_unlock_sets(entry.1, mut unlocked) }
+    let out: Vec<Marker> = []
+    for entry in index.spec.root.runes {
+        let sets: Vec<Sym> = []
+        add_unlock_sets(entry.1, mut sets)
+        for kind in RECORD_KINDS {
+            for record in entry.1.policy.list(kind) {
+                if record.when.feature is .Some(set) { if !unlocked.contains(set) && !sets.contains(set) { sets.push(set) } }
+            }
+        }
+        if sets.is_empty() { continue }
+        sort_by_text(index, mut sets)
+        out.push(Marker { rune: entry.0, sets })
+    }
+    out
+}
+
+/// A copy's name: the rune's own for no sets, and otherwise the sets after the separator.
+pub fn copy_label(rune: str, sets: Vec<str>) -> str {
+    if sets.is_empty() { rune.clone() } else { "$rune$COPY_SEPARATOR${std.text.join(sets, "_")}" }
+}
+
+/// Every set that gives some rune a copy, in symbol order: the features the table `every-set` is built under.
+pub fn sets_of(index: Index) -> Vec<Sym> {
+    let sets: Vec<Sym> = []
+    for marker in marker_features(index) {
+        for set in marker.sets { if !sets.contains(set) { sets.push(set) } }
+    }
+    sets.sort()
+    sets
+}
+
+/// Each marker rune that is another copy than the bare rune with the sets `features` on, with that copy's name: what the table `every-set` calls the letters of a text the original spec settles under `features`.
+pub fn copies_under(index: Index, features: Vec<Sym>) -> Vec<(Sym, str)> {
+    let out: Vec<(Sym, str)> = []
+    for marker in marker_features(index) {
+        let on: Vec<Sym> = []
+        for set in marker.sets { if features.contains(set) { on.push(set) } }
+        if !on.is_empty() { out.push((marker.rune, copy_label(index.resolve(marker.rune).to_owned(), texts_of(index, on)))) }
+    }
+    out
+}
+
+/// A set that no text can be asked about.
+pub struct IdleSet { pub message: str }
+
+/// For each of the sets `features`, the runes it gives a copy to, two sets with the same runes sharing one group. A text that names no rune of some group settles as it does without that set, so the texts that name a rune of every group are the ones the combination alone answers for. A set that gives no rune a copy is an error, because no text is its own.
+pub fn text_groups(index: Index, features: Vec<Sym>) -> Vec<Vec<Sym>> fails { IdleSet } {
+    let markers = marker_features(index)
+    let groups: Vec<Vec<Sym>> = []
+    for feature in features {
+        let group: Vec<Sym> = []
+        for marker in markers { if marker.sets.contains(feature) { group.push(marker.rune) } }
+        if group.is_empty() { fail IdleSet { message: "${index.resolve(feature)} changes no letter that joins, so every text settles as it does without it" } }
+        if !groups.contains(group) { groups.push(move group) }
+    }
+    groups
+}
+
+/// One combination of the sets, as `--configs=` names it.
+pub struct Combination {
+    pub token: str,
+    pub sets: Vec<Sym>,
+}
+
+/// Every combination of the sets that change a letter, no set among them: the fewest sets first, and those of one size in the names' order.
+pub fn combinations(index: Index) -> Vec<Combination> {
+    let sets = sets_of(index)
+    sort_by_text(index, mut sets)
+    let out: Vec<Combination> = []
+    for on in subsets(sets) {
+        let token = if on.is_empty() { DEFAULT_CONFIG } else { std.text.join(texts_of(index, on), "+") }
+        out.push(Combination { token, sets: on.clone() })
+    }
+    out
+}
+
+/// Every subset of some sets, the smaller first and those of one size in list order.
+pub fn subsets(sets: Vec<Sym>) -> Vec<Vec<Sym>> {
+    // Each subset of one size, as its positions, gives those of the next size that begin with it.
+    let out: Vec<Vec<Sym>> = [[]]
+    let size: Vec<Vec<u64>> = [[]]
+    for _ in 0..sets.len() {
+        let larger: Vec<Vec<u64>> = []
+        for held in size {
+            let next: u64 = if held.is_empty() { 0 } else { held[held.len() - 1] + 1 }
+            for at in next..sets.len() {
+                let grown = held.clone()
+                grown.push(at)
+                let named: Vec<Sym> = []
+                for position in grown { named.push(sets[position]) }
+                out.push(move named)
+                larger.push(move grown)
+            }
+        }
+        size = move larger
+    }
+    out
+}
+
+/// Under which combinations of the sets each raw letter of the table `every-set` can stand in a text, a bit a combination: a copy under those that turn on, of its letter's sets, the copy's own and no other, and every other letter and every boundary under all of them. Letters whose bits have none in common stand together in no text. Over any other spec there is one combination, and every letter stands under it.
+pub struct LetterCombinations {
+    /// The sets, each by its bit in a combination's number.
+    priv sets: Vec<Sym>,
+    /// By token code.
+    priv stands: Vec<u32>,
+    priv all: u32,
+}
+
+pub fn LetterCombinations.new(index: Index) -> LetterCombinations {
+    let copies: Vec<RuneCopy> = []
+    for derived in index.derivation { copies = derived.copies.clone() }
+    let sets: Vec<Sym> = []
+    for copy in copies {
+        for set in copy.sets { if !sets.contains(set) { sets.push(set) } }
+    }
+    sets.sort()
+    assert sets.len() <= MOST_SETS
+    let one: u32 = 1
+    let count = one << sets.len().to_u32()
+    let widest: u32 = 0xFFFF_FFFF
+    let all = widest >> (32 - count)
+    let stands: Vec<u32> = std.Vec.filled(128, all)
+    for copy in copies {
+        // The sets of the copy's letter, and the ones on in the copy, as bits of a combination's number.
+        let own: u32 = 0
+        let on: u32 = 0
+        for at in 0..sets.len() {
+            for other in copies { if other.bare == copy.bare && other.sets.contains(sets[at]) { own |= one << at.to_u32() } }
+            if copy.sets.contains(sets[at]) { on |= one << at.to_u32() }
+        }
+        let bits: u32 = 0
+        for combination in 0..count { if (combination & own) == on { bits |= one << combination } }
+        stands[index.names.code(copy.name).to_u64()] = bits
+    }
+    LetterCombinations { sets, stands, all }
+}
+
+/// The combinations a text that holds a token can stand under.
+@inline
+pub fn LetterCombinations.of(c: LetterCombinations, token: Token) -> u32 { c.stands[token.code().to_u64()] }
+
+/// The combinations a text that holds all of some tokens can stand under: 0 when no text does.
+pub fn LetterCombinations.of_all(c: LetterCombinations, tokens: [Token]) -> u32 {
+    let bits = c.all
+    for token in tokens { bits &= c.of(token) }
+    bits
+}
+
+/// A bit for each combination.
+@inline
+pub fn LetterCombinations.every(c: LetterCombinations) -> u32 { c.all }
+
+/// The combinations each label of a pool can stand under, by its id. An input label carries its letter's stance or lock after the letter's name, and a label that names no copy stands under every combination.
+pub fn LetterCombinations.of_labels(c: LetterCombinations, index: Index, labels: LabelPool) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for id in 0..labels.len() {
+        let text: view str = labels.text(id.to_u16())
+        let end = (try text.find(".")).ok() ?? text.len()
+        let code: u32 = if index.sym_of(text[..end]) is .Some(name) { index.names.code(name) } else { 0 }
+        out.push(if code == 0 { c.all } else { c.stands[code.to_u64()] })
+    }
+    out
+}
+
+/// The sets that tell some combinations from others, in name order: `on` holds those on in all of these and in none of the others, and `off` those off in all of these and on in all of the others.
+pub struct Apart {
+    pub on: Vec<str>,
+    pub off: Vec<str>,
+}
+
+pub fn LetterCombinations.apart(c: LetterCombinations, index: Index, these: u32, others: u32) -> Apart {
+    let out = Apart { on: [], off: [] }
+    let one: u32 = 1
+    for at in 0..c.sets.len() {
+        let with: u32 = 0
+        for combination in 0..(one << c.sets.len().to_u32()) {
+            if ((combination >> at.to_u32()) & 1) == 1 { with |= one << combination }
+        }
+        let text = index.resolve(c.sets[at]).to_owned()
+        if (these & ~with) == 0 && (others & with) == 0 {
+            out.on.push(text)
+        } else if (these & with) == 0 && (others & ~with) == 0 {
+            out.off.push(text)
+        }
+    }
+    out.on.sort()
+    out.off.sort()
+    out
+}
+
+/// A message with each copy's name written as its letter and the sets it is the letter's copy for, in place: `qsTea with ss05`. It suits a rule, whose slots list several copies of one letter side by side, where [`spoken`]'s one note for the whole message would not say which is which.
+pub fn spoken_in_place(index: Index, message: str) -> str {
+    let said: Vec<(str, str)> = []
+    for derived in index.derivation {
+        for copy in derived.copies {
+            if copy.sets.is_empty() { continue }
+            said.push((index.resolve(copy.name).to_owned(), "${index.resolve(copy.bare)} with ${std.text.join(texts_of(index, copy.sets), " and ")}"))
+        }
+    }
+    // A longer name goes first, because a shorter one can begin it.
+    said.sort_by() { a, b => b.0.len().cmp(a.0.len()) }
+    let out = message.clone()
+    for item in said { out = out.replace(item.0, item.1) }
+    out
+}
+
+priv fn in_a_name(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '@'
+}
+
+/// A message about the every-set spec as a reader of the rune files knows its letters: each marker copy's name is its letter's, and the sets that are on in the copies it named follow in parentheses. A message that names no copy comes back as it is, as does every message over another spec.
+pub fn spoken(index: Index, message: str) -> str {
+    let out = ""
+    let named: Vec<Sym> = []
+    let at: u64 = 0
+    while at < message.len() {
+        let from = at
+        let inside = in_a_name(message.byte(at))
+        while at < message.len() && in_a_name(message.byte(at)) == inside { at += 1 }
+        let word = message[from..at].clone()
+        let letter: Option<Sym> = .None
+        if inside && word.contains(COPY_SEPARATOR) {
+            if index.sym_of(word) is .Some(name) {
+                if index.copy_of(name) is .Some(copy) {
+                    letter = .Some(copy.bare)
+                    named.push(name)
+                }
+            }
+        }
+        if letter is .Some(bare) { out.push(index.resolve(bare)) } else { out.push(word) }
+    }
+    if sets_note(index, named) is .Some(note) { out.push(" ($note)") }
+    out
+}

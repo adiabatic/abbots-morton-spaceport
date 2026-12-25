@@ -95,6 +95,39 @@ def test_a_stamped_tree_is_not_fetched_again(checkout):
     assert len(fetches) == 1
 
 
+def test_a_tree_in_the_crates_target_is_copied_without_a_fetch(checkout):
+    """A checkout whose download stands in the sweep crate's `target`, where older commits keep it, needs no network. A tree there of another sdist is not taken."""
+    root, digest, fetches = checkout
+    source = harfbuzz_source.ensure_source(root)
+    crates = root / "engine" / "sweep-rs" / "target" / "harfbuzz" / "uharfbuzz-1.2.3"
+    crates.parent.mkdir(parents=True)
+    source.parent.rename(crates)
+    assert harfbuzz_source.ensure_source(root) == source
+    assert (source / "OT" / "glyf.hh").read_bytes() == b"// nested\n"
+    assert (source.parent / harfbuzz_source.STAMP_NAME).read_text().strip() == digest
+    assert (crates / harfbuzz_source.STAMP_NAME).read_text().strip() == digest
+    assert len(fetches) == 1
+    shutil.rmtree(source.parent)
+    (crates / harfbuzz_source.STAMP_NAME).write_text("f" * 64 + "\n")
+    assert harfbuzz_source.ensure_source(root) == source
+    assert len(fetches) == 2
+
+
+def test_the_crates_build_finds_a_copy_where_its_build_script_reads_it(checkout):
+    """`ensure_source` leaves the crate's `target` alone, and `ensure_crate_source` puts the stamped tree there, over one of another sdist too."""
+    root, digest, fetches = checkout
+    kept = harfbuzz_source.ensure_source(root)
+    assert not (root / "engine" / "sweep-rs").exists()
+    source = harfbuzz_source.ensure_crate_source(root)
+    assert source == root / "engine" / "sweep-rs" / "target" / "harfbuzz" / "uharfbuzz-1.2.3" / "src"
+    assert (source.parent / "sdist.sha256").read_text().strip() == digest
+    (source / "stale.cc").write_text("// from another sdist\n")
+    (source.parent / harfbuzz_source.STAMP_NAME).write_text("f" * 64 + "\n")
+    assert harfbuzz_source.ensure_crate_source(root) == source
+    assert sorted(path.name for path in source.iterdir()) == sorted(path.name for path in kept.iterdir())
+    assert len(fetches) == 1
+
+
 def test_a_tree_stamped_with_another_hash_is_replaced(checkout):
     root, digest, fetches = checkout
     source = harfbuzz_source.ensure_source(root)
@@ -133,3 +166,18 @@ def test_a_lock_without_the_package_is_an_error(tmp_path):
     (tmp_path / "uv.lock").write_text('version = 1\n\n[[package]]\nname = "other"\nversion = "1"\n')
     with pytest.raises(harfbuzz_source.HarfBuzzSourceError, match="pins no uharfbuzz"):
         harfbuzz_source.locked_pin(tmp_path / "uv.lock")
+
+
+@pytest.mark.parametrize("crate", [True, False], ids=["with-the-crate", "without-it"])
+def test_the_command_fills_the_crate_s_place_only_in_a_checkout_that_has_the_crate(
+    crate, tmp_path, monkeypatch, capsys
+):
+    if crate:
+        (tmp_path / harfbuzz_source.CRATE).mkdir(parents=True)
+    filled = []
+    monkeypatch.setattr(harfbuzz_source, "ROOT", tmp_path)
+    monkeypatch.setattr(harfbuzz_source, "ensure_source", lambda: tmp_path / "tree")
+    monkeypatch.setattr(harfbuzz_source, "ensure_crate_source", lambda: filled.append(True))
+    assert harfbuzz_source.main() == 0
+    assert capsys.readouterr().out == f"{tmp_path / 'tree'}\n"
+    assert filled == [True] * crate

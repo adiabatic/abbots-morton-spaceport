@@ -93,7 +93,7 @@ import {
   worstInk,
 } from '../static/kern.js';
 
-// The fixture is a slice of a build's inventory (engine/build-rs/src/kern_inventory.rs) to ·No, ·Tea and ·It and what their witnesses need, which the build crate's shape check holds to the inventory's shape (engine/build-rs/src/kern_inventory/inventory_shape.rs); the values fixture is `GET /kern`'s shape (engine/review/kern_routes.py), set ·No.flipped before half ·Tea by −1 in the rune files, by that facing pair's own record, and ·No.loop before full ·Tea by −1 in the built font.
+// The fixture is a slice of a build's inventory (engine/build-blood/kern_inventory.blood) to ·No, ·Tea and ·It and what their witnesses need, which a test of the build package's shape check holds to the inventory's shape (engine/build-blood/inventory_shape.blood); the values fixture is `GET /kern`'s shape (engine/review/kern_routes.py), set ·No.flipped before half ·Tea by −1 in the rune files, by that facing pair's own record, and ·No.loop before full ·Tea by −1 in the built font.
 const fixtureDir = new URL('../fixtures/', import.meta.url);
 const inventory = JSON.parse(await readFile(new URL('kern-inventory.json', fixtureDir), 'utf8'));
 const payload = JSON.parse(await readFile(new URL('kern-values.json', fixtureDir), 'utf8'));

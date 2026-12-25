@@ -1,0 +1,361 @@
+// Whether the third and fourth raw slots can matter to a window, which decides whether the enumeration splits the window by them. A dead slot costs a table nothing, and a live one multiplies its rows, so the answer has to be exact in one direction and close in the other: a slot said to be dead must change no settled cell.
+//
+// A slot is live, first, where a record read in the letter's own window has a condition that reaches it and is still open without it. Second, a deep token can reach the letter through its follower: through the junction the follower would commit, or through a prefer of the follower's. A cheap test asks whether either of those changes with the token for some cell the letter could commit; where one does, the letter's own settlement is replayed with each token behind one left of every kind the letter can tell apart, and the slot is live where a settled cell changes. A third slot is also live wherever some letter in it makes the fourth live, since a cell can hang on the two together while each alone changes nothing.
+//
+// Every probe fires the records it reads into the engine that settles the table, and the build reports what fired, so each loop stops exactly where it finds its answer, in one fixed order.
+//
+// The cheap test alone would do, but it opens many windows whose cell never changes. Their rows make the emitted settlement lookup larger, and read-back refuses a font whose subtable offsets come too near their limit (`engine/build-blood/readback_budget.blood`).
+//
+// The third slot asks about the fourth because the tests of the third put only the edge or an unknown token after it. A cell can change under one pair of a third and a fourth letter alone, through two followers, and every test with the edge or an unknown token in the fourth slot then agrees.
+namespace ams_kernel
+
+priv const DEAD: u8 = 0
+priv const LIVE: u8 = 1
+
+pub struct Liveness {
+    /// Whether deep tokens reach a window through its follower, which they do when the engine settles followers or their prefers read the deep slots.
+    pub deep: bool,
+    /// By the code of a letter, the conditions read in its window that reach the third slot, and the fourth.
+    priv third_chains: Vec<Vec<u32>>,
+    priv fourth_chains: Vec<Vec<u32>>,
+    priv thirds: WordMap<u8>,
+    priv fourths: WordMap<u8>,
+    /// The shapes a letter can commit, by its code: each a stance and the junction it leaves by, as a cell with no entry.
+    priv shapes: Vec<Vec<Candidate>>,
+    /// The left conditions read in a letter's window, by its code.
+    priv conditions: Vec<Vec<u32>>,
+    /// The lefts a letter can tell apart, by its code: the four boundaries, and one shape for each answer its left conditions give together.
+    priv lefts: Vec<Vec<Left>>,
+    /// How each shape answers a follower's left conditions, by the follower's code and the shape: the junction and then a bit for each condition.
+    priv answers: ListPool<u64>,
+    priv signatures: WordMap<u32>,
+    priv replays: WordMap<u8>,
+    priv fallbacks: WordMap<u8>,
+    priv prospects: WordMap<u8>,
+    priv prefers: WordMap<u8>,
+}
+
+/// How many slots past its own a right condition reaches: one for each `then:`, and as far as the deepest of its exceptions, which read from the slot it reads.
+priv fn reach(index: Index, id: u32) -> u32 {
+    let form: view RightForm = index.forms.rights[(id - 1).to_u64()]
+    let out: u32 = if form.then != 0 { 1 + reach(index, form.then) } else { 0 }
+    for at in form.nested_from..form.nested_to { out = std.num.max(out, reach(index, index.forms.nested[at.to_u64()])) }
+    out
+}
+
+/// The right conditions that reach at least `slots` past their own, by the code of the letter in whose window they are read: a letter's own prefers and resolves, and the resolves of another letter that name one of its records.
+priv fn chains_at(index: Index, slots: u32) -> Vec<Vec<u32>> {
+    let out: Vec<Vec<u32>> = []
+    for _ in 0..CODES { out.push([]) }
+    for code in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled {
+        let form = index.form(code)
+        for turn in 0..2 {
+            let from = if turn == 0 { form.prefer } else { form.resolve }
+            let to = if turn == 0 { form.extend } else { form.records_to }
+            for id in from..to {
+                let when = index.forms.records[id.to_u64()].when
+                if when == 0 { continue }
+                let right = index.forms.whens[(when - 1).to_u64()].right
+                if right == 0 || reach(index, right) < slots { continue }
+                out[code.to_u64()].push(right)
+                if index.record(id).against is .Some(target) {
+                    let other = index.names.code(target.0)
+                    if other != 0 && other != code { out[other.to_u64()].push(right) }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The shapes a letter's cell can commit: for each stance in order, the one that does not join unless the stance needs an exit, then the declared exits, and then the ones only an unlock adds.
+priv fn shapes_of(index: Index, code: u32) -> Vec<Candidate> {
+    let out: Vec<Candidate> = []
+    let form = index.form(code)
+    for at in form.stances_from..form.stances_to {
+        let stance = index.forms.stances[at.to_u64()]
+        let seen: u32 = 0
+        let junctions: Vec<u32> = if stance.needs_exit { [] } else { [0] }
+        for row in stance.exits_from..stance.exits_to { junctions.push(index.forms.rows[row.to_u64()].height.to_u32()) }
+        for unlock in stance.unlocks_from..stance.unlocks_to {
+            let held = index.forms.unlocks[unlock.to_u64()]
+            if held.extra { junctions.push(held.exit.to_u32()) }
+        }
+        for junction in junctions {
+            if ((seen >> junction) & 1) == 1 { continue }
+            let one: u32 = 1
+            seen |= one << junction
+            out.push(Candidate.of(cell_bits(code, stance.ordinal.to_u32(), 0, junction), 0, 0, NO_EXIT_INDEX.to_u64()))
+        }
+    }
+    out
+}
+
+/// The left conditions read in a letter's window: for each stance the scopes of its entries and the `left:` of its unlocks, then the `left:` of its refuses, prefers and resolves, and last of every other letter's resolves that name one of its records.
+priv fn left_conditions(index: Index, code: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let form = index.form(code)
+    for at in form.stances_from..form.stances_to {
+        let stance = index.forms.stances[at.to_u64()]
+        for row in stance.entries_from..stance.entries_to {
+            let held = index.forms.rows[row.to_u64()]
+            for scope in held.scope_from..held.scope_to { out.push(index.forms.scopes[scope.to_u64()]) }
+        }
+        for unlock in stance.unlocks_from..stance.unlocks_to { push_left(index, index.forms.unlocks[unlock.to_u64()].when, mut out) }
+    }
+    for id in form.refuse..form.extend { push_left(index, index.forms.records[id.to_u64()].when, mut out) }
+    for id in form.resolve..form.records_to { push_left(index, index.forms.records[id.to_u64()].when, mut out) }
+    let name = index.rune_sym(code)
+    for owner in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled {
+        if index.bare_code(owner) == index.bare_code(code) { continue }
+        let other = index.form(owner)
+        for id in other.resolve..other.records_to {
+            if index.record(id).against is .Some(target) { if target.0 == name { push_left(index, index.forms.records[id.to_u64()].when, mut out) } }
+        }
+    }
+    out
+}
+
+priv fn push_left(index: Index, when: u32, mut out: Vec<u32>) {
+    if when == 0 { return }
+    let left = index.forms.whens[(when - 1).to_u64()].left
+    if left != 0 { out.push(left) }
+}
+
+pub fn Liveness.new(index: Index, modes: Modes) -> Liveness {
+    let shapes: Vec<Vec<Candidate>> = []
+    let conditions: Vec<Vec<u32>> = []
+    let lefts: Vec<Vec<Left>> = []
+    for code in 0..CODES.to_u32() {
+        shapes.push(if index.is_modeled(code) { shapes_of(index, code) } else { [] })
+        conditions.push(if index.is_modeled(code) { left_conditions(index, code) } else { [] })
+        lefts.push([])
+    }
+    Liveness {
+        deep: modes.simulated || modes.follower_slots, third_chains: chains_at(index, 2), fourth_chains: chains_at(index, 3), thirds: WordMap.new(0),
+        fourths: WordMap.new(0), shapes, conditions, lefts, answers: ListPool.new(), signatures: WordMap.new(0), replays: WordMap.new(0),
+        fallbacks: WordMap.new(0), prospects: WordMap.new(0), prefers: WordMap.new(0),
+    }
+}
+
+/// Whether a letter's windows can have a live third slot at all. Where deep tokens reach a window through its follower, every letter's can.
+pub fn Liveness.asks_third(l: Liveness, code: u32) -> bool { l.deep || !l.third_chains[code.to_u64()].is_empty() }
+pub fn Liveness.asks_fourth(l: Liveness, code: u32) -> bool { l.deep || !l.fourth_chains[code.to_u64()].is_empty() }
+
+@inline
+priv fn window_key(family: Token, right1: Token, right2: Token, right3: Token) -> u64 {
+    family.code().to_u64() | (right1.code().to_u64() << 7) | (right2.code().to_u64() << 14) | (right3.code().to_u64() << 21)
+}
+
+/// Whether the third slot can decide a letter's window whose first two slots hold letters.
+pub fn Liveness.third(mut l: Liveness, mut e: Engine, cx: Cx, tokens: [Token], family: Token, right1: Token, right2: Token) -> bool fails { SettleError } {
+    let key = window_key(family, right1, right2, UNKNOWN)
+    if l.thirds.get(key) is .Some(found) { return found == LIVE }
+    let live = false
+    let window = Slots.pair(right1, right2)
+    for id in l.third_chains[family.code().to_u64()] {
+        if e.right(cx, id, window, 0)? == OPEN {
+            live = true
+            break
+        }
+    }
+    if !live && l.deep { live = l.third_through(mut e, cx, tokens, family, right1, right2)? }
+    l.thirds.put(key, if live { LIVE } else { DEAD })
+    live
+}
+
+/// Whether the fourth slot can decide a letter's window whose first three slots hold letters.
+pub fn Liveness.fourth(mut l: Liveness, mut e: Engine, cx: Cx, tokens: [Token], family: Token, right1: Token, right2: Token, right3: Token) -> bool fails { SettleError } {
+    let key = window_key(family, right1, right2, right3)
+    if l.fourths.get(key) is .Some(found) { return found == LIVE }
+    let live = false
+    let window = Slots.new(right1, right2, right3, UNKNOWN)
+    for id in l.fourth_chains[family.code().to_u64()] {
+        if e.right(cx, id, window, 0)? == OPEN {
+            live = true
+            break
+        }
+    }
+    if !live && l.deep { live = l.fourth_through(mut e, cx, tokens, family, right1, right2, right3)? }
+    l.fourths.put(key, if live { LIVE } else { DEAD })
+    live
+}
+
+/// Whether the third slot reaches a window through its follower.
+priv fn Liveness.third_through(mut l: Liveness, mut e: Engine, cx: Cx, tokens: [Token], family: Token, right1: Token, right2: Token) -> bool fails { SettleError } {
+    let key = window_key(family, right1, right2, UNKNOWN)
+    if l.varies(mut e, cx, tokens, family, right1, right2, UNKNOWN)? {
+        let changes = l.replays.get(key)
+        let live = if changes is .Some(found) { found == LIVE } else {
+            let found = l.replayed(mut e, cx, tokens, family, right1, right2, UNKNOWN)?
+            l.replays.put(key, if found { LIVE } else { DEAD })
+            found
+        }
+        if live { return true }
+    }
+    if l.fallbacks.get(key) is .Some(found) { return found == LIVE }
+    let live = false
+    for token in tokens {
+        if token.is_letter() && l.fourth_through(mut e, cx, tokens, family, right1, right2, token)? {
+            live = true
+            break
+        }
+    }
+    l.fallbacks.put(key, if live { LIVE } else { DEAD })
+    live
+}
+
+/// Whether the fourth slot reaches a window through its follower.
+priv fn Liveness.fourth_through(mut l: Liveness, mut e: Engine, cx: Cx, tokens: [Token], family: Token, right1: Token, right2: Token, right3: Token) -> bool fails { SettleError } {
+    if !l.varies(mut e, cx, tokens, family, right1, right2, right3)? { return false }
+    let key = window_key(family, right1, right2, right3)
+    if l.replays.get(key) is .Some(found) { return found == LIVE }
+    let live = l.replayed(mut e, cx, tokens, family, right1, right2, right3)?
+    l.replays.put(key, if live { LIVE } else { DEAD })
+    live
+}
+
+/// The cheap test: whether the junction past the follower, or a prefer of the follower's, changes with the token in the fourth slot, or in the third where `right3` is unknown, for some shape of the letter. Two shapes that answer the follower's left conditions alike and join it alike are one question.
+priv fn Liveness.varies(mut l: Liveness, mut e: Engine, cx: Cx, tokens: [Token], family: Token, right1: Token, right2: Token, right3: Token) -> bool fails { SettleError } {
+    let slots = window_key(right1, right2, right3, EDGE)
+    let count = l.shapes[family.code().to_u64()].len()
+    if e.modes.simulated {
+        for at in 0..count {
+            let shape = l.shapes[family.code().to_u64()][at]
+            let key = slots | (l.signature(mut e, cx, right1, shape)?.to_u64() << 21)
+            let found = l.prospects.get(key)
+            let varies = if found is .Some(held) { held == LIVE } else {
+                let changes = prospect_varies(mut e, cx, tokens, shape, right1, right2, right3)?
+                l.prospects.put(key, if changes { LIVE } else { DEAD })
+                changes
+            }
+            if varies { return true }
+        }
+    }
+    let form = cx.index.form(right1.code())
+    if e.modes.follower_slots && form.prefer != form.extend {
+        for at in 0..count {
+            let shape = l.shapes[family.code().to_u64()][at]
+            let key = slots | (l.signature(mut e, cx, right1, shape)?.to_u64() << 21)
+            let found = l.prefers.get(key)
+            let varies = if found is .Some(held) { held == LIVE } else {
+                let changes = prefers_vary(mut e, cx, tokens, form, shape, right1, right2, right3)?
+                l.prefers.put(key, if changes { LIVE } else { DEAD })
+                changes
+            }
+            if varies { return true }
+        }
+    }
+    false
+}
+
+/// How a shape answers a follower's left conditions, as an id.
+priv fn Liveness.signature(mut l: Liveness, mut e: Engine, cx: Cx, follower: Token, shape: Candidate) -> u32 fails { SettleError } {
+    let key = (shape.bits & CELL_KEY) | (follower.code().to_u64() << CELL_BITS)
+    if l.signatures.get(key) is .Some(found) { return found }
+    let left = shape.as_left()
+    let words: Vec<u64> = [shape.junction().to_u64()]
+    let at: u64 = 0
+    for id in l.conditions[follower.code().to_u64()] {
+        if at % 64 == 0 { words.push(0) }
+        if e.left(cx, id, left, shape.junction())? {
+            let one: u64 = 1
+            words[at / 64 + 1] |= one << (at % 64)
+        }
+        at += 1
+    }
+    let id = l.answers.intern(words)
+    l.signatures.put(key, id)
+    id
+}
+
+/// Whether the junction past the follower changes. A third slot is tried with nothing after it and with something unknown after it, since the fourth may change it only then.
+priv fn prospect_varies(mut e: Engine, cx: Cx, tokens: [Token], shape: Candidate, right1: Token, right2: Token, right3: Token) -> bool fails { SettleError } {
+    if right3 != UNKNOWN {
+        let base = e.probe(cx, shape, Slots.new(right1, right2, right3, EDGE))?
+        for token in tokens { if e.probe(cx, shape, Slots.new(right1, right2, right3, token))? != base { return true } }
+        return false
+    }
+    let base = e.probe(cx, shape, Slots.new(right1, right2, EDGE, EDGE))?
+    for token in tokens {
+        if e.probe(cx, shape, Slots.new(right1, right2, token, EDGE))? != base { return true }
+        if e.probe(cx, shape, Slots.new(right1, right2, token, UNKNOWN))? != base { return true }
+    }
+    false
+}
+
+/// Whether what some prefer of the follower's says of the shape changes, tried as the prospect is.
+priv fn prefers_vary(mut e: Engine, cx: Cx, tokens: [Token], form: RuneForm, shape: Candidate, right1: Token, right2: Token, right3: Token) -> bool fails { SettleError } {
+    for id in form.prefer..form.extend {
+        let record: view RecordForm = cx.index.forms.records[id.to_u64()]
+        let base = e.follower_favor(cx, record, shape, Slots.new(right1, right2, if right3 == UNKNOWN { EDGE } else { right3 }, EDGE))?
+        for token in tokens {
+            if right3 != UNKNOWN {
+                if e.follower_favor(cx, record, shape, Slots.new(right1, right2, right3, token))? != base { return true }
+                continue
+            }
+            if e.follower_favor(cx, record, shape, Slots.new(right1, right2, token, EDGE))? != base { return true }
+            if e.follower_favor(cx, record, shape, Slots.new(right1, right2, token, UNKNOWN))? != base { return true }
+        }
+    }
+    false
+}
+
+/// What became of a replayed window: the id of its settled record plus two, or one of these.
+priv const RAISED: u32 = 0
+priv const UNREACHABLE: u32 = 1
+
+priv fn outcome_in(mut e: Engine, cx: Cx, left: Left, token: Token, slots: Slots) -> u32 {
+    let tried = try e.settled_in(cx, left, token, slots)
+    match tried {
+        .Ok(trace) => trace.settled() + 2,
+        .Err(error) => if error.kind == .Incomparable || error.kind == .Ambiguous { RAISED } else { UNREACHABLE },
+    }
+}
+
+/// Whether the letter's own cell changes with the token behind some left it can tell apart. A left behind which the window does not settle at all is one no text has there, and is skipped; a conflict makes the slot live, so that the enumeration reaches it and reports it.
+priv fn Liveness.replayed(mut l: Liveness, mut e: Engine, cx: Cx, tokens: [Token], family: Token, right1: Token, right2: Token, right3: Token) -> bool fails { SettleError } {
+    l.find_lefts(mut e, cx, family)?
+    for left in l.lefts[family.code().to_u64()] {
+        let base = outcome_in(mut e, cx, left, family, Slots.new(right1, right2, if right3 == UNKNOWN { EDGE } else { right3 }, EDGE))
+        if base == RAISED { return true }
+        if base == UNREACHABLE { continue }
+        for token in tokens {
+            if right3 != UNKNOWN {
+                if changed(mut e, cx, left, family, Slots.new(right1, right2, right3, token), base) { return true }
+                continue
+            }
+            if changed(mut e, cx, left, family, Slots.new(right1, right2, token, EDGE), base) { return true }
+            if changed(mut e, cx, left, family, Slots.new(right1, right2, token, UNKNOWN), base) { return true }
+        }
+    }
+    false
+}
+
+@inline
+priv fn changed(mut e: Engine, cx: Cx, left: Left, token: Token, slots: Slots, base: u32) -> bool {
+    let found = outcome_in(mut e, cx, left, token, slots)
+    found < 2 || !e.same_cell(found - 2, base - 2)
+}
+
+/// The lefts a letter can tell apart.
+pub fn Liveness.lefts_of(l: Liveness, family: Token) -> [Left] from { l } { l.lefts[family.code().to_u64()] }
+
+/// Finds the lefts a letter can tell apart, the first time they are asked for: the letters are tried in the spec's order, and the first shape with an answer stands for all that have it.
+pub fn Liveness.find_lefts(mut l: Liveness, mut e: Engine, cx: Cx, family: Token) fails { SettleError } {
+    let at = family.code().to_u64()
+    if !l.lefts[at].is_empty() { return }
+    let out: Vec<Left> = [Left.boundary(.Edge), Left.boundary(.Space), Left.boundary(.Zwnj), Left.boundary(.NamerDot)]
+    let seen: Vec<bool> = []
+    for code in LETTER_BASE + 1..=LETTER_BASE + cx.index.names.modeled {
+        for i in 0..l.shapes[code.to_u64()].len() {
+            let shape = l.shapes[code.to_u64()][i]
+            let id = l.signature(mut e, cx, family, shape)?.to_u64()
+            while seen.len() <= id { seen.push(false) }
+            if seen[id] { continue }
+            seen[id] = true
+            out.push(shape.as_left())
+        }
+    }
+    l.lefts[at] = out
+}

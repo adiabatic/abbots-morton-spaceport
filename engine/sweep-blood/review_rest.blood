@@ -1,0 +1,1153 @@
+// What differs between a review corpus's two fonts beside the changed table rows, the redrawn glyphs and the kern table: the units that show it ([`code_units`], [`Rest.set_units`], [`Rest.pair_units`], [`Rest.context_units`]), and one line for each difference that no unit shows ([`Rest.lines`]). Two fonts that differ in anything but their stamps give a unit or a line.
+//
+// Code points: a unit for each code point or variation sequence that the two character maps give another glyph, or that one map alone has.
+//
+// Sets: what a stylistic set that settles nothing does to a character alone, or after a ZWNJ, where the two fonts draw it differently under the set and not only as they do without it.
+//
+// Pairs: where a rule that every run is shaped with differs, other than the letters' settling, the cursive attachment and the contextual kerning, every ordered pair of the characters outside Quikscript is shaped with kerning on. The pairs moved from one placement to another share units, and so do the ones composed otherwise. A unit shows a few of them, says how many there are, and lists them all in its explain panel and its identity.
+//
+// Contexts: where a rule of `calt` that changes a glyph of no letter differs, such as the namer dot's, every text of three characters around each character it changes is shaped, and the texts whose middle is drawn otherwise share units as the pairs do.
+//
+// Lines: GSUB and GPOS are compared feature by feature (`font_rules.blood`), and the other tables by what `font_facts.blood` reads of them. A changed rule gets a line unless something shows it: a changed table row, for a rule that settles a letter; a glyph unit, for a cursive anchor; a changed kern row, for the contextual kerning; and else a text of a unit, or a changed pair or context, that holds a glyph of each of the rule's positions. Where two rules differ in the glyphs of one position, the line names those that came and went there and that nothing shows. Pair adjustments are compared by what they do to each pair of glyphs, whatever classes and lookups hold them. Tables whose bytes differ where nothing read of them does share the last line.
+namespace ams_sweep
+
+/// The features that HarfBuzz applies to a run with nothing asked, whose lookups every configuration runs.
+priv const UNASKED: [str; 14] = ["abvm", "blwm", "calt", "ccmp", "clig", "curs", "dist", "kern", "liga", "locl", "mark", "mkmk", "rclt", "rlig"]
+
+/// How many texts one unit shows, and how many units one difference has at most.
+priv const TEXTS_A_UNIT: u64 = 8
+priv const UNITS_A_DIFFERENCE: u64 = 3
+
+/// What the corpus shows already, as [`Rest.lines`] reads it.
+pub struct AlreadyShown {
+    /// Whether any row of the settlement and join tables changed, and any of the kern table.
+    pub rows: bool,
+    pub kern_rows: bool,
+    /// Whether a glyph's drawing or presence or a code point's glyph did, and whether a glyph's cursive anchors did.
+    pub redrawn: bool,
+    pub anchors: bool,
+    /// The glyphs that each unit names, or its runs or a changed text's hold together, each list sorted.
+    pub groups: ams_kernel.ListPool<u32>,
+    /// The pairs of glyphs side by side in a changed pair, the first's [`rank_key`] above the second.
+    pub pairs: ams_kernel.WordMap<bool>,
+    /// The renamed glyphs that no unit names, as a line has them.
+    pub renamed: Vec<str>,
+}
+
+pub fn AlreadyShown.new() -> AlreadyShown { AlreadyShown { rows: false, kern_rows: false, redrawn: false, anchors: false, groups: ams_kernel.ListPool.new(), pairs: ams_kernel.WordMap.new(false), renamed: [] } }
+
+/// Notes glyphs that something shows together.
+pub fn AlreadyShown.note(mut a: AlreadyShown, move names: Vec<u32>) {
+    names.sort_unstable()
+    names.dedup()
+    let _ = a.groups.intern(names)
+}
+
+/// One table of a font: its tag, and where its bytes are.
+priv struct FontTable {
+    tag: str,
+    start: u64,
+    end: u64,
+}
+
+/// The two fonts' tables and features, read once.
+pub struct Rest {
+    pub book: RuleBook,
+    /// Each font's tables, by tag.
+    priv tables: Vec<Vec<FontTable>>,
+    priv names: Vec<FontNames>,
+    priv substitutions: Vec<FontLayout>,
+    priv positions: Vec<FontLayout>,
+}
+
+/// A table's tag as a line has it: a byte outside printable ASCII in hexadecimal, between braces.
+priv fn shown_tag(tag: u64) -> str {
+    let out: str = ""
+    for at in 0..4 {
+        let byte = (tag >> (24 - 8 * at)) & 0xFF
+        if byte >= 0x20 && byte <= 0x7E {
+            out.push_scalar(byte.to_u32())
+        } else {
+            out.push("{0x${std.text.fmt_hex_u64_upper(byte, 2)}")
+            out.push("}")
+        }
+    }
+    out
+}
+
+/// The tables of a font by tag. A record whose table is not in the file, or starts at its first byte, is refused.
+priv fn font_tables(font: FontFile) -> Vec<FontTable> fails { SweepError } {
+    let out: Vec<FontTable> = []
+    for index in 0..font.records {
+        let number = font.record_tag(index)
+        let tag = shown_tag(number)
+        let .Some(span) = font.tagged_table(number) else { fail sweep_failure("its $tag table is past its end") }
+        out.push(FontTable { tag, start: span.start, end: span.end })
+    }
+    out.sort_by() { left, right => left.tag.cmp(right.tag) }
+    out
+}
+
+/// The bytes of one font's table, or None where it has none.
+priv fn table_bytes(data: [u8], tables: [FontTable], tag: str) -> Option<[u8]> from { data } {
+    for at in 0..tables.len() { if tables[at].tag == tag { return .Some(data[tables[at].start..tables[at].end]) } }
+    .None
+}
+
+pub fn Rest.open(fonts: InkFonts) -> Rest fails { SweepError } {
+    let rest = Rest { book: RuleBook.new(GlyphRanks.of(fonts)), tables: [], names: [], substitutions: [], positions: [] }
+    for side in 0..2 { rest.tables.push(font_tables(fonts.font(side)) catch { SweepError { message } => fail sweep_failure("${fonts.path(side)}: the font: $message") }) }
+    for side in 0..2 { rest.names.push(FontNames.read(table_bytes(fonts.data(side), rest.tables[side], "name")) catch { SweepError { message } => fail sweep_failure("${fonts.path(side)}: the name table: $message") }) }
+    for side in 0..2 { rest.substitutions.push(read_layout(mut rest.book, table_bytes(fonts.data(side), rest.tables[side], "GSUB"), false, side, rest.names[side]) catch { SweepError { message } => fail sweep_failure("${fonts.path(side)}: the GSUB table: $message") }) }
+    for side in 0..2 { rest.positions.push(read_layout(mut rest.book, table_bytes(fonts.data(side), rest.tables[side], "GPOS"), true, side, rest.names[side]) catch { SweepError { message } => fail sweep_failure("${fonts.path(side)}: the GPOS table: $message") }) }
+    rest
+}
+
+/// The features of some configurations.
+priv fn features_of_configs(universe: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for config in universe { for tag in config.split("+") { out.push(tag.clone()) } }
+    out
+}
+
+/// The sets a reader turns on that settle nothing, sorted: every GSUB feature of either font but the ones applied unasked and those of the settled configurations.
+pub fn Rest.sets(rest: Rest, universe: [str]) -> Vec<str> {
+    let settled = features_of_configs(universe)
+    let out: Vec<str> = []
+    for side in 0..2 {
+        for at in 0..rest.substitutions[side].features.len() {
+            let tag = rest.substitutions[side].features[at].tag.clone()
+            if !is_one_of(tag, UNASKED) && !settled.contains(tag) { out.push(tag) }
+        }
+    }
+    out.sort()
+    out.dedup()
+    out
+}
+
+/// What a set's label says, the new font's before the accepted one's.
+pub fn Rest.label(rest: Rest, set: str) -> str {
+    for side in [1u64, 0] {
+        let .Some(at) = rest.substitutions[side].feature(set) else { continue }
+        let label: view str = rest.substitutions[side].features[at].label
+        let from: u64 = 0
+        let end = label.len()
+        // A quotation mark is three bytes.
+        while end - from >= 3 && label.is_char_boundary(from + 3) && is_quotation_mark(label[from..from + 3]) { from += 3 }
+        while end - from >= 3 && label.is_char_boundary(end - 3) && is_quotation_mark(label[end - 3..end]) { end -= 3 }
+        if from < end { return label[from..end] }
+    }
+    "a set the review app has no description of"
+}
+
+priv fn is_quotation_mark(text: str) -> bool { text == "\u{201C}" || text == "\u{201D}" }
+
+/// The two fonts' GPOS or GSUB.
+priv fn Rest.layouts(rest: Rest, positions: bool) -> [FontLayout] from { rest } { if positions { rest.positions } else { rest.substitutions } }
+
+/// The digests of a feature's lookups in one font, or of those that hold no contextual rule that is not spelled out.
+priv fn Rest.digests(rest: Rest, positions: bool, side: u64, tag: str, direct: bool) -> Vec<str> {
+    let layout: view FontLayout = rest.layouts(positions)[side]
+    let out: Vec<str> = []
+    let .Some(at) = layout.feature(tag) else { return out }
+    for lookup in layout.features[at].lookups { if !direct || layout.lookups[lookup].contextual.is_none() { out.push(layout.lookups[lookup].digest.clone()) } }
+    out
+}
+
+/// Whether both fonts' lookups of a feature hold the same things in the same order.
+priv fn Rest.alike(rest: Rest, positions: bool, tag: str, direct: bool) -> bool { rest.digests(positions, 0, tag, direct) == rest.digests(positions, 1, tag, direct) }
+
+/// Whether a lookup that every run is shaped with differs, outside `calt`, `curs` and the contextual lookups of `kern`, which are the kern table's.
+priv fn Rest.direct_rules_moved(rest: Rest) -> bool {
+    for positions in [false, true] { for tag in UNASKED { if tag != "calt" && tag != "curs" && !rest.alike(positions, tag, tag == "kern") { return true } } }
+    false
+}
+
+/// A rule of one font.
+@derive(Copy)
+priv struct RuleAt {
+    side: u64,
+    lookup: u32,
+    rule: u64,
+}
+
+priv fn Rest.rule(rest: Rest, positions: bool, at: RuleAt) -> view FontRule from { rest } {
+    let layout: view FontLayout = if positions { rest.positions[at.side] } else { rest.substitutions[at.side] }
+    let lookup: view FontLookup = layout.lookups[at.lookup]
+    let rule: view FontRule = lookup.rules[at.rule]
+    rule
+}
+
+/// A feature's distinct rules in one font, sorted by what they say.
+priv fn Rest.sorted_rules(rest: Rest, positions: bool, side: u64, tag: str) -> Vec<RuleAt> {
+    let layout: view FontLayout = rest.layouts(positions)[side]
+    let out: Vec<RuleAt> = []
+    let .Some(at) = layout.feature(tag) else { return out }
+    for lookup in layout.features[at].lookups { for rule in 0..layout.lookups[lookup].rules.len() { out.push(RuleAt { side, lookup, rule }) } }
+    out.sort_by() { left, right => rest.rule(positions, left).said.cmp(rest.rule(positions, right).said) }
+    let kept: Vec<RuleAt> = []
+    for rule in out { if kept.is_empty() || rest.rule(positions, kept[kept.len() - 1]).said != rest.rule(positions, rule).said { kept.push(rule) } }
+    kept
+}
+
+/// The rules of a feature that one font alone has, the accepted font's first, each font's by what they say.
+priv fn Rest.changed_rules(rest: Rest, positions: bool, tag: str) -> Vec<RuleAt> {
+    let old = rest.sorted_rules(positions, 0, tag)
+    let new = rest.sorted_rules(positions, 1, tag)
+    let out: Vec<RuleAt> = []
+    let added: Vec<RuleAt> = []
+    let one: u64 = 0
+    let other: u64 = 0
+    while one < old.len() || other < new.len() {
+        let order: Ordering = if one == old.len() { .Greater } else if other == new.len() { .Less } else { rest.rule(positions, old[one]).said.cmp(rest.rule(positions, new[other]).said) }
+        if order == .Less { out.push(old[one]) }
+        if order == .Greater { added.push(new[other]) }
+        if order != .Greater { one += 1 }
+        if order != .Less { other += 1 }
+    }
+    out.append_copy(added)
+    out
+}
+
+/// The glyphs that a changed rule of `calt` outside the letters' settling changes or keeps, by rank.
+priv fn Rest.changed_inputs(rest: Rest) -> Vec<bool> {
+    let out: Vec<bool> = Vec.filled(rest.book.glyphs.texts.len(), false)
+    for at in rest.changed_rules(false, "calt") {
+        let rule = rest.rule(false, at)
+        if rule.letters { continue }
+        let places = rest.book.places.get(rule.places)
+        if rule.changes < places.len() { for name in rest.book.sets.get(places[rule.changes]) { out[name] = true } }
+    }
+    out
+}
+
+// The lines.
+
+/// Which groups of glyphs that something shows hold each glyph.
+priv struct ShownGroups { of: Vec<Vec<u32>> }
+
+priv fn shown_groups(already: AlreadyShown, glyphs: u64) -> ShownGroups {
+    let out = ShownGroups { of: [] }
+    for _ in 0..glyphs { out.of.push([]) }
+    for group in 0..already.groups.len() { for name in already.groups.get(group.to_u32()) { out.of[name].push(group.to_u32()) } }
+    out
+}
+
+/// Whether two sorted lists have an item in common.
+priv fn lists_meet(left: [u32], right: [u32]) -> bool {
+    let one: u64 = 0
+    let other: u64 = 0
+    while one < left.len() && other < right.len() {
+        if left[one] == right[other] { return true }
+        if left[one] < right[other] { one += 1 } else { other += 1 }
+    }
+    false
+}
+
+/// Whether one group holds a glyph of each of a rule's positions. `alone` puts one glyph in the place of a position's set.
+priv fn Rest.shows(rest: Rest, already: AlreadyShown, shown: ShownGroups, places: [u32], alone: Option<(u64, u32)>) -> bool {
+    let sets: Vec<Vec<u32>> = []
+    for place in 0..places.len() {
+        if alone is .Some((at, name)) {
+            if at == place {
+                sets.push([name])
+                continue
+            }
+        }
+        if places[place] != 0 { sets.push(rest.book.sets.get(places[place]).to_vec()) }
+    }
+    if sets.is_empty() { return false }
+    // The groups are looked for among those that hold a glyph of the rarest position.
+    let rarest: u64 = 0
+    let fewest = std.u64.MAX
+    for at in 0..sets.len() {
+        let count: u64 = 0
+        for name in sets[at] { count += shown.of[name].len() }
+        if count < fewest {
+            fewest = count
+            rarest = at
+        }
+    }
+    for name in sets[rarest] {
+        for group in shown.of[name] {
+            let all = true
+            for set in sets { all = all && lists_meet(set, already.groups.get(group)) }
+            if all { return true }
+        }
+    }
+    false
+}
+
+/// The position in which two rules that do the same and have as many positions differ, or None where they differ in more than one.
+priv fn moved_place(old: [u32], new: [u32]) -> Option<u64> {
+    if old.len() != new.len() { return .None }
+    let found: Option<u64> = .None
+    for at in 0..old.len() {
+        if old[at] == new[at] { continue }
+        if found.is_some() { return .None }
+        found = .Some(at)
+    }
+    found
+}
+
+/// What a line says of each changed rule that nothing shows. Two rules, one of each font, that do the same and differ in the glyphs of one position are said together.
+priv fn Rest.unshown_rules(rest: Rest, positions: bool, already: AlreadyShown, shown: ShownGroups, changed: [RuleAt]) -> Vec<str> {
+    let out: Vec<str> = []
+    let paired: Vec<bool> = Vec.filled(changed.len(), false)
+    for at in 0..changed.len() {
+        if paired[at] { continue }
+        let rule = rest.rule(positions, changed[at])
+        let places = rest.book.places.get(rule.places)
+        let twin: Option<(u64, u64)> = .None
+        if changed[at].side == 0 && !rule.does.is_empty() {
+            for other in at + 1..changed.len() {
+                if changed[other].side == 0 || paired[other] || rest.rule(positions, changed[other]).does != rule.does { continue }
+                if moved_place(places, rest.book.places.get(rest.rule(positions, changed[other]).places)) is .Some(place) {
+                    twin = .Some((other, place))
+                    break
+                }
+            }
+        }
+        let .Some((other, place)) = twin else {
+            if !rest.shows(already, shown, places, .None) { out.push("${if changed[at].side == 0 { "without" } else { "with" }} \u{201C}${rule.line()}\u{201D}") }
+            continue
+        }
+        paired[other] = true
+        let new = rest.rule(positions, changed[other])
+        let new_places = rest.book.places.get(new.places)
+        let joined = rest.unshown_names(already, shown, new_places, places, place)
+        let left = rest.unshown_names(already, shown, places, new_places, place)
+        if joined.is_empty() && left.is_empty() { continue }
+        let said = "\u{201C}${new.line()}\u{201D} "
+        if !joined.is_empty() { said.push("with ${rest.book.glyphs.few(joined)}") }
+        if !joined.is_empty() && !left.is_empty() { said.push(" and ") }
+        if !left.is_empty() { said.push("without ${rest.book.glyphs.few(left)}") }
+        out.push(said)
+    }
+    out
+}
+
+/// The glyphs of one rule's position that another rule does not have there, and that nothing shows there.
+priv fn Rest.unshown_names(rest: Rest, already: AlreadyShown, shown: ShownGroups, places: [u32], others: [u32], place: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for name in rest.book.sets.get(places[place]) { if !holds_id(rest.book.sets.get(others[place]), name) && !rest.shows(already, shown, places, .Some((place, name))) { out.push(name) } }
+    out
+}
+
+/// Glyph pairs, every one of a list before every one of another, that the two fonts' pair adjustments move otherwise: by the words of one list in the accepted font and by another's in the new one.
+@derive(Copy)
+priv struct PairChange {
+    old: u32,
+    new: u32,
+    firsts: u32,
+    seconds: u32,
+}
+
+/// The changes of a feature's pair adjustments, with the lists they name.
+priv struct PairChanges {
+    changes: Vec<PairChange>,
+    /// Lists of glyphs, and lists of the words of values.
+    glyphs: ams_kernel.ListPool<u32>,
+    values: ams_kernel.ListPool<u32>,
+}
+
+/// The lookups of a feature in one font that adjust pairs.
+priv fn Rest.pair_lookups(rest: Rest, positions: bool, side: u64, tag: str) -> Vec<u32> {
+    let layout: view FontLayout = rest.layouts(positions)[side]
+    let out: Vec<u32> = []
+    if layout.feature(tag) is .Some(at) { for lookup in layout.features[at].lookups { if !layout.lookups[lookup].pairs.is_empty() { out.push(lookup) } } }
+    out
+}
+
+/// Adds a name to the names of a key, by the key's id in a pool.
+priv fn add_to_class(mut keys: ams_kernel.ListPool<u32>, mut classes: Vec<Vec<u32>>, key: [u32], name: u32) {
+    let id = keys.intern(key).to_u64()
+    while classes.len() <= id { classes.push([]) }
+    classes[id].push(name)
+}
+
+/// The words of what some lookups of one font do to a pair: in each lookup, the first subtable that has the pair moves it.
+priv fn Rest.pair_words(mut rest: Rest, positions: bool, side: u64, lookups: [u32], first: u32, second: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for lookup in lookups {
+        let held: view FontLookup = rest.layouts(positions)[side].lookups[lookup]
+        let value: u32 = 0
+        for at in 0..held.pairs.len() {
+            let table: view PairTable = held.pairs[at]
+            let .Some(place) = table.firsts.get(rank_key(first)) else { continue }
+            let row = table.rows[place]
+            let .Some(class) = table.class(row, second) else { continue }
+            if row.values_from + class >= row.values_end { continue }
+            value = table.values[row.values_from + class]
+            break
+        }
+        if value == 0 || rest.book.word(value) == "nothing" { continue }
+        if held.flag != "flag 0" { value = rest.book.words.intern("${rest.book.word(value)} (under lookup ${held.flag})").id }
+        out.push(value)
+    }
+    out
+}
+
+/// Every pair of glyphs of both fonts that a feature's pair adjustments move otherwise. The glyphs are compared by the classes that the subtables of both fonts put them in, so the work grows with the classes and not with the pairs.
+pub fn Rest.pair_changes(mut rest: Rest, positions: bool, tag: str) -> PairChanges {
+    let out = PairChanges { changes: [], glyphs: ams_kernel.ListPool.new(), values: ams_kernel.ListPool.new() }
+    let lookups: Vec<Vec<u32>> = [rest.pair_lookups(positions, 0, tag), rest.pair_lookups(positions, 1, tag)]
+    let same = lookups[0].len() == lookups[1].len()
+    for at in 0..lookups[0].len() { same = same && rest.layouts(positions)[0].lookups[lookups[0][at]].digest == rest.layouts(positions)[1].lookups[lookups[1][at]].digest }
+    if same { return out }
+    let first_keys: ams_kernel.ListPool<u32> = ams_kernel.ListPool.new()
+    let second_keys: ams_kernel.ListPool<u32> = ams_kernel.ListPool.new()
+    let firsts: Vec<Vec<u32>> = []
+    let seconds: Vec<Vec<u32>> = []
+    for name in 0..rest.book.glyphs.texts.len() {
+        if !rest.book.glyphs.both[name] { continue }
+        // A class and one more, or 0 for a subtable that passes the glyph on.
+        let first_key: Vec<u32> = []
+        let second_key: Vec<u32> = []
+        let covered = false
+        for side in 0..2 {
+            for lookup in lookups[side] {
+                let held: view FontLookup = rest.layouts(positions)[side].lookups[lookup]
+                for at in 0..held.pairs.len() {
+                    let table: view PairTable = held.pairs[at]
+                    let row = table.firsts.get(rank_key(name.to_u32()))
+                    covered = covered || row.is_some()
+                    first_key.push(if row is .Some(place) { place + 1 } else { 0 })
+                    for place in 0..table.rows.len() {
+                        // The rows of one class subtable share what they name.
+                        if place > 0 && table.rows[place].seconds == table.rows[place - 1].seconds { continue }
+                        second_key.push(if table.class(table.rows[place], name.to_u32()) is .Some(class) { class + 1 } else { 0 })
+                    }
+                }
+            }
+        }
+        if covered { add_to_class(mut first_keys, mut firsts, first_key, name.to_u32()) }
+        add_to_class(mut second_keys, mut seconds, second_key, name.to_u32())
+    }
+    for lead in 0..firsts.len() {
+        if firsts[lead].is_empty() { continue }
+        for follow in 0..seconds.len() {
+            if seconds[follow].is_empty() { continue }
+            let old = out.values.intern(rest.pair_words(positions, 0, lookups[0], firsts[lead][0], seconds[follow][0]))
+            let new = out.values.intern(rest.pair_words(positions, 1, lookups[1], firsts[lead][0], seconds[follow][0]))
+            if old != new { out.changes.push(PairChange { old, new, firsts: out.glyphs.intern(firsts[lead]), seconds: out.glyphs.intern(seconds[follow]) }) }
+        }
+    }
+    out
+}
+
+/// What a list of words says of a pair.
+priv fn Rest.pair_text(rest: Rest, words: [u32]) -> str {
+    if words.is_empty() { return "no kerning" }
+    let out: str = ""
+    for at in 0..words.len() {
+        if at > 0 { out.push(" and ") }
+        out.push(rest.book.word(words[at]))
+    }
+    out
+}
+
+/// How many changed pairs nothing shows, and what a line says of them, the pairs moved alike by the glyphs they share.
+pub fn Rest.unshown_pairs(rest: Rest, mut found: PairChanges, shown: ams_kernel.WordMap<bool>) -> (u64, Vec<str>) {
+    let count: u64 = 0
+    // By the two lists of values and the list of second glyphs, the first glyphs; and then the other way around.
+    let by_seconds: Map<(u32, u32, u32), Vec<u32>> = Map.new()
+    for change in found.changes {
+        let firsts = found.glyphs.get(change.firsts).to_vec()
+        for first in firsts {
+            let left: Vec<u32> = []
+            for second in found.glyphs.get(change.seconds) { if shown.get(rank_key(first) << 32 | second.to_u64()).is_none() { left.push(second) } }
+            if left.is_empty() { continue }
+            count += left.len()
+            let key = (change.old, change.new, found.glyphs.intern(left))
+            let held = by_seconds.lookup(key) ?? []
+            held.push(first)
+            by_seconds.insert(key, held)
+        }
+    }
+    let by_firsts: Map<(u32, u32, u32), Vec<u32>> = Map.new()
+    for key in by_seconds.keys_view() {
+        let firsts = by_seconds.lookup(key) ?? []
+        firsts.sort_unstable()
+        let turned = (key.0, key.1, found.glyphs.intern(firsts))
+        let held = by_firsts.lookup(turned) ?? []
+        for second in found.glyphs.get(key.2) { held.push(second) }
+        by_firsts.insert(turned, held)
+    }
+    let said: Vec<(str, str, Vec<u32>, Vec<u32>)> = []
+    for key in by_firsts.keys_view() {
+        let seconds = by_firsts.lookup(key) ?? []
+        seconds.sort_unstable()
+        said.push((rest.pair_text(found.values.get(key.0)), rest.pair_text(found.values.get(key.1)), found.glyphs.get(key.2).to_vec(), move seconds))
+    }
+    said.sort_by() { left, right =>
+        let order = left.0.cmp(right.0)
+        if order == .Equal { order = left.1.cmp(right.1) }
+        if order == .Equal { left.2.view_of().cmp(right.2.view_of()) } else { order }
+    }
+    let out: Vec<str> = []
+    for (old, new, firsts, seconds) in said { out.push("${rest.book.glyphs.few_of_a_pair(firsts)} before ${rest.book.glyphs.few_of_a_pair(seconds)}, $old -> $new") }
+    (count, out)
+}
+
+/// The glyphs on one side of a line's pairs, the letters' first: by name, or, where the letters' are more than a few, by their count and their letters.
+pub fn GlyphRanks.few_of_a_pair(g: GlyphRanks, names: [u32]) -> str {
+    let letters: Vec<u32> = []
+    let others: Vec<u32> = []
+    for name in names { if g.letter[name] { letters.push(name) } else { others.push(name) } }
+    if letters.len() <= NAMED {
+        letters.append_copy(others)
+        return g.few(letters)
+    }
+    let families: Vec<str> = []
+    for name in letters { families.push(letter_family(g.texts[name]).to_owned()) }
+    families.sort()
+    families.dedup()
+    let out = "${letters.len()} glyphs of ${if families.len() <= NAMED { std.text.join(families, ", ") } else { counted(families.len(), "Quikscript letter") }}"
+    if !others.is_empty() { out.push(", ${g.few(others)}") }
+    out
+}
+
+/// The rules of a feature that both fonts have and no changed row shows, with their lookups' flags and a line between two lookups, for telling whether the lookups group them alike.
+priv fn Rest.grouping(rest: Rest, positions: bool, side: u64, tag: str, lone: Set<str>, by_row: bool) -> str {
+    let layout: view FontLayout = rest.layouts(positions)[side]
+    let out: str = ""
+    let .Some(at) = layout.feature(tag) else { return out }
+    for lookup in layout.features[at].lookups {
+        let any = false
+        for rule in 0..layout.lookups[lookup].rules.len() {
+            let held: view FontRule = layout.lookups[lookup].rules[rule]
+            if lone.contains(held.said) || (by_row && held.letters) { continue }
+            if !any { out.push("\n\n${layout.lookups[lookup].flag}") }
+            any = true
+            out.push("\n${held.said}")
+        }
+    }
+    out
+}
+
+/// The digests of the contextual rules that a feature's lookups do not spell out.
+priv fn Rest.contextual(rest: Rest, positions: bool, side: u64, tag: str) -> Vec<str> {
+    let layout: view FontLayout = rest.layouts(positions)[side]
+    let out: Vec<str> = []
+    if layout.feature(tag) is .Some(at) { for lookup in layout.features[at].lookups { if layout.lookups[lookup].contextual is .Some(digest) { out.push(digest.clone()) } } }
+    out
+}
+
+/// The lines of one feature that the two fonts' lookups do not run alike.
+priv fn Rest.feature_lines(mut rest: Rest, positions: bool, tag: str, already: AlreadyShown, shown: ShownGroups, settling: bool, mut lines: Vec<str>) {
+    let table = if positions { "GPOS" } else { "GSUB" }
+    // A changed row shows what settles a letter, and nothing else.
+    let by_row = settling && already.rows
+    let every = rest.changed_rules(positions, tag)
+    let changed: Vec<RuleAt> = []
+    let lone: Set<str> = Set.new()
+    for at in every {
+        if !by_row || !rest.rule(positions, at).letters { changed.push(at) }
+        let _ = lone.insert(rest.rule(positions, at).said.clone())
+    }
+    let unshown = rest.unshown_rules(positions, already, shown, changed)
+    if !unshown.is_empty() { lines.push("$table $tag: ${counted(unshown.len(), "changed rule")} no unit shows: ${some_of(unshown)}") }
+    let pairs = rest.pair_changes(positions, tag)
+    let any_pairs = !pairs.changes.is_empty()
+    let (count, said) = rest.unshown_pairs(mut pairs, already.pairs)
+    if count > 0 { lines.push("$table $tag: ${counted(count, "pair")} of glyphs no unit shows: ${some_of(said)}") }
+    let moved = rest.contextual(positions, 0, tag) != rest.contextual(positions, 1, tag)
+    let kerning = positions && tag == "kern"
+    if moved && !by_row && !(kerning && already.kern_rows) {
+        let why = if settling { "with no changed row in the settlement or join tables" } else if kerning { "with no changed row in the kern table" } else { "and no unit shows them" }
+        lines.push("$table $tag: its contextual rules differ, $why")
+    }
+    let same = every.is_empty() && !any_pairs && !moved
+    if same || rest.grouping(positions, 0, tag, lone, by_row) != rest.grouping(positions, 1, tag, lone, by_row) { lines.push("$table $tag: its lookups hold the same rules in another order, grouping or with other flags") }
+}
+
+/// A feature's label in one font, or nothing.
+priv fn Rest.feature_label(rest: Rest, positions: bool, side: u64, tag: str) -> str { if rest.layouts(positions)[side].feature(tag) is .Some(at) { rest.layouts(positions)[side].features[at].label.clone() } else { "" } }
+
+/// The lines of GSUB or GPOS.
+priv fn Rest.layout_lines(mut rest: Rest, positions: bool, renumbered: bool, before: [u8], after: [u8], already: AlreadyShown, universe: [str]) -> TableLines fails { SweepError } {
+    let out = TableLines { lines: [], read: renumbered }
+    let table = if positions { "GPOS" } else { "GSUB" }
+    let settled = features_of_configs(universe)
+    let shown = shown_groups(already, rest.book.glyphs.texts.len())
+    let tags: Vec<str> = []
+    let unread: Vec<str> = []
+    for side in 0..2 {
+        let layout: view FontLayout = rest.layouts(positions)[side]
+        for at in 0..layout.features.len() { tags.push(layout.features[at].tag.clone()) }
+        for what in layout.unread { unread.push(what.clone()) }
+    }
+    tags.sort()
+    tags.dedup()
+    for tag in tags {
+        let old = rest.feature_label(positions, 0, tag)
+        let new = rest.feature_label(positions, 1, tag)
+        if old != new {
+            out.read = true
+            out.lines.push("the label of $tag: ${if old.is_empty() { "none" } else { old }} -> ${if new.is_empty() { "none" } else { new }}")
+        }
+        if rest.alike(positions, tag, false) { continue }
+        out.read = true
+        if positions && tag == "curs" && already.anchors { continue }
+        rest.feature_lines(positions, tag, already, shown, !positions && (tag == "calt" || settled.contains(tag)), mut out.lines)
+    }
+    if rest.script_lines(positions, mut out.lines) { out.read = true }
+    unread.sort()
+    unread.dedup()
+    if !unread.is_empty() { out.lines.push("$table holds ${some_of(unread)}, which this does not read, and differs") }
+    let orders: Vec<Vec<str>> = [running_order(before)?, running_order(after)?]
+    let old = common_order(orders[0], orders[1])
+    let new = common_order(orders[1], orders[0])
+    if out.lines.is_empty() && old != new { out.lines.push("$table runs its features in another order: ${std.text.join(old, " ")} -> ${std.text.join(new, " ")}") }
+    if !out.lines.is_empty() { out.read = true }
+    out
+}
+
+/// The features of a running order that another has too, one that is there several times in a row once.
+priv fn common_order(order: [str], other: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in order { if is_one_of(name, other) { out.push(name.clone()) } }
+    out.dedup()
+    out
+}
+
+/// Adds the line of the scripts and languages that one font alone lists a feature for, and answers whether there are any. A feature that one font alone has is said by what it holds.
+priv fn Rest.script_lines(rest: Rest, positions: bool, mut lines: Vec<str>) -> bool {
+    let sides = rest.layouts(positions)
+    if sides[0].scripts == sides[1].scripts { return false }
+    let moved: Vec<str> = []
+    for side in 0..2 {
+        for listed in sides[side].scripts {
+            let feature = listed[0..std.bytes.find_byte(listed, 0, listed.len(), ' ')].clone()
+            if !sides[1 - side].scripts.contains(listed) && sides[0].feature(feature).is_some() && sides[1].feature(feature).is_some() { moved.push(listed.clone()) }
+        }
+    }
+    moved.sort()
+    if !moved.is_empty() { lines.push("${if positions { "GPOS" } else { "GSUB" }} lists its features for other scripts: ${some_of(moved)}") }
+    true
+}
+
+/// The glyph that a character map gives a code point, or None.
+priv fn mapped_glyph(points: [MappedGlyph], code: u32) -> Option<ams_kernel.Sym> {
+    let low: u64 = 0
+    let high = points.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if points[middle].code < code { low = middle + 1 } else { high = middle }
+    }
+    if low < points.len() && points[low].code == code { .Some(points[low].name) } else { .None }
+}
+
+/// The code points that either of two lists has, ascending.
+priv fn either_codes(left: [MappedGlyph], right: [MappedGlyph]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for point in left { out.push(point.code) }
+    for point in right { out.push(point.code) }
+    out.sort_unstable()
+    out.dedup()
+    out
+}
+
+/// The lines of the character maps other than the best ones, whose differences are units.
+priv fn character_map_lines(fonts: InkFonts, renumbered: bool) -> TableLines fails { SweepError } {
+    let old = fonts.character_maps(0)?
+    let new = fonts.character_maps(1)?
+    let best: Vec<InkCharacters> = [fonts.characters(0)?, fonts.characters(1)?]
+    let out = TableLines { lines: [], read: renumbered || best[0] != best[1] }
+    let keys: Vec<(u64, u64)> = []
+    for map in old { keys.push((map.platform, map.encoding)) }
+    for map in new { keys.push((map.platform, map.encoding)) }
+    keys.sort_by() { left, right =>
+        let order = left.0.cmp(right.0)
+        if order == .Equal { left.1.cmp(right.1) } else { order }
+    }
+    keys.dedup()
+    for (platform, encoding) in keys {
+        let what = "the character map for platform $platform, encoding $encoding,"
+        let one = map_place(old, platform, encoding)
+        let other = map_place(new, platform, encoding)
+        if one is .Some(was) && other is .Some(is) {
+            let moved: Vec<str> = []
+            for code in either_codes(old[was].points, new[is].points) {
+                let sides = (mapped_glyph(old[was].points, code), mapped_glyph(new[is].points, code))
+                // A code point that the best maps' units show is not said again.
+                if sides.0 == sides.1 || (sides.0 == mapped_glyph(best[0].points, code) && sides.1 == mapped_glyph(best[1].points, code)) { continue }
+                moved.push("U+${std.text.fmt_hex_u64_upper(code.to_u64(), 4)}")
+            }
+            if old[was].points != new[is].points { out.read = true }
+            if !moved.is_empty() { out.lines.push("$what gives ${counted(moved.len(), "code point")} another glyph: ${some_of(moved)}") }
+            continue
+        }
+        out.read = true
+        out.lines.push("$what is ${if one.is_some() { "gone" } else { "new" }}")
+    }
+    out
+}
+
+priv fn map_place(maps: [InkCharacterMap], platform: u64, encoding: u64) -> Option<u64> {
+    for at in 0..maps.len() { if maps[at].platform == platform && maps[at].encoding == encoding { return .Some(at) } }
+    .None
+}
+
+/// Whether the glyphs both fonts have stand in one order in both.
+priv fn GlyphRanks.same_order(g: GlyphRanks) -> bool {
+    let kept: Vec<Vec<u32>> = [[], []]
+    for side in 0..2 { for name in g.order[side] { if g.both[name] { kept[side].push(name) } } }
+    kept[0] == kept[1]
+}
+
+/// The lines of one table whose bytes differ.
+priv fn Rest.table_lines(mut rest: Rest, fonts: InkFonts, tag: str, before: [u8], after: [u8], already: AlreadyShown, universe: [str]) -> TableLines fails { SweepError } {
+    if field_lines(tag, before, after, already.redrawn) is .Some(found) { return move found }
+    // A table that names glyphs by number is written anew where a glyph came or went.
+    let renumbered = rest.book.glyphs.order[0] != rest.book.glyphs.order[1]
+    match tag {
+        "name" => name_lines(rest.names[0], rest.names[1]),
+        // The advances and bearings are among the glyphs' facts.
+        "hmtx" => TableLines { lines: [], read: already.redrawn },
+        "GDEF" => {
+            let found = definition_lines(rest.book.glyphs, before, after)?
+            found.read = found.read || renumbered
+            found
+        }
+        "cmap" => character_map_lines(fonts, renumbered)?,
+        "CFF " => {
+            let lines = cff_lines(before, after, already.redrawn)?
+            if !rest.book.glyphs.same_order() { lines.push("the glyphs stand in another order") }
+            TableLines { read: already.redrawn || !lines.is_empty(), lines }
+        }
+        "GSUB" => rest.layout_lines(false, renumbered, before, after, already, universe)?,
+        "GPOS" => rest.layout_lines(true, renumbered, before, after, already, universe)?,
+        _ => TableLines { lines: ["the ${tag.trim()} table differs, ${before.len()} bytes -> ${after.len()} bytes"], read: true },
+    }
+}
+
+/// Every difference that no unit shows, a line each.
+pub fn Rest.lines(mut rest: Rest, fonts: InkFonts, already: AlreadyShown, universe: [str]) -> Vec<str> fails { SweepError } {
+    let out: Vec<str> = []
+    if !already.renamed.is_empty() { out.push("${counted(already.renamed.len(), "glyph")} drawn as before under another name, in no text the corpus shows: ${some_of(already.renamed)}") }
+    let written: Vec<str> = []
+    let tags: Vec<str> = []
+    for side in 0..2 { for at in 0..rest.tables[side].len() { tags.push(rest.tables[side][at].tag.clone()) } }
+    tags.sort()
+    tags.dedup()
+    for tag in tags {
+        let old = table_bytes(fonts.data(0), rest.tables[0], tag)
+        let new = table_bytes(fonts.data(1), rest.tables[1], tag)
+        if old is .Some(before) && new is .Some(after) {
+            if before == after { continue }
+            let found = rest.table_lines(fonts, tag, before, after, already, universe) catch { SweepError { message } => fail sweep_failure("the ${tag.trim()} table: $message") }
+            if !found.read { written.push(tag.trim()) }
+            for line in found.lines { out.push(line.clone()) }
+            continue
+        }
+        out.push("the ${tag.trim()} table is ${if old.is_some() { "gone" } else { "new" }}")
+    }
+    if !written.is_empty() { out.push("written differently, with nothing the review reads in them different: ${std.text.join(written, ", ")}") }
+    out
+}
+
+// The units.
+
+/// A unit over a text for a change that is no glyph's and no table row's.
+priv fn ReviewBook.shown_unit(mut b: ReviewBook, move shown: ShownChange, configs: u32, text: [u32], kind: str, found_by: str, unattributed: bool) -> ReviewUnit {
+    b.shown.push(move shown)
+    let unit = b.unit(.Glyph, .Shown { at: b.shown.len().to_u32() - 1 }, configs, b.texts.intern(text), b.name_list([kind.clone()]), found_by)
+    unit.unattributed = unattributed
+    unit
+}
+
+/// Code points as a sentence says them.
+priv fn spaced_points(points: [u32]) -> str {
+    let out: str = ""
+    for at in 0..points.len() {
+        if at > 0 { out.push(" ") }
+        out.push("U+${std.text.fmt_hex_u64_upper(points[at].to_u64(), 4)}")
+    }
+    out
+}
+
+/// A text as a unit's row key and explain panel have it.
+priv fn plus_points(points: [u32]) -> str {
+    let out = "U+"
+    for at in 0..points.len() {
+        if at > 0 { out.push("+") }
+        out.push(std.text.fmt_hex_u64_upper(points[at].to_u64(), 4))
+    }
+    out
+}
+
+/// The unit of a text that the two character maps give the glyphs named, None for a map that lacks it.
+priv fn ReviewBook.code_unit(mut b: ReviewBook, text: [u32], old: Option<str>, new: Option<str>) -> ReviewUnit {
+    let named = spaced_points(text)
+    let was: str = if old is .Some(held) { held.clone() } else { "none" }
+    let is: str = if new is .Some(held) { held.clone() } else { "none" }
+    let kind = change_name(old.is_some(), new.is_some())
+    let sentence = match kind {
+        "added" => "$named is in the font, as $is, where the accepted build lacks it",
+        "removed" => "$named, $was in the accepted build, is not in the font",
+        _ => "$named is $is, where the accepted build has $was",
+    }
+    b.shown_unit(ShownChange { what: "at $named", old: was, new: is, sentence, lead: text[0], texts: .None, kerned: false }, b.settled, text, kind, "its code point alone", kind != "changed")
+}
+
+/// The glyph that a font's sequences give a base with a selector, or None for a font without the sequence.
+priv fn sequence_glyph(fonts: InkFonts, sequences: [NamedSequence], base: u32, selector: u32) -> Option<str> {
+    for held in sequences { if held.base == base && held.selector == selector { return .Some(if held.name is .Some(name) { fonts.name(name).to_owned() } else { "its base's glyph" }) } }
+    .None
+}
+
+/// The units of the code points and variation sequences that the two character maps give differently.
+pub fn code_units(mut book: ReviewBook, fonts: InkFonts) -> Vec<ReviewUnit> fails { SweepError } {
+    let out: Vec<ReviewUnit> = []
+    let old = fonts.characters(0)?
+    let new = fonts.characters(1)?
+    for code in either_codes(old.points, new.points) {
+        let was = mapped_glyph(old.points, code)
+        let is = mapped_glyph(new.points, code)
+        if was == is { continue }
+        let was_name: Option<str> = if was is .Some(name) { .Some(fonts.name(name).to_owned()) } else { .None }
+        let is_name: Option<str> = if is is .Some(name) { .Some(fonts.name(name).to_owned()) } else { .None }
+        out.push(book.code_unit([code], was_name, is_name))
+    }
+    let sequences: Vec<(u32, u32)> = []
+    for held in old.sequences { sequences.push((held.base, held.selector)) }
+    for held in new.sequences { sequences.push((held.base, held.selector)) }
+    sequences.sort_by() { left, right =>
+        let order = left.0.cmp(right.0)
+        if order == .Equal { left.1.cmp(right.1) } else { order }
+    }
+    sequences.dedup()
+    for (base, selector) in sequences {
+        let was = sequence_glyph(fonts, old.sequences, base, selector)
+        let is = sequence_glyph(fonts, new.sequences, base, selector)
+        if was != is { out.push(book.code_unit([base, selector], was, is)) }
+    }
+    out
+}
+
+/// The code points that both fonts map, ascending, each with its glyph in each font, by rank.
+priv struct SharedCodes {
+    codes: Vec<u32>,
+    glyphs: Vec<[u32; 2]>,
+}
+
+priv fn Rest.shared_codes(rest: Rest, fonts: InkFonts) -> SharedCodes fails { SweepError } {
+    let old = fonts.characters(0)?
+    let new = fonts.characters(1)?
+    let out = SharedCodes { codes: [], glyphs: [] }
+    for point in old.points {
+        let .Some(name) = mapped_glyph(new.points, point.code) else { continue }
+        out.codes.push(point.code)
+        out.glyphs.push([rest.book.glyphs.of_symbol[point.name.id], rest.book.glyphs.of_symbol[name.id]])
+    }
+    out
+}
+
+/// The names of a run's glyphs with spaces between, of the ones in one cluster where `cluster` names it.
+priv fn InkFonts.run_names(f: InkFonts, run: [InkGlyph], cluster: Option<u32>) -> str {
+    let out: str = ""
+    for glyph in run {
+        if cluster is .Some(wanted) { if glyph.cluster != wanted { continue } }
+        if !out.is_empty() { out.push(" ") }
+        out.push(f.name(glyph.name))
+    }
+    out
+}
+
+/// The units of what a set that settles nothing does to a character, alone or after a ZWNJ, in one font and not in the other.
+pub fn Rest.set_units(rest: Rest, mut book: ReviewBook, mut fonts: InkFonts, sets: [str]) -> Vec<ReviewUnit> needs { Harfbuzz } fails { SweepError } {
+    let out: Vec<ReviewUnit> = []
+    let shared = rest.shared_codes(fonts)?
+    for set in sets {
+        for code in shared.codes {
+            let listed: Vec<(str, str)> = []
+            for locked in [false, true] {
+                let text: Vec<u32> = if locked { [NON_JOINER, code] } else { [code] }
+                let (old, new) = fonts.shape(text, set, false)?
+                // A text that cannot be shaped without the set is refused even where the fonts agree under it.
+                let (old_off, new_off) = fonts.shape(text, "default", false)?
+                if same_glyphs(old, new) { continue }
+                if same_glyphs(old, old_off) && same_glyphs(new, new_off) { continue }
+                if fonts.picture_digest(0, old) == fonts.picture_digest(1, new) { continue }
+                let was = if old.is_empty() { "" } else { fonts.name(old[old.len() - 1].name).to_owned() }
+                let is = if new.is_empty() { "" } else { fonts.name(new[new.len() - 1].name).to_owned() }
+                // A ZWNJ that changes nothing about the character's own glyph is the character alone again.
+                if !listed.is_empty() && listed[0].0 == was && listed[0].1 == is { continue }
+                listed.push((was.clone(), is.clone()))
+                let point = "U+${std.text.fmt_hex_u64_upper(code.to_u64(), 4)}"
+                let sentence = "with $set on, $point${if locked { " after a ZWNJ" } else { "" }} is $is, where the accepted build has $was"
+                out.push(book.shown_unit(ShownChange { what: "set $set on ${spaced_points(text)}", old: was, new: is, sentence, lead: code, texts: .None, kerned: false }, book.name_list([set.clone()]), text, "changed", "its code point alone under the set", false))
+            }
+        }
+    }
+    out
+}
+
+/// Notes a changed text: the glyphs of its runs and the ones its code points have, and the neighbors in its runs where `pairs` says.
+priv fn Rest.note_text(rest: Rest, mut already: AlreadyShown, old: [InkGlyph], new: [InkGlyph], mapped: [[u32; 2]], pairs: bool) {
+    let held: Vec<u32> = []
+    for run in [old, new] {
+        for at in 0..run.len() {
+            let name = rest.book.glyphs.of_symbol[run[at].name.id]
+            if pairs && at > 0 { already.pairs.put(rank_key(held[held.len() - 1]) << 32 | name.to_u64(), true) }
+            held.push(name)
+        }
+    }
+    for glyphs in mapped {
+        held.push(glyphs[0])
+        held.push(glyphs[1])
+    }
+    already.note(move held)
+}
+
+/// Whether a run is the glyphs its code points have in one font.
+priv fn Rest.is_plain(rest: Rest, run: [InkGlyph], mapped: [[u32; 2]], side: u64) -> bool {
+    if run.len() != mapped.len() { return false }
+    for at in 0..run.len() { if rest.book.glyphs.of_symbol[run[at].name.id] != mapped[at][side] { return false } }
+    true
+}
+
+/// A placement's numbers onto a list.
+priv fn push_placement(mut out: Vec<u64>, placement: [InkPlacement]) {
+    out.push(placement.len())
+    for at in placement {
+        out.push(at.x.cast_unsigned())
+        out.push(at.y.cast_unsigned())
+        out.push(at.advance.cast_unsigned())
+    }
+}
+
+/// The numbers of the placements at one place of a list, and where they end.
+priv fn placement_at(numbers: [u64], at: u64) -> (Vec<i64>, u64) {
+    let out: Vec<i64> = []
+    let end = at + 1 + 3 * numbers[at]
+    for place in at + 1..end { out.push(numbers[place].cast_signed()) }
+    (out, end)
+}
+
+/// A placement as a sentence says it.
+priv fn placement_text(placement: [i64]) -> str {
+    let out: str = ""
+    for at in 0..placement.len() {
+        if placement[at] == 0 { continue }
+        if !out.is_empty() { out.push(", ") }
+        out.push(if at < 3 { "the first" } else if at < 6 { "the second" } else { "another" })
+        out.push(if at % 3 == 0 { "'s x offset " } else if at % 3 == 1 { "'s y offset " } else { "'s advance " })
+        out.push(pixels(placement[at]))
+    }
+    if out.is_empty() { "unadjusted" } else { out }
+}
+
+/// Texts by what differs of them, in the order first met.
+priv struct TextGroups {
+    keys: ams_kernel.ListPool<u64>,
+    texts: Vec<Vec<Vec<u32>>>,
+}
+
+priv fn TextGroups.add(mut g: TextGroups, key: [u64], text: [u32]) {
+    let id = g.keys.intern(key).to_u64()
+    while g.texts.len() <= id { g.texts.push([]) }
+    g.texts[id].push(text.to_vec())
+}
+
+/// The units of the pairs outside Quikscript that a rule every run is shaped with places or composes differently.
+pub fn Rest.pair_units(rest: Rest, mut book: ReviewBook, mut fonts: InkFonts, mut already: AlreadyShown) -> Vec<ReviewUnit> needs { Harfbuzz } fails { SweepError } {
+    let out: Vec<ReviewUnit> = []
+    if !rest.direct_rules_moved() { return out }
+    let shared = rest.shared_codes(fonts)?
+    let moved = TextGroups { keys: ams_kernel.ListPool.new(), texts: [] }
+    let composed: Vec<ComposedPair> = []
+    let key: Vec<u64> = []
+    for lead in 0..shared.codes.len() {
+        if family_of(shared.codes[lead]).is_some() { continue }
+        for follow in 0..shared.codes.len() {
+            if family_of(shared.codes[follow]).is_some() { continue }
+            let text: [u32; 2] = [shared.codes[lead], shared.codes[follow]]
+            let mapped: [[u32; 2]; 2] = [shared.glyphs[lead], shared.glyphs[follow]]
+            let (old, new) = fonts.shape(text, "default", true)?
+            key.clear()
+            push_placement(mut key, fonts.placement(0, old)?)
+            let middle = key.len()
+            push_placement(mut key, fonts.placement(1, new)?)
+            if !same_glyphs(old, new) && !(rest.is_plain(old, mapped, 0) && rest.is_plain(new, mapped, 1)) {
+                composed.push(ComposedPair { text, old: fonts.run_names(old, .None), new: fonts.run_names(new, .None) })
+            } else if key[0..middle] != key[middle..] {
+                moved.add(key, text)
+            } else {
+                continue
+            }
+            rest.note_text(mut already, old, new, mapped, true)
+        }
+    }
+    let by = "every pair of characters outside Quikscript, shaped with kerning on"
+    let order: Vec<(Vec<i64>, Vec<i64>, u64)> = []
+    for id in 0..moved.texts.len() {
+        if moved.texts[id].is_empty() { continue }
+        let (old, middle) = placement_at(moved.keys.get(id.to_u32()), 0)
+        let (new, _) = placement_at(moved.keys.get(id.to_u32()), middle)
+        order.push((old, new, id))
+    }
+    order.sort_by() { left, right =>
+        let order = left.0.view_of().cmp(right.0.view_of())
+        if order == .Equal { left.1.view_of().cmp(right.1.view_of()) } else { order }
+    }
+    for (old, new, id) in order { book.difference_units(TextDifference { what: "pairs", noun: "pair", how: " outside Quikscript", verb: "placed differently", before: placement_text(old), after: placement_text(new), kerned: true, by: by.clone() }, moved.texts[id], mut out) }
+    book.composed_units(composed, by, mut out)
+    out
+}
+
+/// The units of what a rule of `calt` outside the letters' settling does to a character in one font and not in the other, whatever the letters beside it do.
+pub fn Rest.context_units(rest: Rest, mut book: ReviewBook, mut fonts: InkFonts, mut already: AlreadyShown) -> Vec<ReviewUnit> needs { Harfbuzz } fails { SweepError } {
+    let out: Vec<ReviewUnit> = []
+    let inputs = rest.changed_inputs()
+    if !inputs.contains(true) { return out }
+    let shared = rest.shared_codes(fonts)?
+    let moved: Map<(str, str), u64> = Map.new()
+    let texts: Vec<Vec<Vec<u32>>> = []
+    for middle in 0..shared.codes.len() {
+        if family_of(shared.codes[middle]).is_some() || !(inputs[shared.glyphs[middle][0]] || inputs[shared.glyphs[middle][1]]) { continue }
+        for lead in 0..shared.codes.len() {
+            for follow in 0..shared.codes.len() {
+                let text: [u32; 3] = [shared.codes[lead], shared.codes[middle], shared.codes[follow]]
+                let (old, new) = fonts.shape(text, "default", false)?
+                if same_middles(old, new) { continue }
+                rest.note_text(mut already, old, new, [shared.glyphs[lead], shared.glyphs[middle], shared.glyphs[follow]], false)
+                let key = (fonts.run_names(old, .Some(1)), fonts.run_names(new, .Some(1)))
+                let at = moved.lookup(key) ?? texts.len()
+                if at == texts.len() {
+                    moved.insert(key, at)
+                    texts.push([])
+                }
+                texts[at].push([text[0], text[1], text[2]])
+            }
+        }
+    }
+    let order: Vec<(str, str, u64)> = []
+    for key in moved.keys_view() { order.push((key.0.clone(), key.1.clone(), moved.lookup(key) ?? 0)) }
+    order.sort_by() { left, right =>
+        let order = left.0.cmp(right.0)
+        if order == .Equal { left.1.cmp(right.1) } else { order }
+    }
+    for (old, new, at) in order { book.difference_units(TextDifference { what: "contexts", noun: "text", how: " of three characters", verb: "drawn differently in the middle", before: old.clone(), after: new.clone(), kerned: false, by: "every character before and after the ones a changed rule draws otherwise" }, texts[at], mut out) }
+    out
+}
+
+/// Whether two runs have the same glyphs for their texts' second code point.
+priv fn same_middles(old: [InkGlyph], new: [InkGlyph]) -> bool {
+    let one: u64 = 0
+    let other: u64 = 0
+    loop {
+        while one < old.len() && old[one].cluster != 1 { one += 1 }
+        while other < new.len() && new[other].cluster != 1 { other += 1 }
+        if one == old.len() || other == new.len() { return one == old.len() && other == new.len() }
+        if old[one].name != new[other].name { return false }
+        one += 1
+        other += 1
+    }
+}
+
+/// The texts of a difference that its units show: first the ones of letters and digits alone, each only if it has a character at a place where no text before it has it.
+priv fn sampled(texts: [Vec<u32>]) -> Vec<Vec<u32>> {
+    let ordered: Vec<(bool, u64)> = []
+    for at in 0..texts.len() {
+        let plain = true
+        for point in texts[at] { plain = plain && (if std.text.Char.check(point) is .Some(c) { std.text.is_alphanumeric(c) } else { false }) }
+        ordered.push((plain, at))
+    }
+    ordered.sort_by() { left, right => if left.0 != right.0 { if left.0 { Ordering.Less } else { Ordering.Greater } } else { texts[left.1].view_of().cmp(texts[right.1].view_of()) } }
+    let seen: Set<(u64, u32)> = Set.new()
+    let out: Vec<Vec<u32>> = []
+    for (_, at) in ordered {
+        let fresh = false
+        for place in 0..texts[at].len() { if seen.insert((place, texts[at][place])) { fresh = true } }
+        if fresh { out.push(texts[at].clone()) }
+        if out.len() == TEXTS_A_UNIT * UNITS_A_DIFFERENCE { break }
+    }
+    out
+}
+
+/// One difference between the fonts over many short texts, as its units say it.
+priv struct TextDifference {
+    what: str,
+    noun: str,
+    /// Which of the texts it is of, and how they differ.
+    how: str,
+    verb: str,
+    before: str,
+    after: str,
+    kerned: bool,
+    by: str,
+}
+
+/// How a sentence says which of a difference's units it is of.
+priv fn of_the_units(at: u64, count: u64, held: u64, noun: str) -> str { "This is unit ${at + 1} of the $count that show them, with $held of the ${noun}s, and its verdict is for them all" }
+
+/// Texts with spaces between, as a row key and an explain panel have them.
+priv fn spelled_texts(texts: [Vec<u32>]) -> str {
+    let out: str = ""
+    for at in 0..texts.len() {
+        if at > 0 { out.push(" ") }
+        out.push(plus_points(texts[at]))
+    }
+    out
+}
+
+/// Texts with a space between, as one text.
+priv fn chunk_text(texts: [Vec<u32>]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for at in 0..texts.len() {
+        if at > 0 { out.push(0x20) }
+        for point in texts[at] { out.push(point) }
+    }
+    out
+}
+
+/// The units of the texts of one difference.
+priv fn ReviewBook.difference_units(mut b: ReviewBook, move d: TextDifference, texts: [Vec<u32>], mut out: Vec<ReviewUnit>) {
+    let sample = sampled(texts)
+    let count = (sample.len() + TEXTS_A_UNIT - 1) / TEXTS_A_UNIT
+    for at in 0..count {
+        let chunk = sample[at * TEXTS_A_UNIT..std.num.min((at + 1) * TEXTS_A_UNIT, sample.len())]
+        let sentence = "${counted(texts.len(), d.noun)}${d.how} ${if texts.len() == 1 { "is" } else { "are" }} ${d.verb}: ${d.after}, where the accepted build has ${d.before}. ${of_the_units(at, count, chunk.len(), d.noun)}"
+        out.push(b.shown_unit(ShownChange { what: "${d.what} ${spelled_texts(chunk)}", old: d.before.clone(), new: d.after.clone(), sentence, lead: chunk[0][0], texts: .Some(spelled_texts(texts)), kerned: d.kerned }, b.settled, chunk_text(chunk), "changed", d.by, true))
+    }
+}
+
+/// A pair that a font composes, with the glyphs it is in each font.
+priv struct ComposedPair {
+    text: [u32; 2],
+    old: str,
+    new: str,
+}
+
+/// The units of the pairs that either font composes, each with the glyphs it is in both.
+priv fn ReviewBook.composed_units(mut b: ReviewBook, pairs: [ComposedPair], by: str, mut out: Vec<ReviewUnit>) {
+    if pairs.is_empty() { return }
+    let texts: Vec<Vec<u32>> = []
+    let places: Map<(u32, u32), u64> = Map.new()
+    let every: str = ""
+    for at in 0..pairs.len() {
+        texts.push([pairs[at].text[0], pairs[at].text[1]])
+        places.insert((pairs[at].text[0], pairs[at].text[1]), at)
+        if at > 0 { every.push(", ") }
+        every.push("${plus_points(pairs[at].text)} ${pairs[at].old} -> ${pairs[at].new}")
+    }
+    let sample = sampled(texts)
+    let count = (sample.len() + TEXTS_A_UNIT - 1) / TEXTS_A_UNIT
+    for at in 0..count {
+        let chunk = sample[at * TEXTS_A_UNIT..std.num.min((at + 1) * TEXTS_A_UNIT, sample.len())]
+        let old: Vec<str> = []
+        let new: Vec<str> = []
+        let became: Vec<str> = []
+        for place in 0..chunk.len() {
+            let pair: view ComposedPair = pairs[places.lookup((chunk[place][0], chunk[place][1])) ?? 0]
+            old.push(pair.old.clone())
+            new.push(pair.new.clone())
+            became.push("${plus_points(pair.text)} is ${pair.new}, where the accepted build has ${pair.old}")
+        }
+        let sentence = "${counted(pairs.len(), "pair")} outside Quikscript ${if pairs.len() == 1 { "is" } else { "are" }} composed differently: ${std.text.join(became, "; ")}. ${of_the_units(at, count, chunk.len(), "pair")}"
+        out.push(b.shown_unit(ShownChange { what: "pairs ${spelled_texts(chunk)}", old: std.text.join(old, ", "), new: std.text.join(new, ", "), sentence, lead: chunk[0][0], texts: .Some(every.clone()), kerned: true }, b.settled, chunk_text(chunk), "changed", by, true))
+    }
+}

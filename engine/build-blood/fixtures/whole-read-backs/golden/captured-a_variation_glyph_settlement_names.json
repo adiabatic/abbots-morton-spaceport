@@ -1,0 +1,89 @@
+{
+  "pass": false,
+  "font": "target/test-scratch/readback/captured-a_variation_glyph_settlement_names/font.otf",
+  "checked": {
+    "gsub_budget": {
+      "gsub_bytes": 29008,
+      "lookups": 43,
+      "subtables": 127,
+      "lookuplist_offset_headroom": 64963,
+      "subtable_offset_headroom": 63655,
+      "tightest_lookup_index": 28,
+      "floor": 16384,
+      "largest_group_rule_bytes": 1406,
+      "largest_group_lookup_index": 32,
+      "largest_group_subtable_index": 10,
+      "group_rule_bytes_ceiling": 49151
+    },
+    "gsub_features": 7,
+    "gsub_lookups_flag_checked": 43,
+    "boundary_glyphs": {
+      "substituted_positions": 1479,
+      "uni200C": {
+        "advance": 0,
+        "inked": false
+      },
+      "space": {
+        "advance": 350,
+        "inked": false
+      }
+    },
+    "ss10_substitutions": 9,
+    "isolation": {
+      "cmap_letters": 9,
+      "copies": 9,
+      "positions_checked": 1480
+    },
+    "marker_substitutions": 8,
+    "guarded_rows": 8,
+    "plain_ligatures": 1,
+    "zwnj_lock_members": 19,
+    "settle_rules": 545,
+    "settle_input_glyphs": 24,
+    "settle_font_rules": 1120,
+    "settle_bucketed_rules": 961,
+    "settle_nested_lookups": 12,
+    "settle_dispatched": true,
+    "settle_subtable_formats": {
+      "format2": 94,
+      "format3": 0
+    },
+    "namer_rows": 4,
+    "gpos_features": 3,
+    "gpos_lookups_flag_checked": 16,
+    "cursive_anchors": {
+      "y0": 95,
+      "y5": 87,
+      "y6": 13,
+      "y8": 19
+    },
+    "kern": {
+      "rules": 4,
+      "adjacent_rules": 2,
+      "one_zwnj_rules": 2,
+      "value_lookups": 1,
+      "pairs": 156,
+      "values": [
+        "qs_kern_value_m50"
+      ]
+    },
+    "anchorless_copies": 9,
+    "foreign_lookups": {
+      "gsub_lookups": 4,
+      "ccmp": 2,
+      "gpos_lookups": 10,
+      "kern": 2,
+      "mark": 8
+    },
+    "variation_sequences": {
+      "sequences": 1,
+      "glyphs": 1
+    }
+  },
+  "divergences": [
+    "settle: qsDay bucket 0 (lookup 31) font rule 0 is [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> qsDay.half.en-y0, expected a piece of plan rule 0, [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> qsTea.half",
+    "settle: 545 plan rules confirmed in the font, expected the plan's 593",
+    "variation sequences: the plan's settlement, formation or substitutions name ['qsTea.half']"
+  ],
+  "divergence_count": 3
+}

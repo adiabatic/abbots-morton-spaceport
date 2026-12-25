@@ -1,0 +1,756 @@
+// What read-back holds the compiled font's GPOS to: the cursive anchors and the kern the plan gives, the copies that have no anchor, and the lookups that no rune plans; and what it holds the variation sequences of the cmap to.
+namespace ams_build
+
+/// The GPOS features that no rune plans and the full font carries from `glyph_data/`.
+priv const FOREIGN_GPOS_FEATURES: [str; 2] = ["kern", "mark"]
+
+/// The namer dot pair of a plan that has no namer dot stage.
+priv const NAMER_DOT_GLYPHS: [str; 2] = ["periodcentered", "periodcentered.lowered"]
+
+priv fn repr_anchor(anchor: PlanAnchor) -> str { if anchor.held { "(${anchor.x}, ${anchor.y})" } else { "None" } }
+
+priv fn repr_registration(held: PlanRegistration) -> str { "(${repr_anchor(held.entry)}, ${repr_anchor(held.exit)})" }
+
+priv fn font_anchor(anchor: OtfAnchor) -> PlanAnchor { PlanAnchor { held: anchor.held, x: anchor.x.to_i64(), y: anchor.y.to_i64() } }
+
+/// The feature list registers `curs`, and `kern` exactly when the plan kerns, beside the foreign features, in order.
+priv fn check_gpos_features(mut ctx: ReadCtx, gpos: OtfLayout, kerned: bool) -> bool {
+    let tags: Vec<str> = []
+    for feature in gpos.features { tags.push(feature.tag.clone()) }
+    let expected: Vec<str> = ["curs"]
+    if kerned { expected.push("kern") }
+    let fits = true
+    for wanted in expected { if !tags.contains(wanted) { fits = false } }
+    for tag in tags {
+        let known = expected.contains(tag)
+        for foreign in FOREIGN_GPOS_FEATURES { if tag == foreign { known = true } }
+        if !known { fits = false }
+    }
+    for at in 1..tags.len() { if tags[at].cmp(tags[at - 1]) == .Less { fits = false } }
+    let wanted = if kerned { "curs and kern" } else { "curs" }
+    if !fits { ctx.diverge("feature list: GPOS registers ${repr_texts(tags)}, expected $wanted, beside any of ${repr_texts(FOREIGN_GPOS_FEATURES)}, sorted") }
+    fits
+}
+
+/// The lookup of each height the plan has an anchor at registers the plan's anchors and no other, the heights in ascending order.
+pub fn check_cursive(mut ctx: ReadCtx, gpos: OtfLayout, plan: ReadPlan, mut checked: ReadChecked) {
+    let pen = report_pen(2)
+    pen.begin_map()
+    if check_gpos_features(mut ctx, gpos, !plan.kern.is_empty()) { check_heights(mut ctx, gpos, plan, mut pen) }
+    pen.end_map()
+    checked.written("cursive_anchors", mut pen)
+}
+
+priv fn check_heights(mut ctx: ReadCtx, gpos: OtfLayout, plan: ReadPlan, mut pen: ams_sweep.JsonPen) {
+    let indices = ReadIndices.of(gpos)
+    let curs = indices.get("curs")
+    let heights: Vec<(i64, u64)> = []
+    for at in 0..plan.cursive.len() { if !plan.cursive[at].registrations.is_empty() { heights.push((plan.cursive[at].y, at)) } }
+    heights.sort_by() { a, b => a.0.cmp(b.0) }
+    if curs.len() != heights.len() {
+        let anchored: Vec<i64> = []
+        for height in heights { anchored.push(height.0) }
+        ctx.diverge("curs registration: curs carries ${curs.len()} lookups ${repr_indices(curs)}, expected one per anchored height ${repr_ints(anchored)}")
+        return
+    }
+    let ascending = true
+    for at in 1..curs.len() { if curs[at - 1] > curs[at] { ascending = false } }
+    if !ascending { ctx.diverge("lookup order: curs lookups are ${repr_indices(curs)}, expected them in definition order") }
+    for place in 0..heights.len() {
+        let y = heights[place].0
+        let index = curs[place].to_u64()
+        let kinds: Vec<str> = []
+        if index < gpos.lookups.len() { for subtable in gpos.subtables_of(index) { kinds.push(subtable.kind_name()) } }
+        if kinds.len() != 1 || kinds[0] != "CursivePos" {
+            ctx.diverge("cursive y$y: lookup $index holds ${repr_texts(kinds)}, expected one CursivePos")
+            continue
+        }
+        let held = check_height(mut ctx, gpos, gpos.subtables_of(index)[0], y, plan.cursive[heights[place].1].registrations)
+        pen.key("y$y")
+        pen.count(held)
+    }
+}
+
+/// Answers how many glyphs the lookup anchors.
+priv fn check_height(mut ctx: ReadCtx, gpos: OtfLayout, subtable: OtfSubtable, y: i64, expected: [PlanRegistration]) -> u64 {
+    let stage = "cursive y$y"
+    let places: Map<u32, u64> = Map.new()
+    for at in 0..expected.len() { places.insert(expected[at].glyph, at) }
+    let covered = gpos.glyphs_of(subtable.covered)
+    let anchors = subtable.items.of(gpos.anchors)
+    let extra: Vec<u32> = []
+    let moved: Vec<PlanRegistration> = []
+    let met: Vec<bool> = Vec.filled(expected.len(), false)
+    for at in 0..covered.len() {
+        let glyph = covered[at]
+        let have = PlanRegistration { glyph, entry: font_anchor(anchors[2 * at]), exit: font_anchor(anchors[2 * at + 1]) }
+        if places.get_cloned(glyph) is .Some(place) {
+            met[place] = true
+            if have != expected[place] { moved.push(have) }
+        } else {
+            extra.push(glyph)
+        }
+    }
+    let missing: Vec<u32> = []
+    for at in 0..expected.len() { if !met[at] { missing.push(expected[at].glyph) } }
+    if !missing.is_empty() || !extra.is_empty() { ctx.diverge("$stage: ${covered.len()} registrations, expected ${expected.len()}; missing ${ctx.sorted_names(missing, 5)}, unplanned ${ctx.sorted_names(extra, 5)}") }
+    moved.sort_by() { a, b => ctx.ranks[a.glyph].cmp(ctx.ranks[b.glyph]) }
+    for at in 0..std.num.min(moved.len(), 5) {
+        let have = moved[at]
+        let place = places.get_cloned(have.glyph) ?? 0
+        ctx.diverge("$stage: ${ctx.name(have.glyph)} is anchored ${repr_registration(have)}, expected ${repr_registration(expected[place])}")
+    }
+    covered.len()
+}
+
+/// The `kern` lookups after every `curs` lookup, which are the plan's, and those before every one, which are the Latin ones. With no `curs` lookup they are the plan's when it kerns and the Latin ones otherwise.
+pub struct KernLookups {
+    pub planned: Vec<u16>,
+    pub latin: Vec<u16>,
+}
+
+/// Parts the `kern` lookups, one among the `curs` lookups a divergence when `report` says so.
+pub fn kern_lookups(mut ctx: ReadCtx, gpos: OtfLayout, plan: ReadPlan, report: bool) -> KernLookups {
+    let indices = ReadIndices.of(gpos)
+    let curs = indices.get("curs")
+    let kern = indices.get("kern")
+    let out = KernLookups { planned: [], latin: [] }
+    if curs.is_empty() {
+        if plan.kern.is_empty() { out.latin = kern.to_vec() } else { out.planned = kern.to_vec() }
+        return out
+    }
+    let first = curs[0]
+    let last = curs[0]
+    for index in curs {
+        first = std.num.min(first, index)
+        last = std.num.max(last, index)
+    }
+    let stray: Vec<u16> = []
+    for index in kern {
+        if index > last {
+            out.planned.push(index)
+        } else if index < first {
+            out.latin.push(index)
+        } else {
+            stray.push(index)
+        }
+    }
+    stray.sort()
+    stray.dedup()
+    if report && !stray.is_empty() { ctx.diverge("lookup order: kern lookups ${repr_indices(stray)} sit among the curs lookups ${repr_indices(curs)}, neither before them with the Latin features nor after them with the plan's") }
+    out
+}
+
+/// The advance a lookup of single adjustments adds to each glyph, or none unless every subtable is one that sets the x-advance alone. The first subtable to cover a glyph gives it.
+priv fn single_values(table: OtfLayout, lookup: u64) -> Option<Map<u32, i64>> {
+    if lookup >= table.lookups.len() { return .None }
+    let subtables = table.subtables_of(lookup)
+    if subtables.is_empty() { return .None }
+    let values: Map<u32, i64> = Map.new()
+    for subtable in subtables {
+        if subtable.kind != .SinglePos || subtable.value_format != 4 { return .None }
+        let covered = table.glyphs_of(subtable.covered)
+        let held = subtable.items.of(table.values)
+        for at in 0..covered.len() { if values.get_cloned(covered[at]).is_none() { values.insert(covered[at], held[if subtable.format == 1 { 0 } else { at }].x_advance.to_i64()) } }
+    }
+    .Some(values)
+}
+
+/// A kerned pair of glyphs and its value.
+@derive(Copy)
+priv struct KernPair {
+    lead: u32,
+    follow: u32,
+    value: i64,
+}
+
+/// The pairs of a relation that `keep` keeps by the value another relation gives the pair.
+priv fn kern_pairs_beside(relation: ams_kernel.WordMap<i64>, other: ams_kernel.WordMap<i64>, shared: bool) -> Vec<KernPair> {
+    let out: Vec<KernPair> = []
+    for place in 0..relation.places() {
+        let held = relation.key_at(place)
+        if held == 0 { continue }
+        let key = ams_kernel.unscramble(held)
+        let value = relation.value_at(place)
+        let beside = other.get(key)
+        let kept = if beside is .Some(meant) { shared && meant != value } else { !shared }
+        if kept { out.push(KernPair { lead: ((key >> 32) - 1).to_u32(), follow: (key & 0xFFFF_FFFF).to_u32(), value }) }
+    }
+    out
+}
+
+/// The first five pairs in name order.
+priv fn kern_pairs_text(ctx: ReadCtx, mut pairs: Vec<KernPair>) -> str {
+    pairs.sort_by() { a, b => if a.lead == b.lead { ctx.ranks[a.follow].cmp(ctx.ranks[b.follow]) } else { ctx.ranks[a.lead].cmp(ctx.ranks[b.lead]) } }
+    let out = ""
+    for at in 0..std.num.min(pairs.len(), 5) {
+        if at > 0 { out.push(", ") }
+        out.push("${ctx.name(pairs[at].lead)}|${ctx.name(pairs[at].follow)}=${pairs[at].value}")
+    }
+    out
+}
+
+priv fn check_relation(mut ctx: ReadCtx, shape: str, relation: ams_kernel.WordMap<i64>, expected: ams_kernel.WordMap<i64>) {
+    let missing = kern_pairs_beside(expected, relation, false)
+    let extra = kern_pairs_beside(relation, expected, false)
+    let moved = kern_pairs_beside(relation, expected, true)
+    if missing.is_empty() && extra.is_empty() && moved.is_empty() { return }
+    ctx.diverge("kern ($shape): ${relation.len()} kerned pairs, expected ${expected.len()}; missing ${kern_pairs_text(ctx, mut missing)}; unplanned ${kern_pairs_text(ctx, mut extra)}; other values ${kern_pairs_text(ctx, mut moved)}")
+}
+
+/// What the rules of the kern lookup came to.
+priv struct KernRead {
+    rules: u64,
+    adjacent_rules: u64,
+    across_rules: u64,
+    /// The value lookups the rules invoke.
+    value_lookups: Vec<u16>,
+    adjacent: ams_kernel.WordMap<i64>,
+    across: ams_kernel.WordMap<i64>,
+    adjusted: Vec<u32>,
+    followers: Vec<u32>,
+}
+
+/// The kern lookup gives the plan's pairs their values and no other pair one, with nothing or one ZWNJ between the two glyphs, and moves no join.
+pub fn check_kern(mut ctx: ReadCtx, gpos: OtfLayout, plan: ReadPlan, mut checked: ReadChecked) {
+    let pen = report_pen(2)
+    pen.begin_map()
+    if read_kern(mut ctx, gpos, plan) is .Some(read) {
+        pen.key("rules")
+        pen.count(read.rules)
+        pen.key("adjacent_rules")
+        pen.count(read.adjacent_rules)
+        pen.key("one_zwnj_rules")
+        pen.count(read.across_rules)
+        pen.key("value_lookups")
+        pen.count(read.value_lookups.len())
+        pen.key("pairs")
+        pen.count(read.adjacent.len())
+        pen.key("values")
+        pen.begin_list()
+        for value in plan.kern_values() {
+            let digits = "$value"
+            pen.text(if value < 0 { "qs_kern_value_m${digits[1..]}" } else { "qs_kern_value_p$digits" })
+        }
+        pen.end_list()
+    }
+    pen.end_map()
+    checked.written("kern", mut pen)
+}
+
+/// Finds the kern lookup and compares it, or answers none where there is none to compare.
+priv fn read_kern(mut ctx: ReadCtx, gpos: OtfLayout, plan: ReadPlan) -> Option<KernRead> {
+    let stage = "kern"
+    let planned = kern_lookups(mut ctx, gpos, plan, false).planned
+    if plan.kern.is_empty() {
+        if !planned.is_empty() { ctx.diverge("$stage: the kern feature carries lookups ${repr_indices(planned)} after the curs lookups, but the plan has no kern rule") }
+        return .None
+    }
+    if planned.len() != 1 {
+        ctx.diverge("$stage: the kern feature carries lookups ${repr_indices(planned)} after the curs lookups, expected exactly one")
+        return .None
+    }
+    let lookup = planned[0].to_u64()
+    if lookup >= gpos.lookups.len() {
+        ctx.diverge("$stage: registered as lookup $lookup, which the lookup list does not hold")
+        return .None
+    }
+    let rows = chain_rows(mut ctx, gpos, lookup)
+    if !rows.problems.is_empty() {
+        for problem in rows.problems { ctx.diverge("$stage: $problem") }
+        return .None
+    }
+    let read = KernRead { rules: rows.rows.len(), adjacent_rules: 0, across_rules: 0, value_lookups: [], adjacent: ams_kernel.WordMap.new<i64>(0), across: ams_kernel.WordMap.new<i64>(0), adjusted: [], followers: [] }
+    read.read_rules(mut ctx, gpos, rows)
+    let expected = plan.kern_relation()
+    check_relation(mut ctx, "adjacent", read.adjacent, expected)
+    check_relation(mut ctx, "one-zwnj", read.across, expected)
+    let entries: Vec<bool> = Vec.filled(ctx.glyphs.len(), false)
+    let exits: Vec<bool> = Vec.filled(ctx.glyphs.len(), false)
+    for subtable in gpos.subtables {
+        if subtable.kind != .CursivePos { continue }
+        let covered = gpos.glyphs_of(subtable.covered)
+        let anchors = subtable.items.of(gpos.anchors)
+        for at in 0..covered.len() {
+            if anchors[2 * at].held { entries[covered[at]] = true }
+            if anchors[2 * at + 1].held { exits[covered[at]] = true }
+        }
+    }
+    let exiting: Vec<u32> = []
+    for glyph in read.adjusted { if exits[glyph] { exiting.push(glyph) } }
+    if !exiting.is_empty() { ctx.diverge("$stage: the lookup adjusts glyphs with an exit anchor, which could move a join: ${ctx.sorted_names(exiting, 5)}") }
+    let entering: Vec<u32> = []
+    for glyph in read.followers { if glyph != ctx.zwnj && entries[glyph] { entering.push(glyph) } }
+    if !entering.is_empty() { ctx.diverge("$stage: the lookup reads glyphs with an entry anchor after an adjusted glyph, which could move a join: ${ctx.sorted_names(entering, 5)}") }
+    .Some(read)
+}
+
+priv fn KernRead.read_rules(mut k: KernRead, mut ctx: ReadCtx, gpos: OtfLayout, rows: ReadRows) {
+    let stage = "kern"
+    let registered: Vec<u16> = gpos.indices_of_features()
+    let zwnj_slot = ctx.singleton(ctx.zwnj)
+    let values: Vec<Option<Map<u32, i64>>> = []
+    for index in 0..rows.rows.len() {
+        let row = rows.rows[index]
+        let after = row.lookahead.of(rows.slots)
+        let across = after.len() == 2 && after[0] == zwnj_slot
+        if after.len() != 1 && !across {
+            ctx.diverge("$stage: rule $index reads ${ctx.slots_text(after)} after its input, which is neither a following glyph nor uni200C and one")
+            continue
+        }
+        let records = row.records.of(gpos.records)
+        if row.backtrack.len() > 0 || row.input.len() != 1 || records.len() != 1 || records[0].sequence != 0 {
+            ctx.diverge("$stage: rule $index is not one input glyph adjusted by one value lookup with no backtrack")
+            continue
+        }
+        let value_index = records[0].lookup
+        if registered.contains(value_index) { ctx.diverge("$stage: rule $index invokes lookup $value_index, which a feature registers") }
+        let place: u64 = 0
+        while place < k.value_lookups.len() && k.value_lookups[place] != value_index { place += 1 }
+        if place == k.value_lookups.len() {
+            k.value_lookups.push(value_index)
+            values.push(single_values(gpos, value_index.to_u64()))
+        }
+        if values[place].is_none() {
+            ctx.diverge("$stage: rule $index invokes lookup $value_index, which is not a single adjustment of the x-advance")
+            continue
+        }
+        if across { k.across_rules += 1 } else { k.adjacent_rules += 1 }
+        let follows = ctx.sets.get(after[after.len() - 1]).to_vec()
+        push_items(mut k.followers, follows)
+        for lead in ctx.sorted(ctx.sets.get(rows.slots[row.input.from.to_u64()])) {
+            k.adjusted.push(lead)
+            let value: Option<i64> = if values[place] is .Some(held) { held.get_cloned(lead) } else { .None }
+            let .Some(kern) = value else {
+                ctx.diverge("$stage: rule $index adjusts ${ctx.name(lead)}, which its value lookup $value_index does not cover")
+                continue
+            }
+            for follow in follows {
+                let key = glyph_pair(lead, follow)
+                if across {
+                    if k.across.get(key).is_none() { k.across.put(key, kern) }
+                } else {
+                    if k.adjacent.get(key).is_none() { k.adjacent.put(key, kern) }
+                }
+            }
+        }
+    }
+}
+
+/// No copy has a cursive anchor. Answers how many have none.
+pub fn check_anchorless_copies(mut ctx: ReadCtx, gpos: OtfLayout, pairs: [(u32, u32)]) -> u64 {
+    let listed: Vec<u32> = []
+    for pair in pairs { listed.push(pair.1) }
+    let copies = ordered(listed)
+    let anchored: Vec<u32> = []
+    for index in 0..gpos.lookups.len() {
+        for subtable in gpos.subtables_of(index) {
+            if subtable.kind != .CursivePos { continue }
+            let hit: Vec<u32> = []
+            for glyph in gpos.glyphs_of(subtable.covered) { if run_holds(copies, glyph) { hit.push(glyph) } }
+            if hit.is_empty() { continue }
+            push_items(mut anchored, hit)
+            ctx.diverge("isolation: GPOS lookup $index registers cursive anchors on copies ${ctx.sorted_names(hit, 5)}")
+        }
+    }
+    copies.len() - ordered(anchored).len()
+}
+
+/// The lookups of the cursive subtables that cover a glyph, or of those that give it an anchor.
+priv fn cursive_lookups(gpos: OtfLayout, glyph: u32, anchored: bool) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for index in 0..gpos.lookups.len() {
+        for subtable in gpos.subtables_of(index) {
+            if subtable.kind != .CursivePos { continue }
+            let covered = gpos.glyphs_of(subtable.covered)
+            // The coverage's own order, which is not always the glyphs'.
+            let at: u64 = 0
+            while at < covered.len() && covered[at] != glyph { at += 1 }
+            if at == covered.len() { continue }
+            let anchors = subtable.items.of(gpos.anchors)
+            if !anchored || anchors[2 * at].held || anchors[2 * at + 1].held { out.push(index.to_i64()) }
+        }
+    }
+    out
+}
+
+/// A cosmetic copy and the glyph it redraws are unjoined and covered by the same cursive lookups. Answers how many copies were looked at.
+pub fn check_cosmetic_registrations(mut ctx: ReadCtx, gpos: OtfLayout, plan: ReadPlan) -> u64 {
+    let stage = "cosmetic"
+    let every: Vec<(u32, u32)> = []
+    for held in plan.cosmetic_lines { push_items(mut every, held.pairs) }
+    let pairs = keep_last(every)
+    pairs.sort_by() { a, b => ctx.ranks[a.0].cmp(ctx.ranks[b.0]) }
+    for pair in pairs {
+        for glyph in [pair.0, pair.1] {
+            let anchored = cursive_lookups(gpos, glyph, true)
+            if !anchored.is_empty() { ctx.diverge("$stage: GPOS lookups ${repr_ints(anchored)} give ${ctx.name(glyph)} a cursive anchor, so it is not an unjoined glyph") }
+        }
+        let source = cursive_lookups(gpos, pair.0, false)
+        let copy = cursive_lookups(gpos, pair.1, false)
+        if copy != source { ctx.diverge("$stage: ${ctx.name(pair.1)} is covered by cursive lookups ${repr_ints(copy)} but ${ctx.name(pair.0)} by ${repr_ints(source)}") }
+    }
+    pairs.len()
+}
+
+/// Whether each glyph of the font is a rune's: a `qs` glyph, a boundary glyph, or one of the namer dot pair.
+priv fn rune_owned(ctx: ReadCtx, plan: ReadPlan) -> Vec<bool> {
+    let dots: Vec<str> = []
+    if plan.namer_dot is .Some(namer) {
+        dots.push(ctx.name(namer.dot).to_owned())
+        dots.push(ctx.name(namer.lowered).to_owned())
+    } else {
+        for name in NAMER_DOT_GLYPHS { dots.push(name.clone()) }
+    }
+    let owned: Vec<bool> = Vec.with_capacity(ctx.glyphs.order)
+    for glyph in 0..ctx.glyphs.order {
+        let name = ctx.name(list_place(glyph))
+        let own = name.starts_with("qs") || dots.contains(name)
+        for boundary in READ_BOUNDARY_GLYPHS { if name == boundary { own = true } }
+        owned.push(own)
+    }
+    owned
+}
+
+priv fn owned_of(owned: [bool], glyphs: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for glyph in glyphs { if owned[glyph] { out.push(glyph) } }
+    out
+}
+
+/// Whether each lookup is reached from some lookups, directly or through contextual rules.
+priv fn reached_lookups(table: OtfLayout, roots: [u16]) -> Vec<bool> {
+    let seen: Vec<bool> = Vec.filled(table.lookups.len(), false)
+    let queue = roots.to_vec()
+    while !queue.is_empty() {
+        let index = queue[queue.len() - 1].to_u64()
+        queue.truncate(queue.len() - 1)
+        if index >= seen.len() { continue }
+        if seen[index] { continue }
+        seen[index] = true
+        table.push_invoked(index, mut queue)
+    }
+    seen
+}
+
+/// The first five of some lookups.
+priv fn first_lookups(lookups: [i64]) -> str { repr_ints(lookups[0..std.num.min(lookups.len(), 5)]) }
+
+/// The lookups that the foreign roots reach and the plan's do not. No lookup is reached by both or by neither, and none of the foreign ones comes after one of the plan's.
+priv fn foreign_lookups(mut ctx: ReadCtx, table: OtfLayout, planned_roots: [u16], foreign_roots: [u16], label: str) -> Vec<u64> {
+    let planned = reached_lookups(table, planned_roots)
+    let foreign = reached_lookups(table, foreign_roots)
+    let shared: Vec<i64> = []
+    let orphans: Vec<i64> = []
+    let out: Vec<u64> = []
+    let first_planned: Option<u64> = .None
+    let last_foreign: Option<u64> = .None
+    for index in 0..planned.len() {
+        if planned[index] && foreign[index] { shared.push(index.to_i64()) }
+        if !planned[index] && !foreign[index] { orphans.push(index.to_i64()) }
+        if planned[index] && first_planned.is_none() { first_planned = .Some(index) }
+        if foreign[index] { last_foreign = .Some(index) }
+        if foreign[index] && !planned[index] { out.push(index) }
+    }
+    if !shared.is_empty() { ctx.diverge("foreign lookups: $label lookups ${first_lookups(shared)} are reached by both a planned and a foreign feature") }
+    if !orphans.is_empty() { ctx.diverge("foreign lookups: $label lookups ${first_lookups(orphans)} are reached by no feature") }
+    if first_planned is .Some(first) { if last_foreign is .Some(last) { if last > first { ctx.diverge("lookup order: $label foreign lookup $last is defined after the plan's lookup $first, so the Latin features no longer come first") } } }
+    out
+}
+
+/// The glyphs a lookup of single adjustments moves, or none unless every subtable is one.
+priv fn single_movers(table: OtfLayout, lookup: u64) -> Option<Vec<u32>> {
+    if lookup >= table.lookups.len() { return .None }
+    let moved: Vec<u32> = []
+    for subtable in table.subtables_of(lookup) {
+        if subtable.kind != .SinglePos { return .None }
+        let covered = table.glyphs_of(subtable.covered)
+        let values = subtable.items.of(table.values)
+        for at in 0..covered.len() { if values[if subtable.format == 1 { 0 } else { at }].moves() { moved.push(covered[at]) } }
+    }
+    .Some(ordered(moved))
+}
+
+/// The first pair of rune-owned glyphs that a pair adjustment moves, each the first of its side in name order.
+priv fn owned_pair(mut ctx: ReadCtx, table: OtfLayout, subtable: OtfSubtable, owned: [bool]) -> Option<(u32, u32)> {
+    let covered = table.glyphs_of(subtable.covered)
+    if subtable.format == 1 {
+        let sets = subtable.items.of(table.runs)
+        for at in 0..covered.len() {
+            if !owned[covered[at]] { continue }
+            let seconds: Vec<u32> = []
+            for pair in sets[at].of(table.pairs) { if (pair.one.moves() || pair.two.moves()) && owned[pair.second] { seconds.push(pair.second) } }
+            if !seconds.is_empty() { return .Some((covered[at], ctx.sorted(seconds)[0])) }
+        }
+        return .None
+    }
+    let whole = ctx.sets.set_of(covered)
+    let all = ctx.all
+    let firsts = class_sets(mut ctx, table.pool, subtable.input, .Some(whole))
+    let seconds = class_sets(mut ctx, table.pool, subtable.lookahead, .Some(all))
+    for pair in subtable.items.of(table.class_pairs) {
+        let one = pair.first.to_u64()
+        let two = pair.second.to_u64()
+        if one >= firsts.len() || two >= seconds.len() || firsts[one] == NO_SET || seconds[two] == NO_SET { continue }
+        let lead = ctx.sorted(owned_of(owned, run_shared(ctx.sets.get(firsts[one]), ctx.sets.get(whole))))
+        let follow = ctx.sorted(owned_of(owned, ctx.sets.get(seconds[two])))
+        if !lead.is_empty() && !follow.is_empty() { return .Some((lead[0], follow[0])) }
+    }
+    .None
+}
+
+/// No foreign GPOS lookup moves a pair of two rune-owned glyphs. `space` and the ZWNJ count, since they stand between runes as well as between Latin letters.
+priv fn check_foreign_gpos(mut ctx: ReadCtx, gpos: OtfLayout, move roots: Vec<u16>, owned: [bool]) fails { BuildError } {
+    let stage = "foreign lookups"
+    roots.sort()
+    roots.dedup()
+    for root in roots {
+        let index = root.to_u64()
+        if index >= gpos.lookups.len() { fail build_failure("a GPOS feature registers lookup $index, which the lookup list does not hold") }
+        for subtable in gpos.subtables_of(index) {
+            match subtable.kind {
+                .SinglePos => {
+                    let hit = owned_of(owned, single_movers(gpos, index) ?? [])
+                    if !hit.is_empty() { ctx.diverge("$stage: GPOS lookup $index moves rune-owned glyphs ${ctx.sorted_names(hit, 5)} before any glyph") }
+                    break
+                },
+                .PairPos => {
+                    if owned_pair(mut ctx, gpos, subtable, owned) is .Some(pair) { ctx.diverge("$stage: GPOS lookup $index kerns rune-owned pairs such as ${ctx.name(pair.0)}|${ctx.name(pair.1)}, which only the plan's kern lookup may: Quikscript text holds both glyphs, so a Latin kern rule of glyph_data/ that takes in the two respaces it; leave one of them out of the rule (`except_left` and `except_right` do)") }
+                },
+                .MarkBasePos | .MarkLigPos | .MarkMarkPos => {
+                    let marks = owned_of(owned, gpos.glyphs_of(subtable.covered))
+                    let bases = owned_of(owned, gpos.glyphs_of(subtable.bases))
+                    if !marks.is_empty() && !bases.is_empty() { ctx.diverge("$stage: GPOS lookup $index attaches rune-owned marks ${ctx.sorted_names(marks, 5)} to rune-owned glyphs ${ctx.sorted_names(bases, 5)}") }
+                },
+                .CursivePos => {
+                    let hit = owned_of(owned, gpos.glyphs_of(subtable.covered))
+                    if !hit.is_empty() { ctx.diverge("$stage: GPOS lookup $index gives rune-owned glyphs ${ctx.sorted_names(hit, 5)} cursive anchors") }
+                },
+                .ContextPos | .ChainPos => {
+                    check_foreign_rules(mut ctx, gpos, index, owned)
+                    break
+                },
+                _ => ctx.diverge("$stage: GPOS lookup $index subtable is ${subtable.kind_name()}, which read-back does not check"),
+            }
+        }
+    }
+}
+
+/// No rule of a foreign contextual lookup moves a rune-owned glyph before another.
+priv fn check_foreign_rules(mut ctx: ReadCtx, gpos: OtfLayout, index: u64, owned: [bool]) {
+    let stage = "foreign lookups"
+    let read = chain_rows(mut ctx, gpos, index)
+    for problem in read.problems { ctx.diverge("$stage: GPOS lookup $index $problem") }
+    for at in 0..read.rows.len() {
+        let row = read.rows[at]
+        let input = row.input.of(read.slots)
+        let lookahead = row.lookahead.of(read.slots)
+        for record in row.records.of(gpos.records) {
+            let .Some(movers) = single_movers(gpos, record.lookup.to_u64()) else {
+                ctx.diverge("$stage: GPOS lookup $index rule $at invokes lookup ${record.lookup}, which is not a single adjustment")
+                continue
+            }
+            let sequence = record.sequence.to_u64()
+            if sequence >= input.len() { continue }
+            let moved = owned_of(owned, run_shared(ctx.sets.get(input[sequence]), movers))
+            let next = if sequence + 1 < input.len() { input[sequence + 1] } else if lookahead.is_empty() { ctx.all } else { lookahead[0] }
+            let after = owned_of(owned, ctx.sets.get(next))
+            if !moved.is_empty() && !after.is_empty() { ctx.diverge("$stage: GPOS lookup $index rule $at moves rune-owned glyphs ${ctx.sorted_names(moved, 5)} before rune-owned glyphs ${ctx.sorted_names(after, 5)}") }
+        }
+    }
+}
+
+/// The lookups that no rune plans leave the runes' glyphs alone.
+pub fn check_foreign(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, mut checked: ReadChecked) fails { BuildError } {
+    let owned = rune_owned(ctx, plan)
+    let pen = report_pen(2)
+    pen.begin_map()
+    if font.has_gsub {
+        let gsub = font.gsub
+        let indices = ReadIndices.of(gsub)
+        let planned: Vec<u16> = []
+        for tag in plan_gsub_tags(plan) { push_items(mut planned, indices.get(tag)) }
+        let foreign: Vec<u16> = []
+        for tag in FOREIGN_GSUB_FEATURES { push_items(mut foreign, indices.get(tag)) }
+        let apart = foreign_lookups(mut ctx, gsub, planned, foreign, "GSUB")
+        for index in apart {
+            for subtable in gsub.subtables_of(index) {
+                let hit = owned_of(owned, substituted_glyphs(gsub, subtable))
+                if !hit.is_empty() { ctx.diverge("foreign lookups: GSUB lookup $index substitutes rune-owned glyphs ${ctx.sorted_names(hit, 5)}, which only the plan's lookups may") }
+            }
+        }
+        pen.key("gsub_lookups")
+        pen.count(apart.len())
+        for tag in FOREIGN_GSUB_FEATURES {
+            if !indices.has(tag) { continue }
+            pen.key(tag)
+            pen.count(indices.get(tag).len())
+        }
+    }
+    if font.has_gpos {
+        let gpos = font.gpos
+        let indices = ReadIndices.of(gpos)
+        let kern = kern_lookups(mut ctx, gpos, plan, true)
+        let planned = indices.get("curs").to_vec()
+        push_items(mut planned, kern.planned)
+        let foreign = kern.latin.clone()
+        for tag in FOREIGN_GPOS_FEATURES { if tag != "kern" { push_items(mut foreign, indices.get(tag)) } }
+        let apart = foreign_lookups(mut ctx, gpos, planned, foreign, "GPOS")
+        check_foreign_gpos(mut ctx, gpos, move foreign, owned)?
+        pen.key("gpos_lookups")
+        pen.count(apart.len())
+        pen.key("kern")
+        pen.count(kern.latin.len())
+        for tag in FOREIGN_GPOS_FEATURES {
+            if tag == "kern" || !indices.has(tag) { continue }
+            pen.key(tag)
+            pen.count(indices.get(tag).len())
+        }
+    }
+    pen.end_map()
+    checked.written("foreign_lookups", mut pen)
+}
+
+/// A variation selector and the glyph it gives each base character.
+pub struct ReadVariation {
+    pub selector: i64,
+    pub bases: Vec<(i64, u32)>,
+}
+
+/// `repr` of the mapping of selectors to mappings of base characters to glyph names.
+priv fn repr_variations(ctx: ReadCtx, held: [ReadVariation]) -> str {
+    let out = "{"
+    for at in 0..held.len() {
+        if at > 0 { out.push(", ") }
+        out.push("${held[at].selector}: ")
+        out.push("{")
+        let bases = held[at].bases
+        for place in 0..bases.len() {
+            if place > 0 { out.push(", ") }
+            out.push("${bases[place].0}: ${repr_text(ctx.name(bases[place].1))}")
+        }
+        out.push("}")
+    }
+    out.push("}")
+    out
+}
+
+/// Whether two mappings of selectors hold the same, in whatever order. Neither holds a key twice.
+priv fn same_variations(one: [ReadVariation], other: [ReadVariation]) -> bool {
+    if one.len() != other.len() { return false }
+    for held in one {
+        let found = false
+        for beside in other {
+            if beside.selector != held.selector { continue }
+            found = beside.bases.len() == held.bases.len()
+            for base in held.bases { if !beside.bases.contains(base) { found = false } }
+        }
+        if !found { return false }
+    }
+    true
+}
+
+/// A mapping's pairs with a key given twice at its first place with its last value.
+priv fn last_bases(bases: [(i64, u32)]) -> Vec<(i64, u32)> {
+    let places: Map<i64, u64> = Map.new()
+    let kept: Vec<(i64, u32)> = []
+    for base in bases {
+        if places.get_cloned(base.0) is .Some(at) {
+            kept[at] = base.clone()
+        } else {
+            places.insert(base.0, kept.len())
+            kept.push(base.clone())
+        }
+    }
+    kept
+}
+
+/// The cmap maps the expected variation sequences and no other, holds no default sequence, and none of the glyphs a sequence selects takes part in the plan or has a cursive anchor.
+pub fn check_variation_glyphs(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, expected: [ReadVariation], mut checked: ReadChecked) {
+    let stage = "variation sequences"
+    let got: Vec<ReadVariation> = []
+    for selector in font.cmap.selectors {
+        let bases: Vec<(i64, u32)> = []
+        for sequence in selector.items.of(font.cmap.sequences) { bases.push((sequence.code.to_i64(), sequence.glyph)) }
+        got.push(ReadVariation { selector: selector.code.to_i64(), bases })
+    }
+    let want: Vec<ReadVariation> = []
+    for held in expected {
+        if held.bases.is_empty() { continue }
+        let made = ReadVariation { selector: held.selector, bases: last_bases(held.bases) }
+        let place: Option<u64> = .None
+        for at in 0..want.len() { if want[at].selector == held.selector { place = .Some(at) } }
+        if place is .Some(at) { want[at] = made } else { want.push(made) }
+    }
+    if !same_variations(got, want) { ctx.diverge("$stage: cmap format 14 maps ${repr_variations(ctx, got)}, expected ${repr_variations(ctx, want)}") }
+    for selector in font.cmap.default_selectors {
+        let spans = ""
+        for range in selector.items.of(font.cmap.defaults) {
+            if !spans.is_empty() { spans.push(", ") }
+            spans.push(u_plus(range.0.to_u64()))
+            if range.0 != range.1 { spans.push(" to ${u_plus(range.1.to_u64())}") }
+        }
+        ctx.diverge("$stage: cmap format 14 gives selector ${u_plus(selector.code.to_u64())} default sequences for $spans, where the build writes none")
+    }
+    let sequences: u64 = 0
+    let selected: Vec<u32> = []
+    for held in want {
+        sequences += held.bases.len()
+        for base in held.bases { selected.push(base.1) }
+    }
+    let glyphs = ordered(selected)
+    let missing: Vec<u32> = []
+    for glyph in glyphs { if !ctx.holds(glyph) { missing.push(glyph) } }
+    if !missing.is_empty() { ctx.diverge("$stage: the font carries no glyph ${ctx.sorted_names(missing, 5)}") }
+    let planned = planned_glyphs(ctx, plan)
+    let settled: Vec<u32> = []
+    for glyph in glyphs { if planned[glyph] { settled.push(glyph) } }
+    if !settled.is_empty() { ctx.diverge("$stage: the plan's settlement, formation or substitutions name ${ctx.sorted_names(settled, 5)}") }
+    if font.has_gpos {
+        let anchored: Vec<u32> = []
+        for glyph in glyphs { if !cursive_lookups(font.gpos, glyph, false).is_empty() { anchored.push(glyph) } }
+        if !anchored.is_empty() { ctx.diverge("$stage: cursive lookups cover ${ctx.sorted_names(anchored, 5)}") }
+    }
+    let pen = report_pen(2)
+    pen.begin_map()
+    pen.key("sequences")
+    pen.count(sequences)
+    pen.key("glyphs")
+    pen.count(glyphs.len())
+    pen.end_map()
+    checked.written("variation_sequences", mut pen)
+}
+
+/// Whether each glyph is named by a rule or a substitution of the plan.
+priv fn planned_glyphs(ctx: ReadCtx, plan: ReadPlan) -> Vec<bool> {
+    let named: Vec<bool> = Vec.filled(ctx.glyphs.len(), false)
+    let sets: Vec<bool> = Vec.filled(ctx.sets.len(), false)
+    for rule in plan.settle_rules {
+        named[rule.input] = true
+        named[rule.outcome] = true
+        sets[rule.backtrack] = true
+        for slot in rule.lookahead.of(plan.items) { sets[slot] = true }
+    }
+    for row in plan.guarded {
+        for glyph in row.sequence.of(plan.items) { named[glyph] = true }
+        for slot in row.lookahead.of(plan.items) { sets[slot] = true }
+        if row.ligature != NO_GLYPH { named[row.ligature] = true }
+    }
+    for row in plan.plain {
+        for glyph in row.sequence.of(plan.items) { named[glyph] = true }
+        named[row.ligature] = true
+    }
+    for set in 0..sets.len() { if sets[set] { for glyph in ctx.sets.get(list_place(set)) { named[glyph] = true } } }
+    for held in plan.marker_lines { name_pairs(mut named, held.pairs) }
+    for held in plan.cosmetic_lines { name_pairs(mut named, held.pairs) }
+    name_pairs(mut named, plan.ss10_input)
+    name_pairs(mut named, plan.locked_glyphs)
+    named
+}
+
+priv fn name_pairs(mut named: Vec<bool>, pairs: [(u32, u32)]) {
+    for pair in pairs {
+        named[pair.0] = true
+        named[pair.1] = true
+    }
+}

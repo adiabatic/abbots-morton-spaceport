@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_right_chain_three_hops_accepted",
+ "omissions": false
+}

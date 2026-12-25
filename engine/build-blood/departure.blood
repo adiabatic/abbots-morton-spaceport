@@ -1,0 +1,397 @@
+// Departure Mono as Mono takes it: its glyphs sampled onto the pixel grid, its code points, and its GDEF, GSUB and GPOS with every glyph id of Departure Mono's glyph order replaced by the id of the glyph of the same name in Mono's.
+//
+// A glyph is sampled over the seven cells of its advance: a cell is filled when its center lies inside an odd number of contours, and the four points a quarter pixel in from its corners must agree with the center, or the glyph is off the grid and refused. A curve is passed over.
+//
+// `departure_form.blood` reads each layout table glyph by glyph and refuses what the remap does not handle, and `departure_remap.blood` makes the table Mono gets. What is written is read back glyph by glyph and refused unless it holds what the source holds. That holds the source to what the remap needs, and not to every rule of the format.
+//
+// A stylistic set's parameters name the label an app shows for the set by the ID of a record in the font's `name` table, so Mono takes those labels too, under the same IDs. A label Departure Mono has no US English Windows name for is refused here, and an ID that Mono's own names take is refused as the `name` table is written.
+namespace ams_build
+
+/// The width of Departure Mono's glyphs, and of Mono's, in pixels.
+pub const DEPARTURE_CELLS: i64 = 7
+/// A pixel of Departure Mono's grid in font units.
+pub const DEPARTURE_PIXEL: i64 = 50
+
+/// One glyph Mono takes: its name in Mono, its pixels as rows top first, none for a glyph that draws nothing, the pixels its bottom row stands above the baseline, and whether it is a combining mark.
+pub struct DepartureGlyph { pub name: str, pub rows: Vec<str>, pub y_offset: i64, pub is_mark: bool }
+
+/// A glyph's name in Mono and the code point Departure Mono's cmap maps to it.
+pub struct DepartureCodepoint { pub name: str, pub codepoint: u32 }
+
+/// Departure Mono, read: the glyphs Mono takes from it in its glyph order, and the code points its cmap gives them.
+pub struct Departure {
+    pub glyphs: Vec<DepartureGlyph>,
+    pub codepoints: Vec<DepartureCodepoint>,
+}
+
+/// Departure Mono's file and its glyph names in glyph order, which its layout tables are read with.
+pub struct DepartureFile { pub font: ams_sweep.FontFile, pub names: Vec<str> }
+
+/// The contours a glyph draws, each the points of its moves and lines in order.
+pub struct DepartureContours {
+    pub xs: Vec<f64>,
+    pub ys: Vec<f64>,
+    /// Where each contour's points end.
+    pub ends: Vec<u64>,
+}
+
+/// The contours of a drawing.
+priv fn departure_contours(drawing: ams_sweep.GlyphDrawing) -> DepartureContours {
+    let out = DepartureContours { xs: [], ys: [], ends: [] }
+    let at: u64 = 0
+    for op in drawing.ops {
+        if op == ams_sweep.DRAW_MOVE || op == ams_sweep.DRAW_CLOSE { out.end_contour() }
+        if op == ams_sweep.DRAW_MOVE || op == ams_sweep.DRAW_LINE {
+            out.xs.push(drawing.points[at].to_f64() / 65536.0)
+            out.ys.push(drawing.points[at + 1].to_f64() / 65536.0)
+        }
+        at += ams_sweep.draw_numbers(op)
+    }
+    out
+}
+
+/// Ends the contour being drawn, when it has a point.
+pub fn DepartureContours.end_contour(mut contours: DepartureContours) {
+    let ended = if contours.ends.is_empty() { 0 } else { contours.ends[contours.ends.len() - 1] }
+    if contours.xs.len() > ended { contours.ends.push(contours.xs.len()) }
+}
+
+/// Whether a point lies inside an odd number of contours: whether a ray from it crosses their edges an odd number of times.
+priv fn DepartureContours.inks(contours: DepartureContours, x: i64, y: i64) -> bool {
+    let at_x = x.to_f64()
+    let at_y = y.to_f64()
+    let odd = false
+    let start: u64 = 0
+    for end in contours.ends {
+        let last = end - 1
+        for i in start..end {
+            let xi = contours.xs[i]
+            let yi = contours.ys[i]
+            let xj = contours.xs[last]
+            let yj = contours.ys[last]
+            if (yi > at_y) != (yj > at_y) && at_x < (xj - xi) * (at_y - yi) / (yj - yi) + xi { odd = !odd }
+            last = i
+        }
+        start = end
+    }
+    odd
+}
+
+priv fn departure_bool(value: bool) -> str { if value { "True" } else { "False" } }
+
+/// Samples a glyph on the grid of a pixel's units: its rows, top first, and the row its bottom one stands on.
+pub fn departure_sample(name: str, contours: DepartureContours, pixel: i64) -> (Vec<str>, i64) fails { BuildError } {
+    let none: Vec<str> = []
+    if contours.ends.is_empty() { return (none, 0) }
+    let width = DEPARTURE_CELLS * DEPARTURE_PIXEL
+    let low = contours.ys[0]
+    let high = low
+    for at in 0..contours.ends[contours.ends.len() - 1] {
+        let x = contours.xs[at]
+        if x < -1.0 || x > width.to_f64() + 1.0 { fail build_failure("$name: contour point x=${plain_number(x)} falls outside the $DEPARTURE_CELLS-cell width [0, $width]") }
+        low = std.num.min(low, contours.ys[at])
+        high = std.num.max(high, contours.ys[at])
+    }
+    let first = (low / pixel.to_f64()).floor().to_i64() - 1
+    let last = (high / pixel.to_f64()).floor().to_i64() + 1
+    let inset = pixel / 4
+    let rows: Vec<str> = []
+    let bottom: Option<i64> = .None
+    let filled_rows: u64 = 0
+    for k in first..=last {
+        let y = k * pixel + pixel / 2
+        let row = ""
+        let inked = false
+        for column in 0..DEPARTURE_CELLS {
+            let x = column * pixel + pixel / 2
+            let center = contours.inks(x, y)
+            let corners = [contours.inks(x - inset, y - inset), contours.inks(x + inset, y - inset), contours.inks(x - inset, y + inset), contours.inks(x + inset, y + inset)]
+            if corners[0] != center || corners[1] != center || corners[2] != center || corners[3] != center {
+                fail build_failure("$name: cell (col=$column, k=$k) is not grid-aligned; center=${departure_bool(center)}, corners=[${departure_bool(corners[0])}, ${departure_bool(corners[1])}, ${departure_bool(corners[2])}, ${departure_bool(corners[3])}]")
+            }
+            row.push(if center { "#" } else { " " })
+            inked = inked || center
+        }
+        if inked && bottom.is_none() { bottom = .Some(k) }
+        if bottom.is_none() { continue }
+        rows.push(row)
+        if inked { filled_rows = rows.len() }
+    }
+    rows.truncate(filled_rows)
+    rows.reverse()
+    (rows, bottom ?? 0)
+}
+
+/// Reads Departure Mono for a font whose pixels are `pixel` units, which must be its own.
+pub fn read_departure(path: str, pixel: i64) -> (Departure, DepartureFile) needs { std.sys.Fs } fails { BuildError } {
+    if pixel != DEPARTURE_PIXEL { fail build_failure("`metadata.pixel_size` is $pixel, and Mono bundles Departure Mono's glyphs and layout, which are drawn on a grid of $DEPARTURE_PIXEL units") }
+    let font = read_font(path)?
+    let place = "$path: "
+    departure_of(move font, mut place) catch { BuildError { message } => fail build_failure("$place$message") }
+}
+
+/// Reads Departure Mono from its file. `place` begins a refusal's line, and is emptied for the drawing of a glyph, which is told by the glyph's name alone.
+priv fn departure_of(move font: ams_sweep.FontFile, mut place: str) -> (Departure, DepartureFile) fails { BuildError } {
+    let names = font_glyph_names(font)?
+    let marks: Vec<bool> = Vec.filled(names.len(), false)
+    if declared_table(font, "GDEF")? is .Some(span) { departure_marks(font.data.view_of()[span.start..span.end], mut marks) catch { BuildError { message } => fail build_failure("GDEF: $message") } }
+    let (outlines, from, to) = font.first_font() catch { ams_sweep.FontFault { message } => fail build_failure("CFF: ${cff_fault_name(message)}") }
+    font.first_private(mut outlines, from, to) catch { ams_sweep.FontFault { message } => fail build_failure("CFF: ${cff_fault_name(message)}") }
+    let subrs = false
+    let reader = ams_sweep.CharstringReader.new()
+    let drawing = ams_sweep.GlyphDrawing.new()
+    let glyphs: Vec<DepartureGlyph> = Vec.with_capacity(names.len())
+    for glyph in 0..names.len() {
+        if names[glyph] == ".notdef" { continue }
+        if !subrs { font.first_subrs(mut outlines) catch { ams_sweep.FontFault { message } => fail build_failure("CFF: glyph ${names[glyph]}: ${cff_fault_name(message)}") } }
+        subrs = true
+        reader.draw(font, outlines, glyph, mut drawing) catch { ams_sweep.FontFault { message } => fail build_failure("CFF: glyph ${names[glyph]}: ${cff_fault_name(message)}") }
+        let sampled = departure_sample(names[glyph], departure_contours(drawing), DEPARTURE_PIXEL) catch {
+            BuildError { message } => {
+                place = ""
+                fail build_failure(message)
+            },
+        }
+        let (rows, y_offset) = sampled
+        glyphs.push(DepartureGlyph { name: names[glyph].clone(), rows, y_offset, is_mark: marks[glyph] })
+    }
+    let codepoints = departure_codepoints(font, names)?
+    (Departure { glyphs, codepoints }, DepartureFile { font, names })
+}
+
+/// Sets the glyphs a GDEF classes as marks.
+priv fn departure_marks(data: [u8], mut marks: Vec<bool>) fails { BuildError } {
+    departure_need(data, 0, 12)?
+    // A 32-bit offset of version 1.4 comes before the 16-bit one.
+    let offset = if departure_word(data, 0) == 1 && departure_word(data, 2) >= 4 { (departure_word(data, 18) << 16) | departure_word(data, 20) } else { 0 }
+    if offset == 0 { offset = departure_word(data, 4) }
+    if offset == 0 { return }
+    let glyphs: Vec<u32> = []
+    let classes: Vec<u32> = []
+    departure_need(data, offset, 2)?
+    if !departure_read_classes(data, offset, mut glyphs, mut classes)? { return }
+    for at in 0..glyphs.len() { if classes[at] == 3 && glyphs[at].to_u64() < marks.len() { marks[glyphs[at]] = true } }
+}
+
+/// The platform and encoding of the character maps in the order one is preferred to the next.
+priv const DEPARTURE_CMAPS: [(u64, u64); 8] = [(3, 10), (0, 6), (0, 4), (3, 1), (0, 3), (0, 2), (0, 1), (0, 0)]
+
+/// The code point of each glyph the preferred character map maps, the highest of several, in the order of each glyph's lowest.
+priv fn departure_codepoints(font: ams_sweep.FontFile, names: [str]) -> Vec<DepartureCodepoint> fails { BuildError } {
+    let cmap = font.cmap() catch { ams_sweep.FontFault { message } => fail build_failure(message) }
+    let records = font.cmap_records(cmap)
+    let best: Option<ams_sweep.CmapRecord> = .None
+    for wanted in DEPARTURE_CMAPS {
+        for record in records { if best.is_none() && record.platform == wanted.0 && record.encoding == wanted.1 { best = .Some(record) } }
+    }
+    let out: Vec<DepartureCodepoint> = []
+    let .Some(record) = best else { return out }
+    let map = font.cmap_subtable(cmap, record) catch { ams_sweep.FontFault { message } => fail build_failure("cmap: $message") }
+    // Each code point above its glyph, so that they sort by code point; of two pairs for one code point the later counts.
+    let pairs = departure_cmap_pairs(font.data, map, names.len())?
+    let ordered = true
+    for at in 1..pairs.len() { ordered = ordered && pairs[at - 1] >> 32 < pairs[at] >> 32 }
+    if !ordered { pairs.sort_by() { a, b => (a >> 32).cmp(b >> 32) } }
+    let place: Vec<u32> = Vec.filled(names.len(), 0)
+    for at in 0..pairs.len() {
+        if at + 1 < pairs.len() && pairs[at + 1] >> 32 == pairs[at] >> 32 { continue }
+        let glyph = pairs[at] & 0xFFFFFFFF
+        let codepoint = (pairs[at] >> 32).to_u32()
+        if place[glyph] == 0 {
+            out.push(DepartureCodepoint { name: names[glyph].clone(), codepoint })
+            place[glyph] = out.len().to_u32()
+        } else { out[place[glyph] - 1].codepoint = codepoint }
+    }
+    out
+}
+
+/// Appends a code point above its glyph. A glyph that is not below `count` is refused.
+@inline
+priv fn departure_pair(mut out: Vec<u64>, codepoint: u64, glyph: u64, count: u64) fails { BuildError } {
+    if glyph >= count { fail build_failure("cmap maps ${font_data_codepoint(codepoint.to_u32())} to no glyph") }
+    out.push((codepoint << 32) | glyph)
+}
+
+/// Every pair of a character map in the map's order, the code point above the glyph. A format 4 segment and a group of format 12 or 13 start where the one before ends at the least, and a map of another format has no pair. A pair whose glyph is not below `count` is refused as it is met, so that a damaged group is not followed to its end.
+@overflow(wrap)
+priv fn departure_cmap_pairs(data: [u8], map: ams_sweep.CmapSubtable, count: u64) -> Vec<u64> fails { BuildError } {
+    let out: Vec<u64> = []
+    let start = map.span.start
+    if map.format == 0 {
+        for code in 0..256 { departure_pair(mut out, code, data[start + 6 + code].to_u64(), count)? }
+    } else if map.format == 6 {
+        let first = ams_sweep.be16(data, start + 6)
+        for i in 0..map.span.items(start + 10, ams_sweep.be16(data, start + 8), 2) { departure_pair(mut out, first + i, ams_sweep.be16(data, start + 10 + 2 * i), count)? }
+    } else if map.format == 10 {
+        let first = ams_sweep.be32(data, start + 12)
+        for i in 0..map.span.items(start + 20, ams_sweep.be32(data, start + 16), 2) { departure_pair(mut out, (first + i) & 0xFFFFFFFF, ams_sweep.be16(data, start + 20 + 2 * i), count)? }
+    } else if map.format == 12 || map.format == 13 {
+        let reached: u64 = 0
+        for i in 0..map.span.items(start + 16, ams_sweep.be32(data, start + 12), 12) {
+            let group = start + 16 + 12 * i
+            let first = ams_sweep.be32(data, group)
+            let glyph = ams_sweep.be32(data, group + 8)
+            // As in read-fonts, a group of format 12 ends before it reaches the glyph 0xFFFFFFFF.
+            let last = ams_sweep.be32(data, group + 4) + 1
+            if map.format == 12 { last = std.num.min(last, first + 0xFFFFFFFF - glyph) }
+            let end = std.num.max(last, reached)
+            for code in std.num.max(first, reached)..end { departure_pair(mut out, code, if map.format == 13 { glyph } else { (glyph + code - first) & 0xFFFFFFFF }, count)? }
+            reached = end
+        }
+    } else if map.format == 4 {
+        let segments = ams_sweep.be16(data, start + 6) / 2
+        let ends = start + 14
+        let starts = ends + 2 * segments + 2
+        let deltas = starts + 2 * segments
+        let offsets = deltas + 2 * segments
+        let glyphs = offsets + 2 * segments
+        if map.span.items(ends, segments, 2) == 0 || map.span.items(starts, segments, 2) == 0 { return out }
+        let reads = map.span.items(deltas, segments, 2) > 0 && map.span.items(offsets, segments, 2) > 0
+        let glyph_count = if glyphs < map.span.end { (map.span.end - glyphs) / 2 } else { 0 }
+        let reached: u64 = 0
+        for i in 0..segments {
+            let first = ams_sweep.be16(data, starts + 2 * i)
+            let end = std.num.max(ams_sweep.be16(data, ends + 2 * i) + 1, reached)
+            for code in std.num.max(first, reached)..end {
+                if !reads { continue }
+                let delta = ams_sweep.be16(data, deltas + 2 * i)
+                let offset = ams_sweep.be16(data, offsets + 2 * i)
+                if offset == 0 {
+                    departure_pair(mut out, code, (code + delta) & 0xFFFF, count)?
+                    continue
+                }
+                // The offset counts from its own place in the list of offsets.
+                let place = offset / 2 + ((code - first) & 0xFFFF) + i
+                if place < segments || place - segments >= glyph_count { continue }
+                let glyph = ams_sweep.be16(data, glyphs + 2 * (place - segments))
+                if glyph != 0 { departure_pair(mut out, code, (glyph + delta) & 0xFFFF, count)? }
+            }
+            reached = end
+        }
+    }
+    out
+}
+
+/// The longest context the lookups of a remapped GSUB read. A mark attachment reads none.
+priv fn departure_context(table: OtTable) -> u16 fails { BuildError } {
+    let longest: u64 = 0
+    for subtable in table.subtables {
+        match subtable {
+            .Ligature { sets, .. } => {
+                for at in sets.start()..sets.end() {
+                    let set = table.runs[at]
+                    for place in set.start()..set.end() { longest = std.num.max(longest, table.ligatures[place].components.len.to_u64() + 1) }
+                }
+            },
+            .ChainGlyphs { sets, .. } => {
+                for at in sets.start()..sets.end() {
+                    let set = table.runs[at]
+                    if set.is_none() { continue }
+                    for place in set.start()..set.end() { longest = std.num.max(longest, table.rules[place].input.to_u64() + 1 + table.rules[place].lookahead.to_u64()) }
+                }
+            },
+            .ChainCoverages { input, lookahead, .. } => { longest = std.num.max(longest, input.len.to_u64() + lookahead.len.to_u64()) },
+            _ => { longest = std.num.max(longest, 1) },
+        }
+    }
+    if longest > 0xFFFF { fail build_failure("a lookup reads a context of $longest glyphs") }
+    longest.to_u16()
+}
+
+/// The names under the IDs that features' parameters refer to, each as Departure Mono's US English Windows record gives it.
+priv fn departure_labels(font: ams_sweep.FontFile, labeled: [u16]) -> Vec<LayoutName> fails { BuildError } {
+    let out: Vec<LayoutName> = []
+    if labeled.is_empty() { return out }
+    let span = font.table("name", 6) catch { ams_sweep.FontFault { message } => fail build_failure("Departure Mono: name: $message") }
+    let count = span.items(span.start + 6, ams_sweep.be16(font.data, span.start + 2), 12)
+    let storage = span.start + ams_sweep.be16(font.data, span.start + 4)
+    for id in labeled {
+        let found: Option<u64> = .None
+        for at in 0..count {
+            let place = span.start + 6 + 12 * at
+            if found.is_none() && ams_sweep.be16(font.data, place) == 3 && ams_sweep.be16(font.data, place + 2) == 1 && ams_sweep.be16(font.data, place + 4) == 0x409 && ams_sweep.be16(font.data, place + 6) == id.to_u64() { found = .Some(place) }
+        }
+        let .Some(place) = found else { fail build_failure("a feature of Departure Mono is labeled by the name ID $id, and its name table has no US English Windows name under it") }
+        let start = storage + ams_sweep.be16(font.data, place + 10)
+        let end = start + ams_sweep.be16(font.data, place + 8)
+        // A store that starts past the table's end is an empty one, which holds an empty string at its start alone.
+        let empty = storage > span.end && end == storage
+        if end > span.end && !empty { fail build_failure("Departure Mono: name ID $id: An offset was out of bounds") }
+        out.push(LayoutName { id, text: if empty { "" } else { departure_utf16(font.data.view_of()[start..end]) } })
+    }
+    out
+}
+
+/// The text of big-endian UTF-16, a replacement character in place of a surrogate without its other half. A last odd byte is left out.
+priv fn departure_utf16(data: [u8]) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at + 2 <= data.len() {
+        let unit = std.bytes.load_u16_be(data, at).to_u32()
+        at += 2
+        if unit >= 0xD800 && unit < 0xDC00 && at + 2 <= data.len() {
+            let low = std.bytes.load_u16_be(data, at).to_u32()
+            if low >= 0xDC00 && low <= 0xDFFF {
+                at += 2
+                unit = ((unit & 0x3FF) << 10) + (low & 0x3FF) + 0x10000
+            }
+        }
+        out.push_scalar(if unit >= 0xD800 && unit <= 0xDFFF { 0xFFFD } else { unit })
+    }
+    out
+}
+
+/// Departure Mono's GDEF, GSUB and GPOS in Mono's glyph order, `order`, with the `usMaxContext` they give and the names their stylistic sets' parameters refer to.
+pub fn departure_layout(file: DepartureFile, order: Map<str, u16>) -> Layout fails { BuildError } {
+    let remap = DepartureRemap.new(file.names, order)?
+    let ranks = departure_ranks(order)
+    let source_ranks: Vec<u32> = Vec.with_capacity(remap.ids.len())
+    for id in remap.ids { source_ranks.push(ranks[id]) }
+    let layout = Layout.none()
+    let labeled: Vec<u16> = []
+    if departure_source(file.font, "GDEF")? is .Some(span) {
+        let data = file.font.data.view_of()[span.start..span.end]
+        let held = departure_definitions(data, source_ranks) catch { BuildError { message } => fail build_failure("Departure Mono's $message") }
+        let gdef = remap.definitions(data, order.len())?
+        let made = ot_gdef_bytes(gdef) catch { BuildError { message } => fail departure_unwritten("GDEF", message) }
+        let written = std.bytes.Bytes.into_vec(move made)
+        let reading = departure_definitions(written, ranks) catch { BuildError { message } => fail departure_unread("GDEF", message) }
+        if reading != held { fail build_failure("Mono's GDEF does not hold Departure Mono's glyph classes and mark glyph sets") }
+        layout.tables.push(FontTable { tag: "GDEF", data: written })
+    }
+    for tag in ["GSUB", "GPOS"] {
+        let .Some(span) = departure_source(file.font, tag)? else { continue }
+        let data = file.font.data.view_of()[span.start..span.end]
+        let held = read_departure_form(tag, data, source_ranks) catch { BuildError { message } => fail build_failure("Departure Mono's $message") }
+        let table = remap.layout(data, tag)?
+        let made = ot_table_bytes(table) catch { BuildError { message } => fail departure_unwritten(tag, message) }
+        let written = std.bytes.Bytes.into_vec(move made)
+        let reading = read_departure_form(tag, written, ranks) catch { BuildError { message } => fail departure_unread(tag, message) }
+        if reading.first_difference(held) is .Some(part) { fail build_failure("Mono's $tag does not hold what Departure Mono's does: $part differ") }
+        layout.tables.push(FontTable { tag: tag.clone(), data: written })
+        for label in held.labels { labeled.push(label) }
+        if tag == "GSUB" { layout.max_context = departure_context(table)? }
+    }
+    labeled.sort()
+    labeled.dedup()
+    layout.names = departure_labels(file.font, labeled)?
+    layout
+}
+
+priv fn departure_source(font: ams_sweep.FontFile, tag: str) -> Option<ams_sweep.TableSpan> fails { BuildError } {
+    declared_table(font, tag) catch { BuildError { message } => fail build_failure("Departure Mono: $message") }
+}
+
+priv fn departure_unwritten(tag: str, message: str) -> BuildError { build_failure("Mono's $tag does not serialize: ${message.replace("\n", " ")}") }
+
+priv fn departure_unread(tag: str, message: str) -> BuildError { build_failure("the remapped $tag written for Mono does not read back ($message): this is a defect in the remap or in a source structure it does not check") }
+
+/// Where each of Mono's glyphs stands among them sorted by name.
+priv fn departure_ranks(order: Map<str, u16>) -> Vec<u32> {
+    let names: Vec<(str, u16)> = Vec.with_capacity(order.len())
+    for at in 0..order.len() { names.push((order.keys_view()[at].clone(), order.values_view()[at])) }
+    names.sort_by() { a, b => a.0.cmp(b.0) }
+    let ranks: Vec<u32> = Vec.filled(order.len(), 0)
+    for at in 0..names.len() { ranks[names[at].1] = at.to_u32() }
+    ranks
+}

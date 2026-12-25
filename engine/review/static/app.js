@@ -2718,7 +2718,9 @@ async function refreshPreviewFont() {
       dropPreviewFont(`the server answered ${response.status} for the live-kern font`);
       return;
     }
-    const face = new FontFace(`AMS Preview ${(previewFont.serial += 1)}`, await response.arrayBuffer());
+    // Kept here because `face.family` reads back with quotes of its own in Safari and Firefox.
+    const family = `AMS Preview ${(previewFont.serial += 1)}`;
+    const face = new FontFace(family, await response.arrayBuffer());
     await face.load();
     document.fonts.add(face);
     if (previewFont.face) document.fonts.delete(previewFont.face);
@@ -2726,7 +2728,7 @@ async function refreshPreviewFont() {
     previewFont.etag = response.headers.get('ETag');
     const live = response.headers.get('X-AMS-Kern-Values') === 'live';
     previewFont.reason = live ? null : decodeURIComponent(response.headers.get('X-AMS-Kern-Reason') ?? '') || 'the server did not say why';
-    document.getElementById('type-preview-render').style.fontFamily = `"${face.family}", var(--after-font)`;
+    document.getElementById('type-preview-render').style.fontFamily = `"${family}", var(--after-font)`;
     updatePreviewHint();
   } catch (error) {
     dropPreviewFont(`the live-kern font did not load (${error.message})`);

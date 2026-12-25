@@ -1,0 +1,96 @@
+namespace ams_sweep
+
+test "a modification time rounds as Python reads it" {
+    assert python_second(1733700000999999500) == 1733700001 && python_second(1733700000999999499) == 1733700001
+    assert python_second(1733700000000001500) == 1733700000 && python_second(1733700000999999999) == 1733700001
+    assert python_second(1733700000000000500) == 1733700000 && python_second(1733700000999998000) == 1733700000
+}
+
+test "a path is named relative to the checkout as its caller resolved it" {
+    assert relative_path("new", "/r/new", "/r") == "new" && relative_path("x", "/r/a//b/", "/r/") == "a//b"
+    assert relative_path("/r", "/r", "/r") == "." && relative_path("../x/new", "/x/new", "/r") == "../x/new"
+    assert relative_path("/R/new", "/R/new", "/r") == "/R/new" && relative_path("/rr/new", "/rr/new", "/r") == "/rr/new" && relative_path("/", "/", "/r") == "/"
+}
+
+priv fn put_input(path: str, text: str, second: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(path, text)?
+    let time = std.sys.FileTime.At { value: std.time.Timestamp { ns: second * 1000000000 } }
+    std.sys.Fs.set_times(path, time, time)?
+}
+
+test "a stamp names the latest input's second and moves with what any input holds" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-corpus")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let inputs: Vec<str> = ["$at/a", "$at/b", "$at/gone"]
+        let none = try generated_at(["$at/gone"], [])
+        assert none is .Err(error) && error.message == "none of the corpus's inputs exists"
+        put_input("$at/a", "one", 1733700000)?
+        put_input("$at/b", "two", 1733600000)?
+        let first = generated_at(inputs, ["code"])?
+        assert first.starts_with("2024-12-08T23:20:00Z-") && first.len() == 29
+        assert generated_at(inputs, ["code"])? == first && generated_at(inputs, ["other"])? != first
+        // An edit that leaves the length and the time as they were.
+        put_input("$at/a", "won", 1733700000)?
+        let edited = generated_at(inputs, ["code"])?
+        assert edited != first && edited[0..20] == first[0..20]
+        put_input("$at/a", "one", 1733700000)?
+        assert generated_at(inputs, ["code"])? == first
+        put_input("$at/b", "three", 1733500000)?
+        let older = generated_at(inputs, ["code"])?
+        assert older != first && older[0..20] == first[0..20]
+        std.sys.Fs.remove("$at/b")?
+        assert generated_at(inputs, ["code"])? != older
+    }
+}
+
+test "a font that moved since the build read it is refused, and the copy stays" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-corpus")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        make_directories("$at/fonts")?
+        std.sys.write_text("$at/fonts/after.otf", "the copy")?
+        std.sys.write_text("$at/moved.otf", "another font")?
+        let font = FontCopy { source: "$at/moved.otf", name: "after.otf", family: "After", named: "moved.otf", digest: "0" }
+        let refused = try copy_font(at, font)
+        assert refused is .Err(error) && error.message == "$at/moved.otf changed between this build's load (0) and its copy (${ams_kernel.sha256_hex("another font")}), so the units would describe a font other than the one shipped beside them; rebuild the corpus"
+        assert std.sys.Fs.read_text("$at/fonts/after.otf")? == "the copy" && !leads_somewhere("$at/fonts/after.otf.partial")
+    }
+}
+
+test "static files are copied but for hidden ones, one that is there already stays, and a page stands in for the app's" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-corpus")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        make_directories("$at/static/sub/.hidden")?
+        make_directories("$at/out")?
+        for name in ["app.js", "sub/style.css", ".secret", "sub/.hidden/x"] { std.sys.write_text("$at/static/$name", name)? }
+        put_input("$at/out/app.js", "app.js", 1000)?
+        copy_static("$at/out", "$at/static")?
+        assert std.sys.Fs.read_text("$at/out/sub/style.css")? == "sub/style.css"
+        assert stat_through("$at/out/app.js")?.modified.ns == 1000000000000
+        assert !leads_somewhere("$at/out/.secret") && !leads_somewhere("$at/out/sub/.hidden")
+        assert std.sys.Fs.read_text("$at/out/index.html")? == FALLBACK_INDEX
+    }
+}
+
+test "a font is copied once, and a copy of other bytes is replaced" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-corpus")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        make_directories("$at/fonts")?
+        let bytes = font_bytes(metric_tables(550))
+        std.sys.Fs.write("$at/new.otf", bytes)?
+        let copy = "$at/fonts/before.otf"
+        put_input(copy, "not a font", 1000)?
+        let font = FontCopy { source: "$at/new.otf", name: "before.otf", family: "Before", named: "new.otf", digest: ams_kernel.sha256_hex(bytes) }
+        assert copy_font(at, font)? == 550 && std.sys.Fs.read(copy)? == bytes
+        let time = std.sys.FileTime.At { value: std.time.Timestamp { ns: 1000000000000 } }
+        std.sys.Fs.set_times(copy, time, time)?
+        assert copy_font(at, font)? == 550 && stat_through(copy)?.modified.ns == 1000000000000
+    }
+}

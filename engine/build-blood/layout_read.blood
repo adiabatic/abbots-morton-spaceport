@@ -1,0 +1,490 @@
+// The reader of the layout tables: a font's bytes into the model (`layout_model.blood`). It keeps what the serializer writes, coverage and class formats, value formats and extension lookups among it, so that a table read and written again has the same parts. A null offset to a coverage or a class definition reads as an empty one. The formats with 24-bit glyph ids, feature variations and item variation stores are refused.
+namespace ams_build
+
+pub fn ot_read_short() -> BuildError { build_failure("An offset was out of bounds") }
+
+/// The 16-bit number at `at`.
+pub fn ot_word(data: [u8], at: u64) -> u16 fails { BuildError } {
+    if at + 2 > data.len() { fail ot_read_short() }
+    std.bytes.load_u16_be(data, at)
+}
+
+pub fn ot_signed(data: [u8], at: u64) -> i16 fails { BuildError } {
+    if at + 2 > data.len() { fail ot_read_short() }
+    std.bytes.load_i16_be(data, at)
+}
+
+pub fn ot_long(data: [u8], at: u64) -> u32 fails { BuildError } {
+    if at + 4 > data.len() { fail ot_read_short() }
+    std.bytes.load_u32_be(data, at)
+}
+
+/// Where the 16-bit offset at `at` of the table at `base` leads, 0 for a null offset.
+priv fn ot_target(data: [u8], base: u64, at: u64) -> u64 fails { BuildError } {
+    let offset = ot_word(data, at)?.to_u64()
+    if offset == 0 { 0 } else { base + offset }
+}
+
+priv fn ot_unknown_format(what: str, format: u16) -> BuildError { build_failure("$what has the unknown format $format") }
+
+/// Appends `count` numbers from `at`, and answers their run.
+pub fn OtPool.read_words(mut pool: OtPool, data: [u8], at: u64, count: u64) -> OtRun fails { BuildError } {
+    if at + 2 * count > data.len() { fail ot_read_short() }
+    let start = pool.words.len()
+    for i in 0..count { pool.words.push(std.bytes.load_u16_be(data, at + 2 * i)) }
+    OtRun.new(start, count)
+}
+
+/// Reads the numbers after the count at `at`.
+pub fn OtPool.read_counted(mut pool: OtPool, data: [u8], at: u64) -> OtRun fails { BuildError } {
+    let count = ot_word(data, at)?.to_u64()
+    pool.read_words(data, at + 2, count)?
+}
+
+/// Reads the Coverage at `at`, and answers its index; `at` 0 is an empty one.
+pub fn OtPool.read_coverage(mut pool: OtPool, data: [u8], at: u64) -> u32 fails { BuildError } {
+    if at == 0 {
+        pool.coverages.push(OtCoverage { ranges: false, words: OtRun.empty() })
+        return ot_index(pool.coverages.len() - 1)
+    }
+    let format = ot_word(data, at)?
+    if format != 1 && format != 2 { fail ot_unknown_format("A Coverage", format) }
+    let count = ot_word(data, at + 2)?.to_u64()
+    let words = pool.read_words(data, at + 4, if format == 2 { 3 * count } else { count })?
+    pool.coverages.push(OtCoverage { ranges: format == 2, words })
+    ot_index(pool.coverages.len() - 1)
+}
+
+/// Reads the ClassDef at `at`, and answers its index; `at` 0 is an empty one.
+pub fn OtPool.read_class_def(mut pool: OtPool, data: [u8], at: u64) -> u32 fails { BuildError } {
+    if at == 0 { return pool.push_class_def(false, 0, OtRun.empty()) }
+    let format = ot_word(data, at)?
+    if format == 1 {
+        let start = ot_word(data, at + 2)?
+        let words = pool.read_counted(data, at + 4)?
+        return pool.push_class_def(false, start, words)
+    }
+    if format != 2 { fail ot_unknown_format("A ClassDef", format) }
+    let count = ot_word(data, at + 2)?.to_u64()
+    let words = pool.read_words(data, at + 4, 3 * count)?
+    pool.push_class_def(true, 0, words)
+}
+
+/// Reads the device at `at`, and answers its index; `at` 0 is none.
+pub fn OtPool.read_device(mut pool: OtPool, data: [u8], at: u64) -> u32 fails { BuildError } {
+    if at == 0 { return OT_NONE }
+    let first = ot_word(data, at)?
+    let last = ot_word(data, at + 2)?
+    let format = ot_word(data, at + 4)?
+    let count: u64 = 0
+    if format >= 1 && format <= 3 {
+        let sizes = if last >= first { (last - first).to_u64() + 1 } else { 0 }
+        let held: u64 = 16 >> format.to_u64()
+        count = (sizes + held - 1) / held
+    } else if format != 0x8000 {
+        fail ot_unknown_format("A Device", format)
+    }
+    let words = pool.read_words(data, at + 6, count)?
+    pool.devices.push(OtDevice { first, last, format, words })
+    ot_index(pool.devices.len() - 1)
+}
+
+/// Reads the coverages whose count is at `at` of the table at `base`, and answers their run.
+priv fn ot_read_coverages(mut pool: OtPool, data: [u8], base: u64, at: u64, count: u64) -> OtRun fails { BuildError } {
+    let start = pool.coverages.len()
+    for i in 0..count {
+        let target = ot_target(data, base, at + 2 * i)?
+        let _ = pool.read_coverage(data, target)?
+    }
+    OtRun.new(start, count)
+}
+
+/// Reads a GSUB, or a GPOS with `gpos`.
+pub fn ot_read_table(data: [u8], gpos: bool) -> OtTable fails { BuildError } {
+    let table = OtTable.new(gpos)
+    let major = ot_word(data, 0)?
+    let minor = ot_word(data, 2)?
+    if major != 1 || minor > 1 { fail build_failure("The layout table has the unknown version $major.$minor") }
+    if minor == 1 && ot_long(data, 10)? != 0 { fail build_failure("The layout table has feature variations") }
+    table.read_scripts(data, ot_target(data, 0, 4)?)?
+    table.read_features(data, ot_target(data, 0, 6)?)?
+    let lookups = ot_target(data, 0, 8)?
+    if lookups != 0 {
+        for i in 0..ot_word(data, lookups)?.to_u64() { table.read_lookup(data, ot_target(data, lookups, lookups + 2 + 2 * i)?)? }
+    }
+    table
+}
+
+pub fn OtTable.read_scripts(mut table: OtTable, data: [u8], list: u64) fails { BuildError } {
+    if list == 0 { return }
+    for i in 0..ot_word(data, list)?.to_u64() {
+        let tag = ot_long(data, list + 2 + 6 * i)?
+        let script = ot_target(data, list, list + 6 + 6 * i)?
+        let default_language = OT_NONE
+        let default_at = ot_target(data, script, script)?
+        if default_at != 0 { default_language = table.read_language(data, default_at, 0)? }
+        let start = table.languages.len()
+        let count = ot_word(data, script + 2)?.to_u64()
+        for l in 0..count {
+            let language_tag = ot_long(data, script + 4 + 6 * l)?
+            let _ = table.read_language(data, ot_target(data, script, script + 8 + 6 * l)?, language_tag)?
+        }
+        table.scripts.push(OtScript { tag, default_language, languages: OtRun.new(start, count) })
+    }
+}
+
+pub fn OtTable.read_language(mut table: OtTable, data: [u8], at: u64, tag: u32) -> u32 fails { BuildError } {
+    let required = ot_word(data, at + 2)?
+    let features = table.pool.read_counted(data, at + 4)?
+    table.languages.push(OtLanguage { tag, required, features })
+    ot_index(table.languages.len() - 1)
+}
+
+pub fn OtTable.read_features(mut table: OtTable, data: [u8], list: u64) fails { BuildError } {
+    if list == 0 { return }
+    for i in 0..ot_word(data, list)?.to_u64() {
+        let tag = ot_long(data, list + 2 + 6 * i)?
+        let feature = ot_target(data, list, list + 6 + 6 * i)?
+        let params = ot_read_params(mut table.pool, data, tag, ot_target(data, feature, feature)?)?
+        let lookups = table.pool.read_counted(data, feature + 2)?
+        table.features.push(OtFeature { tag, params, lookups })
+    }
+}
+
+/// Reads the parameters of a feature, whose tag says which they are.
+priv fn ot_read_params(mut pool: OtPool, data: [u8], tag: u32, at: u64) -> OtParams fails { BuildError } {
+    if at == 0 { return .None }
+    let word: Vec<u16> = []
+    if tag == ot_tag("size") {
+        for i in 0..5 { word.push(ot_word(data, at + 2 * i)?) }
+        return .Size { design_size: word[0], identifier: word[1], name_entry: word[2], range_start: word[3], range_end: word[4] }
+    }
+    let family = tag >> 16
+    if family == ot_tag("ss") >> 16 { return .StylisticSet { name: ot_word(data, at + 2)? } }
+    if family != ot_tag("cv") >> 16 { return .None }
+    for i in 0..7 { word.push(ot_word(data, at + 2 * i)?) }
+    let count = word[6].to_u64()
+    if at + 14 + 3 * count > data.len() { fail ot_read_short() }
+    let start = pool.words.len()
+    for i in 0..count {
+        pool.words.push(data[at + 14 + 3 * i].to_u16())
+        pool.words.push(ot_word(data, at + 15 + 3 * i)?)
+    }
+    .CharacterVariant { label: word[1], tooltip: word[2], sample: word[3], parameters: word[4], first_parameter: word[5], characters: OtRun.new(start, 2 * count) }
+}
+
+pub fn OtTable.read_lookup(mut table: OtTable, data: [u8], at: u64) fails { BuildError } {
+    let written = ot_word(data, at)?
+    let flag = ot_word(data, at + 2)?
+    let count = ot_word(data, at + 4)?.to_u64()
+    let extension = written == (if table.gpos { OT_GPOS_EXTENSION } else { OT_GSUB_EXTENSION })
+    let kind = written
+    let start = table.subtables.len()
+    for i in 0..count {
+        let subtable = ot_target(data, at, at + 6 + 2 * i)?
+        if extension {
+            kind = ot_word(data, subtable + 2)?
+            subtable += ot_long(data, subtable + 4)?.to_u64()
+        }
+        let read = table.read_subtable(data, subtable, kind)?
+        table.subtables.push(read)
+    }
+    let mark_filtering_set: Option<u16> = .None
+    if flag & OT_USE_MARK_FILTERING_SET != 0 { mark_filtering_set = .Some(ot_word(data, at + 6 + 2 * count)?) }
+    table.lookups.push(OtLookup { kind, extension, flag, mark_filtering_set, subtables: OtRun.new(start, count) })
+}
+
+/// Reads the subtable at `at` of a lookup of type `kind`.
+pub fn OtTable.read_subtable(mut table: OtTable, data: [u8], at: u64, kind: u16) -> OtSubtable fails { BuildError } {
+    let format = ot_word(data, at)?
+    let contextual: u16 = if table.gpos { 7 } else { 5 }
+    if kind == contextual || kind == contextual + 1 { return table.read_context(data, at, format, kind != contextual)? }
+    if table.gpos { return table.read_positioning(data, at, format, kind)? }
+    let coverage = table.pool.read_coverage(data, ot_target(data, at, at + 2)?)?
+    if kind == 1 && format == 1 { return .SingleDelta { coverage, delta: ot_signed(data, at + 4)? } }
+    if kind == 1 && format == 2 { return .SingleList { coverage, glyphs: table.pool.read_counted(data, at + 4)? } }
+    if kind == 0 || kind > 8 || format != 1 { fail ot_unknown_format("A substitution subtable of type $kind", format) }
+    if kind == 8 {
+        let backtrack_count = ot_word(data, at + 4)?.to_u64()
+        let backtrack = ot_read_coverages(mut table.pool, data, at, at + 6, backtrack_count)?
+        let next = at + 6 + 2 * backtrack_count
+        let lookahead_count = ot_word(data, next)?.to_u64()
+        let lookahead = ot_read_coverages(mut table.pool, data, at, next + 2, lookahead_count)?
+        let glyphs = table.pool.read_counted(data, next + 2 + 2 * lookahead_count)?
+        return .ReverseChain { coverage, backtrack, lookahead, glyphs }
+    }
+    let count = ot_word(data, at + 4)?.to_u64()
+    let sets: Vec<OtRun> = []
+    for i in 0..count {
+        let set = ot_target(data, at, at + 6 + 2 * i)?
+        if kind != 4 {
+            sets.push(table.pool.read_counted(data, set)?)
+            continue
+        }
+        let ligatures = ot_word(data, set)?.to_u64()
+        let start = table.ligatures.len()
+        for l in 0..ligatures {
+            let ligature = ot_target(data, set, set + 2 + 2 * l)?
+            let components = ot_word(data, ligature + 2)?.to_u64()
+            let words = table.pool.read_words(data, ligature + 4, if components == 0 { 0 } else { components - 1 })?
+            table.ligatures.push(OtLigature { glyph: ot_word(data, ligature)?, components: words })
+        }
+        sets.push(OtRun.new(start, ligatures))
+    }
+    let run = table.push_runs(sets)
+    if kind == 2 { return .Multiple { coverage, sequences: run } }
+    if kind == 3 { return .Alternate { coverage, sets: run } }
+    .Ligature { coverage, sets: run }
+}
+
+/// Appends runs to `OtTable.runs`, and answers where they are.
+pub fn OtTable.push_runs(mut table: OtTable, runs: [OtRun]) -> OtRun {
+    let start = table.runs.len()
+    for run in runs { table.runs.push(run) }
+    OtRun.new(start, runs.len())
+}
+
+pub fn OtTable.read_context(mut table: OtTable, data: [u8], at: u64, format: u16, chained: bool) -> OtSubtable fails { BuildError } {
+    if format == 3 {
+        if !chained {
+            let count = ot_word(data, at + 2)?.to_u64()
+            let records = ot_word(data, at + 4)?.to_u64()
+            let input = ot_read_coverages(mut table.pool, data, at, at + 6, count)?
+            return .ContextCoverages { input, records: table.pool.read_words(data, at + 6 + 2 * count, 2 * records)? }
+        }
+        let runs: Vec<OtRun> = []
+        let next = at + 2
+        for _ in 0..3 {
+            let count = ot_word(data, next)?.to_u64()
+            runs.push(ot_read_coverages(mut table.pool, data, at, next + 2, count)?)
+            next += 2 + 2 * count
+        }
+        let records = ot_word(data, next)?.to_u64()
+        return .ChainCoverages { backtrack: runs[0], input: runs[1], lookahead: runs[2], records: table.pool.read_words(data, next + 2, 2 * records)? }
+    }
+    if format != 1 && format != 2 { fail ot_unknown_format("A contextual subtable", format) }
+    let coverage = table.pool.read_coverage(data, ot_target(data, at, at + 2)?)?
+    let classes: Vec<u32> = []
+    let next = at + 4
+    if format == 2 {
+        let count: u64 = if chained { 3 } else { 1 }
+        for _ in 0..count {
+            classes.push(table.pool.read_class_def(data, ot_target(data, at, next)?)?)
+            next += 2
+        }
+    }
+    let sets: Vec<OtRun> = []
+    for i in 0..ot_word(data, next)?.to_u64() {
+        let set = ot_target(data, at, next + 2 + 2 * i)?
+        sets.push(if set == 0 { OtRun.none() } else { table.read_rules(data, set, chained)? })
+    }
+    let run = table.push_runs(sets)
+    if format == 1 { return if chained { .ChainGlyphs { coverage, sets: run } } else { .ContextGlyphs { coverage, sets: run } } }
+    if chained { return .ChainClasses { coverage, backtrack_classes: classes[0], input_classes: classes[1], lookahead_classes: classes[2], sets: run } }
+    .ContextClasses { coverage, input_classes: classes[0], sets: run }
+}
+
+pub fn OtTable.read_rules(mut table: OtTable, data: [u8], set: u64, chained: bool) -> OtRun fails { BuildError } {
+    let count = ot_word(data, set)?.to_u64()
+    let start = table.rules.len()
+    for i in 0..count {
+        let rule = ot_target(data, set, set + 2 + 2 * i)?
+        let words = ot_index(table.pool.words.len())
+        if chained {
+            let backtrack = ot_word(data, rule)?
+            let _ = table.pool.read_words(data, rule + 2, backtrack.to_u64())?
+            let next = rule + 2 + 2 * backtrack.to_u64()
+            let glyphs = ot_word(data, next)?
+            let input: u16 = if glyphs == 0 { 0 } else { glyphs - 1 }
+            let _ = table.pool.read_words(data, next + 2, input.to_u64())?
+            next += 2 + 2 * input.to_u64()
+            let lookahead = ot_word(data, next)?
+            let _ = table.pool.read_words(data, next + 2, lookahead.to_u64())?
+            next += 2 + 2 * lookahead.to_u64()
+            let records = ot_word(data, next)?
+            let _ = table.pool.read_words(data, next + 2, 2 * records.to_u64())?
+            table.rules.push(OtRule { at: words, backtrack: backtrack.to_u32(), input: input.to_u32(), lookahead: lookahead.to_u32(), records: records.to_u32() })
+        } else {
+            let glyphs = ot_word(data, rule)?
+            let input: u16 = if glyphs == 0 { 0 } else { glyphs - 1 }
+            let records = ot_word(data, rule + 2)?
+            let _ = table.pool.read_words(data, rule + 4, input.to_u64() + 2 * records.to_u64())?
+            table.rules.push(OtRule { at: words, backtrack: 0, input: input.to_u32(), lookahead: 0, records: records.to_u32() })
+        }
+    }
+    OtRun.new(start, count)
+}
+
+/// Reads a value of the subtable at `base` and appends its fields, and answers where the next value starts.
+pub fn OtTable.read_value(mut table: OtTable, data: [u8], base: u64, format: u16, at: u64) -> u64 fails { BuildError } {
+    let next = at
+    for bit in 0..8 {
+        if (format >> bit.to_u16()) & 1 == 0 { continue }
+        if bit < 4 { table.values.push(ot_signed(data, next)?.to_i32()) } else {
+            let device = table.pool.read_device(data, ot_target(data, base, next)?)?
+            table.values.push(if device == OT_NONE { -1 } else { device.to_i32() })
+        }
+        next += 2
+    }
+    next
+}
+
+/// Reads the anchor at `at`, and appends its index to the anchor ids; `at` 0 is none.
+pub fn OtTable.read_anchor(mut table: OtTable, data: [u8], at: u64) -> u32 fails { BuildError } {
+    if at == 0 { return OT_NONE }
+    let format = ot_word(data, at)?
+    if format == 0 || format > 3 { fail ot_unknown_format("An anchor", format) }
+    let anchor = OtAnchor.at(ot_signed(data, at + 2)?, ot_signed(data, at + 4)?)
+    anchor.format = format
+    if format == 2 { anchor.point = ot_word(data, at + 6)? }
+    if format == 3 {
+        anchor.x_device = table.pool.read_device(data, ot_target(data, at, at + 6)?)?
+        anchor.y_device = table.pool.read_device(data, ot_target(data, at, at + 8)?)?
+    }
+    table.anchors.push(anchor)
+    ot_index(table.anchors.len() - 1)
+}
+
+/// Reads `count` offsets to anchors of the table at `base`.
+pub fn OtTable.read_anchors(mut table: OtTable, data: [u8], base: u64, at: u64, count: u64) -> OtRun fails { BuildError } {
+    let start = table.anchor_ids.len()
+    for i in 0..count {
+        let anchor = table.read_anchor(data, ot_target(data, base, at + 2 * i)?)?
+        table.anchor_ids.push(anchor)
+    }
+    OtRun.new(start, count)
+}
+
+pub fn OtTable.read_positioning(mut table: OtTable, data: [u8], at: u64, format: u16, kind: u16) -> OtSubtable fails { BuildError } {
+    let coverage = table.pool.read_coverage(data, ot_target(data, at, at + 2)?)?
+    let values = ot_index(table.values.len())
+    if kind == 1 && format == 1 {
+        let value_format = ot_word(data, at + 4)?
+        let _ = table.read_value(data, at, value_format, at + 6)?
+        return .SingleValue { coverage, format: value_format, value: values }
+    }
+    if kind == 1 && format == 2 {
+        let value_format = ot_word(data, at + 4)?
+        // Values without a field take no bytes, and write-fonts reads none of them.
+        let count: u32 = if value_format == 0 { 0 } else { ot_word(data, at + 6)?.to_u32() }
+        let next = at + 8
+        for _ in 0..count { next = table.read_value(data, at, value_format, next)? }
+        return .SingleValues { coverage, format: value_format, count, values }
+    }
+    if kind == 2 && format == 1 { return table.read_pair_sets(data, at, coverage)? }
+    if kind == 2 && format == 2 {
+        let first_format = ot_word(data, at + 4)?
+        let second_format = ot_word(data, at + 6)?
+        let first_classes = table.pool.read_class_def(data, ot_target(data, at, at + 8)?)?
+        let second_classes = table.pool.read_class_def(data, ot_target(data, at, at + 10)?)?
+        // Pairs without a field take no bytes, and write-fonts reads no row of them.
+        let rows: u32 = if first_format | second_format == 0 { 0 } else { ot_word(data, at + 12)?.to_u32() }
+        let columns = ot_word(data, at + 14)?.to_u32()
+        let next = at + 16
+        for _ in 0..rows.to_u64() * columns.to_u64() {
+            next = table.read_value(data, at, first_format, next)?
+            next = table.read_value(data, at, second_format, next)?
+        }
+        return .PairClasses { coverage, first_format, second_format, first_classes, second_classes, rows, columns, values }
+    }
+    if kind == 0 || kind > 6 || format != 1 { fail ot_unknown_format("A positioning subtable of type $kind", format) }
+    if kind == 3 {
+        let count = ot_word(data, at + 4)?.to_u64()
+        return .Cursive { coverage, anchors: table.read_anchors(data, at, at + 6, 2 * count)? }
+    }
+    let second_coverage = table.pool.read_coverage(data, ot_target(data, at, at + 4)?)?
+    let classes = ot_word(data, at + 6)?
+    let mark_array = ot_target(data, at, at + 8)?
+    let array = ot_target(data, at, at + 10)?
+    let start = table.marks.len()
+    let mark_count = ot_word(data, mark_array)?.to_u64()
+    for i in 0..mark_count {
+        let anchor = table.read_anchor(data, ot_target(data, mark_array, mark_array + 4 + 4 * i)?)?
+        table.marks.push(OtMark { class: ot_word(data, mark_array + 2 + 4 * i)?, anchor })
+    }
+    let marks = OtRun.new(start, mark_count)
+    let count = ot_word(data, array)?.to_u64()
+    if kind != 5 {
+        let anchors = table.read_anchors(data, array, array + 2, count * classes.to_u64())?
+        return .MarkAttach { mark_coverage: coverage, base_coverage: second_coverage, classes: classes.to_u32(), marks, bases: count.to_u32(), anchors }
+    }
+    let attaches: Vec<OtLigatureAttach> = []
+    for i in 0..count {
+        let attach = ot_target(data, array, array + 2 + 2 * i)?
+        let components = ot_word(data, attach)?
+        let anchors = table.read_anchors(data, attach, attach + 2, components.to_u64() * classes.to_u64())?
+        attaches.push(OtLigatureAttach { components: components.to_u32(), anchors })
+    }
+    let first = table.ligature_attaches.len()
+    for attach in attaches { table.ligature_attaches.push(attach) }
+    .MarkLigature { mark_coverage: coverage, ligature_coverage: second_coverage, classes: classes.to_u32(), marks, ligatures: OtRun.new(first, count) }
+}
+
+pub fn OtTable.read_pair_sets(mut table: OtTable, data: [u8], at: u64, coverage: u32) -> OtSubtable fails { BuildError } {
+    let first_format = ot_word(data, at + 4)?
+    let second_format = ot_word(data, at + 6)?
+    let sets: Vec<OtRun> = []
+    for i in 0..ot_word(data, at + 8)?.to_u64() {
+        let set = ot_target(data, at, at + 10 + 2 * i)?
+        let count = ot_word(data, set)?.to_u64()
+        let start = table.pairs.len()
+        let next = set + 2
+        for _ in 0..count {
+            table.pairs.push(OtPair { second: ot_word(data, next)?, values: ot_index(table.values.len()) })
+            next = table.read_value(data, set, first_format, next + 2)?
+            next = table.read_value(data, set, second_format, next)?
+        }
+        sets.push(OtRun.new(start, count))
+    }
+    let run = table.push_runs(sets)
+    .PairGlyphs { coverage, first_format, second_format, sets: run }
+}
+
+/// Reads a GDEF.
+pub fn ot_read_gdef(data: [u8]) -> OtGdef fails { BuildError } {
+    let gdef = OtGdef.new()
+    let major = ot_word(data, 0)?
+    let minor = ot_word(data, 2)?
+    if major != 1 || minor > 3 { fail build_failure("GDEF has the unknown version $major.$minor") }
+    if minor == 3 && ot_long(data, 14)? != 0 { fail build_failure("GDEF has an item variation store") }
+    let glyph_classes = ot_target(data, 0, 4)?
+    if glyph_classes != 0 { gdef.glyph_classes = gdef.pool.read_class_def(data, glyph_classes)? }
+    let attach = ot_target(data, 0, 6)?
+    if attach != 0 {
+        gdef.attach_coverage = gdef.pool.read_coverage(data, ot_target(data, attach, attach)?)?
+        for i in 0..ot_word(data, attach + 2)?.to_u64() {
+            gdef.attach_points.push(gdef.pool.read_counted(data, ot_target(data, attach, attach + 4 + 2 * i)?)?)
+        }
+    }
+    let list = ot_target(data, 0, 8)?
+    if list != 0 {
+        gdef.caret_coverage = gdef.pool.read_coverage(data, ot_target(data, list, list)?)?
+        for i in 0..ot_word(data, list + 2)?.to_u64() {
+            let ligature = ot_target(data, list, list + 4 + 2 * i)?
+            let start = gdef.carets.len()
+            let count = ot_word(data, ligature)?.to_u64()
+            for c in 0..count {
+                let caret = ot_target(data, ligature, ligature + 2 + 2 * c)?
+                let format = ot_word(data, caret)?
+                if format == 0 || format > 3 { fail ot_unknown_format("A caret", format) }
+                let value = if format == 2 { ot_word(data, caret + 2)?.to_i32() } else { ot_signed(data, caret + 2)?.to_i32() }
+                let device = if format == 3 { gdef.pool.read_device(data, ot_target(data, caret, caret + 4)?)? } else { OT_NONE }
+                gdef.carets.push(OtCaret { format, value, device })
+            }
+            gdef.caret_ligatures.push(OtRun.new(start, count))
+        }
+    }
+    let attach_classes = ot_target(data, 0, 10)?
+    if attach_classes != 0 { gdef.mark_attach_classes = gdef.pool.read_class_def(data, attach_classes)? }
+    if minor >= 2 {
+        let sets = ot_target(data, 0, 12)?
+        if sets != 0 {
+            gdef.has_mark_sets = true
+            for i in 0..ot_word(data, sets + 2)?.to_u64() {
+                let offset = ot_long(data, sets + 4 + 4 * i)?.to_u64()
+                gdef.mark_sets.push(gdef.pool.read_coverage(data, if offset == 0 { 0 } else { sets + offset })?)
+            }
+        }
+    }
+    gdef
+}

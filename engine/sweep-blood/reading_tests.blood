@@ -1,0 +1,66 @@
+// What the readers of documents and files say of one that is not what they need.
+namespace ams_sweep
+
+priv fn record_answer(text: str) -> str {
+    try {
+        let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => return message.clone() }
+        check_record(doc, doc.root, "the head", ["name", "count"])?
+        check_list(doc, field_of(doc, doc.root, "name"), "its name") catch { SweepError { message } => return "$message; ${count_of(doc, field_of(doc, doc.root, "count"), "its count")?}" }
+        string_of(doc, field_of(doc, doc.root, "name"), "its name")?.to_owned()
+    } catch { SweepError { message } => message.clone() }
+}
+
+test "a value of the wrong kind is refused by what it is" {
+    for (text, answer) in [
+        ("[]", "the head is a list, not an object"),
+        ("{\"name\":\"x\",\"count\":1,\"é\\n\":2}", "the head holds \"é\\n\", which is not one of its fields"),
+        ("{\"name\":\"x\"}", "the head has no \"count\""),
+        ("{\"name\":[],\"count\":1}", "its name is a list, not a string"),
+        ("{\"name\":null,\"count\":18446744073709551615}", "its name is null, not a list; 18446744073709551615"),
+        ("{\"name\":true,\"count\":-1}", "its count is not a non-negative integer"),
+        ("{\"name\":true,\"count\":1.0}", "its count is not a non-negative integer"),
+        ("{\"name\":true,\"count\":\"1\"}", "its count is not a non-negative integer"),
+    ] { assert record_answer(text) == answer }
+}
+
+test "a file's name is the last part of its path" {
+    for (path, name) in [("a/b.tsv", "b.tsv"), ("b", "b"), ("a/b//", "b"), ("a/b/.", "b"), ("a/..", "a/.."), ("/", "/"), (".", "."), ("./.", "./."), ("", "")] { assert file_name(path) == name }
+}
+
+test "a file is unpacked by its name, and its text must be UTF-8" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ams-reading")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let plain = "${dir.path()}/a"
+        let packed = "${dir.path()}/a.gz"
+        std.sys.Fs.write(plain, pack(b"text"))?
+        std.sys.Fs.write(packed, pack(b"text"))?
+        assert unpacked(plain)? == pack(b"text") && utf8_text(packed, unpacked(packed)?)? == "text"
+        std.sys.Fs.write(packed, b"text".to_vec())?
+        for (path, words) in [(packed, "$packed: a gzip member ends inside its header"), ("$plain.none", "$plain.none: No such file or directory (os error 2)")] {
+            let tried = try unpacked(path)
+            match tried {
+                .Ok(bytes) => { assert false },
+                .Err(error) => { assert error.message == words },
+            }
+        }
+        let tried = try utf8_text("x", [97, 0xFF])
+        match tried {
+            .Ok(text) => { assert false },
+            .Err(error) => { assert error.message == "x: not UTF-8 (invalid utf-8 sequence of 1 bytes from index 1)" },
+        }
+    }
+}
+
+test "the whole number -0 keeps its sign in the sweep's messages and loses it in the build's, at any depth" {
+    let doc = ams_kernel.parse_json("[-0,{\"-0\":[-0,-0.0,-0E5,\"-0\",-1e0]}]") catch { ams_kernel.JsonError { .. } => { assert false } }
+    assert json_value_text(doc, doc.root) == "[-0,{\"-0\":[-0,-0.0,-0e+5,\"-0\",-1e+0]}]"
+    assert json_value_text_of_build(doc, doc.root) == "[0,{\"-0\":[0,-0.0,-0e+5,\"-0\",-1e+0]}]"
+}
+
+test "a number reads as the float serde_json makes of it" {
+    for (text, value) in [("18446744073709610576", "1.8446744073709613e+19"), ("-18446744073709551616", "-1.8446744073709552e+19"), ("0.5", "0.5"), ("-0", "-0.0"), ("-9223372036854775809", "-9.223372036854776e+18"), ("0e999", "0.0"), ("1e-400", "0.0"), ("-0e99999999999", "-0.0"), ("1e-99999999999", "0.0"), ("25e-1", "2.5"), ("184467440737095516160.05e-1", "1.8446744073709552e+19")] {
+        assert serde_float(text).0 is .Some(read) && py_float(read) == value
+    }
+    assert serde_float("1e309").0.is_none() && serde_float("1e309").1 == 5 && serde_float("1e214748364899").0.is_none() && serde_float("1e214748364899").1 == 12
+}

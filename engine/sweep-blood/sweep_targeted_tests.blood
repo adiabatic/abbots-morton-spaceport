@@ -1,0 +1,178 @@
+namespace ams_sweep
+
+/// Numbers of texts in a set, each a list of symbols.
+priv fn pieces_of(mut pieces: TextSet, texts: [Vec<u8>]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for text in texts { out.push(pieces.add(text).to_u32()) }
+    out
+}
+
+priv fn symbols_text(symbols: [u8]) -> str {
+    let out: Vec<str> = []
+    for symbol in symbols { out.push("$symbol") }
+    std.text.join(out, ".")
+}
+
+test "a product takes one piece of each slot in turn, and an empty slot gives none" {
+    let pieces = TextSet.new()
+    let one = pieces_of(mut pieces, [[9]])
+    let slots: Vec<Vec<u32>> = [pieces_of(mut pieces, [[0], [1, 2]]), pieces_of(mut pieces, [[3]]), pieces_of(mut pieces, [[4], [5]]), one.clone(), one.clone(), one]
+    let walk = ProductWalk.new()
+    let found: Vec<str> = []
+    while walk.next(slots, pieces) { found.push(symbols_text(walk.text)) }
+    assert found == ["0.3.4.9.9.9", "0.3.5.9.9.9", "1.2.3.4.9.9.9", "1.2.3.5.9.9.9"]
+    slots[4] = []
+    let none = ProductWalk.new()
+    assert !none.next(slots, pieces)
+}
+
+test "a set of texts holds each once and gives them by length and then by symbol" {
+    let set = TextSet.new()
+    for high in 0u8..20 { for low in 0u8..20 { assert set.add([19 - high, 19 - low]) == high.to_u64() * 20 + low.to_u64() } }
+    assert set.add([3, 4]) == 335 && set.len() == 400 && set.add([]) == 400 && set.add([7]) == 401
+    assert set.find([3, 4]) == .Some(335) && set.find([3, 20]).is_none() && set.find([3]).is_none()
+    let order = set.pool.sorted()
+    assert order[0] == 400 && order[1] == 401 && order[2] == 399 && order[401] == 0
+}
+
+/// No sets, over an alphabet of three symbols.
+priv fn no_sets() -> SetReads { SetReads { sets: [], symbols: [0, 0, 0], states: [], copies: Map.new() } }
+
+test "a unit's texts are its groups in sweep order, a text of two groups once" {
+    let plan = TargetedPlan { configs: [], slices: [], alphabet: [0xE650, 0x20, 0x200C] }
+    let held = GatheredTexts { contexts: TextSet.new(), certificates: TextSet.new(), rules: 1, guards: 0 }
+    for text in [[0u8, 1].to_vec(), [1u8].to_vec()] { let _ = held.contexts.add(text) }
+    for text in [[1u8].to_vec(), [2u8, 0].to_vec()] { let _ = held.certificates.add(text) }
+    plan.add("default", move held, 0, no_sets(), 4)
+    assert plan.configs[0].texts == 8 && plan.slices == [TargetedSlice { config: 0, start: 0, end: 1, texts: 4 }, TargetedSlice { config: 0, start: 1, end: 3, texts: 4 }]
+    assert std.text.from_utf8_lossy(plan.texts_input(plan.slices[0])) == "20\nE650 20\n20 20\n200C 20\n"
+    let whole = TargetedSlice { config: 0, start: 0, end: 3, texts: 8 }
+    assert std.text.from_utf8_lossy(plan.texts_input(whole)) == "20\nE650 20\n20 20\n200C E650\n200C 20\nE650 E650 20\n20 E650 20\n200C E650 20\n"
+}
+
+test "a context without a letter of a configuration's set is shaped only after the symbols that read it" {
+    let reads = SetReads { sets: ["ss03", "ss05"], symbols: [1, 2, 0], states: [], copies: Map.new() }
+    assert reads.config("default") == 0 && reads.config("ss05") == 2 && reads.config("ss03+ss05") == 3 && reads.config("ss03+ss09") == 1 | UNREAD_SET
+    assert reads.missing(3, [0, 2]) == 2 && reads.before(2) == [1] && reads.before(0) == [0, 1, 2] && reads.before(3).is_empty()
+    let plan = TargetedPlan { configs: [], slices: [], alphabet: [97, 98, 99] }
+    let held = GatheredTexts { contexts: TextSet.new(), certificates: TextSet.new(), rules: 1, guards: 0 }
+    let _ = held.contexts.add([0, 2])
+    plan.add("ss05", move held, 2, reads, 100)
+    assert std.text.from_utf8_lossy(plan.texts_input(plan.slices[0])) == "62 61 63\n"
+}
+
+/// What a head line is refused with, or its rules that count: each slot's labels, and the certificate.
+priv fn rules_text(line: str) -> str {
+    let rules = TargetedRules { names: [], name_ids: Map.new(), counts: [], labels: [], slot_ends: [], tokens: [], ends: [], config: "", inputs: "" }
+    let read = try rules.read_line(line)
+    if read is .Err(error) { return error.message }
+    let out: Vec<str> = []
+    let counted: u64 = 0
+    for rule in 0..rules.counts.len() {
+        if !rules.counts[rule] { continue }
+        for slot in 0..6 {
+            let labels: Vec<str> = []
+            for label in rules.slot(counted, slot) { labels.push(rules.names[label].clone()) }
+            out.push(std.text.join(labels, ","))
+        }
+        out.push(": ${std.text.join(rules.certificate(rule), " ")}")
+        counted += 1
+    }
+    std.text.join(out, " ")
+}
+
+test "a head line gives the rules that read one letter back and four ahead, with their certificates" {
+    let rules = "[\"a\", null, [\"b\"], [\"b\"], [\"b\"], [\"b\"], \"o\", [], true], [\"a\", [\"x\", \"y\"], [\"b\"], null, [\"c\"], [\"d\"], \"o\", [\"p\"], false], [\"a\", [\"x\"], [\"b\"], [\"b\"], [\"c\"], null, \"o\", [], false]"
+    assert rules_text("{\"config\": \"default\", \"rules\": [$rules], \"cells\": {\"a\": [1]}, \"certificates\": [[\"q\"], [\"r\", \"s\"], []]}") == "x,y a b  c d : r s"
+    assert rules_text("{\"rules\": [[\"a\", null]]}") == "invalid length 2, expected a rule's nine fields at line 1 column 22"
+    assert rules_text("{\"config\": \"a\", \"config\": \"b\"}") == "holds \"config\" twice at line 1 column 24"
+    assert rules_text("{\"rules\": [[\"a\", 5]]}") == "invalid type: integer `5`, expected a sequence at line 1 column 18"
+}
+
+test "a table with a certificate too few or too many for its rules is refused" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-targeted")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        for (certificates, count) in [("[\"qsBay_qsAh\"]]", 2u64), ("]", 1), ("[\"qsAh\"],[\"qsBay_qsAh\"]]", 3)] {
+            let line = TWO_RULES.replace(if count == 1 { ",[\"qsBay_qsAh\"]]" } else { "[\"qsBay_qsAh\"]]" }, certificates)
+            write_windows(at, line, "a|b|c|d|e|f|1\n", "")?
+            let read = try read_targeted_rules(at, "default")
+            assert refusal_of(read) == (if count == 2 { "read" } else { "default: the table carries $count certificate(s) for 2 rule(s)" })
+        }
+    }
+}
+
+test "a configuration's rules give each of their contexts alone and after every symbol, and a guard's certificate goes to the configuration it names" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-targeted")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let kept = ams_kernel.parse_json(std.text.from_utf8(gunzip(std.sys.Fs.read(sweep_package_file("fixtures/kept/combinations.json.gz"))?)?)?)?
+        std.sys.Fs.write_atomic("$at/spec.json", kept_bytes(kept.text(field_of(kept, field_of(kept, kept.root, "files"), "spec.json")).to_owned()))?
+        // The first two rules count: they read one letter back and four ahead. Two settled cells of ·Tea in a class are one letter.
+        let rules = r#"["qsAh",["qsTea.full.ex-y5","qsTea.full","qsIt.sole"],["qsAh"],["qsTea"],["qsIt"],["qsTea","space"],"o",[],false],["qsTea",["qsAh.sole"],["qsAh"],["qsAh"],["qsAh"],["qsAh"],"o",[],false],["qsAh",null,["qsAh"],["qsAh"],["qsAh"],["qsAh"],"o",[],false],["qsAh",["qsAh.sole"],["qsAh"],["qsAh"],["qsAh"],null,"o",[],false]"#
+        let head = r#"{"config":"CONFIG","inputs":"fp","cells":[],"rules":[RULES],"identity_guard_rules":0,"cited_provenance":[],"deep_classes":[],"certificates":[CERTIFICATES]}"#
+        let certificates = "[\"qsTea\",\"qsTea\"],[\"${ams_kernel.GUARD_MARKER}\",\"ss03\",\"qsTea\",\"qsIt\"],[\"qsAh\"],[\"qsAh\",\"qsAh\"]"
+        write_config_windows(at, "default", "${head.replace("CONFIG", "default").replace("RULES", rules).replace("CERTIFICATES", certificates)}\n", "a|b|c|d|e|f|1\n", "")?
+        write_config_windows(at, "ss03", "${head.replace("CONFIG", "ss03").replace("RULES", "").replace("CERTIFICATES", "")}\n", "a|b|c|d|e|f|1\n", "")?
+        let alphabet: Vec<u32> = [0x20, 0xB7, 0x200C, 0xE652, 0xE65C, 0xE670, 0xE676]
+        let plan = plan_targeted(at, ["default", "ss03"], false, alphabet, "$at/spec.json", 1000)?
+        assert plan.configs[0].rules == 2 && plan.configs[0].guards == 1 && plan.configs[1].rules == 0 && plan.configs[1].guards == 0
+        // Four contexts of the first rule and one of the second, each alone and after each of the seven symbols, and one certificate.
+        assert plan.configs[0].texts == 5 * 8 + 1 && plan.configs[1].texts == 1 && plan.slices.len() == 2
+        let texts = "\n${std.text.from_utf8_lossy(plan.texts_input(plan.slices[0]))}"
+        for text in ["E652 E652", "E652 E676 E676 E652 E670 E652", "E670 E676 E676 E652 E670 20", "200C E676 E652 E676 E676 E676 E676"] { assert texts.contains("\n$text\n") }
+        assert std.text.from_utf8_lossy(plan.texts_input(plan.slices[1])) == "E652 E670\n"
+    }
+}
+
+/// Plans the configurations from a table `every-set` of one rule: its input, its first letter ahead and its certificate. The spec stands in the folder.
+priv fn every_set_plan(at: str, input: str, ahead: str, certificate: str, configs: [str]) -> TargetedPlan needs { std.sys.Host, Posix } fails { SweepError } {
+    let rule = r#"["INPUT", ["qsAh.sole"], ["AHEAD"], ["qsAh"], ["qsAh"], ["qsAh"], "o", [], false]"#.replace("INPUT", input).replace("AHEAD", ahead)
+    let line = r#"{"config":"every-set","inputs":"fp","cells":[],"rules":[RULE],"identity_guard_rules":0,"cited_provenance":[],"deep_classes":[],"certificates":[[CERTIFICATE]]}"#.replace("RULE", rule).replace("CERTIFICATE", certificate)
+    write_config_windows(at, "every-set", "$line\n", "a|b|c|d|e|f|1\n", "")?
+    plan_targeted(at, configs, true, [0x20, 0xB7, 0x200C, 0xE652, 0xE65C, 0xE670, 0xE676], "$at/spec.json", 1000)?
+}
+
+test "the table for every combination gives each one the texts its sets can hold" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-targeted")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let kept = ams_kernel.parse_json(std.text.from_utf8(gunzip(std.sys.Fs.read(sweep_package_file("fixtures/kept/combinations.json.gz"))?)?)?)?
+        std.sys.Fs.write_atomic("$at/spec.json", kept_bytes(kept.text(field_of(kept, field_of(kept, kept.root, "files"), "spec.json")).to_owned()))?
+        let configs: Vec<str> = ["default"]
+        for bits in 1u64..16 {
+            let on: Vec<str> = []
+            for (place, set) in [(0u64, "ss03"), (1, "ss04"), (2, "ss05"), (3, "ss07")] { if (bits >> place) & 1 == 1 { on.push(set.clone()) } }
+            configs.push(std.text.join(on, "+"))
+        }
+        let plan = every_set_plan(at, "qsTea@ss03", "qsAh", "\"qsTea@ss03\", \"qsIt\"", configs)?
+        let held: Vec<str> = []
+        for slice in plan.slices {
+            held.push(configs[slice.config].clone())
+            let texts = "\n${std.text.from_utf8_lossy(plan.texts_input(slice))}"
+            // The certificate, and the rule's own context.
+            if !configs[slice.config].contains("ss04") { assert texts.contains("\nE652 E670\n") }
+            assert texts.contains("E676 E652 E676 E676 E676 E676\n")
+        }
+        // None of the letters reads ss07, so the combinations with it get no texts, and ss05 picks ·Tea's other rules.
+        assert held == ["ss03", "ss03+ss04"]
+        let certified = refusal_of(try every_set_plan(at, "qsTea@ss03", "qsAh", "\"qsTea@ss03\", \"qsTea@ss05\"", configs))
+        assert certified.starts_with("every-set: rule 1 has a certificate no text holds, since it asks for one set both on and off: ")
+        assert refusal_of(try every_set_plan(at, "qsTea@ss03", "qsTea@ss05", "\"qsTea@ss03\"", configs)).starts_with("every-set: rule 1 is one no text holds, since it asks for one set both on and off: ")
+        assert refusal_of(try every_set_plan(at, "qsTea@ss03", "qsAh", "\"qsTea@ss03\"", ["default"])).starts_with("the table every-set is for every combination of the stylistic sets, and the sweep covers no ")
+    }
+}
+
+test "a rule that asks for one set both on and off is told with each of its letters" {
+    let reads = SetReads { sets: ["ss03", "ss05"], symbols: [], states: [LetterState { rune: "qsTea", own: 3, on: 0 }, LetterState { rune: "qsTea", own: 3, on: 2 }], copies: Map.new() }
+    reads.copies.insert("qsTea", 0)
+    reads.copies.insert("qsTea@ss05", 1)
+    let asked: Vec<AskedSlot> = [AskedSlot { name: "input", labels: ["qsTea@ss05.half"] }, AskedSlot { name: "lookahead 1", labels: ["qsPea"] }, AskedSlot { name: "lookahead 2", labels: ["qsTea"] }]
+    assert reads.untextual(asked) == "no text holds, since it asks for one set both on and off: input qsTea with ss05 on and ss03 off, lookahead 2 qsTea with ss03, ss05 off"
+    let on: Vec<Vec<TargetedLetter>> = [[TargetedLetter { piece: 0, own: 3, on: 2 }]]
+    let both: Vec<Vec<TargetedLetter>> = [on[0].clone(), [TargetedLetter { piece: 0, own: 3, on: 0 }]]
+    assert is_textual([0, 2], on) && !is_textual([0, 1, 2, 3], both)
+}

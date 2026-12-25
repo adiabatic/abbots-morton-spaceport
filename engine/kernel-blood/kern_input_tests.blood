@@ -1,0 +1,76 @@
+// Tests of the kern request's reader and writer.
+namespace ams_kernel
+
+/// A request with a record of every key, a kern glyph with anchors and an advance, a group, a minted cell and a realized one, a table with a head and one without, and an ss10 copy.
+priv const KERN_SAMPLE: str = r##"{"format":"ams-kern-request/1","kern":{"narrowed":true,"runes":{"qsNo":{"records":[{"rune":"qsNo","right":{"family":["qsTea","qsIt"],"klass":null,"stance":"half","exit":"none","bitmap":"padded-left-1","except_":[{"family":["qsIt"],"klass":"shorts","stance":null,"exit":null,"bitmap":null,"except_":[],"glyph":[]}],"glyph":[]},"by":-2,"stance":"flipped","entry":"baseline","bitmap":null,"why":"The \u00b7No\u2014\u00b7Tea gap reads \"wide\".","provenance":["qsNo.yaml","kern[0]"]}],"inherits":{}},"qsTea_qsIt":{"records":[],"inherits":{"full":"sole","half":"sole"}}},"kern_glyphs":{"period":{"name":"period","record":{"name":"period","bitmap":["#","# "],"y_offset":-1,"entry":[0,5],"exit":null,"entry_curs_only":[1,2],"advance_width":4,"exit_ink_y":3,"convention_exempt":["entry"],"safety_checks":[["exit","baseline"]],"provenance":"punctuation.yaml"},"kern":{"records":[],"inherits":{}}}},"kern_groups":{"dots":{"name":"dots","glyphs":["period"],"kern":{"records":[],"inherits":{}}}}},"cells":[{"cell":["qsNo","flipped","baseline",null,["en-bind-low"]],"record":{"name":"qsNo.flipped.en-y0","bitmap":["#"],"y_offset":0,"entry":null,"exit":null,"entry_curs_only":null,"advance_width":null,"exit_ink_y":null,"convention_exempt":[],"safety_checks":[],"provenance":""}}],"realized":[{"cell":["qsIt","sole",null,null,[]],"record":{"name":"qsIt","bitmap":["#"],"y_offset":0,"entry":null,"exit":null,"entry_curs_only":null,"advance_width":null,"exit_ink_y":null,"convention_exempt":[],"safety_checks":[],"provenance":""}}],"tables":[{"config":"default","joins":"joins.tsv","beside":{"zwnj_before":["qsNo.flipped.en-y0"],"zwnj_after":[],"edge_before":["a","b"],"edge_after":null,"namer_dot_before":[],"namer_dot_after":["qsIt"]}},{"config":"ss03","joins":"joins-ss03.tsv","beside":null}],"ss10":[["qsIt.ss10",1]],"inventory":{"words":[[58992,8204,58962],[],[46]],"marks":{"period":46},"stamp":{"tables":"tables-1","manual":"manual-1"}}}"##
+
+priv fn swapped(text: str, from: str, to: str) -> str {
+    let .Some(parts) = split_once(text, from) else { return "the text has no $from" }
+    std.text.join([parts.0.clone(), to.clone(), parts.1.clone()], "")
+}
+
+test "a request is written back byte for byte from its model" {
+    let request = parse_kern_request(KERN_SAMPLE)?
+    assert emit_kern_request(request) == KERN_SAMPLE
+    assert request.narrowed && request.minted == 1 && request.cells.len() == 2 && request.cell_count() == 3
+    assert request.text(request.runes[1].kern.inherits[1].0) == "half"
+    assert request.glyphs[0].record.entry == .Some((0, 5))
+    assert !request.tables[0].beside[3].listed && request.tables[1].beside.is_empty()
+    assert request.ss10[0].source == 1 && request.record(2).advance_width == .Some(4)
+    assert request.inventory[0].word_count() == 3 && request.inventory[0].word(1).len() == 0 && request.inventory[0].word(2)[0] == 46
+    assert request.symbols.find("low").is_some()
+}
+
+test "the names every request holds have fixed symbols" {
+    let request = parse_kern_request(KERN_SAMPLE)?
+    assert request.text(NONE_STATE) == "none" && request.text(KERN_GLYPH_STANCE) == "#glyph" && request.text(KERN_UNNAMED) == "*unnamed"
+    assert request.text(BREAK) == "break" && request.text(NO_TEXT) == ""
+}
+
+test "a damaged request is refused where the fault is" {
+    let cases: Vec<(str, str, str)> = [
+        ("ams-kern-request/1", "ams-kern-request/0", "not an ams-kern-request/1 request: format marker is \"ams-kern-request/0\""),
+        (",\"ss10\":[[\"qsIt.ss10\",1]]", "", "a kern request carries exactly the fields kernel_io writes: missing [\"ss10\"], unknown []"),
+        ("\"by\":-2,", "\"by\":-2,\"depth\":1,", "at kern.runes.qsNo.records.0: a KernRecord carries exactly the fields model.py declares: missing [], unknown [\"depth\"]"),
+        ("\"by\":-2", "\"by\":true", "at kern.runes.qsNo.records.0.by: expected an integer, got a boolean"),
+        ("\"entry\":[0,5]", "\"entry\":[0,5,1]", "at kern.kern_glyphs.period.record.entry: expected an array of 2 entries, got 3"),
+        ("[\"qsNo.yaml\",\"kern[0]\"]", "\"qsNo.yaml\"", "at kern.runes.qsNo.records.0.provenance: a provenance is a [file, path] pair, not a string"),
+        ("[\"qsIt\",\"sole\",null,null,[]]", "\"qsIt\"", "at realized.0.cell: a cell is a [rune, stance, entry, exit, adjustments] array, not a string"),
+        ("[\"qsIt\",\"sole\",null,null,[]]", "[\"qsIt\",\"sole\",null,null]", "at realized.0.cell: expected an array of 5 entries, got 4"),
+        ("[\"qsIt.ss10\",1]", "[\"qsIt.ss10\",-1]", "at ss10.0.1: -1 is not a cell index"),
+        ("[\"qsIt.ss10\",1]", "[\"qsIt.ss10\",2]", "at ss10.0: qsIt.ss10 names the cell 2, past the 2 minted and realized cells"),
+        ("[\"qsIt.ss10\",1]", "[\"qsIt.ss10\",1],[\"qsIt.ss10\",0]", "at ss10.1: the copy qsIt.ss10 is named twice"),
+        ("[\"a\",\"b\"]", "[\"b\",\"a\"]", "at tables.0.beside.edge_before.1: the labels \"b\" and \"a\" are not in strictly ascending order"),
+        ("[\"qsIt\",\"sole\",null,null,[]]", "[\"qsNo\",\"flipped\",\"baseline\",null,[\"en-bind-low\"]]", "at realized.0: the cell KernCell { rune: \"qsNo\", stance: \"flipped\", entry: Some(\"baseline\"), exit: None, adjustments: [\"en-bind-low\"] } is listed twice across cells and realized"),
+        ("\"config\":\"ss03\"", "\"config\":\"default\"", "at tables.1: the configuration default has a second table"),
+        ("\"marks\":{\"period\":46}", "\"marks\":{}", "at inventory.marks: the marks name the kern glyphs [], where the payload's kern glyphs are [\"period\"]; every kern glyph is typed with a code point, in the payload's order"),
+        ("[46]", "[1114112]", "at inventory.words.2.0: 1114112 is not a code point"),
+    ]
+    for (from, to, wanted) in cases {
+        let tried = try parse_kern_request(swapped(KERN_SAMPLE, from, to))
+        if tried is .Err(error) { assert error.message == wanted } else { assert false }
+    }
+}
+
+test "a canned-answer document reads each text's slots or its refusal" {
+    let text: str = r#"{"format":"ams-settle-answers/1","unlisted":"refused","answers":[[null,[58992,8204],[["qsIt","sole",null,"baseline",["locked"]],"uni200C"]],["ss03",[58992],null],[null,[58992],[]]]}"#
+    let symbols = Interner.new()
+    symbols.intern("sole")
+    let parsed = parse_settle_answers(mut symbols, text)?
+    assert parsed.unlisted == .Refused && parsed.answers.len() == 3
+    assert parsed.answers[0].text.len() == 2 && !parsed.answers[0].refused && parsed.answers[2].slots.is_empty() && !parsed.answers[2].refused
+    if parsed.answers[0].slots[0] is .Cell(cell) { assert cell.stance.id == 1 && cell.exit.is_some() && cell.entry.is_none() } else { assert false }
+    if parsed.answers[0].slots[1] is .Boundary(label) { assert symbols.resolve(label) == "uni200C" } else { assert false }
+    assert parsed.answers[1].refused && parsed.answers[1].config == symbols.find("ss03")
+    let cases: Vec<(str, str, str)> = [
+        ("[\"ss03\",[58992],null]", "[null,[58992],null]", "at answers.2: the text [58992] is answered twice under every configuration"),
+        ("[null,[58992],[]]", "[\"ss03\",[58992],[]]", "at answers.2: the text [58992] is answered twice under ss03"),
+        ("\"refused\"", "\"ignored\"", "at unlisted: unlisted is \"ignored\", not \"refused\" or \"error\""),
+        ("ams-settle-answers/1", "ams-kern-request/1", "not an ams-settle-answers/1 answer document: format marker is \"ams-kern-request/1\""),
+        ("[null,[58992],[]]", "[null,[58992]]", "at answers.2: expected an array of 3 entries, got 2"),
+    ]
+    for (from, to, wanted) in cases {
+        let tried = try parse_settle_answers(mut symbols, swapped(text, from, to))
+        if tried is .Err(error) { assert error.message == wanted } else { assert false }
+    }
+}

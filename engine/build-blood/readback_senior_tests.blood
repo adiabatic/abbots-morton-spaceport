@@ -1,0 +1,172 @@
+// The tests of the intent of Senior Regular.
+namespace ams_build
+
+/// The glyph-name map of these tests.
+priv fn senior_names() -> Map<str, u32> fails { BuildError } { parse_name_map("periodcentered: 0xB7\nqsPea: 0xE650\nspace: 0x20\nd.alt: 0xF020\ng.alt: 0xF021\n")? }
+
+priv fn senior_minted(name: str, rows: [str], move advance: SourceAdvance) -> MintedGlyph {
+    let bitmap = SourceBitmap.new(NO_PLACE)
+    for row in rows { bitmap.push_row(row) }
+    MintedGlyph { name: name.clone(), bitmap, y_offset: 0, advance }
+}
+
+/// A minted glyph of one row and no advance of its own.
+priv fn drawn_rune(name: str, row: str) -> MintedGlyph { senior_minted(name, [row.clone()], .Absent) }
+
+/// The intent over one glyph file whose `glyphs` has this body, with these runes and their code points.
+priv fn senior_of(glyphs: str, move runes: Vec<MintedGlyph>, codepoints: [(str, Option<i64>)]) -> SeniorIntent fails { BuildError } {
+    let files = files_of([("store.yaml", "metadata:\n  pixel_size: 50\nglyphs:\n$glyphs")])?
+    let records = std.mem.take(mut files.records)
+    let given: Map<str, Option<i64>> = Map.new()
+    for (name, code) in codepoints { given.insert(name.clone(), code.clone()) }
+    senior_intent(move runes, .Some(files), move records, senior_names()?, given, "/checkout")?
+}
+
+priv fn runes_alone(move runes: Vec<MintedGlyph>) -> SeniorIntent fails { BuildError } { senior_intent(move runes, .None, [], senior_names()?, Map.new(), "/checkout")? }
+
+priv fn senior_refusal(glyphs: str, move runes: Vec<MintedGlyph>, codepoints: [(str, Option<i64>)]) -> str {
+    let _senior = senior_of(glyphs, move runes, codepoints) catch { BuildError { message } => { return message.clone() } }
+    "it is computed"
+}
+
+priv fn advances_shown(held: SeniorIntent) -> str {
+    let out = ""
+    for one in held.intent.advances { out.push("${one.0}:${one.1} ") }
+    out
+}
+
+priv fn cmap_shown(held: SeniorIntent) -> str {
+    let out = ""
+    for one in held.intent.cmap { out.push("${u_plus(one.0.to_u64())}:${one.1} ") }
+    out
+}
+
+priv fn classes_shown(glyphs: str) -> str fails { BuildError } {
+    let out = ""
+    for one in senior_of(glyphs, [], [])?.intent.glyph_classes { out.push("${one.0}:${one.1} ") }
+    out
+}
+
+test "a proportional record takes its plain name" {
+    let held = senior_of("  b: {bitmap: ['#']}\n  b.prop: {bitmap: ['###']}\n  d: {bitmap: ['##']}\n  f.prop.alt: {bitmap: ['####']}\n  f: {bitmap: ['#']}\n  f.alt: {bitmap: ['#']}\n  g: {bitmap: ['#']}\n  g.prop:\n  periodcentered.prop: {bitmap: ['####']}\n  qsPea: {bitmap: ['#']}\n", [drawn_rune("periodcentered", "##"), drawn_rune("qsPea", "#####")], [("qsPea", .Some(0xE650))])?
+    assert advances_shown(held) == ".notdef:350 b:250 d:200 f.alt:300 f:150 periodcentered:200 qsPea:300 space:350 uni200C:0 "
+    assert proportional_name("a.prop") == .Some("a") && proportional_name("a.prop.sc") == .Some("a.sc") && proportional_name("a.prop.prop") == .Some("a.prop") && proportional_name("a.prop.x.prop.y") == .Some("a.x.prop.y")
+    assert proportional_name("a.sc") == .None && proportional_name("prop") == .None
+}
+
+test "a composite's part is the glyph named with .prop after it where there is one" {
+    let held = senior_of("  a.prop.prop: {bitmap: ['#####'], top_mark_y: 1}\n  a.prop: {bitmap: ['#'], top_mark_y: 1}\n  acute: {bitmap: ['#']}\n  acute.prop.prop: {bitmap: ['#######']}\n  aacute: {base: a, top: acute}\n  o: {bitmap: ['###'], top_mark_y: 1}\n  oacute: {base: o}\n", [], [])?
+    let shown = advances_shown(held)
+    for one in [" a:150 ", " a.prop:350 ", " aacute:450 ", " oacute:250 "] { assert shown.contains(one) }
+}
+
+test "a rune takes its name from a glyph file's record and comes after the glyph files" {
+    let held = senior_of("  periodcentered: {bitmap: ['####']}\n  uni00B8: {bitmap: ['#']}\n", [drawn_rune("periodcentered", "##")], [])?
+    assert advances_shown(held) == ".notdef:350 uni00B8:150 periodcentered:200 space:350 uni200C:0 " && cmap_shown(held).contains("U+00B7:periodcentered ")
+}
+
+test "two glyphs of Senior at one code point are refused" {
+    assert senior_refusal("  e.prop: {bitmap: ['#']}\n  uni0065.prop: {bitmap: ['#']}\n", [drawn_rune("qsPea", "#")], []) == "store.yaml: glyph e.prop and store.yaml: glyph uni0065.prop both stand for U+0065, and the cmap maps a code point to one glyph"
+    assert senior_refusal("  d.alt: {bitmap: ['#']}\n", [drawn_rune("qsPea", "#")], [("qsPea", .Some(0xF020))]) == "store.yaml: glyph d.alt and the glyph chain: glyph qsPea both stand for U+F020, and the cmap maps a code point to one glyph"
+    assert senior_refusal("  uni0020: {bitmap: ['#']}\n", [drawn_rune("qsPea", "#")], []) == "the glyph chain: glyph space and store.yaml: glyph uni0020 both stand for U+0020, and the cmap maps a code point to one glyph"
+    assert cmap_shown(senior_of("  qsPea: {bitmap: ['##']}\n", [drawn_rune("qsPea", "#")], [("qsPea", .Some(0xE650))])?).contains("U+E650:qsPea ")
+}
+
+test "a rune takes the proportional name of its key" {
+    let alone = runes_alone([drawn_rune("a.prop", "#")])?
+    assert advances_shown(alone) == ".notdef:350 a:150 space:350 uni200C:0 " && cmap_shown(alone).contains("U+0061:a ")
+    let runes: Vec<MintedGlyph> = [
+        drawn_rune("a.prop", "###"), drawn_rune("b.prop", "##"), drawn_rune("c", "#"), drawn_rune("c.prop", "####"), drawn_rune("e.prop", "##"), drawn_rune("e", "#"), drawn_rune("d.prop.alt", "#####"),
+        senior_minted("space.prop", [], .Whole(5)),
+    ]
+    let held = senior_of("  b: {bitmap: ['#']}\n  d.alt.prop: {bitmap: ['#']}\n  d.prop.alt.prop: {bitmap: ['#']}\n  uni00F0: {base: d.alt.prop}\n  g: {bitmap: ['##']}\n  g.alt: {bitmap: ['##']}\n", move runes, [])?
+    // ·d.alt stands where the glyph file's record of it stood, and the glyph file's `d.prop.alt.prop` is left out.
+    assert advances_shown(held) == ".notdef:350 d.alt:350 uni00F0:350 g:200 g.alt:200 a:250 b:200 c:300 e:200 space:250 uni200C:0 "
+    assert cmap_shown(held) == "U+0020:space U+0061:a U+0062:b U+0063:c U+0065:e U+0067:g U+00F0:uni00F0 U+200C:uni200C U+F020:d.alt U+F021:g.alt "
+}
+
+test "an advance follows the record, the tightening and the composites" {
+    let held = senior_of("  a.prop: {bitmap: ['###'], top_mark_y: 1}\n  a: {bitmap: ['#####']}\n  acute: {bitmap: ['#'], is_mark: true, advance_width: 0}\n  aacute.prop: {base: a, top: acute}\n  abase: {base: space}\n  anull: {base: aacute}\n  uniE6F0: {bitmap: ['####']}\n  blank: {advance_width: 3}\n  nothing: {}\n  periodcentered.prop: {bitmap: ['####']}\n", [drawn_rune("qsPea", "#####"), drawn_rune("qsPea.half", "##"), drawn_rune("periodcentered", "#")], [("qsPea", .Some(0xE650))])?
+    assert advances_shown(held) == ".notdef:350 a:250 acute:0 aacute:250 abase:350 anull:350 uniE6F0:250 blank:150 nothing:350 qsPea:300 qsPea.half:150 periodcentered:150 space:350 uni200C:0 "
+}
+
+test "an advance is held to 16 bits" {
+    assert senior_refusal("  a: {advance_width: 1311}\n", [], []) == "intent.advances[\"a\"] is 65550, outside 0 to 65535" && senior_refusal("  a: {advance_width: -1}\n", [], []) == "intent.advances[\"a\"] is -50, outside 0 to 65535"
+    assert senior_refusal("  a: {advance_width: 1310}\n", [], []) == "it is computed"
+    assert senior_refusal("  a: {advance_width: 9223372036854775807}\n", [], []) == "intent.advances[\"a\"] is a number, not an integer within 64 bits"
+}
+
+test "a glyph's name stands for its code point" {
+    let names = senior_names()?
+    names.insert("ugrave", 0xF9)
+    names.insert("uni00E90", 0xF001)
+    names.insert("u104500", 0xF002)
+    assert name_code_point("A", names) == .Some(0x41) && name_code_point("\u{b7}", names) == .Some(0xB7) && name_code_point("space", names) == .Some(0x20) && name_code_point("ugrave", names) == .Some(0xF9)
+    assert name_code_point("uni00E9", names) == .Some(0xE9) && name_code_point("uni00e9", names) == .Some(0xE9) && name_code_point("u10450", names) == .Some(0x10450)
+    for name in ["uni00G9", "uni+0E9", "uni00E", "uni00E9.alt", "u0041F", "u00041", "uvwxyz", "qsPea.half"] { assert name_code_point(name, names) == .None }
+    // Seven characters make a `uni` name and six a `u` name: a longer one is the map's.
+    assert name_code_point("uni00E90", names) == .Some(0xF001) && name_code_point("u104500", names) == .Some(0xF002)
+    let held = senior_of("  A: {bitmap: ['#']}\n  uni00C0: {bitmap: ['#']}\n  u10450: {bitmap: ['#']}\n  u0041: {bitmap: ['#']}\n  uni00c1: {bitmap: ['#']}\n", [drawn_rune("qsPea", "#"), drawn_rune("qsPea_qsTea", "#"), drawn_rune("periodcentered", "#")], [("qsPea", .Some(0xE651)), ("qsPea_qsTea", .None)])?
+    assert cmap_shown(held) == "U+0020:space U+0041:A U+00B7:periodcentered U+00C0:uni00C0 U+00C1:uni00c1 U+200C:uni200C U+E651:qsPea U+10450:u10450 "
+}
+
+test "a composite's accent moves by what its mark gives for the base" {
+    let held = senior_of("  o: {bitmap: ['###', '# #', '###'], top_mark_y: 3, bottom_mark_y: 0}\n  u: {bitmap: ['# #', '# #', '###'], top_mark_y: 3, bottom_mark_y: 0}\n  acute: {bitmap: &ACUTE [' #', '# ']}\n  uni0301: {bitmap: *ACUTE, is_mark: true, advance_width: 0, y_offset: 4, base_y_adjust: {o: -6}}\n  grave: {bitmap: ['# ', ' #']}\n  uni0300: {bitmap: ['# ', ' #'], is_mark: true, advance_width: 0, y_offset: 4, base_y_adjust: {o: -6}}\n  oacute: {base: o, top: acute}\n  uacute: {base: u, top: acute}\n  ograve: {base: o, top: grave}\n  wide: {bitmap: &WIDE ['#####']}\n  uni0302: {bitmap: *WIDE, is_mark: true, base_y_adjust: {o: -3}}\n  owide: {base: o, top: wide}\n  tilde: {bitmap: &TILDE ['##']}\n  swung: {bitmap: *TILDE, base_y_adjust: {o: -6}}\n  otilde: {base: o, top: tilde}\n  cedilla: {bitmap: ['#', '#']}\n  obelow: {base: o, bottom: cedilla}\n", [], [])?.held
+    let marks = held.adjusting_marks(false)
+    // The acute lies inside ·o's rows. The grave's mark draws a bitmap of its own, `swung` is no mark, and nothing is given for ·u.
+    let canvases: [(str, (i64, i64))] = [("oacute", (6, 3)), ("uacute", (5, 3)), ("ograve", (5, 3)), ("owide", (3, 5)), ("otilde", (4, 3)), ("obelow", (5, 3))]
+    for (name, canvas) in canvases { assert held.composed(held.glyphs[held.find(name) ?? 0].record, marks) == .Some(canvas) }
+}
+
+test "a record with a base and a drawing draws its own" {
+    let shown = advances_shown(senior_of("  o: {bitmap: ['###'], top_mark_y: 3}\n  acute: {bitmap: ['#####', '#####']}\n  odrawn: {base: o, top: acute, bitmap: ['#']}\n  oempty: {base: o, top: acute, bitmap: []}\n  oplain: {base: o, top: acute}\n", [], [])?)
+    for one in [" odrawn:150 ", " oempty:350 ", " oplain:350 "] { assert shown.contains(one) }
+}
+
+test "a glyph whose name is still proportional is mapped nowhere" {
+    assert cmap_shown(senior_of("  w.prop.prop: {bitmap: ['###']}\n  w.prop: {bitmap: ['#']}\n  d.prop.alt: {bitmap: ['#']}\n", [], [])?) == "U+0020:space U+0077:w U+200C:uni200C U+F020:d.alt "
+}
+
+test "GDEF classes the marks and the bases of a side that a mark sits on" {
+    let bases = "  a: {bitmap: ['#'], top_mark_y: 6}\n  c: {bitmap: ['#'], bottom_mark_y: 0}\n  e: {advance_width: 3, top_mark_y: 2, bottom_mark_y: 0}\n  f: {top_mark_y: 2}\n  g: {bitmap: [], bottom_mark_y: 0}\n  h: {bitmap: ['#']}\n  i: {base: a, top: acute, top_mark_y: 8}\n  j: {bitmap: ['#'], top_mark_y: 6, is_mark: false}\n"
+    let top = "  acute: {bitmap: ['#'], is_mark: true, y_offset: 7}\n"
+    let below = "  cedilla: {bitmap: ['#'], is_mark: true, y_offset: -1}\n"
+    assert classes_shown("$bases$top")? == "a:1 e:1 j:1 acute:3 "
+    assert classes_shown("$bases  ring: {bitmap: ['#'], is_mark: true, y_offset: 0}\n")? == "a:1 e:1 j:1 ring:3 " && classes_shown("$bases  dot: {bitmap: ['#'], is_mark: true}\n")? == "a:1 e:1 j:1 dot:3 "
+    assert classes_shown("$bases$below")? == "c:1 e:1 cedilla:3 " && classes_shown("$top$bases$below")? == "c:1 e:1 a:1 j:1 acute:3 cedilla:3 "
+    // Nothing is classed with no mark or no anchored glyph, and a mark below classes no glyph anchored on top alone.
+    assert classes_shown(bases)? == "" && classes_shown("  h: {bitmap: ['#']}\n$top$below")? == "" && classes_shown("  a: {bitmap: ['#'], top_mark_y: 6}\n$below")? == "cedilla:3 "
+}
+
+test "what the intent cannot state is refused by the glyph and its file" {
+    for (record, message) in [
+        ("  b: {bitmap: ['#'], advance_width: 6.0}\n", "store.yaml: glyph b's advance_width is 6.0, where an advance is a whole number of pixels"),
+        ("  b.prop: {advance_width: 2.5}\n", "store.yaml: glyph b.prop's advance_width is 2.5, where an advance is a whole number of pixels"),
+        ("  b: [bitmap, '#']\n", "store.yaml: glyph b is a list, where a glyph record is a mapping"),
+        ("  b: 7\n", "store.yaml: glyph b is an int, where a glyph record is a mapping"),
+        ("  b: text\n", "store.yaml: glyph b is a str, where a glyph record is a mapping"),
+        ("  b.alt.prop: {bitmap: ['#']}\n  b.prop.alt: {bitmap: ['##']}\n", "store.yaml: glyph b.alt.prop and store.yaml: glyph b.prop.alt both name b.alt in the proportional fonts, of which the compile keeps only the later; rename one"),
+    ] { std.test.assert_eq_str(record, senior_refusal("  a: {bitmap: ['#']}\n$record", [], []), message) }
+    assert senior_refusal("  a: {bitmap: ['#']}\n", [senior_minted("a.prop", ["#"], .Other("6.0"))], []) == "the glyph chain: glyph a.prop's advance_width is 6.0, where an advance is a whole number of pixels"
+}
+
+test "a font of runes alone classes nothing" {
+    let held = runes_alone([drawn_rune("periodcentered", "#")])?
+    assert advances_shown(held) == ".notdef:350 periodcentered:150 space:350 uni200C:0 " && cmap_shown(held).contains("U+00B7:periodcentered ") && held.intent.glyph_classes.is_empty()
+    // The compile refuses a `space` that gives no advance, so the intent gives it none, drawn or not.
+    let drawn = runes_alone([drawn_rune("space", "#")])?
+    assert advances_shown(drawn) == ".notdef:350 uni200C:0 " && cmap_shown(drawn).starts_with("U+0020:space ")
+}
+
+test "a base named by its proportional key is adjusted under the name it takes" {
+    let held = senior_of("  o.prop: {bitmap: ['###', '# #', '###'], top_mark_y: 3}\n  acute: {bitmap: &ACUTE [' #', '# ']}\n  uni0301: {bitmap: *ACUTE, is_mark: true, base_y_adjust: {o: -6}}\n  okeyed: {base: o.prop, top: acute}\n", [], [])?.held
+    assert held.composed(held.glyphs[held.find("okeyed") ?? 0].record, held.adjusting_marks(false)) == .Some((6, 3))
+}
+
+test "the glyph-name map gives no code point to a name that is still proportional" {
+    let files = files_of([("store.yaml", "${FIFTY}glyphs:\n  w.prop.prop: {bitmap: ['###']}\n  w.prop: {bitmap: ['#']}\n  x.prop.sc: {bitmap: ['#']}\n")])?
+    let records = std.mem.take(mut files.records)
+    let held = senior_intent([], .Some(files), move records, parse_name_map("w.prop: 0xF010\nx.sc: 0xF011\n")?, Map.new(), "/checkout")?
+    assert advances_shown(held) == ".notdef:350 w.prop:250 w:150 x.sc:150 space:350 uni200C:0 "
+    assert cmap_shown(held) == "U+0020:space U+0077:w U+200C:uni200C U+F011:x.sc "
+}

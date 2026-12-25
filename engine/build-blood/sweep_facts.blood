@@ -1,0 +1,506 @@
+// `ams-build sweep-facts`: writes the facts file that every unit of `ams-sweep sweep-font` reads for a font: the font's glyph order, advances and outline classes (`sweep_facts_font.blood`), the anchors and the names of the settled cells, minted from a build's tables as the glyph chain mints them, the kern assignment the font was compiled from, and what the sweep reads of the spec's registry. It is code of the gates: nothing the build runs calls it.
+//
+// **The request** of `ams-build sweep-facts <spec> <request> [--timings]` is one JSON object, `ams-sweep-facts-request/1`, no object in it holding a key twice, with exactly these fields beside `format`. `sweep_facts_exec.request_document` writes it.
+// - `inputs`, `tables` and `cosmetic`: the glyph chain's fields of those names. The tables of a font whose rules come from `every-set` include that table, since it has cells that only a combination of the stylistic sets reaches. With no table no cell is minted.
+// - `font`: the compiled font's path.
+// - `kern_classes`: the path of the `kern-classes.json` the font was compiled from, or null, and then the sweep checks no kerned advance.
+// - `output`: the path the facts are written at, which may lead to none of the files read.
+//
+// **The facts** are one line of JSON, `ams-sweep-facts/2`, with these keys after `format`:
+// - `glyphs`, `advances` and `outlines`: the font's glyph order, and each glyph's advance and outline class.
+// - `anchors`: null where no cell was minted, and otherwise each glyph's `[entry, exit]`, each `[x, y]` in font units or null. Both are null for a glyph that is no settled cell's.
+// - `kern`: null, or `leading` and `following`, each glyph's side, and `values`, `[leading side, following side, value]` for each facing pair, in font units.
+// - `boundary_glyphs`: the names of the boundary tokens' glyphs, sorted.
+// - `splitters`: the code points of the boundary tokens that split a run.
+// - `alphabet`: the code points of the modeled runes and the boundary tokens, ascending.
+// - `cells`: `[label, glyph name]` for each settled cell, in label order.
+// - `overlay`: null where the registry has no isolated overlay, and otherwise its `features` and `labels`, the glyph each symbol of the alphabet renders as under them.
+// - `cosmetic`: `[features, [[glyph, copy], …]]` for each configuration of cosmetic sets that the sweep covers, with each settled cell's glyph that a set redraws and the copy it gives way to.
+//
+// **The answer** is one line of JSON, `{"format": "ams-sweep-facts-answer/1", "glyphs", "cells"}`, the counts of the font's glyphs and of the settled cells. The facts are written beside `output` and renamed over it, so a run that fails leaves the file there as it was. A settled cell whose glyph the font lacks is refused: the font and the tables are not one build's.
+namespace ams_build
+
+pub const SWEEP_FACTS_REQUEST_FORMAT: str = "ams-sweep-facts-request/1"
+priv const SWEEP_FACTS_ANSWER_FORMAT: str = "ams-sweep-facts-answer/1"
+/// The format of the facts, which `ams-sweep` reads.
+pub const SWEEP_FACTS_FORMAT: str = "ams-sweep-facts/2"
+/// The format of a kern assignment's file.
+priv const FACTS_KERN_FORMAT: str = "ams-kern-classes/2"
+/// What the staging file's name adds to the output's.
+priv const FACTS_STAGING_SUFFIX: str = ".partial"
+/// The acceptance configurations that hold a cosmetic set.
+priv const FACTS_COSMETIC_CONFIGS: [str; 2] = ["ss06", "ss06+ss07"]
+/// The glyphs of the boundary tokens, in order.
+priv const FACTS_BOUNDARY_GLYPHS: [str; 4] = ["periodcentered", "periodcentered.lowered", "space", "uni200C"]
+/// The font units of one pixel.
+priv const FACTS_PIXEL: i64 = 50
+
+priv const FACTS_REQUEST_FIELDS: [str; 7] = ["format", "inputs", "tables", "cosmetic", "font", "kern_classes", "output"]
+priv const FACTS_KERN_FIELDS: [str; 4] = ["format", "leading", "following", "values"]
+
+priv const SWEEP_FACTS_USAGE: str = "usage: ams-build sweep-facts <spec> <request> [--timings]"
+
+pub struct SweepFactsRequest {
+    /// The stamp every windows head carries.
+    pub inputs: str,
+    pub tables: Vec<TablePaths>,
+    pub cosmetic: Vec<(str, Vec<RequestCosmetic>)>,
+    pub font: str,
+    /// The kern assignment's path, or None for facts that carry none.
+    pub kern_classes: Option<str>,
+    pub output: str,
+}
+
+/// Reads a request's text.
+pub fn read_facts_request(text: str) -> SweepFactsRequest fails { BuildError } {
+    let doc = parse_request_json(text, SWEEP_FACTS_REQUEST_FORMAT)?
+    let top = doc.root
+    if doc.kind(top) == .Object { check_request_format(doc, top, SWEEP_FACTS_REQUEST_FORMAT)? }
+    check_fields(doc, top, "the request", FACTS_REQUEST_FIELDS)?
+    let tables = read_table_paths(doc, request_field(doc, top, "tables"))?
+    let cosmetic = read_cosmetic(doc, request_field(doc, top, "cosmetic"))?
+    let kern_classes = request_opt_name(doc, request_field(doc, top, "kern_classes"), "kern_classes")?
+    let inputs = request_name(doc, request_field(doc, top, "inputs"), "inputs")?
+    let font = request_name(doc, request_field(doc, top, "font"), "font")?
+    let output = request_name(doc, request_field(doc, top, "output"), "output")?
+    SweepFactsRequest { inputs, tables, cosmetic, font, kern_classes, output }
+}
+
+/// A pair of kern sides that face each other, with its value in font units.
+@derive(Eq)
+pub struct FactsKernValue {
+    pub leading: str,
+    pub following: str,
+    pub value: i64,
+}
+
+/// The kern assignment, in its file's order: the side of each glyph on each face, and the pairs' values.
+pub struct FactsKern {
+    pub leading: Vec<(str, str)>,
+    pub following: Vec<(str, str)>,
+    pub values: Vec<FactsKernValue>,
+}
+
+/// Reads a kern assignment's text. The messages do not say the file's path.
+pub fn read_facts_kern(text: str) -> FactsKern fails { BuildError } {
+    let doc = ams_kernel.parse_unique_json(text) catch { ams_kernel.JsonError { message } => fail build_failure("not a $FACTS_KERN_FORMAT document: $message") }
+    settle_numbers(mut doc)
+    let top = doc.root
+    let format: Option<u32> = if doc.kind(top) == .Object { doc.field(top, "format") } else { .None }
+    let known = false
+    if format is .Some(held) { known = ams_sweep.is_the_text(doc, held, FACTS_KERN_FORMAT) }
+    if !known { fail build_failure("not a $FACTS_KERN_FORMAT document") }
+    read_facts_kern_fields(doc, top) catch { BuildError { message } => fail build_failure("not a $FACTS_KERN_FORMAT document: $message") }
+}
+
+priv fn read_facts_kern_fields(doc: ams_kernel.Json, top: u32) -> FactsKern fails { BuildError } {
+    check_fields(doc, top, "the document", FACTS_KERN_FIELDS)?
+    let leading = read_facts_sides(doc, top, "leading")?
+    let following = read_facts_sides(doc, top, "following")?
+    let listed = request_field(doc, top, "values")
+    check_items(doc, listed, "values")?
+    let values: Vec<FactsKernValue> = Vec.with_capacity(doc.len(listed))
+    let seen: Map<(str, str), u64> = Map.new()
+    for at in 0..doc.len(listed) {
+        let what = "values[$at]"
+        let item = doc.item(listed, at)
+        check_items(doc, item, what)?
+        if doc.len(item) != 3 { fail build_failure("$what holds ${doc.len(item)} items, where it holds a leading side, a following side and a value") }
+        let lead = request_text(doc, doc.item(item, 0), "$what[0]")?
+        let follow = request_text(doc, doc.item(item, 1), "$what[1]")?
+        let by = request_integer(doc, doc.item(item, 2), "$what[2]")?
+        let value = (try std.i64.checked_mul(by, FACTS_PIXEL)).ok()
+        let .Some(units) = value else { fail build_failure("$what[2] is $by, past any kern") }
+        let pair = (lead.clone(), follow.clone())
+        if seen.lookup(pair) is .Some(earlier) { fail build_failure("$what gives the pair of values[$earlier] a second time") }
+        seen.insert(pair, at)
+        values.push(FactsKernValue { leading: lead, following: follow, value: units })
+    }
+    FactsKern { leading, following, values }
+}
+
+priv fn read_facts_sides(doc: ams_kernel.Json, top: u32, key: str) -> Vec<(str, str)> fails { BuildError } {
+    let held = request_field(doc, top, key)
+    check_mapping(doc, held, key)?
+    let out: Vec<(str, str)> = Vec.with_capacity(doc.len(held))
+    for at in 0..doc.len(held) {
+        let glyph = doc.key(held, at).to_owned()
+        let side = request_text(doc, doc.value(held, at), "$key.$glyph")?
+        out.push((glyph, side))
+    }
+    out
+}
+
+/// An anchor in font units: `x` counts from the left of the glyph's first pixel, which the compile puts one pixel in. One past 64 bits is refused, by its cell and its field.
+pub fn facts_anchor(anchor: Option<(i64, i64)>, label: str, field: str) -> Option<(i64, i64)> fails { BuildError } {
+    let .Some((x, y)) = anchor else { return .None }
+    try {
+        let across = std.i64.checked_mul(std.i64.checked_add(x, ams_kernel.INK_X_OFFSET)?, FACTS_PIXEL)?
+        return .Some((across, std.i64.checked_mul(y, FACTS_PIXEL)?))
+    } catch { _ => fail build_failure("the settled cell $label's $field anchor ($x, $y) is past the 64-bit integers the facts hold in font units") }
+}
+
+/// A code point as a message writes it.
+priv fn facts_code(codepoint: i64) -> str {
+    let digits: str = ""
+    digits.push_hex_u64(codepoint.cast_unsigned(), 4)
+    "U+${std.text.ascii_upper_str(digits)}"
+}
+
+/// The glyph a symbol of the alphabet renders as under the registry's isolated overlay: a boundary token's own, and a letter's `.ss10` copy.
+priv fn facts_overlay_label(index: ams_kernel.Index, codepoint: i64) -> str fails { BuildError } {
+    let registry: view ams_kernel.ScriptRegistry = index.spec.root.registry
+    let code = facts_code(codepoint)
+    // Of two entries with one code point the later counts.
+    for back in 1..registry.boundary_tokens.len() + 1 {
+        let entry: view (ams_kernel.Sym, ams_kernel.BoundaryToken) = registry.boundary_tokens[registry.boundary_tokens.len() - back]
+        if entry.1.codepoint != codepoint { continue }
+        let kind = index.resolve(entry.0)
+        return match kind {
+            "space" => "space",
+            "zwnj" => "uni200C",
+            "namer-dot" => "periodcentered",
+            _ => { fail build_failure("$code ($kind) is a boundary token no glyph renders") },
+        }
+    }
+    for back in 1..registry.families.len() + 1 {
+        let at = registry.families.len() - back
+        if registry.families[at].1.codepoint != .Some(codepoint) { continue }
+        let family = registry.families[at].0
+        if index.rune(family).is_none() { fail build_failure("$code (${index.resolve(family)}) is registered but not modeled in this spec") }
+        return "${index.resolve(family)}.ss10"
+    }
+    fail build_failure("$code is not in the registry")
+}
+
+/// What the facts are made of. The cells' names, and the extras', are symbols of the pool.
+pub struct FactsParts {
+    pub cells: Vec<ChainGlyph>,
+    pub extras: Extras,
+    pub font: FontFacts,
+    pub kern: Option<FactsKern>,
+}
+
+priv fn write_facts_anchor(mut pen: ams_sweep.JsonPen, anchor: Option<(i64, i64)>) {
+    let .Some((x, y)) = anchor else {
+        pen.null()
+        return
+    }
+    pen.begin_list()
+    pen.int(x)
+    pen.int(y)
+    pen.end_list()
+}
+
+/// Writes each glyph's two anchors, both null for a glyph that is no settled cell's.
+priv fn write_facts_anchors(mut pen: ams_sweep.JsonPen, pool: ams_kernel.Interner, parts: FactsParts) fails { BuildError } {
+    if parts.cells.is_empty() {
+        pen.null()
+        return
+    }
+    let places: Map<str, u64> = Map.new()
+    let anchors: Vec<(Option<(i64, i64)>, Option<(i64, i64)>)> = Vec.with_capacity(parts.cells.len())
+    for at in 0..parts.cells.len() {
+        let name = pool.resolve(parts.cells[at].record.name)
+        let entry = facts_anchor(parts.cells[at].record.entry, name, "entry")?
+        anchors.push((entry, facts_anchor(parts.cells[at].record.exit, name, "exit")?))
+        places.insert(name.to_owned(), at)
+    }
+    pen.begin_list()
+    for glyph in parts.font.glyphs {
+        pen.begin_list()
+        if places.lookup(glyph) is .Some(at) {
+            write_facts_anchor(mut pen, anchors[at].0)
+            write_facts_anchor(mut pen, anchors[at].1)
+        } else {
+            pen.null()
+            pen.null()
+        }
+        pen.end_list()
+    }
+    pen.end_list()
+}
+
+priv fn write_facts_sides(mut pen: ams_sweep.JsonPen, sides: [(str, str)]) {
+    pen.begin_map()
+    for pair in sides {
+        pen.key(pair.0)
+        pen.text(pair.1)
+    }
+    pen.end_map()
+}
+
+priv fn write_facts_kern(mut pen: ams_sweep.JsonPen, kern: FactsKern) {
+    pen.begin_map()
+    pen.key("leading")
+    write_facts_sides(mut pen, kern.leading)
+    pen.key("following")
+    write_facts_sides(mut pen, kern.following)
+    pen.key("values")
+    pen.begin_list()
+    for value in kern.values {
+        pen.begin_list()
+        pen.text(value.leading)
+        pen.text(value.following)
+        pen.int(value.value)
+        pen.end_list()
+    }
+    pen.end_list()
+    pen.end_map()
+}
+
+/// Writes, for each configuration that turns a cosmetic set on, its features and each settled cell's glyph that a record redraws under them, with the copy that replaces it.
+priv fn write_facts_cosmetic(mut pen: ams_sweep.JsonPen, index: ams_kernel.Index, mut pool: ams_kernel.Interner, parts: FactsParts) {
+    let cosmetic = pool_texts(index.spec.symbols, overlay_features(index, "cosmetic"))
+    let known = pool_texts(index.spec.symbols, registered_features(index))
+    pen.begin_list()
+    for config in FACTS_COSMETIC_CONFIGS {
+        let features: Vec<str> = []
+        for name in config.split("+") { features.push(name.clone()) }
+        // A configuration whose every feature settles is left out: the sweep settles under it.
+        let settles = true
+        let names: Vec<ams_kernel.Sym> = []
+        for feature in features {
+            if cosmetic.contains(feature) || !known.contains(feature) { settles = false }
+            names.push(pool.intern(feature))
+        }
+        if settles { continue }
+        pen.begin_list()
+        pen.texts(features)
+        pen.begin_list()
+        for glyph in parts.cells {
+            let .Some(drawing) = cosmetic_record(parts.extras, glyph.cell, names) else { continue }
+            let name = pool.resolve(glyph.record.name)
+            pen.texts([name.to_owned(), "$name.${pool.resolve(drawing.feature)}"])
+        }
+        pen.end_list()
+        pen.end_list()
+    }
+    pen.end_list()
+}
+
+/// The text of the facts, its newline included.
+pub fn facts_document(index: ams_kernel.Index, mut pool: ams_kernel.Interner, parts: FactsParts) -> str fails { BuildError } {
+    let registry: view ams_kernel.ScriptRegistry = index.spec.root.registry
+    let splitters: Vec<i64> = []
+    let alphabet: Vec<i64> = []
+    for entry in registry.boundary_tokens {
+        if entry.1.splits_runs { splitters.push(entry.1.codepoint) }
+        alphabet.push(entry.1.codepoint)
+    }
+    for entry in index.spec.root.runes { if entry.1.codepoint is .Some(codepoint) { alphabet.push(codepoint) } }
+    splitters.sort()
+    alphabet.sort()
+
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(SWEEP_FACTS_FORMAT)
+    pen.key("glyphs")
+    pen.texts(parts.font.glyphs)
+    pen.key("advances")
+    pen.begin_list()
+    for advance in parts.font.advances { pen.count(advance.to_u64()) }
+    pen.end_list()
+    pen.key("outlines")
+    pen.begin_list()
+    for class in parts.font.outlines { pen.count(class.to_u64()) }
+    pen.end_list()
+    pen.key("anchors")
+    write_facts_anchors(mut pen, pool, parts)?
+    pen.key("kern")
+    if parts.kern is .Some(kern) { write_facts_kern(mut pen, kern) } else { pen.null() }
+    pen.key("boundary_glyphs")
+    pen.texts(FACTS_BOUNDARY_GLYPHS)
+    pen.key("splitters")
+    pen.begin_list()
+    for at in 0..splitters.len() { if at == 0 || splitters[at - 1] != splitters[at] { pen.int(splitters[at]) } }
+    pen.end_list()
+    pen.key("alphabet")
+    pen.begin_list()
+    for codepoint in alphabet { pen.int(codepoint) }
+    pen.end_list()
+    // Minting gives the cells in the order of their labels, and a cell's glyph is named by its label.
+    pen.key("cells")
+    pen.begin_list()
+    for glyph in parts.cells {
+        let name = pool.resolve(glyph.record.name).to_owned()
+        pen.texts([name.clone(), name])
+    }
+    pen.end_list()
+    pen.key("overlay")
+    let overlay = pool_texts(index.spec.symbols, overlay_features(index, "isolated"))
+    if overlay.is_empty() {
+        pen.null()
+    } else {
+        overlay.sort()
+        pen.begin_map()
+        pen.key("features")
+        pen.texts(overlay)
+        pen.key("labels")
+        pen.begin_list()
+        for codepoint in alphabet { pen.text(facts_overlay_label(index, codepoint)?) }
+        pen.end_list()
+        pen.end_map()
+    }
+    pen.key("cosmetic")
+    write_facts_cosmetic(mut pen, index, mut pool, parts)
+    pen.end_map()
+    let text = pen.take()
+    text.push("\n")
+    text
+}
+
+/// The first settled cell's glyph that the font lacks, or None.
+priv fn facts_missing_glyph(pool: ams_kernel.Interner, cells: [ChainGlyph], font: FontFacts) -> Option<str> {
+    let held: Set<str> = Set.new()
+    for glyph in font.glyphs { held.insert(glyph.clone()) }
+    for glyph in cells {
+        let name = pool.resolve(glyph.record.name).to_owned()
+        if !held.contains(name) { return .Some(name) }
+    }
+    .None
+}
+
+/// The device and the number of the file a path leads to, or None where it leads to none.
+priv fn facts_file_identity(path: str) -> Option<(u64, u64)> needs { std.sys.Fs } {
+    if path.contains("\0") { return .None }
+    let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    if found is .Ok(stat) { .Some((stat.dev, stat.inode)) } else { .None }
+}
+
+/// Refuses an output that is, or whose staging file is, one of the files the facts are read from, whatever its path's spelling.
+priv fn check_facts_output(spec: str, asked: str, request: SweepFactsRequest) needs { std.sys.Fs } fails { BuildError } {
+    let inputs: Vec<(str, str)> = [("the spec", spec.clone()), ("the request", asked.clone()), ("font", request.font.clone())]
+    if request.kern_classes is .Some(path) { inputs.push(("kern_classes", path.clone())) }
+    for paths in request.tables {
+        inputs.push(("a table's head", paths.head.clone()))
+        inputs.push(("a table's head file", paths.head_file.clone()))
+        inputs.push(("a table's join table", paths.joins.clone()))
+    }
+    for written in [request.output.clone(), "${request.output}$FACTS_STAGING_SUFFIX"] {
+        let .Some(file) = facts_file_identity(written) else { continue }
+        for input in inputs {
+            if facts_file_identity(input.1) == .Some(file) { fail build_failure("output, ${request.output}, names the file of ${input.0}, ${input.1}, which the facts are read from") }
+        }
+    }
+}
+
+priv fn write_facts_staging(staging: str, output: str, text: str) needs { ams_sweep.Posix } fails { std.os.Errno } {
+    let fd = ams_sweep.open_file(staging, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC, 0o666)?
+    let wrote = try ams_sweep.write_whole(fd, std.bytes.of_str(text))
+    let _ = ams_sweep.Posix.close(fd)
+    if wrote is .Err(error) { fail error }
+    ams_sweep.rename_file(staging, output)?
+}
+
+/// Writes a file through a staging file beside it, which is renamed over it, so that a write that fails or is cut short leaves the file as it was. A regular file that a stopped run left at the staging path is overwritten, and anything else there is refused.
+pub fn write_facts_file(output: str, text: str) needs { ams_sweep.Posix, std.sys.Fs } fails { BuildError } {
+    check_read_path(output)?
+    let staging = "$output$FACTS_STAGING_SUFFIX"
+    let found = try std.sys.Fs.lstat(staging)
+    if found is .Ok(stat) { if stat.kind != .File { fail build_failure("$staging is not a regular file") } }
+    let wrote = try write_facts_staging(staging, output, text)
+    if wrote is .Err(error) {
+        ams_sweep.remove_file_quietly(staging)
+        fail build_failure("$output: ${ams_sweep.errno_text(error)}")
+    }
+}
+
+/// The arguments after the command's name.
+priv struct FactsPlan {
+    spec: str,
+    request: str,
+    timings: bool,
+}
+
+priv fn plan_facts(rest: [str]) -> FactsPlan fails { BadUsage } {
+    let named: Vec<str> = []
+    let timings = false
+    for argument in rest {
+        if argument == "--timings" {
+            timings = true
+        } else if argument.starts_with("-") {
+            fail unknown_flag(argument)
+        } else {
+            named.push(argument.clone())
+        }
+    }
+    if named.len() != 2 { fail bad_usage() }
+    FactsPlan { spec: named[0].clone(), request: named[1].clone(), timings }
+}
+
+/// Writes the facts a request asks for, and answers the line for standard output.
+priv fn run_sweep_facts(plan: FactsPlan, mut clock: ams_kernel.Timings) -> str needs { ams_sweep.Posix, std.sys.Host } fails { BuildError } {
+    let since = std.sys.Clock.now()
+    let asked = read_text_at(plan.request)?
+    let request = read_facts_request(asked) catch { BuildError { message } => fail build_failure("${plan.request}: $message") }
+    check_facts_output(plan.spec, plan.request, request) catch { BuildError { message } => fail build_failure("${plan.request}: $message") }
+    let index = read_spec_index(plan.spec)?
+    clock.record("sweep_facts_read", since)
+
+    let kern: Option<FactsKern> = .None
+    if request.kern_classes is .Some(path) {
+        since = std.sys.Clock.now()
+        let text = read_text_at(path)?
+        kern = .Some(read_facts_kern(text) catch { BuildError { message } => fail build_failure("$path: $message") })
+        clock.record("sweep_facts_kern", since)
+    }
+
+    since = std.sys.Clock.now()
+    let pool = glyph_pool(index)
+    let reachable: Vec<Vec<ams_kernel.KernCell>> = []
+    for paths in request.tables {
+        let read = read_table(paths, request.inputs)?
+        let cells: Vec<ams_kernel.KernCell> = Vec.with_capacity(read.table.cells.len())
+        for cell in read.table.cells { cells.push(cell_named(mut pool, cell.rune, cell.stance, cell.entry, cell.exit, cell.adjustments)) }
+        reachable.push(cells)
+    }
+    let cells = mint_cells(index, mut pool, reachable)?
+    clock.record("glyph_minting", since)
+
+    since = std.sys.Clock.now()
+    check_read_path(request.font)?
+    let data = std.sys.Fs.read(request.font) catch { std.sys.IoError { kind, .. } => fail build_failure("${request.font}: ${ams_kernel.io_text(kind)}") }
+    let font = read_font_facts(move data) catch { BuildError { message } => fail build_failure("${request.font}: $message") }
+    if facts_missing_glyph(pool, cells, font) is .Some(name) {
+        fail build_failure("${request.font}: it has no glyph $name, the glyph a settled cell of these tables is minted as: the font and these tables are not one build's")
+    }
+    clock.record("sweep_facts_font", since)
+
+    since = std.sys.Clock.now()
+    let extras = (RequestExtras { cosmetic: std.mem.take(mut request.cosmetic), variation_sequences: [], namer_dots: [] }).pooled(mut pool)
+    let glyph_count = font.glyphs.len()
+    let cell_count = cells.len()
+    let text = facts_document(index, mut pool, FactsParts { cells, extras, font, kern })?
+    write_facts_file(request.output, text)?
+    clock.record("sweep_facts_write", since)
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(SWEEP_FACTS_ANSWER_FORMAT)
+    pen.key("glyphs")
+    pen.count(glyph_count)
+    pen.key("cells")
+    pen.count(cell_count)
+    pen.end_map()
+    let answer = pen.take()
+    answer.push("\n")
+    answer
+}
+
+/// Runs `sweep-facts` over the arguments after its name, and answers its exit status. Its usage is a line of its own, which the program's own usage does not list.
+pub fn sweep_facts_command(rest: [str]) -> u8 needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
+    let plan = plan_facts(rest) catch {
+        BadUsage { line } => {
+            if line is .Some(told) { ams_sweep.write_err("ams-build: $told\n") }
+            ams_sweep.write_err("$SWEEP_FACTS_USAGE\n")
+            return 2
+        },
+    }
+    let clock = ams_kernel.Timings.new(plan.timings)
+    let answer = run_sweep_facts(plan, mut clock)?
+    write_answer(answer)?
+    clock.finish("sweep_facts_total")
+    0
+}

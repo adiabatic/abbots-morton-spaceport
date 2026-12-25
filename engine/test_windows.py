@@ -1,6 +1,6 @@
 """Tests for the window rows the build writes, which later steps load instead of recomputing the fixpoint: each configuration's head file (`windows-<config>.head.json.gz`) and its rows, held as a base and segments under a windows head (`windows-<config>.tsv.gz.head`, `table`'s module docstring). `run_build.serialized_tables` reads the head files through the one reader, `table.read_windows_head`, to give the conformance sweep and `--gates-only` their glyph inventory. The tests cover what the readers read back, the fingerprint guard that decides whether the files on disk can be loaded, the rows that differ written as segments and their materialized form against a from-scratch build's (#618's decision 48), the routes decisions 74 and 75 settle, among them the `first` route a configuration with no head takes whatever single file stands at its output's name, and the contract that every reader of a table's head goes through the one reader.
 
-Every fixture is a real build's artifact, because the crate writes the payload (`artifacts::write_windows`) and the build crate packs it. A fixture that needs a different stamp rewrites the build's head file and commits its head over it through `restamp`.
+Every fixture is a real build's artifact, because the kernel writes the payload (`write_windows` in `engine/kernel-blood/windows.blood`) and the build binary packs it. A fixture that needs a different stamp rewrites the build's head file and commits its head over it through `restamp`.
 """
 
 import ast
@@ -176,7 +176,7 @@ class TestRoundTrip:
         assert table_module.windows_digest(stripped) == table_module.windows_digest(built)
 
     def test_two_builds_of_one_spec_write_the_same_bytes(self, build_a, build_b):
-        """Two whole builds of one spec write byte-identical settlement TSVs, join TSVs, head files, windows heads and bases. The check runs over whole builds because the crate writes the TSVs and the windows payload, and the Python side adds only the gzip wrapper with a zeroed timestamp and the head."""
+        """Two whole builds of one spec write byte-identical settlement TSVs, join TSVs, head files, windows heads and bases. The check runs over whole builds because the kernel writes the TSVs and the windows payload, and the Python side adds only the gzip wrapper with a zeroed timestamp and the head."""
         first, _tables, _digests = build_a
         assert _windows_files(first) == _windows_files(build_b)
         for config in conform.SETTLEMENT_CONFIGS:
@@ -247,6 +247,7 @@ class TestWindowsDigest:
         assert table_module.windows_digest(moved) != table_module.windows_digest(built)
 
 
+@pytest.mark.usefixtures("rust_programs")
 def test_the_deep_classes_stamp_is_included_in_tables_inputs(monkeypatch):
     monkeypatch.setattr(kernel_exec, "DEEP_CLASSES_DEFAULT", True)
     with_classes = run_build.tables_inputs()
@@ -375,7 +376,7 @@ class TestBuildStageHandoff:
 
     @pytest.mark.parametrize("config", conform.SETTLEMENT_CONFIGS)
     def test_the_crates_artifacts_are_what_this_sides_writers_write_back(self, build_a, tmp_path, config):
-        """The crate writes both TSVs, and the Python writers and `table_digest` must reproduce them. The test reads the enumeration and the join rows back, writes them again, and requires the same bytes and the digest the crate reported. A difference in rule order between the two sides shows up in the settlement TSV, whose order is the shipped GSUB order."""
+        """The kernel writes both TSVs, and the Python writers and `table_digest` must reproduce them. The test reads the enumeration and the join rows back, writes them again, and requires the same bytes and the digest the kernel reported. A difference in rule order between the two sides shows up in the settlement TSV, whose order is the shipped GSUB order."""
         out_dir, _tables, digests = build_a
         _inputs, decision = table_module.read_materialized_windows(out_dir, config)
         joins = table_module.read_join_tsv(out_dir / f"joins-{config}.tsv")
@@ -468,7 +469,7 @@ class TestTheSegments:
         assert run_build.serialized_tables(out_dir, "fp-sources") is not None
 
 
-# The functions outside engine/pipeline/table.py, the one Python reader of a configuration's table head (`table.read_windows_head`), allowed to name `read_windows`, `windows_head_file` or `_head_file_bytes`, each with what it reads or names them for. None of them reads a configuration's table head from the disk in Python: that is `read_windows_head`'s, which checks the head file against the windows head. The sweep crate reads a build's head file in a reader of its own (`engine/sweep-rs/src/table_diff.rs`), which makes the same checks and names its own paths, so no Python names the head file to it; the crate's own tests hold it to those checks, and `engine/test_review_snapshot.py` holds the snapshot take's refusals to `read_windows_head`'s. `glyph_chain_exec.request_document` names it to the build crate's glyph chain, whose reader (`engine/build-rs/src/tables.rs`) makes those checks too and is held to them by that crate's tests.
+# The functions outside engine/pipeline/table.py, the one Python reader of a configuration's table head (`table.read_windows_head`), allowed to name `read_windows`, `windows_head_file` or `_head_file_bytes`, each with what it reads or names them for. None of them reads a configuration's table head from the disk in Python: that is `read_windows_head`'s, which checks the head file against the windows head. The sweep binary reads a build's head file in a reader of its own (`engine/sweep-blood/table_diff.blood`), which makes the same checks and names its own paths, so no Python names the head file to it; its package's own tests hold it to those checks, and `engine/test_review_snapshot.py` holds the snapshot take's refusals to `read_windows_head`'s. `glyph_chain_exec.request_document` names it to the build binary's glyph chain, whose reader (`engine/build-blood/tables.blood`) makes those checks too and is held to them by that package's tests.
 HEAD_NAME_READERS = {
     (
         "engine/pipeline/kernel_exec.py",

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_cosmetic.py::TestTheLoader::test_only_a_cosmetic_set_can_redraw",
+ "omissions": false
+}

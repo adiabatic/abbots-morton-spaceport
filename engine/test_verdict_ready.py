@@ -1,4 +1,4 @@
-"""Tests of the readiness check's Python side: `engine.review.status.compute_status`, which writes the sweep binary's request (`status_request`), runs `ams-sweep review-status` and reads its answer, and answers not ready with every row not checked when the binary cannot answer; the review server's /status, which serves that dict; and the `verdict_ready` CLI's server row, checklist, summary line and exit status. The rows themselves are the crate's (`engine/sweep-rs/src/review_status.rs`), whose tests (`engine/sweep-rs/tests/review_status.rs`) hold each one. Fixtures build a fake repo tree (a table-diff corpus's manifest and its shards, a snapshot and the tracked pointer that names it, the cycle summary and the verdict store) and stub the components' recompute, so no real build inputs are read."""
+"""Tests of the readiness check's Python side: `engine.review.status.compute_status`, which writes the sweep binary's request (`status_request`), runs `ams-sweep review-status` and reads its answer, and answers not ready with every row not checked when the binary cannot answer; the review server's /status, which serves that dict; and the `verdict_ready` CLI's server row, checklist, summary line and exit status. The rows themselves are the binary's (`engine/sweep-blood/review_status.blood`), whose package's tests (`engine/sweep-blood/review_status_tests.blood` and the `status` answers of `engine/sweep-blood/kept_answers_tests.blood`) hold each one. Fixtures build a fake repo tree (a table-diff corpus's manifest and its shards, a snapshot and the tracked pointer that names it, the cycle summary and the verdict store) and stub the components' recompute, so no real build inputs are read."""
 
 import fcntl
 import gzip
@@ -39,7 +39,7 @@ GATE_NAMES = ("js", "engine_contracts", "conform", "make_test")
 
 @pytest.fixture(autouse=True)
 def _patient_with_other_workers(monkeypatch):
-    """Let readiness wait as long as it takes for the sweep binary's relink lock, where a user's gives up after two seconds: the first test of each worker that needs the binary runs cargo under that lock, and the workers take turns. The tests of the short wait set their own."""
+    """Let readiness wait as long as it takes for the sweep binary's relink lock, where a user's gives up after two seconds: the first test of each worker that needs the binary builds it under that lock, and the workers take turns. The tests of the short wait set their own."""
     monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
 
 
@@ -51,7 +51,7 @@ def sweep_built():
 
 @pytest.fixture
 def no_cargo(monkeypatch):
-    """Fail any test that would run cargo: the readiness check builds nothing."""
+    """Fail any test that would build the binary: the readiness check builds nothing."""
     monkeypatch.setattr(sweep_binary, "_BUILT", False)
     monkeypatch.setattr(sweep_binary, "cargo_build", lambda **_: pytest.fail("the readiness check ran cargo"))
 
@@ -475,11 +475,11 @@ def test_the_remedy_for_python_that_moved_names_the_process_that_asks(monkeypatc
     assert status._code_moved_remedy() == status.RESTART_REMEDY
 
 
-# --- the components the crate compares ------------------------------------------------------
+# --- the components the binary compares -----------------------------------------------------
 
 
 def test_the_crate_compares_exactly_the_fingerprints_components_and_warns_only_for_the_asset_ones(tmp_path):
-    """The binary's freshness row compares the components `fingerprint.TABLE_DIFF_COMPONENTS` names, in its order, and of them warns, moving alone, exactly for `shards.ASSET_COMPONENTS`; so an edit to either Python list or to the crate's own (`TABLE_DIFF_COMPONENTS` and `ASSET_COMPONENTS` in `engine/sweep-rs/src/review_status.rs`) fails here, naming the other side."""
+    """The binary's freshness row compares the components `fingerprint.TABLE_DIFF_COMPONENTS` names, in its order, and of them warns, moving alone, exactly for `shards.ASSET_COMPONENTS`; so an edit to either Python list or to the binary's own (`TABLE_DIFF_COMPONENTS` and `ASSET_COMPONENT` in `engine/sweep-blood/review_status.blood`) fails here, naming the other side."""
     from engine.pipeline import fingerprint
     from engine.review import shards
 
@@ -501,7 +501,7 @@ def test_the_crate_compares_exactly_the_fingerprints_components_and_warns_only_f
 
 
 def test_a_component_the_fingerprint_gains_that_the_crate_lacks_is_not_ready(tmp_path, monkeypatch):
-    """A component added to the fingerprint on the Python side, recorded in the manifest and computed now, which the crate's list lacks, fails the freshness row, naming it, rather than being passed over."""
+    """A component added to the fingerprint on the Python side, recorded in the manifest and computed now, which the binary's list lacks, fails the freshness row, naming it, rather than being passed over."""
     from engine.pipeline import fingerprint
 
     monkeypatch.setattr(fingerprint, "TABLE_DIFF_COMPONENTS", (*fingerprint.TABLE_DIFF_COMPONENTS, "shaper"))

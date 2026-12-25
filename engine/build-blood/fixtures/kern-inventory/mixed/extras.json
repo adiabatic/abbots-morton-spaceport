@@ -1,0 +1,56 @@
+{
+ "kern": {
+  "narrowed": false,
+  "runes": {
+   "qsDay": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsDay_qsUtter": {
+    "records": [],
+    "inherits": {
+     "full": "sole"
+    }
+   },
+   "qsIt": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsNo": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsTea": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsUtter": {
+    "records": [],
+    "inherits": {}
+   }
+  },
+  "kern_glyphs": {},
+  "kern_groups": {}
+ },
+ "cosmetic": {},
+ "variation_sequences": [],
+ "namer_dots": [
+  {
+   "name": "periodcentered",
+   "bitmap": [
+    "#",
+    "#"
+   ],
+   "y_offset": 3
+  },
+  {
+   "name": "periodcentered.lowered",
+   "bitmap": [
+    "#",
+    "#"
+   ],
+   "y_offset": 2
+  }
+ ],
+ "allow": []
+}

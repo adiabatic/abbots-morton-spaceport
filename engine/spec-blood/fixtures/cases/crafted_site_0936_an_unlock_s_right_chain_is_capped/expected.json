@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:16 at stances.sole.surface.unlocks[0].when.right: an unlock is decided by the two letters that follow, so its right-side then: chain may reach only one letter past the immediate right neighbor, counting hops carried by except: entries: end the chain there; the record already applies whatever letter comes next, so ending its chain there changes nothing",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.surface.unlocks[0].when.right",
+    "line": 16,
+    "message": "an unlock is decided by the two letters that follow, so its right-side then: chain may reach only one letter past the immediate right neighbor, counting hops carried by except: entries: end the chain there; the record already applies whatever letter comes next, so ending its chain there changes nothing"
+   }
+  ]
+ }
+}

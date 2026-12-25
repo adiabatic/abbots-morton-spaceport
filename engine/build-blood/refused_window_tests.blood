@@ -1,0 +1,19 @@
+// The spec of a window that settlement refuses, for the tests of what reads or settles a text.
+namespace ams_build
+
+/// A spec of ·It and ·May in which ·It before ·May is refused: two prefers of ·It with one condition ask for a stance each. With `ligature` it also has the ligature of ·May and ·It, whose late-formation guard settles that window where ·May follows.
+priv fn refused_window_index(ligature: bool) -> ams_kernel.Index {
+    let before_may = ams_kernel.when_json([("right", ams_kernel.family_json(["qsMay"]))])
+    let prefers: Vec<str> = []
+    for stance in ["solo", "wide"] {
+        prefers.push(ams_kernel.record_json([("kind", "\"prefer\""), ("stance", "\"$stance\""), ("when", before_may.clone()), ("provenance", "[\"qsIt.yaml\",\"policy.prefer[${prefers.len()}]\"]")]))
+    }
+    let exits = ams_kernel.mapping([ams_kernel.row_json("baseline", [])])
+    let policy = ams_kernel.policy_json([("prefer", "[${std.text.join(prefers, ",")}]")])
+    let runes: Vec<(str, str)> = [
+        ams_kernel.rune_json("qsIt", [ams_kernel.stance_json("solo", [("exits", exits.clone())], []), ams_kernel.stance_json("wide", [("exits", exits.clone())], [])], [("policy", policy)]),
+        ams_kernel.rune_json("qsMay", [ams_kernel.stance_json("bare", [("entries", exits)], [])], []),
+    ]
+    if ligature { runes.push(ams_kernel.rune_json("qsMay_qsIt", [ams_kernel.stance_json("joined", [], [])], [("sequence", "[\"qsMay\",\"qsIt\"]")])) }
+    ams_kernel.index_of_dump(ams_kernel.dump_json(runes, false, []))
+}

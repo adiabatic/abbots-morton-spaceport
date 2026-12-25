@@ -1,0 +1,385 @@
+// The enumeration of one configuration, against a search that follows every text one letter at a time and settles each letter on its own.
+namespace ams_kernel
+
+/// What a window settles into, with everything a row keeps of it, its flags first.
+priv fn settled_text(index: Index, words: [u64], notes: [Note], flags: u16) -> str {
+    let out = "$flags ${cell_label(index, settled_of(words))}"
+    for word in words { out.push(" $word") }
+    for note in notes { out.push(" ${note.text(index)}") }
+    out
+}
+
+/// Every window some text without a ligature holds, as its six raw labels, with what its letter settles into. A state of the search is what a letter's left settled into, the letter, and the four tokens after it. A boundary ends what a letter reads, so the tokens end there too.
+priv fn windows_of_every_text(index: Index, features: Vec<Sym>, modes: Modes) -> Map<str, str> {
+    let cx = Cx { index }
+    let e = Engine.new(index, features, modes)
+    let boundaries = [EDGE, SPACE, ZWNJ, NAMER_DOT]
+    let tokens: Vec<Token> = boundaries.to_vec()
+    for code in 0..index.rune_count().to_u32() { tokens.push(Token { bits: LETTER_BASE + 1 + code }) }
+    let ahead: Vec<Vec<Token>> = []
+    for text in texts_to(tokens, 5) {
+        let whole = text[0].is_letter()
+        for at in 1..text.len() { if text[at - 1].is_boundary() { whole = false } }
+        if whole && (text.len() == 5 || text[text.len() - 1].is_boundary()) { ahead.push(text.clone()) }
+    }
+    let out: Map<str, str> = Map.new()
+    let seen: Set<str> = Set.new()
+    // A left below four is a boundary, and any other a settled record's id plus four.
+    let states: Vec<(u32, Vec<Token>)> = []
+    for at in 0..4u32 { for text in ahead { states.push((at, text.clone())) } }
+    while states.len() > 0 {
+        let state = states.pop() catch { std.NotFound {} => { break } }
+        let text: view Vec<Token> = state.1
+        let slots: Vec<Token> = []
+        for at in 1..5 { slots.push(if at < text.len() { text[at] } else { UNKNOWN }) }
+        let left = if state.0 < 4 { Left { bits: boundaries[state.0.to_u64()].bits, extension: 0 } } else { Left.of(settled_of(e.settled_words(state.0 - 4))) }
+        let raw = token_label(index, text[0])
+        let key = if boundaries[std.num.min(state.0, 3).to_u64()] == ZWNJ { locked_name(raw) } else { raw }
+        key.push(" ${if state.0 < 4 { token_label(index, boundaries[state.0.to_u64()]) } else { cell_label(index, settled_of(e.settled_words(state.0 - 4))) }}")
+        for slot in slots { key.push(" ${if slot == UNKNOWN { NA_LABEL.clone() } else { token_label(index, slot) }}") }
+        let trace = e.trace(cx, left, text[0], Slots.new(slots[0], slots[1], slots[2], slots[3])) catch { SettleError { message, .. } => {
+            dbg(message.clone())
+            assert false
+        } }
+        let told = settled_text(index, e.settled_words(trace.settled()), e.notes_of(trace.notes()), (trace.prospect() | (if trace.joint_tiebreak() { 2 } else { 0 })).to_u16())
+        if out.lookup(key) is .Some(held) { assert held == told }
+        out.insert(key, told)
+        if !text[1].is_letter() { continue }
+        let rest = text[1..].to_vec()
+        for token in tokens {
+            let next = rest.clone()
+            if next[next.len() - 1].is_letter() { next.push(token) } else if token != EDGE { continue }
+            let name = "${trace.settled()}"
+            for item in next { name.push(" ${item.bits}") }
+            if seen.insert(name) { states.push((trace.settled() + 4, next)) }
+        }
+    }
+    out
+}
+
+/// The windows of every text as an engine settles them that reads what a table's modes read.
+priv fn windows_under(index: Index, features: Vec<Sym>, modes: TableModes) -> Map<str, str> {
+    let settling = PLAIN_MODES
+    settling.simulated = modes.simulated
+    settling.follower_slots = modes.follower_slots
+    settling.explain = false
+    windows_of_every_text(index, features, settling)
+}
+
+/// Checks a table against every window the texts hold: each is in exactly one row, which settles as it does, and every row has a window for each letter its classes hold. Answers how many rows the classes save.
+priv fn check_rows(index: Index, features: Vec<Sym>, modes: TableModes, wanted: Map<str, str>) -> u64 {
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let made = enumerate_settled(index, features, modes, stop) catch { SettleError { message, .. } => {
+        dbg(message.clone())
+        assert false
+    } }
+    let p: view Product = made.product
+    let told: Map<str, str> = Map.new()
+    for item in spelled_out(p) {
+        let row = p.rows[item.1]
+        let key = std.text.join(item.0, " ")
+        assert !told.contains(key)
+        told.insert(key, settled_text(index, p.settled.get(row.settled.to_u32()), p.notes.get(row.notes.to_u32()), row.flags & 3))
+    }
+    let met: Set<str> = Set.new()
+    for key in wanted.keys_view() {
+        let labels = key.split(" ")
+        let found: u64 = 0
+        // A slot the table does not divide is `#NA`, and so is every slot after it.
+        for kept in 3..=6 {
+            if kept < 6 && labels[kept] == NA_LABEL { continue }
+            let row = labels.clone()
+            for at in kept..6 { row[at] = NA_LABEL.clone() }
+            let name = std.text.join(row, " ")
+            if told.lookup(name) is .Some(has) {
+                found += 1
+                // Where a slot is left undivided, the flags rest on a guess of whether the letter after joins onward, which the fold holds against the rows for that letter.
+                let own = wanted.lookup(key) ?? ""
+                let from = if name == key { 0 } else { 1 }
+                if has[from..] != own[from..] { dbg("$key: $has, not $own") }
+                assert has[from..] == own[from..]
+                met.insert(name)
+            }
+        }
+        if found != 1 { dbg(key.clone()) }
+        assert found == 1
+    }
+    assert met.len() == told.len()
+    told.len() - p.rows.len()
+}
+
+test "a table has the windows the texts hold and no other, each settled as its letters settle one by one" {
+    let saved: u64 = 0
+    for item in deep_dumps() {
+        let index = index_of_dump(item.1)
+        saved += check_rows(index, [], TABLE_MODES, windows_under(index, [], TABLE_MODES))
+    }
+    // Some row is one for a class of letters. Two left states with one label may share a base while no window follows both.
+    assert saved > 0
+    let apart = index_of_dump(colliding_dump(false))
+    let _ = check_rows(apart, [], TABLE_MODES, windows_under(apart, [], TABLE_MODES))
+    let mini = mini_index()
+    let sets: Vec<Vec<Sym>> = [[], [known_sym(mini, "ss03")]]
+    for features in sets { let _ = check_rows(mini, features, TABLE_MODES, windows_under(mini, features, TABLE_MODES)) }
+}
+
+test "with and without classes, and in each way of reading past the letter after, a table settles as the engine does" {
+    for dump in [prospect_dump(), four_letters_dump(), two_sided_dump()] {
+        let index = index_of_dump(dump)
+        for each in mode_sets() {
+            let modes = each
+            if !modes.classes { continue }
+            let wanted = windows_under(index, [], modes)
+            let _ = check_rows(index, [], modes, wanted)
+            modes.classes = false
+            assert check_rows(index, [], modes, wanted) == 0
+        }
+    }
+}
+
+test "a table where two left states have one label is refused with both of them" {
+    let index = index_of_dump(colliding_dump(true))
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    for each in mode_sets() {
+        let modes = each
+        let message = refused(try enumerate_settled(index, [], modes, stop))
+        assert message.starts_with("window [\"qsTea\", \"qsPea.half.ex-y0\", \"qsMay\", ") && message.contains("] reached from two left states sharing one label: ")
+        assert message.contains("qsPea.half.ex-y0 (junction floor, extension 0)") && message.contains("qsPea.half.ex-y0 (junction baseline, extension 0)")
+    }
+    assert enumerate_settled(index, [known_sym(index, "ss03")], TABLE_MODES, stop)?.product.rows.len() > 0
+}
+
+test "an enumeration another table's failure stops ends without a table" {
+    let index = mini_index()
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    assert enumerate_settled(index, [], TABLE_MODES, stop)?.product.rows.len() > 0
+    stop.store(true, .Relaxed)
+    assert refused(try enumerate_settled(index, [], TABLE_MODES, stop)) == STOPPED
+}
+
+/// The kinds of failure that only an unlucky combination of letters excuses, as errors.
+priv fn excusable() -> Vec<SettleError> {
+    let out: Vec<SettleError> = []
+    for kind in [SettleErrorKind.Incomparable, .Ambiguous, .UnacceptedExit, .NoCandidate] { out.push(SettleError { kind, message: "told" }) }
+    out
+}
+
+/// How many windows of ·It, each with the letter after it, are passed over for an error, and how many are kept to be told at the end, or none where the error is told at once. A text under each of the combinations `under` leads to them.
+priv fn passed_counts(every: Index, seconds: [str], error: SettleError, under: u32) -> Option<(u64, u64)> {
+    let passed = PassedOver { windows: [], unsettled: [] }
+    let windows: Vec<(Vec<u16>, Vec<Token>)> = []
+    for at in 0..seconds.len() { windows.push(([at.to_u16(), 0, 0, 0, 0, 0], [letter_named(every, "qsIt"), letter_named(every, seconds[at]), EDGE, EDGE, EDGE])) }
+    let tried = try PassedOver.take(mut passed, enumeration_stands(every), windows, error, under)
+    if tried.is_err() { return .None }
+    .Some((passed.windows.len(), passed.unsettled.len()))
+}
+
+/// ·It and its copy under `ss04` stand in no text together.
+test "a window no text holds is passed over for anything but a fault of the spec" {
+    let every = busy_every_set()
+    for error in excusable() {
+        assert passed_counts(every, ["qsIt@ss04", "qsIt@ss04"], error, 0xFFFF_FFFF) == .Some((2, 0))
+        assert passed_counts(every, ["qsIt"], error, 0xFFFF_FFFF).is_none()
+        assert passed_counts(every, ["qsIt@ss04", "qsIt"], error, 0xFFFF_FFFF).is_none()
+        // Where no text leads to a class whose letters stand together in one window, that window is told at the end, and none of the class is passed over.
+        assert passed_counts(every, ["qsIt@ss04", "qsIt"], error, 0) == .Some((0, 1))
+    }
+    assert passed_counts(every, ["qsIt@ss04"], plain_error("told"), 0xFFFF_FFFF).is_none()
+}
+
+/// A row that settles into a record, under labels.
+priv fn logged(slots: [u16; 3], settled: u16, mark: u16) -> Row { Row { right2: slots[0], right3: slots[1], right4: slots[2], settled, notes: 0, flags: mark } }
+
+test "a base an item comes back to gives its rows back, and takes the ones it does not have" {
+    let index = mini_index()
+    let log = new_log(index, Options.new(index)?.order)
+    let labels: Vec<u16> = []
+    for text in ["qsPea", "#EDGE", "qsTea", "qsMay", "#NA", "space"] { labels.push(log.labels.intern(text)) }
+    let (pea, edge, tea, may, none, space) = (labels[0], labels[1], labels[2], labels[3], labels[4], labels[5])
+    let first = Log.visit(mut log, pea, edge, tea, 4, 0)
+    assert !first.again
+    Log.append(mut log, mut first, logged([may, none, none], 1, 0))
+    Log.append(mut log, mut first, logged([edge, none, none], 2, 0))
+    // Another base of the same letter in between, so that the first one's rows do not lie together.
+    let elsewhere = Log.visit(mut log, pea, edge, may, 0, 0)
+    assert !elsewhere.again && elsewhere.group != first.group
+    Log.append(mut log, mut elsewhere, logged([space, none, none], 3, 0))
+    let second = Log.visit(mut log, pea, edge, tea, 4, 0)
+    assert second.again && second.group == first.group
+    assert log.met.get(row_key(may, none, none)) == .Some(1) && log.met.get(row_key(edge, none, none)) == .Some(2) && log.met.get(row_key(space, none, none)).is_none()
+    // Each visit holds the rows of its own base alone.
+    assert Log.visit(mut log, pea, edge, may, 0, 0).group == elsewhere.group
+    assert log.met.len() == 1 && log.met.get(row_key(space, none, none)) == .Some(3)
+    // A row from a left that settled into another record says which one it was.
+    let mark = Log.left_mark(mut log, second.group, 9)
+    assert Log.left_mark(mut log, second.group, 4) == 0 && Log.marked_left(log, second.group, 0) == 4 && Log.marked_left(log, second.group, mark) == 9
+    Log.append(mut log, mut second, logged([space, none, none], 3, mark))
+    let third = Log.visit(mut log, pea, edge, tea, 4, 0)
+    let .Some(found) = log.met.get(row_key(space, none, none)) else { assert false }
+    assert third.again && found & 0xFFFF == 3 && Log.marked_left(log, third.group, (found >> 16 << 2).to_u16()) == 9
+    assert log.met.len() == 3 && log.revisits == 3 && log.runs.len() == 3
+}
+
+/// An item adds a row to each of four bases of two letters in turn, and then one adds the rest to a single base, until its letter's log is past a chunk. The labels are made in an order unlike their names'. Each row has notes, flags and the record its left settled into, which for some rows is not the base's own.
+test "a finished table has every row of the log, in the order of the rows' names" {
+    let index = mini_index()
+    let e = plain_engine(index, [])
+    // Records to settle into, whatever their windows.
+    let ids: Vec<u16> = []
+    for rune in ["qsPea", "qsTea", "qsMay", "qsIt"] {
+        for next in [EDGE, letter_named(index, "qsPea"), letter_named(index, "qsTea")] {
+            let tried = try e.trace(Cx { index }, edge_left(), letter_named(index, rune), Slots.pair(next, EDGE))
+            if tried is .Ok(trace) { if !ids.contains(trace.settled().to_u16()) { ids.push(trace.settled().to_u16()) } }
+        }
+    }
+    assert ids.len() > 2
+    let log = new_log(index, Options.new(index)?.order)
+    let slots: Vec<u16> = []
+    for at in 0u64..20 { slots.push(log.labels.intern("s${29 - at}")) }
+    let bases: Vec<(str, str, str, u32)> = [("qsTea", "space", "s29", 2), ("qsTea", "#EDGE", "s29", 2), ("qsPea", "space", "s28", 0), ("qsPea", "#EDGE", "s28", 0)]
+    let lefts: [u16; 4] = [0, 9, 0, 8]
+    let wanted: Vec<str> = []
+    let stay: Option<Stay> = .None
+    for step in 0..CHUNK + 400 {
+        let which = if step < 400 { step % 4 } else { 1 }
+        let row = [slots[step / 400 % 20], slots[step / 20 % 20], slots[step % 20]]
+        let settled = ids[step % ids.len()]
+        let base: view (str, str, str, u32) = bases[which]
+        let held = if step > 400 && stay is .Some(last) { last } else { Log.visit(mut log, log.labels.intern(base.0), log.labels.intern(base.1), log.labels.intern(base.2), lefts[which], base.3) }
+        let left = if step % 11 == 7 { 5 } else if step % 13 == 3 { 6 } else { lefts[which] }
+        let kept = logged(row, settled, Log.left_mark(mut log, held.group, left) | (if step % 5 == 0 { 2 } else { 0 }) | (step % 2).to_u16())
+        kept.notes = (step % 3).to_u16()
+        Log.append(mut log, mut held, kept)
+        stay = .Some(held)
+        wanted.push("${base.0} ${base.1} ${base.2} ${log.labels.text(row[0])} ${log.labels.text(row[1])} ${log.labels.text(row[2])} $settled ${step % 3} ${step % 2} ${step % 5 == 0} $left")
+    }
+    assert log.chains[2].chunks.len() > 1
+    wanted.sort()
+    let p = finish(mut e, index, move log, [], [], "default")?
+    assert p.bases.len() == 4 && p.rows.len() == wanted.len()
+    let place: u64 = 0
+    for base in p.bases {
+        for at in base.from..base.to {
+            let row = p.rows[at.to_u64()]
+            assert "${std.text.join(p.key(base, row), " ")} ${row.settled} ${row.notes} ${row.flags & 1} ${row.joint()} ${p.left_settled(base, row)}" == wanted[place]
+            place += 1
+        }
+    }
+    assert place == wanted.len()
+}
+
+/// Writes one class row of ·Pea after the edge, before ·Tea and ·May, settled at one letter of its third slot, into a table. The row stands for the letters `admitted`, and past them for the letters `fourths` in its fourth slot, where there are any. The row is as the letter settles, but for one `fault`: it stands there `twice`, or it has other `notes`, another `prospect` or `joint` flag, or another `record` with the same label.
+priv fn written_class(text: str, traced: str, admitted: [str], fourths: [str], fault: str) -> Result<Product, SettleError> fails { SettleError } {
+    let index = index_of_dump(text)
+    let cx = Cx { index }
+    let e = plain_engine(index, [])
+    let o = Options.new(index)?
+    let log = new_log(index, o.order)
+    let fibers = Fibers.new()
+    let masks = [NO_BITS, NO_BITS]
+    for name in admitted { masks[0].add(letter_named(index, name).code()) }
+    for name in fourths { masks[1].add(letter_named(index, name).code()) }
+    fibers.groups.push(FourthGroup { members: masks[1], first: if fourths.is_empty() { EDGE } else { letter_named(index, fourths[0]) } })
+    let (pea, tea, may, third) = (letter_named(index, "qsPea"), letter_named(index, "qsTea"), letter_named(index, "qsMay"), letter_named(index, traced))
+    let trace = e.trace(cx, edge_left(), pea, Slots.new(tea, may, third, fibers.groups[0].first))?
+    let stay = Log.visit(mut log, log.token_labels[pea.code().to_u64()], log.left_labels[0], log.token_labels[tea.code().to_u64()], 0, pea.code() * 2)
+    let settled = e.collapsed(index, trace.settled())
+    let notes = trace.notes()
+    let flags = flags_of(trace)
+    match fault {
+        "notes" => { notes = e.notes.intern([Note.of(.Suppressed, 0)]) },
+        "prospect" => { flags ^= 1 },
+        "joint" => { flags ^= 2 },
+        "record" => {
+            let words = e.settled_words(settled).to_vec()
+            let held = settled_of(words)
+            words[0] = settled_head(words[0], held.junction(), 5)
+            settled = e.settled.intern(words)
+        },
+        _ => {},
+    }
+    for _ in 0u64..(if fault == "twice" { 2 } else { 1 }) {
+        log.pending.push(Pending {
+            admitted: masks[0], group: stay.group, next: 0, slot: 0, left: 0, rune: pea.code().to_u8(), right1: tea.code().to_u8(), right2: may.code().to_u8(), boundary: NO_BOUNDARY, third: third.code().to_u8(),
+            fourth: if fourths.is_empty() { 0 } else { 1 }, settled: two_bytes(settled), notes: two_bytes(notes), flags,
+        })
+    }
+    let classes: Vec<DeepClass> = []
+    let tried = try emit_classes(mut e, cx, o, fibers, mut log, mut classes)
+    if tried is .Err(error) { return .Err(error.clone()) }
+    try finish(mut e, index, move log, move classes, [], "default")
+}
+
+/// Before ·Tea and ·May, a third letter other than ·It leaves ·Pea alike in the first spec, and in the second a ·Pea there leaves the choice to the fourth letter.
+test "a class whose letters settle apart is refused, whichever of them its row was settled at" {
+    let alike = written_class(prospect_dump(), "qsMay", ["qsMay", "qsTea"], [], "")?
+    let .Ok(p) = alike else { assert false }
+    assert p.rows.len() == 1 && p.classes.len() == 1 && p.labels.text(p.rows[0].right3) == class_label(["qsMay", "qsTea"])
+    for traced in ["qsMay", "qsIt"] {
+        let said = refused(written_class(prospect_dump(), traced, ["qsIt", "qsMay"], [], "")?)
+        assert said.starts_with("deep-class member mismatch at [\"qsPea\", \"#EDGE\", \"qsTea\", \"qsMay\", \"${class_label(["qsIt", "qsMay"])}\", \"#NA\"]: member ${if traced == "qsMay" { "qsIt" } else { "qsMay" }} traces ")
+    }
+    let fourth = refused(written_class(four_letters_dump(), "qsPea", ["qsPea"], ["qsMay", "qsTea"], "")?)
+    assert fourth.starts_with("deep-class member mismatch at [\"qsPea\", \"#EDGE\", \"qsTea\", \"qsMay\", \"qsPea\", \"${class_label(["qsMay", "qsTea"])}\"]: member qsTea traces ")
+    assert !(written_class(four_letters_dump(), "qsPea", ["qsPea"], ["qsMay", "qsPea"], "")?.is_err())
+}
+
+test "two class rows of one base under the same labels are refused" {
+    assert refused(written_class(prospect_dump(), "qsMay", ["qsMay", "qsTea"], [], "twice")?) == "deep-class window [\"qsPea\", \"#EDGE\", \"qsTea\", \"qsMay\", \"${class_label(["qsMay", "qsTea"])}\", \"#NA\"] collides with an existing row"
+}
+
+/// Before ·Tea and ·May, ·Pea settles alike whether ·May or ·Tea comes third, so only what the row says of itself is off.
+test "a class whose letters settle into one cell is refused where its row has other notes, flags or pixels" {
+    let shown = [
+        ("notes", "extension 0) prospect 1, joint false, provenance [\"entry extension suppressed: the predecessor's exit already carries the junction's connector pixels (same-junction non-summing)\"]"),
+        ("prospect", "extension 0) prospect 0, joint false, provenance []"), ("joint", "extension 0) prospect 1, joint true, provenance []"), ("record", "extension 5) prospect 1, joint false, provenance []"),
+    ]
+    for (fault, own) in shown {
+        let said = refused(written_class(prospect_dump(), "qsMay", ["qsMay", "qsTea"], [], fault)?)
+        assert said == "deep-class member mismatch at [\"qsPea\", \"#EDGE\", \"qsTea\", \"qsMay\", \"${class_label(["qsMay", "qsTea"])}\", \"#NA\"]: member qsTea traces qsPea.stroke.ex-y0 (junction baseline, extension 0) prospect 1, joint false, provenance [] where the representative traced qsPea.stroke.ex-y0 (junction baseline, $own"
+    }
+}
+
+/// ·Tea before ·May and ·Pea reads its third slot by class. Its left is a ·Pea of one label and two records, which differ in the pixels of the connector.
+test "a class row is found again from the left it was settled behind and refused from another" {
+    let index = index_of_dump(two_sided_dump())
+    let cx = Cx { index }
+    let settling = PLAIN_MODES
+    settling.trace_memo = true
+    settling.explain = false
+    let e = Engine.new(index, [], settling)
+    let o = Options.new(index)?
+    let live = Liveness.new(index, settling)
+    let fibers = Fibers.new()
+    let tokens = o.order.clone()
+    let log = new_log(index, tokens)
+    let w = Items { ids: WordMap.new(0), items: [], done: [], under: [], stack: [], allowed: ListPool.new() }
+    let passed = PassedOver { windows: [], unsettled: [] }
+    let stands = std.Vec.filled(CODES, 0xFFFF_FFFFu32)
+    let (pea, tea, may) = (letter_named(index, "qsPea"), letter_named(index, "qsTea"), letter_named(index, "qsMay"))
+    let low = index.names.height(known_sym(index, "baseline"))
+    let stance = index.forms.stances[place_of_stance(index, "qsPea", "half")].ordinal.to_u32()
+    let records: Vec<u32> = []
+    for pixels in [0i64, 1] { records.push(e.settled.intern([settled_head(packed_cell(pea.code(), stance, 0, low), low, pixels)])) }
+    let told: Vec<str> = []
+    let counts: Vec<u64> = []
+    // Each item allows ·Pea in the second slot, and in the third the letters or the end of the text.
+    for (which, letters) in [(0u64, true), (0, true), (1, false), (1, false), (1, true)] {
+        let number = records[which] + LETTER_LEFTS
+        let third = NO_BITS
+        if letters { for letter in o.letters { third.add(letter.code()) } } else { third.add(EDGE.code()) }
+        let item = Item { number, left: left_of(e, number), rune: tea, second: .Some(single(pea)), third: .Some(third) }
+        let tried = try settle_item(mut e, cx, mut o, mut live, mut fibers, mut log, mut w, mut passed, tokens, stands, item, may, true, 0xFFFF_FFFF)
+        counts.push(log.pending.len())
+        if tried is .Err(error) { told.push(error.message.clone()) }
+    }
+    // The end of the text is a slot of its own, which the first left never came to.
+    assert counts[0] > 1 && counts == [counts[0], counts[0], counts[0] + 1, counts[0] + 1, counts[0] + 1]
+    assert told.len() == 1 && told[0].starts_with("window [\"qsTea\", \"qsPea.half.ex-y0\", \"qsMay\", \"qsPea\", ")
+    assert told[0].ends_with("] reached from two left states sharing one label: qsPea.half.ex-y0 (junction baseline, extension 0) vs qsPea.half.ex-y0 (junction baseline, extension 1)")
+    let classes: Vec<DeepClass> = []
+    emit_classes(mut e, cx, o, fibers, mut log, mut classes)?
+    let p = finish(mut e, index, move log, move classes, [], "default")?
+    assert p.bases.len() == 1 && p.rows.len() == counts[4]
+    for row in p.rows { assert p.left_settled(p.bases[0], row).to_u32() == records[if p.labels.text(row.right3) == "#EDGE" { 1u64 } else { 0 }] }
+}

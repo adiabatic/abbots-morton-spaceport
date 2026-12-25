@@ -1,0 +1,169 @@
+// A font as the pin checker reads it, over a small font written to disk with a sidecar.
+namespace ams_sweep
+
+/// The glyphs of the small font. The letters ·Pea, ·Tea and ·Day are its glyphs 2 to 4.
+priv const PIN_GLYPHS: [str; 7] = [".notdef", "space", "qsPea.half.ex-y5", "qsTea.full.en-y5", "qsDay.full.en-y0.en-ext-1", "qsDay.full", "qsDay_qsUtter.full.ex-y0.locked"]
+
+/// The `cmap` table of the small font: a space, a ZWNJ and the letters.
+priv fn pin_cmap() -> Vec<u8> {
+    let pairs: [(u32, u32); 5] = [(0x20, 1), (0x200C, 1), (0xE650, 2), (0xE652, 3), (0xE653, 4)]
+    let out = hex_bytes("0000 0001 0003 000A 0000000C 000C 0000")
+    out.push_u32_be(16 + 12 * pairs.len().to_u32())
+    out.push_u32_be(0)
+    out.push_u32_be(pairs.len().to_u32())
+    for pair in pairs {
+        out.push_u32_be(pair.0)
+        out.push_u32_be(pair.0)
+        out.push_u32_be(pair.1)
+    }
+    out
+}
+
+/// The `GSUB` table of the small font: an `ss10` that does nothing, and a `calt` that gives ·Day its plain glyph before ·Tea.
+priv fn pin_gsub() -> Vec<u8> {
+    let scripts = "0001 44464C54 0008 0004 0000 0000 FFFF 0001 0000"
+    let features = "0002 63616C74 000E 73733130 0014 0000 0001 0000 0000 0000"
+    let context = "0005 0000 0001 0008 0001 0008 0001 000E 0001 0001 0004 0001 0004 0002 0001 0003 0000 0001"
+    let single = "0001 0000 0001 0008 0001 0006 0001 0001 0001 0004"
+    hex_bytes("00010000 000A 001E 0036 $scripts $features 0002 0006 002A $context $single")
+}
+
+/// The small font: ·Pea exits and ·Tea enters at the x-height, the ·Day·Utter ligature exits and ·Day enters at the baseline, and each glyph advances by 600. The glyphs of ·Tea and the plain ·Day draw one outline, and those of the other letters draw another.
+priv fn pin_font_bytes() -> Vec<u8> {
+    let names: Vec<str> = []
+    let charstrings: Vec<str> = []
+    for at in 0..PIN_GLYPHS.len() {
+        names.push(PIN_GLYPHS[at].clone())
+        charstrings.push(if at < 2 { "0E" } else if at == 3 || at == 5 { "8B8B15 EF06 EF07 0E" } else { "8B8B15 EF07 EF06 0E" })
+    }
+    let hhea: Vec<u8> = Vec.filled(36, 0)
+    hhea.put_u16_be(34, 1)
+    let hmtx = hex_bytes("0258 0000")
+    for _at in 1..PIN_GLYPHS.len() { hmtx.push_u16_be(0) }
+    let head: Vec<u8> = Vec.filled(54, 0)
+    head.put_u16_be(18, 1000)
+    let maxp = hex_bytes("00005000")
+    maxp.push_u16_be(PIN_GLYPHS.len().to_u16())
+    font_bytes([
+        ("CFF ", cff_bytes(CffRecipe { names, charstrings, globals: ["0B"], locals: ["0B"], top: "" })),
+        ("GPOS", gpos_bytes([cursive_at(0, [4], [6]), cursive_at(250, [3], [2]), cursive_at(300, [], [6]), cursive_at(400, [6], [])])),
+        ("GSUB", pin_gsub()),
+        ("cmap", pin_cmap()),
+        ("head", head),
+        ("hhea", hhea),
+        ("hmtx", hmtx),
+        ("maxp", maxp),
+    ])
+}
+
+/// The small font's sidecar, by glyph name.
+priv const PIN_FACTS: str = r#"{"format": "ams-glyph-facts/1", "glyphs": {"qsPea.half.ex-y5": {"traits": ["half"], "isolated": true}, "qsTea.full.en-y5": {"bitmap": "reaches-way-back"}}}"#
+
+/// Writes the small font as `Small.otf` and its sidecar as `facts.json` into a folder, and answers the font's path.
+priv fn write_pin_font(folder: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$folder/Small.otf"
+    std.sys.Fs.write(path, pin_font_bytes())?
+    std.sys.write_text("$folder/facts.json", PIN_FACTS)?
+    path
+}
+
+/// A check's answer, or what stopped it.
+priv fn stop_text<T>(read: Result<T, CheckStop>) -> str {
+    match read {
+        .Ok(_value) => "read",
+        .Err(stop) => {
+            let kind: str = match stop.kind {
+                .Unknown => "unknown",
+                .Structural => "structural",
+                .Refused => "refused",
+            }
+            "$kind: ${stop.message}"
+        },
+    }
+}
+
+priv fn slot_down(cluster: u32, y_advance: i32) -> Glyph { Glyph { id: 1, cluster, x_advance: 500, y_advance, x_offset: 0, y_offset: 0 } }
+
+test "a shaping that moves vertically or runs backward is refused, the vertical move first" {
+    assert (try check_slots(['a', 'b'], [slot_down(0, 0), slot_down(1, 0)])).is_ok()
+    let vertical = try check_slots(['a', 'b'], [slot_down(1, 0), slot_down(0, 50)])
+    assert stop_text(vertical) == "refused: nonzero y_advance shaping 'ab'"
+    let backward = try check_slots(['a', 'b'], [slot_down(1, 0), slot_down(0, 0)])
+    assert stop_text(backward) == "refused: non-monotonic clusters shaping 'ab': (1, 0)"
+}
+
+test "a character is covered by the last cluster that starts at or before it" {
+    let slots = [slot_down(0, 0), slot_down(0, 0), slot_down(2, 0), slot_down(3, 0)]
+    assert last_covering(slots, 1)? == 1 && first_covering(slots, 1)? == 0 && first_covering(slots, 2)? == 2
+    let none = try last_covering([slot_down(2, 0)], 0)
+    assert stop_text(none) == "structural: no glyph covers input position 0 (clusters=(2,))"
+}
+
+test "each modifier reads the glyph's name or the sidecar, and any other is unknown" {
+    provide { std.sys.Host, Harfbuzz } {
+        let dir = std.r#test.TempDir.with_prefix("ams-font")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let font = CheckFont.open(write_pin_font(dir.path())?, .Some("${dir.path()}/facts.json"), true)?
+        let cases: Vec<(str, str, bool)> = [
+            ("qsPea.half.ex-y5", "half", true), ("qsTea.full.en-y5", "half", false), ("qsPea.half.ex-y5", "alt", false),
+            ("qsPea.half.ex-y5", "exit", true), ("qsPea.half.ex-y5", "entry", false), ("qsTea.full.en-y5", "entry", true),
+            ("qsPea.half.ex-y5", "ex-y5", true), ("qsPea.half.ex-y5", "ex-y0", false), ("qsTea.full.en-y5", "en-y5", true),
+            ("qsDay.full.en-y0.en-ext-1", "extended", true), ("qsDay.full.en-y0.en-con-1", "extended", false),
+            ("qsDay.full.en-y0.en-ext-1", "en-ext-1", true), ("qsDay.full.en-y0.en-ext-1", "ex-ext-1", false),
+            ("qsTea.full.ex-y0.locked", "locked", true), ("qsTea.noentry", "locked", true), ("qsTea.full", "locked", false),
+            ("qsTea.full.en-y5", "reaches-way-back", true), ("qsPea.half.ex-y5", "reaches-way-back", false),
+            ("qsDay.full.en-y0.en-con-1", "en-con-1", true), ("qsDay.full.en-y0.en-trim-2", "en-trim-2", true), ("qsDay.full.ex-y0.ex-con-1", "ex-con-1", true), ("qsDay.full.ex-y0.ex-con-1", "en-con-1", false),
+            // The sidecar has nothing on this glyph.
+            ("qsDay.full", "exit", false), ("qsDay.full", "half", false), ("qsDay.full", "reaches-way-back", false),
+        ]
+        for case in cases { assert font.modifier_holds(GlyphName.parse(case.0)?, case.1)? == case.2 }
+        for modifier in ["noentry", "baseline", "wide", "ex-dips"] {
+            let read = try font.modifier_holds(GlyphName.parse("qsPea.half")?, modifier)
+            assert stop_text(read) == "unknown: unknown modifier .$modifier: doc/data-expect.md lists the vocabulary (`pin_check::modifier_holds`)"
+        }
+        CheckFont.close(move font)
+        let bare = CheckFont.open("${dir.path()}/Small.otf", .None, true)?
+        let read = try bare.modifier_holds(GlyphName.parse("qsPea.half")?, "half")
+        assert stop_text(read) == "unknown: modifier .half is read from the glyph-facts sidecar, and Small.otf has none"
+        CheckFont.close(move bare)
+    }
+}
+
+test "a shaped text's junctions are the heights its glyphs share, and no joins are read unless asked for" {
+    provide { std.sys.Host, Harfbuzz } {
+        let dir = std.r#test.TempDir.with_prefix("ams-font")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = write_pin_font(dir.path())?
+        let font = CheckFont.open(path, .None, true)?
+        assert font.cursive() && font.has_feature("ss10") && !font.has_feature("ss03")
+        let slots = font.shape([0xE650, 0xE652, 0xE653], [], true)?
+        assert slots.len() == 3 && font.name(slots[1].id) == "qsTea.full.en-y5"
+        let junctions = font.junctions(slots, 3)?
+        assert font.junction_text(junctions[0]) == "y5" && font.junction_text(junctions[1]) == "break"
+        assert font.joins_at(junctions[0], .Some(5)) && !font.joins_at(junctions[0], .Some(0)) && !font.joins_at(junctions[1], .None)
+        assert font.junction_text(font.junctions([slot_down(0, 0)], 2)?[0]) == "lig"
+        // The small font joins at the heights 0, 5, 6 and 8, a bit each.
+        assert font.junction_text(0b11) == "y0+y5" && font.junction_text(0b1010) == "y5+y8"
+        assert font.joins_at(0b11, .Some(0)) && font.joins_at(0b11, .Some(5)) && font.joins_at(0b11, .None) && !font.joins_at(0b11, .Some(6)) && !font.joins_at(0b11, .Some(7))
+        assert !font.joins_at(LIGATURE_JUNCTION, .None) && !font.joins_at(LIGATURE_JUNCTION, .Some(0))
+        assert font.same_outline(2, 4)? && !font.same_outline(2, 3)?
+        CheckFont.close(move font)
+        let plain = CheckFont.open(path, .None, false)?
+        assert !plain.cursive() && plain.junctions(slots, 3)? == [0, 0]
+        CheckFont.close(move plain)
+    }
+}
+
+test "a file that is no font or no sidecar is refused with its path" {
+    provide { std.sys.Host, Harfbuzz } {
+        let dir = std.r#test.TempDir.with_prefix("ams-font")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = write_pin_font(dir.path())?
+        let facts = "${dir.path()}/facts.json"
+        let swapped = try CheckFont.open(facts, .None, true)
+        assert refusal_of(swapped).starts_with("$facts: not a font: ")
+        std.sys.write_text(facts, "{\"format\": \"other\", \"glyphs\": {}}")?
+        let other = try CheckFont.open(path, .Some(facts.clone()), true)
+        assert refusal_of(other).starts_with(facts)
+    }
+}

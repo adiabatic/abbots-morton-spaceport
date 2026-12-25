@@ -1,0 +1,8 @@
+// The tests of how the check of the Latin kerning lists the glyphs of a class.
+namespace ams_build
+
+test "each class lists its glyphs in order" {
+    let held = ClassGlyphs.new([2, 0, 2, 5, 0, 2])
+    assert held.of(0) == [1, 4] && held.of(2) == [0, 2, 5] && held.of(5) == [3]
+    assert held.of(1).is_empty() && held.of(4).is_empty() && held.of(6).is_empty() && held.of(65535).is_empty()
+}

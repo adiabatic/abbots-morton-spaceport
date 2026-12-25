@@ -1,4 +1,4 @@
-"""Tests for the segment format, engine/pipeline/row_delta.py, whose module docstring states the format: the head as the single commit point and its integrity checks, the parts no head lists, the segment header's generation check, and the keyed merge readers stream. The keyed segments here are written in the test (`_keyed_segment`), line for line as the crate's `build-tables` writes the windows rows'."""
+"""Tests for the segment format, engine/pipeline/row_delta.py, whose module docstring states the format: the head as the single commit point and its integrity checks, the parts no head lists, the segment header's generation check, and the keyed merge readers stream. The keyed segments here are written in the test (`_keyed_segment`), line for line as the kernel's `build-tables` writes the windows rows'."""
 
 from __future__ import annotations
 
@@ -118,7 +118,7 @@ def test_a_segment_whose_header_names_another_generation_is_refused(tmp_path):
 
 
 def test_a_keyed_merge_lets_the_latest_part_win_at_each_key_and_says_so_in_every_header(tmp_path):
-    """Parts that merge by key: the head and every segment header say so, a segment's rows are upserts and tombstones in key order, and the merge yields the live rows in key order, the latest part's row winning at each key, a tombstone removing it, and a key no earlier part holds added. Keys compare field by field, so `a\\tb` sorts before `ab`, as the crate sorts them, and a segment out of key order is refused."""
+    """Parts that merge by key: the head and every segment header say so, a segment's rows are upserts and tombstones in key order, and the merge yields the live rows in key order, the latest part's row winning at each key, a tombstone removing it, and a key no earlier part holds added. Keys compare field by field, so `a\\tb` sorts before `ab`, as the kernel sorts them, and a segment out of key order is refused."""
     base_rows = [b"a\tb\t1\n", b"ab\t\t1\n", b"c\tc\t1\n"]
     base = _base(tmp_path, base_rows)
     first = _keyed_segment(tmp_path, 1, [b"+\ta\tb\t2\n", b"-\tc\tc\n", b"+\td\td\t2\n"])

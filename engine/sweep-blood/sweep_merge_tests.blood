@@ -1,0 +1,136 @@
+namespace ams_sweep
+
+priv fn seen_text(text: str, kind: str, rank: u64) -> Exemplar { Exemplar { text: text.clone(), position: 0, expected: "want", got: "got", kind: kind.clone(), length: text.len(), rank: Rank { hi: 0, lo: rank } } }
+
+/// A result with some kinds, each its count and its first divergence's length, rank and place.
+priv fn kinds_result(config: str, sequences: u64, kinds: [(str, u64, (u64, u64, u64))]) -> ConfigResult {
+    let result = ConfigResult.new(config)
+    result.sequences = sequences
+    result.shaping_runs = sequences * 2
+    for (kind, count, place) in kinds {
+        result.by_kind.push(KindTotal { kind: kind.clone(), count })
+        result.first_seen.push(FirstSeen { kind: kind.clone(), length: place.0, rank: Rank { hi: 0, lo: place.1 }, within: place.2 })
+    }
+    result
+}
+
+priv fn totals_text(totals: [KindTotal]) -> str {
+    let out: Vec<str> = []
+    for total in totals { out.push("${total.kind} ${total.count}") }
+    std.text.join(out, ", ")
+}
+
+priv fn texts_of_exemplars(exemplars: [Exemplar]) -> str {
+    let out: Vec<str> = []
+    for exemplar in exemplars { out.push(exemplar.text.clone()) }
+    std.text.join(out, " ")
+}
+
+test "units merge into the kinds in the order of their first divergences and the exemplars in sweep order" {
+    let one = kinds_result("default", 2, [("name", 2, (2, 1, 0)), ("gap", 1, (1, 1, 0))])
+    one.exemplars = [seen_text("ab", "name", 2), seen_text("b", "gap", 8)]
+    one.modes = ["zwnj"]
+    let two = kinds_result("default", 1, [("gap", 4, (1, 0, 1))])
+    two.exemplars = [seen_text("a", "gap", 1)]
+    let three = kinds_result("default", 0, [])
+    three.modes = ["alpha"]
+    let four = kinds_result("default", 3, [("kern", 3, (2, 6, 0)), ("name", 1, (2, 0, 0))])
+    four.exemplars = [seen_text("ca", "kern", 2), seen_text("bb", "name", 9), seen_text("ccc", "kern", 17)]
+    four.modes = ["zwnj"]
+    let merge = ConfigMerge.new("default")
+    for unit in [one.clone(), two, three, four] { merge.add("unit", unit)? }
+    let merged = merge.finish()?
+    assert merged.sequences == 6 && merged.shaping_runs == 12 && totals_text(merged.by_kind) == "gap 5, name 3, kern 3"
+    assert merged.first_seen[0].within == 1 && merged.first_seen[1].rank.lo == 0 && merged.first_seen[2].rank.lo == 6
+    assert texts_of_exemplars(merged.exemplars) == "a b ab ca bb ccc" && merged.modes == ["alpha", "zwnj"]
+    let other = ConfigMerge.new("ss03")
+    let refused = try other.add("unit 1", one)
+    assert refused is .Err(error) && error.message == "unit 1 answered for default"
+    let last = kinds_result("ss03", 1, [("name", 1, (1, 2, 0))])
+    last.exemplars = [seen_text("c", "name", 2)]
+    last.modes = ["beta"]
+    let summary = summarize_results("/b/Senior-Regular.otf", [merged, last.clone()], false)?
+    assert summary.sequences == 6 && summary.shaping_runs == 14 && totals_text(summary.by_kind) == "gap 5, name 4, kern 3" && summary.divergences == 12
+    assert summary.notes == ["alpha", "beta", "zwnj"] && summary.exemplar_lines.len() == 7
+    assert summary.exemplar_lines[6] == "ss03 0063 position 0 [name] expected want got got"
+    assert summarize_results("f", [ConfigResult.new("default"), last], true)?.sequences == 1
+}
+
+test "a merge keeps the first twenty exemplars of its units and a summary those of its configurations in turn" {
+    let late = ConfigResult.new("default")
+    let early = ConfigResult.new("default")
+    for at in 0u64..30 { if at % 2 == 0 { late.exemplars.push(seen_text("a", "gap", at)) } else { early.exemplars.push(seen_text("a", "gap", at)) } }
+    let merge = ConfigMerge.new("default")
+    merge.add("unit 1", late)?
+    merge.add("unit 2", early)?
+    let merged = merge.finish()?
+    assert merged.exemplars.len() == 20
+    for at in 0u64..20 { assert merged.exemplars[at].rank.lo == at }
+    let few = kinds_result("ss03", 0, [("gap", 7, (1, 0, 0))])
+    for _ in 0..7 { few.exemplars.push(seen_text("b", "gap", 0)) }
+    let summary = summarize_results("f", [few, merged], false)?
+    assert summary.exemplar_lines.len() == 20 && summary.exemplar_lines[6].starts_with("ss03 0062 ") && summary.exemplar_lines[7].starts_with("default 0061 ")
+    let empty = summarize_results("f", [], false)?
+    assert empty.sequences == 0 && empty.divergences == 0 && empty.exemplar_lines.is_empty() && empty.notes.is_empty()
+}
+
+test "a kind that is counted and never seen first fails the merge" {
+    let odd = kinds_result("default", 1, [("k", 1, (1, 0, 0))])
+    odd.first_seen.clear()
+    let merge = ConfigMerge.new("default")
+    merge.add("unit 1", odd)?
+    let merged = try merge.finish()
+    assert merged is .Err(error) && error.message == "default: the kind k is counted with no first appearance"
+}
+
+test "the summary file is JSON indented by two in ASCII" {
+    let result = kinds_result("default", 10, [("split-length", 2, (1, 0, 0)), ("gap", 1, (1, 1, 0))])
+    result.modes = ["ZWNJ slots dropped"]
+    assert summarize_results("/b/Sénior Regular.otf", [result], false)?.file_text()? == "{\n  \"font\": \"/b/S\\u00e9nior Regular.otf\",\n  \"sequences\": 10,\n  \"shaping_runs\": 20,\n  \"divergences\": 3,\n  \"divergences_by_kind\": {\n    \"split-length\": 2,\n    \"gap\": 1\n  },\n  \"pass\": false,\n  \"notes\": [\n    \"ZWNJ slots dropped\"\n  ]\n}\n"
+    assert summarize_results("/b/Senior-Regular.otf", [], false)?.file_text()? == "{\n  \"font\": \"/b/Senior-Regular.otf\",\n  \"sequences\": 0,\n  \"shaping_runs\": 0,\n  \"divergences\": 0,\n  \"divergences_by_kind\": {},\n  \"pass\": true,\n  \"notes\": []\n}\n"
+}
+
+test "a unit's answer keeps its kinds' order and its large ranks" {
+    let result = decode_result(b"{\"config\":\"ss03\",\"sequences\":3,\"shaping_runs\":4,\"divergences_by_kind\":{\"split\":1,\"gap\":2},\"first_seen\":{\"split\":[2,5,0],\"gap\":[13,123456789012345678901234,1]},\"exemplars\":[{\"text\":\"\\u00b7\\ue650\",\"position\":-1,\"expected\":\"e\",\"got\":\"g\",\"kind\":\"split\",\"length\":2,\"rank\":5}],\"modes\":[\"m\"]}")?
+    assert totals_text(result.by_kind) == "split 1, gap 2"
+    assert result.first_seen[1].length == 13 && result.first_seen[1].rank.text() == "123456789012345678901234" && result.first_seen[1].within == 1
+    assert result.exemplars[0].text == "·\u{e650}" && result.exemplars[0].position == 0 - 1 && result.modes == ["m"]
+    let short = try decode_result(b"{\"config\":\"x\"}")
+    assert short is .Err(error) && error.message == "the result has no \"sequences\""
+}
+
+test "an answer that is not UTF-8 is refused where the first broken string is" {
+    let cases: Vec<(Vec<u8>, str)> = [
+        (b"{\"config\": \"\xff\"}".to_vec(), "invalid unicode code point at line 1 column 13"),
+        (b"{\"a\"\n: \"\\\"\xff\"\n}".to_vec(), "invalid unicode code point at line 2 column 6"),
+        (b"{\"a\": \"\xc3\xa9\", \"b\": \"\xc3\"}".to_vec(), "invalid unicode code point at line 1 column 19"),
+        (b"{\"a\": nope, \"b\": \"\xff\"}".to_vec(), "expected ident at line 1 column 8"),
+        (b"\xff".to_vec(), "expected value at line 1 column 1"),
+    ]
+    for (answer, message) in cases {
+        let read = try decode_result(answer)
+        assert read is .Err(error) && error.message == message
+    }
+}
+
+test "counts past what a count holds fail the run with the unit and the field" {
+    let huge = 1u64 << 63
+    let half = kinds_result("default", 0, [("k", huge, (1, 0, 0))])
+    let merge = ConfigMerge.new("default")
+    merge.add("unit 4", half)?
+    let summed_twice = try merge.add("unit 5", half)
+    assert summed_twice is .Err(error) && error.message == "unit 5: its \"k\" count, 9223372036854775808, summed with what came before it, passes what a count holds"
+    let runs = ConfigResult.new("default")
+    runs.shaping_runs = std.u64.MAX
+    let other = ConfigMerge.new("default")
+    other.add("unit 1", runs)?
+    runs.shaping_runs = 1
+    let passed = try other.add("unit 2", runs)
+    assert passed is .Err(error) && error.message == "unit 2: its shaping_runs, 1, summed with what came before it, passes what a count holds"
+    let summary = summarize_results("f", [half.clone()], false)?
+    assert summary.divergences == huge
+    let written = try summary.file_text()
+    assert written is .Err(error) && error.message == "the summary's \"k\" count, 9223372036854775808, is more than it writes"
+    let both = try summarize_results("f", [half, kinds_result("ss03", 0, [("k", huge, (1, 0, 0))])], false)
+    assert both is .Err(error) && error.message == "ss03's merged result: its \"k\" count, 9223372036854775808, summed with what came before it, passes what a count holds"
+}

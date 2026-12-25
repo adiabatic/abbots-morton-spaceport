@@ -1,0 +1,80 @@
+// How a message quotes text, lists and tuples: as Python's `repr` writes them.
+namespace ams_sweep
+
+/// Whether `repr` writes a character as an escape: a control character, a space other than U+0020, a private-use character (the Quikscript letters among them), or one of the zero-width and direction marks.
+priv fn is_escaped(c: u32) -> bool {
+    if c < 0x7F { return c < ' ' }
+    if c <= 0xA0 || c == 0xAD { return true }
+    if c >= 0xE000 && c <= 0xF8FF { return true }
+    if c >= 0xF0000 || c == 0xFEFF || c == 0x1680 || c == 0x3000 { return true }
+    (c >= 0x2000 && c <= 0x200F) || (c >= 0x2028 && c <= 0x202F) || (c >= 0x205F && c <= 0x206F && c != 0x2065)
+}
+
+/// Appends `repr(text)`: in single quotes, or in double ones where the text holds a single quote and no double one.
+pub fn push_repr(mut out: str, text: str) {
+    let quote: u32 = if text.contains("'") && !text.contains("\"") { '"' } else { '\'' }
+    out.push_scalar(quote)
+    for c in text.chars() {
+        if c == quote || c == '\\' {
+            out.push("\\")
+            out.push_scalar(c)
+        } else if c == '\t' {
+            out.push("\\t")
+        } else if c == '\n' {
+            out.push("\\n")
+        } else if c == '\r' {
+            out.push("\\r")
+        } else if !is_escaped(c) {
+            out.push_scalar(c)
+        } else if c <= 0xFF {
+            out.push("\\x")
+            out.push_hex_u64(c.to_u64(), 2)
+        } else if c <= 0xFFFF {
+            out.push("\\u")
+            out.push_hex_u64(c.to_u64(), 4)
+        } else {
+            out.push("\\U")
+            out.push_hex_u64(c.to_u64(), 8)
+        }
+    }
+    out.push_scalar(quote)
+}
+
+pub fn repr(text: str) -> str {
+    let out: str = ""
+    push_repr(mut out, text)
+    out
+}
+
+/// `repr` of a string or of None.
+pub fn repr_option(text: Option<str>) -> str { if text is .Some(held) { repr(held) } else { "None" } }
+
+/// `repr` of a list of strings.
+pub fn repr_list(items: [str]) -> str {
+    let out: str = "["
+    for at in 0..items.len() {
+        if at > 0 { out.push(", ") }
+        push_repr(mut out, items[at])
+    }
+    out.push("]")
+    out
+}
+
+/// `repr` of a tuple of integers.
+pub fn repr_int_tuple(items: [i64]) -> str {
+    let out: str = "("
+    for at in 0..items.len() {
+        if at > 0 { out.push(", ") }
+        out.push("${items[at]}")
+    }
+    out.push(if items.len() == 1 { ",)" } else { ")" })
+    out
+}
+
+/// `repr` of a truth value.
+pub fn repr_bool(value: bool) -> str { if value { "True" } else { "False" } }
+
+test "a text is quoted as Python quotes it" {
+    assert repr("a'b") == "\"a'b\"" && repr("a'\"b") == "'a\\'\"b'" && repr("\u{E650}\t\u{200C}·é") == "'\\ue650\\t\\u200c·é'"
+    assert repr("\u{A0}\u{7F}\\") == "'\\xa0\\x7f\\\\'" && repr_int_tuple([1]) == "(1,)" && repr_int_tuple([1, -2]) == "(1, -2)" && repr_list(["a", "b"]) == "['a', 'b']"
+}

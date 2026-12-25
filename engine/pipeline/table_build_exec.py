@@ -1,4 +1,4 @@
-"""Run `ams-build build-tables` (`engine/build-rs/src/table_build.rs`, whose module docs specify the request, the build, the lines, the answer and the settle), one table build in one process of the build crate, which starts the kernel and writes the windows beside its tables.
+"""Run `ams-build build-tables` (`engine/build-blood/table_build.blood`, whose opening comment specifies the request, the build, the lines, the answer and the settle), one table build in one process of the build binary, which starts the kernel and writes the windows beside its tables.
 
 `request_document` writes the request, which is also the `tables` section of a whole build's (`run_build_exec.request_document`): the kernel and its relink lock, the spec's dump, the directory, the configurations, the widths this machine's memory gives, the settlement modes, the limits of each wait, the build's record for the timings journal and the table-reuse key. `build` runs one and decodes its answer. `settle` writes the table-reuse record of a build whose run has gone green (`build-tables --settle`). `write_tables` is the build for callers that want the files (the accept's remake and `engine/tools/scratch_build.py`), and `build_tables`, which reads them back, is the tests'.
 """
@@ -30,7 +30,7 @@ SETTLE_ANSWER_KEYS = ("format", "recorded", "why")
 # How long the binary waits for each thing that is no kernel's work: what is left of a run it has stopped, and a reader to take its answer. A process that has been stopped is waited for twice as long (`STOP_SECONDS`), since the binary may spend one grace on its kernels and another on its answer.
 GRACE_SECONDS = 20.0
 STOP_SECONDS = 2 * GRACE_SECONDS
-# How long the binary waits for the kernel's relink lock, which a `cargo build` of the kernel holds until it ends: as long as that build is waited for.
+# How long the binary waits for the kernel's relink lock, which a build of the kernel holds until it ends: as long as that build is waited for.
 RELINK_SECONDS = float(kernel_exec.TIMEOUT)
 # How long a settle may take, which hashes every table file and writes one: under a second over the real alphabet's, so this stops a process that has hung.
 SETTLE_SECONDS = 600.0

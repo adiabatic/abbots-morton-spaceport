@@ -1,0 +1,272 @@
+namespace ams_sweep
+
+priv fn record_json(text: str) -> ams_kernel.Json { ams_kernel.parse_json(text) catch { ams_kernel.JsonError { .. } => { assert false } } }
+
+test "the digest covers the format, stamp, configurations and contents alone, in whatever order they are listed" {
+    let text = "{\"format\":\"ams-review-snapshot/6\",\"digest\":null,\"taken_at\":\"2026-12-13T05:00:00Z\",\"python\":\"3.15.2\",\"tables_stamp\":\"fp-é\",\"configs\":[\"ss03\",\"default\"],\"source\":\"build\",\"files\":{\"z.gz\":{\"sha256\":\"b\",\"bytes\":2},\"Senior-Regular.otf\":{\"sha256\":\"a\",\"bytes\":1}},\"windows\":{\"ss03\":{\"table_digest\":\"t3\"},\"default\":{\"table_digest\":\"td\"}}}"
+    let expected = "0a7345d7e0474ce9f55bdb63ec6eac45b8260c4bb714331b31a7ef26104395ff"
+    assert record_digest(record_json(text))? == expected
+    assert record_digest(record_json(text.replace("2026-12-13", "2027-01-01").replace("\"bytes\":2", "\"bytes\":3")))? == expected
+    assert record_digest(record_json(text.replace("[\"ss03\",\"default\"]", "[\"default\",\"ss03\"]")))? != expected
+    assert record_digest(record_json(text.replace("3.15.2", "3.16.0").replace("\"source\":\"build\"", "\"source\":\"elsewhere\"")))? == expected
+    let float = try record_digest(record_json(text.replace("\"fp-é\"", "1.5")))
+    assert float is .Err(error) && error.message == "holds a number its writer never writes"
+}
+
+test "a time is written in UTC to the second" {
+    assert to_the_second(0) == "1970-01-01T00:00:00Z" && to_the_second(951_782_399) == "2000-02-28T23:59:59Z" && to_the_second(951_868_799) == "2000-02-29T23:59:59Z"
+    assert to_the_second(1_798_056_428) == "2026-12-23T20:07:08Z" && civil_day(-1) == (1969, 12, 31) && civil_day(47_541) == (2100, 3, 1)
+}
+
+test "current is missing, names a snapshot or one that is gone, or is refused" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-current")?
+        defer scratch.close()?
+        let home = scratch.path().clone()
+        assert current_snapshot(home)? == .Missing
+        let held = "$home/0123456789ab"
+        make_directories(held)?
+        write_file("$home/current", b" \t0123456789ab\r\n\n")?
+        assert current_snapshot(home)? == .Dangling { name: "0123456789ab" }
+        write_file("$held/$RECORD_NAME", b"{}")?
+        assert current_snapshot(home)? == .Snapshot { directory: held }
+        let remedy = "point it at a snapshot directory under $home or delete it"
+        write_file("$home/current", b"0123456789AB\n")?
+        let named = try current_snapshot(home)
+        assert named is .Err(error) && error.message == "$home/current names no snapshot directory, which is twelve lowercase hex digits; $remedy"
+        write_file("$home/current", b"\xff\n")?
+        let bytes = try current_snapshot(home)
+        assert bytes is .Err(error) && error.message == "$home/current is not UTF-8; $remedy"
+        remove_file_quietly("$home/current")
+        make_directories("$home/current")?
+        let unread = try current_snapshot(home)
+        assert unread is .Err(error) && error.message == "$home/current does not read; $remedy"
+    }
+}
+
+test "current answers each case of the table that Python's reader is held to" {
+    provide { std.sys.Host, Posix } {
+        let table = ams_kernel.parse_json(std.sys.Fs.read_text(sweep_package_file("fixtures/current-cases.json"))?)?
+        let name = table.text(field_of(table, table.root, "name")).to_owned()
+        let cases = field_of(table, table.root, "cases")
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-current")?
+        defer scratch.close()?
+        assert table.len(cases) > 0
+        for at in 0..table.len(cases) {
+            let case = table.item(cases, at)
+            let label = table.text(field_of(table, case, "case")).to_owned()
+            let home = "${scratch.path()}/$at"
+            let holds = table.text(field_of(table, case, "holds")).to_owned()
+            make_directories(if holds == "nothing" { home } else { "$home/$name" })?
+            if holds == "record" { write_file("$home/$name/$RECORD_NAME", b"{}")? }
+            let current = field_of(table, case, "current")
+            if table.kind(current) != .Null {
+                if table.text(current) == "directory" { make_directories("$home/$CURRENT_NAME")? } else { write_file("$home/$CURRENT_NAME", hex_bytes(table.text(current).to_owned()))? }
+            }
+            let answer = table.text(field_of(table, case, "answer")).to_owned()
+            let found = try current_snapshot(home)
+            let said = match found {
+                .Ok(named) => match named {
+                    .Missing => "missing",
+                    .Snapshot { directory } => if directory == "$home/$name" { "snapshot" } else { directory.clone() },
+                    .Dangling { name: gone } => if gone == name { "dangling" } else { gone.clone() },
+                },
+                .Err(error) => error.message.clone(),
+            }
+            let wanted = if answer == "refused" { table.text(field_of(table, case, "message")).to_owned().replace("{file}", "$home/$CURRENT_NAME").replace("{home}", home) } else { answer }
+            if said != wanted { std.test.fail_msg("$label: $said") }
+        }
+    }
+}
+
+test "a prune deletes only snapshot directories that are not kept" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-prune")?
+        defer scratch.close()?
+        let home = scratch.path().clone()
+        for name in ["0123456789ab", "aaaaaaaaaaaa", "bbbbbbbbbbbb", "not-a-snapshot", ".taking-1"] { make_directories("$home/$name/inside")? }
+        point_current(home, "aaaaaaaaaaaa")?
+        assert std.sys.Fs.read_text("$home/current")? == "aaaaaaaaaaaa\n"
+        assert prune_snapshots(home, ["aaaaaaaaaaaa"]).is_empty()
+        assert names_under(home)? == [".taking-1", "aaaaaaaaaaaa", "current", "not-a-snapshot"]
+    }
+}
+
+test "a settlement table's rules are the first fields of its rows" {
+    let inputs: Vec<str> = []
+    for line in ["# a comment\n", "input\tbacktrack\n", "\n", "qsTea\t-\n", "   \n", "\u{a0}\u{2003}\n", "\u{b}\n", "\u{85}\n", "qsPea.noentry\tx\n", "lone\n"] { if rule_input(line) is .Some(input) { inputs.push(input.to_owned()) } }
+    assert inputs == ["qsTea", "qsPea.noentry", "lone\n"]
+    assert whole_lines("table", std.bytes.of_str("qsTea\t-\n"))? == "qsTea\t-\n"
+    let carried = try whole_lines("table", std.bytes.of_str("qsTea\t-\r\n"))
+    assert carried is .Err(error) && error.message == "table: a line holds a carriage return"
+}
+
+/// The rules of a head line of ss04, one for each of these certificates.
+priv fn rules_with(directory: str, certificates: str) -> HeadRules needs { std.sys.Fs, Posix } fails { SweepError } {
+    let rules: Vec<str> = []
+    for _ in certificates.split(";") { rules.push("[\"qsPea\",null,null,null,null,null,\"qsPea.a\",[],false]") }
+    let line = "{\"config\":\"ss04\",\"inputs\":\"fp\",\"cells\":[],\"rules\":[${std.text.join(rules, ",")}],\"identity_guard_rules\":0,\"cited_provenance\":[],\"deep_classes\":[],\"certificates\":[${certificates.replace(";", ",")}]}\n"
+    write_config_windows(directory, "ss04", line, "", "")?
+    read_head_rules("ss04", "$directory/windows-ss04.tsv.gz.head", "$directory/windows-ss04.head.json.gz")?
+}
+
+test "the certificates are written a line a rule, and one that spells nothing is named by its rule" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-certificates")?
+        defer scratch.close()?
+        let spelling = small_spelling("space")?
+        let written = certificates_text(spelling, "ss04", rules_with(scratch.path(), r##"["qsTea","space","qsPea_qsTea"];["#guard","ss03","qsPea"];["#guard"];[]"##)?)?
+        assert written == "{\"rule\":0,\"text\":[58962,32,58960,58962],\"under\":null}\n{\"rule\":1,\"text\":[58960],\"under\":\"ss03\"}\n{\"rule\":2,\"text\":null,\"under\":null}\n{\"rule\":3,\"text\":null,\"under\":null}\n"
+        for (certificate, tokens) in [(r#"["qsNowhere","qsTea"]"#, "['qsNowhere', 'qsTea']"), (r##"["#guard","ss03","qsNowhere"]"##, "['qsNowhere']")] {
+            let refused = try certificates_text(spelling, "ss04", rules_with(scratch.path(), "[];$certificate")?)
+            assert refused is .Err(error) && error.message == "ss04: rule 1's certificate $tokens does not spell out (\"qsNowhere\" names no rune)"
+        }
+    }
+}
+
+test "a part is linked where it can be, and else copied whole" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-place")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let bytes: Vec<u8> = Vec.with_capacity(COPY_BYTES + 17)
+        for place in 0..COPY_BYTES + 17 { bytes.push((place % 251).to_u8()) }
+        write_file("$at/part", bytes)?
+        place_file("$at/part", "$at/linked")?
+        assert same_entry("$at/part", "$at/linked")
+        write_file("$at/copied", b"in the way")?
+        place_file("$at/part", "$at/copied")?
+        assert !same_entry("$at/part", "$at/copied") && std.sys.Fs.read("$at/copied")? == bytes
+    }
+}
+
+test "stale staging is removed, and a running take's is left" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-stale")?
+        defer scratch.close()?
+        let home = scratch.path().clone()
+        for name in [".taking-1", ".taking-2", ".taking-3.gone", ".taking-4", "other"] { make_directories("$home/$name/inside")? }
+        for name in [".taking-2.lock", ".taking-4.lock", ".taking-5.lock"] { write_file("$home/$name", b"")? }
+        let held = std.sys.Fs.open("$home/.taking-4.lock", .WriteOnly)?
+        let locked = try std.sys.Fs.lock(held, .ExclusiveNonBlocking)
+        remove_stale_staging(home)
+        std.sys.Fs.close_quiet(move held)
+        assert locked.is_ok() && names_under(home)? == [".taking-4", ".taking-4.lock", "other"]
+    }
+}
+
+priv const GOOD_REQUEST: str = "{\"format\":\"ams-snapshot-take-request/1\",\"tables\":\"t\",\"home\":\"h\",\"spec\":\"s.json\",\"configs\":[\"default\",\"ss03\"],\"source\":\"engine/out/build\",\"python\":\"3.15.2\"}"
+
+test "a take's request is read strictly" {
+    assert parse_take_request(GOOD_REQUEST)? == TakeRequest { tables: "t", home: "h", spec: "s.json", configs: ["default", "ss03"], source: "engine/out/build", python: "3.15.2" }
+    let cases: Vec<(str, str, str)> = [
+        ("\"ss03\"]", "\"default\"]", "configs lists default a second time"),
+        ("\"ss03\"]", "\"\"]", "a configuration is empty"),
+        ("\"ss03\"]", "\"a/b\"]", "\"a/b\" is not a configuration's name"),
+        ("\"h\"", "\"\"", "home is empty"),
+        ("\"s.json\"", "null", "spec is null, not a string"),
+        ("request/1", "request/2", "not an ams-snapshot-take-request/1 request: its format is \"ams-snapshot-take-request/2\""),
+        (",\"python\":\"3.15.2\"", "", "the request has no \"python\""),
+    ]
+    for case in cases {
+        let read = try parse_take_request(GOOD_REQUEST.replace(case.0, case.1))
+        assert read is .Err(error) && error.message == case.2
+    }
+}
+
+test "a command takes its positional arguments and at most one lifeline" {
+    let watched: Vec<str> = ["staged", "home", "--lifeline=/dev/fd/4"]
+    assert plan_snapshot(watched, 2, false) == .Some(SnapshotPlan { names: ["staged", "home"], lifeline: .Some("/dev/fd/4") })
+    let wrong: Vec<Vec<str>> = [["staged"], ["staged", "home", "more"], ["staged", ""], ["staged", "home", "--lifeline="], ["staged", "home", "--lifeline=a", "--lifeline=b"], ["staged", "home", "--threads=2"]]
+    for words in wrong { assert plan_snapshot(words, 2, false).is_none() }
+    assert plan_snapshot([""], 1, true).is_some()
+    assert plan_snapshot(["-", "--lifeline=/dev/fd/3"], 1, true) == .Some(SnapshotPlan { names: ["-"], lifeline: .Some("/dev/fd/3") })
+    let few: Vec<Vec<str>> = [[], ["a", "b"], ["-", "--lifeline="], ["-", "--other"]]
+    for words in few { assert plan_snapshot(words, 1, true).is_none() }
+}
+
+test "a record in another format is refused by the name of its format" {
+    let doc = record_json("{\"format\":\"ams-review-snapshot/5\"}")
+    let mend = "and this reader reads only ams-review-snapshot/6 and ams-review-snapshot/7; take a new one with `uv run python -m engine.review.snapshot take`"
+    assert wrong_format("home/abc", doc, doc.field(doc.root, "format")) == "home/abc is a 'ams-review-snapshot/5' snapshot, $mend"
+    assert wrong_format("home/abc", doc, .None) == "home/abc is a None snapshot, $mend"
+}
+
+test "a table's rows are every line but the comments, the column line and the blank ones" {
+    let table = "# a comment\ninput\tbacktrack\nqsIt\t-\tqsIt.a\n \t\n\nqsTea@ss03\t-\nqsOy"
+    let rows: Vec<str> = []
+    for (start, end) in table_rows(table) { rows.push(table[start..end].clone()) }
+    assert rows == ["qsIt\t-\tqsIt.a\n", "qsTea@ss03\t-\n", "qsOy"]
+}
+
+/// Writes a build with one configuration, ·Ah's rule and the ligature's, whose tables were built from `stamp`.
+priv fn write_build(directory: str) needs { std.sys.Fs, Posix } fails { SweepError } {
+    make_directories(directory) catch { std.os.Errno { .. } => { assert false } }
+    write_tables(directory, "default", "qsAh|-|-|-|-|-|qsAh.b|-|\nqsBay_qsAh|-|-|-|-|-|lig|-|\n", "a|b|y0|0\n", false)?
+    write_windows(directory, TWO_RULES, "a|b|c|d|e|f|1\n", "+|b|b|c|d|e|f|2\n")?
+    write_file("$directory/spec.json", std.bytes.of_str(small_spec()))?
+    write_file("$directory/$FONT_NAME", b"a font")?
+    write_file("$directory/$KERN_SOURCE", b"kern\n")?
+}
+
+/// The request to take such a build into a home.
+priv fn build_take(build: str, home: str) -> TakeRequest { TakeRequest { tables: build.clone(), home: home.clone(), spec: "$build/spec.json", configs: ["default"], source: "build", python: "3.15.2" } }
+
+test "a take installs a snapshot that loads, a second take of the build keeps it, and a changed file is refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-take")?
+        defer scratch.close()?
+        let build = "${scratch.path()}/build"
+        let home = "${scratch.path()}/home"
+        write_build(build)?
+        let life = Lifeline.unwatched()
+        defer life.close()
+        let request = build_take(build, home)
+        let taken = take_snapshot(life, request)?
+        let name = taken.digest()[0..DIGEST_NAME_LENGTH].clone()
+        assert taken.directory == "$home/$name" && names_under(home)? == [name.clone(), "current"] && taken.configs() == ["default"]
+        assert current_snapshot(home)? == .Snapshot { directory: taken.directory.clone() }
+        assert std.text.from_utf8_lossy(unpacked("${taken.directory}/${certificates_name("default")}")?) == "{\"rule\":0,\"text\":[58998,32],\"under\":\"ss03\"}\n{\"rule\":1,\"text\":[58999,58998],\"under\":null}\n"
+        assert same_entry("$build/windows-default.tsv.gz.1.base", "${taken.windows()}/windows-default.tsv.gz.1.base")
+        // The second take's own copy goes, and the home is as it was.
+        assert take_snapshot(life, request)?.digest() == taken.digest() && names_under(home)? == [name.clone(), "current"]
+        let refused = try take_snapshot_checked(life, request) { _ => .Err(sweep_failure("the check says no")) }
+        assert refused is .Err(error) && error.message == "the check says no" && names_under(home)?.len() == 2
+        let kern = "${taken.directory}/$KERN_NAME"
+        write_file(kern, pack(b"another\n"))?
+        let loaded = try load_snapshot(taken.directory)
+        assert loaded is .Err(error) && error.message == "$kern is not the file snapshot.json records"
+        // The head's rules differ from the settlement table's.
+        write_tables(build, "default", "qsAh|-|-|-|-|-|qsAh.b|-|\n", "a|b|y0|0\n", false)?
+        let crossed = try take_snapshot(life, request)
+        assert crossed is .Err(error) && error.message == "$build's default settlement table holds 1 rules and its windows head 2, not the same rules; $REBUILD"
+        assert names_under(home)?.len() == 2
+    }
+}
+
+test "an install refuses a directory under its name that holds another snapshot, and replaces one that does not read" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-install")?
+        defer scratch.close()?
+        let build = "${scratch.path()}/build"
+        let first = "${scratch.path()}/first"
+        let home = "${scratch.path()}/home"
+        write_build(build)?
+        let life = Lifeline.unwatched()
+        defer life.close()
+        let one = take_snapshot(life, build_take(build, first))?
+        let one_name = file_name(one.directory)
+        write_file("$build/$FONT_NAME", b"another font")?
+        let other = take_snapshot(life, build_take(build, home))?
+        rename_file(other.directory, "$home/$one_name") catch { std.os.Errno { .. } => { assert false } }
+        write_file("$home/$CURRENT_NAME", std.bytes.of_str("$one_name\n"))?
+        let before = names_under(home)?
+        let refused = try install_snapshot(life, one.directory, home)
+        assert names_under(home)? == before && current_snapshot(home)? == .Snapshot { directory: "$home/$one_name" }
+        assert refused is .Err(error) && error.message == "$home/$one_name holds the snapshot ${file_name(other.directory)}, not ${one.digest()}, whose digest names it; move it aside or delete it"
+        assert load_snapshot(one.directory)?.digest() == one.digest()
+        remove_file_quietly("$home/$one_name/$RECORD_NAME")
+        assert install_snapshot(life, one.directory, home)?.directory == "$home/$one_name" && load_snapshot("$home/$one_name")?.digest() == one.digest()
+        assert !entry_is_there(one.directory)
+    }
+}

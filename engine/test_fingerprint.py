@@ -20,15 +20,49 @@ from engine.pipeline import fingerprint, row_delta, spec_exec, spec_load
 from engine.tools import artifact_cycle
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-# The spec loader's schema check, whose keyword lists are the authority on which schema keywords it evaluates (`KEYWORDS`) and which it reads past (`IGNORED`).
-SCHEMA_RS = REPO_ROOT / "engine" / "spec-rs" / "src" / "schema.rs"
 
 
-def _schema_rs_list(name: str) -> set[str]:
-    """The strings of the `&[&str]` constant `name` in the spec loader's schema check (`SCHEMA_RS`)."""
-    match = re.search(rf"const {name}: &\[&str\] = &\[(.*?)\];", SCHEMA_RS.read_text(), re.S)
-    assert match is not None, name
-    return set(re.findall(r'"([^"]*)"', match.group(1)))
+def _rust_schema_keywords() -> tuple[set[str], set[str]]:
+    """The keywords the crate's schema check evaluates (`KEYWORDS` in `engine/spec-rs/src/schema.rs`) and those it reads past (`IGNORED`)."""
+    text = (REPO_ROOT / "engine" / "spec-rs" / "src" / "schema.rs").read_text()
+
+    def listed(name: str) -> set[str]:
+        match = re.search(rf"const {name}: &\[&str\] = &\[(.*?)\];", text, re.S)
+        assert match is not None, name
+        return set(re.findall(r'"([^"]*)"', match.group(1)))
+
+    return listed("KEYWORDS"), listed("IGNORED")
+
+
+def _blood_schema_keywords() -> tuple[set[str], set[str]]:
+    """The keywords the package's schema check evaluates and those it reads past, by the arms of `keyword_of` in `engine/spec-blood/schema.blood`."""
+    text = (REPO_ROOT / "engine" / "spec-blood" / "schema.blood").read_text()
+    body = re.search(r"^priv fn keyword_of\(.*?^}$", text, re.S | re.M)
+    assert body is not None
+    arms = re.findall(r'^ +("[^=]*") => \.(\w+),$', body[0], re.M)
+    assert len(arms) + 1 == body[0].count("=>") and "_ => .Unknown," in body[0]
+    evaluated: set[str] = set()
+    ignored: set[str] = set()
+    for names, keyword in arms:
+        (ignored if keyword == "Ignored" else evaluated).update(
+            name.replace("$$", "$") for name in re.findall(r'"([^"]*)"', names)
+        )
+    return evaluated, ignored
+
+
+# Each language's reader of the spec loader's schema check, the authority on which schema keywords it evaluates and which it reads past, with the file that tests it and the names of the tests there that annotations change no check and that the keywords of `EVALUATED` change one.
+SCHEMA_CHECKS = {
+    "rust": (
+        _rust_schema_keywords,
+        "engine/spec-rs/src/schema.rs",
+        ("fn annotations_change_no_check()", "fn an_evaluated_keyword_changes_the_check()"),
+    ),
+    "blood": (
+        _blood_schema_keywords,
+        "engine/spec-blood/schema_tests.blood",
+        ('test "annotations change no check"', 'test "combinators and siblings apply standard validation"'),
+    ),
+}
 
 
 def _fresh_read(text: str) -> list:
@@ -833,11 +867,7 @@ def _write_data(root, files):
 
 
 def test_a_schema_annotation_or_a_data_file_comment_moves_no_data_key(tmp_path):
-    """Rewording a schema's `title` or `description` wherever a schema sits (the root, under `properties`, inside `anyOf`, under `$defs`), or the comments and formatting of a YAML data input, leaves `data_value`, `tables_value` and the run_build skip key unchanged. Dropping the annotations is sound only while the spec loader's schema check reads them past without evaluating them: it lists them in `IGNORED` and not in `KEYWORDS` (`SCHEMA_RS`), and its unit test `annotations_change_no_check` checks this test's schema and its projection alike."""
-    annotations = set(fingerprint.SCHEMA_ANNOTATIONS)
-    assert annotations <= _schema_rs_list("IGNORED")
-    assert annotations.isdisjoint(_schema_rs_list("KEYWORDS"))
-    assert "fn annotations_change_no_check()" in SCHEMA_RS.read_text()
+    """Rewording a schema's `title` or `description` wherever a schema sits (the root, under `properties`, inside `anyOf`, under `$defs`), or the comments and formatting of a YAML data input, leaves `data_value`, `tables_value` and the run_build skip key unchanged. Dropping the annotations is sound only while the spec loader's schema check reads them past without evaluating them, which `test_the_schema_check_reads_past_the_annotations_and_evaluates_the_rest` holds it to."""
     projected = fingerprint._projected_schema(json.loads(SCHEMA))
     assert isinstance(projected, dict) and "title" not in projected and "description" not in projected
     root = _fake_repo(tmp_path)
@@ -923,20 +953,30 @@ def test_a_schema_member_named_like_an_annotation_stays_in_the_digest(tmp_path, 
     assert digest({"required": [name]}) != digest({"required": []})
 
 
-@pytest.mark.parametrize(
-    ("schema", "value", "keyword", "changed"),
-    [
-        ({"type": "array", "minItems": 1}, ["qsPea"], "minItems", 2),
-        ({"type": "string", "pattern": "^qs"}, "qsPea", "pattern", "^other$"),
-        ({"type": "integer", "minimum": 0}, 0, "minimum", 1),
-        ({"type": "object", "required": ["rune"]}, {"rune": "qsPea"}, "required", ["stances"]),
-    ],
-)
-def test_an_evaluated_schema_keyword_moves_every_behavioral_data_key(
-    tmp_path, schema, value, keyword, changed
-):
-    """A keyword the spec loader's schema check evaluates (`KEYWORDS` in `SCHEMA_RS`, whose unit test `an_evaluated_keyword_changes_the_check` shows each of these edits turning the value from passing to failing) moves the data, tables, and run_build skip keys. This pins the distinction between hover annotations and constraints against the check that loads the rune files."""
-    assert keyword in _schema_rs_list("KEYWORDS")
+# Schemas, each with a keyword the spec loader's schema check evaluates and another value for it.
+EVALUATED = [
+    ({"type": "array", "minItems": 1}, "minItems", 2),
+    ({"type": "string", "pattern": "^qs"}, "pattern", "^other$"),
+    ({"type": "integer", "minimum": 0}, "minimum", 1),
+    ({"type": "object", "required": ["rune"]}, "required", ["stances"]),
+]
+
+
+@pytest.mark.parametrize("language", SCHEMA_CHECKS)
+def test_the_schema_check_reads_past_the_annotations_and_evaluates_the_rest(language):
+    """What the data keys take for granted of the spec loader: it reads past the annotations they drop, and evaluates the keywords of `EVALUATED`, which they keep. The loader's own tests, named here, show that annotations change no check and that those keywords do."""
+    keywords, path, tests = SCHEMA_CHECKS[language]
+    evaluated, ignored = keywords()
+    annotations = set(fingerprint.SCHEMA_ANNOTATIONS)
+    assert annotations <= ignored and ignored.isdisjoint(evaluated)
+    assert {keyword for _schema, keyword, _changed in EVALUATED} <= evaluated
+    source = (REPO_ROOT / path).read_text()
+    assert [name for name in tests if name not in source] == []
+
+
+@pytest.mark.parametrize(("schema", "keyword", "changed"), EVALUATED)
+def test_an_evaluated_schema_keyword_moves_every_behavioral_data_key(tmp_path, schema, keyword, changed):
+    """A keyword the spec loader's schema check evaluates moves the data, tables, and run_build skip keys. With the test above this pins the distinction between hover annotations and constraints against the check that loads the rune files."""
     edited = {**schema, keyword: changed}
     root = _fake_repo(tmp_path)
     path = root / "engine" / "schema" / "rune.schema.json"

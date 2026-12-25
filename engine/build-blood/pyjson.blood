@@ -1,0 +1,54 @@
+// The `repr` of the few Python values that a defect's signature, a message or the feature text quotes: names, texts, lists and tuples of them, and lists of integer pairs. The JSON these files are written in is `ams_sweep.JsonPen`'s.
+namespace ams_build
+
+/// Refuses a name that holds anything but printable ASCII, or a quotation mark or a backslash, so that a name `repr` would escape never reaches a message. `what` says what the name is.
+pub fn check_name(name: str, what: str) fails { BuildError } {
+    for at in 0..name.len() {
+        let b = name.byte(at)
+        if b >= ' ' && b <= '~' && b != '\'' && b != '"' && b != '\\' { continue }
+        fail build_failure("$what ${ams_kernel.debug_str(name)} holds a character outside printable ASCII, a quotation mark or a backslash, which no rune file writes")
+    }
+}
+
+/// What [`repr_text`] writes in place of a text that holds a character past U+00FF, whose `repr` would need Python's Unicode database.
+pub const UNQUOTED: str = "<a text holding a character past U+00FF, which this message does not quote>"
+
+/// `repr` of a text through U+00FF, and [`UNQUOTED`] for any other.
+pub fn repr_text(text: str) -> str {
+    for c in text.chars() { if c > 0xFF { return UNQUOTED } }
+    ams_sweep.repr(text)
+}
+
+priv fn push_reprs(mut out: str, items: [str]) {
+    for at in 0..items.len() {
+        if at > 0 { out.push(", ") }
+        out.push(repr_text(items[at]))
+    }
+}
+
+/// `repr` of a list of texts: `['a', 'b']`.
+pub fn repr_texts(items: [str]) -> str {
+    let out = "["
+    push_reprs(mut out, items)
+    out.push("]")
+    out
+}
+
+/// `repr` of a tuple of texts: `()`, `('a',)` or `('a', 'b')`.
+pub fn repr_text_tuple(items: [str]) -> str {
+    let out = "("
+    push_reprs(mut out, items)
+    out.push(if items.len() == 1 { ",)" } else { ")" })
+    out
+}
+
+/// `repr` of a list of integer pairs: `[(3, 5), (4, 5)]`.
+pub fn repr_pairs(pairs: [(i64, i64)]) -> str {
+    let out = "["
+    for at in 0..pairs.len() {
+        if at > 0 { out.push(", ") }
+        out.push("(${pairs[at].0}, ${pairs[at].1})")
+    }
+    out.push("]")
+    out
+}

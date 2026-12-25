@@ -1,9 +1,10 @@
-"""Tests of `spec_load`, the Python side of the spec loader (`engine/spec-rs`, whose own tests pin its rules case by case under `tests/cases/` and in its modules' unit tests): the checked-in store loads through the binary into a spec whose predicate classes, groups, records and ligature expansions match a re-derivation from its rune files, and whose configuration-blind facts hold; `spec_load`'s helpers over a spec; and what crosses the boundary to the binary, the alphabet switch, a refused store's `SpecError` with every issue, the warnings, the failures that are not a `SpecError`, the dump the explain and probe command lines hand on, and the loader's YAML reader (`read_yaml`, and `read_glyph_files` for the files the font compile reads). The stores other tests write load through `load_tmp_spec` and `load_tmp_error` here."""
+"""Tests of `spec_load`, the Python side of the spec loader (`engine/spec-blood`, whose own tests pin its rules case by case under `fixtures/cases/` and in the tests beside its modules): the checked-in store loads through the binary into a spec whose predicate classes, groups, records and ligature expansions match a re-derivation from its rune files, and whose configuration-blind facts hold; `spec_load`'s helpers over a spec; and what crosses the boundary to the binary, the alphabet switch, a refused store's `SpecError` with every issue, the warnings, the failures that are not a `SpecError`, the dump the explain and probe command lines hand on, the exit status and the streams of the binary, and the loader's YAML reader (`read_yaml`, and `read_glyph_files` for the files the font compile reads). The stores other tests write load through `load_tmp_spec` and `load_tmp_error` here."""
 
 import itertools
 import json
 import os
 import re
+import subprocess
 import textwrap
 import warnings
 from collections.abc import Iterable
@@ -54,6 +55,9 @@ MINIMAL_RUNE = textwrap.dedent("""\
           exits:
             baseline: {x: 1, unjoined: safe}
     """)
+
+# What makes `MINIMAL_RUNE`, with this after it, load with one warning.
+PAIRING_WARNING = "      pairings:\n        never: [{entry: top, exit: baseline}]\n"
 
 
 def write_spec(
@@ -290,11 +294,18 @@ def test_the_rune_store_matches_its_ligature_omission_ledger():
         )
 
 
-def test_the_engines_height_tables_are_the_registrys(spec):
-    """`geometry.HEIGHT_Y` and the build crate's `CURS_HEIGHT_YS` (engine/build-rs/src/emit_gpos.rs) copy the registry's `heights:` so they work without a spec; a height edited in one place and not the others fails here."""
+# The source of each language's build program that spells the heights a glyph can join at.
+HEIGHT_TABLES = {"rust": "build-rs/src/emit_gpos.rs", "blood": "build-blood/emit_gpos.blood"}
+
+
+@pytest.mark.parametrize("language", HEIGHT_TABLES)
+def test_the_engines_height_tables_are_the_registrys(spec, language):
+    """`geometry.HEIGHT_Y` and the build program's `CURS_HEIGHT_YS` copy the registry's `heights:` so they work without a spec; a height edited in one place and not the others fails here."""
     assert geometry.HEIGHT_Y == dict(spec.registry.heights)
-    emission = Path(__file__).resolve().parent / "build-rs" / "src" / "emit_gpos.rs"
-    held = re.search(r"pub const CURS_HEIGHT_YS: \[i64; \d+\] = (\[.+?\]);", emission.read_text())
+    emission = Path(__file__).resolve().parent / HEIGHT_TABLES[language]
+    held = re.search(
+        r"^pub const CURS_HEIGHT_YS: \[i64; \d+\] = (\[.+?\]);?$", emission.read_text(), re.MULTILINE
+    )
     assert held is not None
     assert json.loads(held[1]) == sorted(spec.registry.heights.values())
 
@@ -644,9 +655,8 @@ def test_a_set_only_a_when_names_is_a_capability_feature(tmp_path):
 
 def test_a_warning_comes_through_as_a_spec_warning(tmp_path):
     """Each warning the load gives is raised as a `SpecWarning` in the loader's order, beside a spec that loads."""
-    pairing = "      pairings:\n        never: [{entry: top, exit: baseline}]\n"
     with pytest.warns(SpecWarning) as caught:
-        loaded = load_tmp_spec(tmp_path, {"qsIt": MINIMAL_RUNE + pairing})
+        loaded = load_tmp_spec(tmp_path, {"qsIt": MINIMAL_RUNE + PAIRING_WARNING})
     assert list(loaded.runes) == ["qsIt"]
     assert [entry.category for entry in caught] == [SpecWarning] * len(caught)
     assert all(str(entry.message) for entry in caught)
@@ -698,6 +708,74 @@ def test_the_arguments_name_every_input_and_the_ledger_only_for_the_checkouts_st
         spec_load.load_arguments(tmp_path, tmp_path, tmp_path, omissions_path=ledger)[-1]
         == f"--omissions={ledger}"
     )
+
+
+def _command_line(tmp_path: Path, command: str, rune: str) -> list[str]:
+    """`command` over a store of the one rune ·It, as `rune` writes it."""
+    runes_dir, registry = write_spec(tmp_path, {"qsIt": rune})
+    schemas = str(spec_load.DEFAULT_SCHEMA_DIR)
+    return [
+        command,
+        str(runes_dir),
+        str(registry),
+        schemas,
+        "--glyphs=none.yaml",
+        f"--root={tmp_path}",
+        "--no-omissions",
+    ]
+
+
+def test_the_binary_ends_with_its_status_and_each_stream_holds_its_own_text(tmp_path):
+    """A store that loads is its document on stdout and exit 0, with its warnings on stderr; a refused store is its issues on stderr and exit 1, or for `load` a document on stdout and nothing on stderr; a usage mistake is the mistake and the usage on stderr and exit 2."""
+    spec_exec.ensure_built()
+    dumped = spec_exec.run(_command_line(tmp_path, "dump", MINIMAL_RUNE + PAIRING_WARNING))
+    assert dumped.returncode == 0
+    assert list(json.loads(dumped.stdout)["runes"]) == ["qsIt"]
+    assert re.fullmatch(r"warning: runes/qsIt\.yaml: .+ the pairing is vacuous\n", dumped.stderr)
+    read = spec_exec.run(["read-yaml"], stdin=b'["a: 1\\n"]')
+    assert read == spec_exec.Answer(0, '{"format":"ams-spec-yaml/1","texts":[{"documents":[{"a":1}]}]}\n', "")
+
+    broken = MINIMAL_RUNE.replace("motion: sole", "motion: pole")
+    refused = spec_exec.run(_command_line(tmp_path, "dump", broken))
+    loaded = spec_exec.run(_command_line(tmp_path, "load", broken))
+    assert (loaded.returncode, loaded.stderr) == (1, "")
+    message = json.loads(loaded.stdout)["error"]["message"]
+    assert message.startswith("runes/qsIt.yaml:")
+    assert refused == spec_exec.Answer(1, "", f"{message}\n")
+
+    for arguments, mistake in (
+        ([], "no subcommand"),
+        (["bogus"], 'unknown subcommand "bogus"'),
+        (["read-yaml", "extra"], "read-yaml takes no arguments"),
+        (_command_line(tmp_path, "dump", MINIMAL_RUNE)[:-1], "dump needs exactly one of --omissions="),
+    ):
+        answer = spec_exec.run(arguments)
+        assert (answer.returncode, answer.stdout) == (2, "")
+        assert answer.stderr.startswith(f"ams-spec: {mistake}")
+        assert "\nusage: ams-spec " in answer.stderr
+
+
+@pytest.mark.parametrize("command", ["dump", "kern", "extras", "load", "read-yaml", "read-glyph-files"])
+def test_an_answer_that_cannot_be_written_is_a_failure(tmp_path, command):
+    """A stdout that nothing reads ends the binary with exit 1, not with success and not by a signal."""
+    spec_exec.ensure_built()
+    arguments = [command] if command.startswith("read-") else _command_line(tmp_path, command, MINIMAL_RUNE)
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        ended = subprocess.run(
+            [spec_exec.BINARY, *arguments], input=b"[]", stdout=writer, stderr=subprocess.PIPE
+        )
+    finally:
+        os.close(writer)
+    assert (ended.returncode, ended.stderr) == (1, b"")
+
+
+def test_an_argument_that_is_not_unicode_is_a_usage_mistake():
+    spec_exec.ensure_built()
+    ended = subprocess.run([os.fsencode(spec_exec.BINARY), b"dump", b"runes\xff"], capture_output=True)
+    assert (ended.returncode, ended.stdout) == (2, b"")
+    assert ended.stderr.startswith(b"ams-spec: an argument is not valid Unicode\nusage: ")
 
 
 def test_read_yaml_reads_as_the_loader_reads():

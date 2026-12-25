@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_an_except_that_drops_a_letter_but_not_its_ligature_is_refused",
+ "omissions": true
+}

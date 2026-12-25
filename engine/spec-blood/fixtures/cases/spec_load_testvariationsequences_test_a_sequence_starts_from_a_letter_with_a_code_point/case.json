@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::TestVariationSequences::test_a_sequence_starts_from_a_letter_with_a_code_point",
+ "omissions": false
+}

@@ -1,0 +1,354 @@
+// The tests of the font's part of the sweep facts. Each expected drawing is what fontTools records for the same charstring.
+namespace ams_build
+
+/// A charstring from fontTools' text of it: integers, operators, `fixed` for a 16.16 number, and `x` before a byte.
+priv fn facts_program(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for token in text.split(" ") {
+        let code: [u8] = match token {
+            "rmoveto" => [21],
+            "hmoveto" => [22],
+            "vmoveto" => [4],
+            "hlineto" => [6],
+            "vlineto" => [7],
+            "endchar" => [14],
+            "rlineto" => [5],
+            "rrcurveto" => [8],
+            "hstem" => [1],
+            "hintmask" => [19],
+            "callsubr" => [10],
+            "callgsubr" => [29],
+            "return" => [11],
+            "flex" => [12, 35],
+            "fixed" => [255, 0, 50, 0, 0],
+            "x00" => [0],
+            "x01" => [1],
+            "x02" => [2],
+            "x1c" => [28],
+            "xf7" => [247],
+            _ => [],
+        }
+        if !code.is_empty() {
+            out.push_bytes(code)
+            continue
+        }
+        // The three-byte form writes every number that a charstring of integers holds.
+        let value = std.num.parse_i64(token) ?? 0
+        out.push(28)
+        out.push_u16_be(((value + 0x1_0000) & 0xFFFF).to_u16())
+    }
+    out
+}
+
+/// The drawing of a charstring, or its refusal.
+priv fn facts_drawn(charstring: [u8]) -> str {
+    let calls: Vec<u64> = []
+    facts_draw(charstring, mut calls) catch { BuildError { message } => { return message.clone() } }
+    let out = ""
+    let at: u64 = 0
+    while at < calls.len() {
+        if calls[at] == DRAW_CLOSE {
+            out.push("Z ")
+            at += 1
+            continue
+        }
+        out.push(if calls[at] == DRAW_MOVE { "M" } else { "L" })
+        out.push(" ${calls[at + 1].cast_signed()},${calls[at + 2].cast_signed()} ")
+        at += 3
+    }
+    out
+}
+
+test "the first operator carries the width, which draws nothing" {
+    assert facts_drawn(facts_program("500 10 20 rmoveto endchar")) == "M 10,20 Z "
+    assert facts_drawn(facts_program("500 10 hmoveto 5 hmoveto endchar")) == "M 10,0 Z M 15,0 Z "
+    assert facts_drawn(facts_program("500 -7 vmoveto endchar")) == "M 0,-7 Z "
+    assert facts_drawn(facts_program("500 endchar")) == ""
+}
+
+test "a move closes the open contour and moves from the current point" {
+    assert facts_drawn(facts_program("350 50 hmoveto 200 250 -200 hlineto 30 40 rmoveto 10 hlineto endchar")) == "M 50,0 L 250,0 L 250,250 L 50,250 Z M 80,290 L 90,290 Z "
+}
+
+test "a run of lines alternates from its own direction" {
+    assert facts_drawn(facts_program("600 0 hmoveto 5 6 7 hlineto 8 9 vlineto endchar")) == "M 0,0 L 5,0 L 5,6 L 12,6 L 12,14 L 21,14 Z "
+}
+
+test "each form of an integer reads to its value" {
+    // The box of `.notdef` as the compile writes it, whose numbers have two-byte forms.
+    assert facts_drawn([0xF7, 0xF2, 0xBD, 22, 0xF7, 0x5C, 0xF7, 0x8E, 0xFB, 0x5C, 6, 14]) == "M 50,0 L 250,0 L 250,250 L 50,250 Z "
+    // The ends of the one-byte form and of both two-byte ones.
+    assert facts_drawn([139, 32, 22, 246, 6, 247, 0, 6, 250, 255, 6, 251, 0, 6, 254, 255, 6, 14]) == "M -107,0 L 0,0 L 108,0 L 1239,0 L 1131,0 L 0,0 Z "
+}
+
+test "a drawing past 16 bits keeps its coordinates" {
+    assert facts_drawn(facts_program("0 32767 hmoveto 32767 hlineto 32767 vlineto 32767 vlineto endchar")) == "M 32767,0 L 65534,0 L 65534,32767 L 65534,65534 Z "
+}
+
+test "a charstring the compile does not write is refused by what it holds" {
+    let refused = [
+        ("500 0 0 rmoveto 5 5 rlineto endchar", "holds the operator rlineto, which the font compile does not write"),
+        ("500 0 0 rmoveto 1 2 3 4 5 6 rrcurveto endchar", "holds the operator rrcurveto, which the font compile does not write"),
+        ("500 0 10 hstem endchar", "holds the operator hstem, which the font compile does not write"),
+        ("500 hintmask x00 endchar", "holds the operator hintmask, which the font compile does not write"),
+        ("500 -107 callsubr endchar", "holds the operator callsubr, which the font compile does not write"),
+        ("500 -107 callgsubr endchar", "holds the operator callgsubr, which the font compile does not write"),
+        ("500 return", "holds the operator return, which the font compile does not write"),
+        ("500 0 0 rmoveto 1 1 50 flex endchar", "holds the operator 12 35, which the font compile does not write"),
+        ("500 x02", "holds the operator 2, which the font compile does not write"),
+        ("500 0 0 rmoveto fixed 0 hlineto endchar", "holds a fixed-point operand, which the font compile does not write"),
+        ("500 0 0 65 66 endchar", "holds a first operator, endchar, of 5 operands, where the font compile writes the width and its 0"),
+        ("500 10 hmoveto 0 0 65 66 endchar", "holds endchar with 4 operands, where the font compile writes 0"),
+        ("10 20 rmoveto endchar", "holds a first operator, rmoveto, of 2 operands, where the font compile writes the width and its 2"),
+        ("500 10 hmoveto 5 6 hmoveto endchar", "holds hmoveto with 2 operands, where the font compile writes 1"),
+        ("500 hlineto endchar", "starts with hlineto, a line before any move, where the font compile starts every glyph with a move or endchar"),
+        ("500 10 hmoveto vlineto endchar", "holds vlineto with no operand, which the font compile does not write"),
+        ("500 endchar 1", "holds bytes after its endchar"),
+        ("500 10 hmoveto 5 hlineto", "ends without endchar, which the font compile writes at the end of every glyph"),
+        ("500 x1c x01", "holds an operand cut short"),
+        ("500 xf7", "holds an operand cut short"),
+    ]
+    for (text, message) in refused { std.test.assert_eq_str(text, facts_drawn(facts_program(text)), message) }
+    assert facts_drawn(zeros(49)) == "holds more than the 48 operands the Type 2 stack holds"
+}
+
+priv fn facts_table_of(ids: [u16], programs: [str]) -> CffRecipe {
+    let charstrings: Vec<Vec<u8>> = []
+    for program in programs { charstrings.push(facts_program(program)) }
+    cff_recipe(ids, charstrings)
+}
+
+/// The names and the outline classes of a table, or its refusal.
+priv fn facts_told(bytes: [u8]) -> str {
+    let (names, classes) = read_facts_cff(bytes, otf_whole(bytes)) catch { BuildError { message } => { return message.clone() } }
+    let out = ""
+    for at in 0..names.len() { out.push("${names[at]}:${classes[at]} ") }
+    out
+}
+
+priv const FACTS_BOX: str = "600 10 hmoveto 5 hlineto endchar"
+
+priv fn facts_two() -> CffRecipe { facts_table_of([1], ["500 endchar", FACTS_BOX]) }
+
+test "outline classes count from 0 in the order each drawing is first seen" {
+    assert facts_told(cff_bytes(facts_table_of([1, 2, 3, 4, 5], ["500 endchar", FACTS_BOX, "600 11 hmoveto 5 hlineto endchar", "1 10 hmoveto 5 hlineto endchar", "0 endchar", "2 11 hmoveto 5 hlineto endchar"]))) == ".notdef:0 space:1 exclam:2 quotedbl:1 numbersign:0 dollar:2 "
+}
+
+test "a table's frame is held to the one the compile writes" {
+    assert facts_told(cff_bytes(facts_two())) == ".notdef:0 space:1 "
+    let names = facts_two()
+    names.names.push([0x55])
+    assert facts_told(cff_bytes(names)) == "its CFF table holds 2 names, where the font compile writes one"
+    let globals = facts_two()
+    globals.globals.push([11])
+    assert facts_told(cff_bytes(globals)) == "its CFF Global Subr INDEX is not empty, where the font compile writes it empty"
+    let private = facts_two()
+    private.private = [139, 20]
+    assert facts_told(cff_bytes(private)) == "its CFF Private DICT is not empty, where the font compile writes it empty"
+    let keyed = facts_two()
+    keyed.extra = [140, 140, 139, 12, 30]
+    assert facts_told(cff_bytes(keyed)) == "its CFF top DICT holds the operator 12 30, which the font compile does not write"
+    let typed = facts_two()
+    typed.extra = [140, 12, 6]
+    assert facts_told(cff_bytes(typed)) == "its CFF top DICT holds the operator 12 6, which the font compile does not write"
+    let predefined = cff_bytes(facts_two())
+    for at in 0..4 { predefined[CFF_CHARSET_FIELD + at] = 0 }
+    assert facts_told(predefined) == "its CFF table names its glyphs by a predefined charset, which the font compile does not write"
+    let later = cff_bytes(facts_two())
+    later[0] = 2
+    assert facts_told(later) == "its CFF table is of major version 2, where the font compile writes CFF 1"
+    let longer = cff_bytes(facts_two())
+    let end = longer.len()
+    longer.push(0)
+    assert facts_told(longer) == "its CFF Private DICT lies at $end, where the font compile writes it at the table's end, ${end + 1}"
+}
+
+test "a glyph named by no string, by no printable name or twice is refused" {
+    assert facts_told(cff_bytes(facts_table_of([392], ["500 endchar", FACTS_BOX]))) == "its CFF charset names no string for glyph 1"
+    let accented = facts_table_of([391], ["500 endchar", FACTS_BOX])
+    accented.strings.push([0x71, 0x73, 0xC9])
+    assert facts_told(cff_bytes(accented)) == "its CFF charset names glyph 1 \"qs\u{fffd}\", which is not a glyph name of printable ASCII"
+    assert facts_told(cff_bytes(facts_table_of([1, 1], ["500 endchar", FACTS_BOX, FACTS_BOX]))) == "its CFF charset names the glyph space twice"
+    assert facts_told(cff_bytes(facts_table_of([1], ["500 endchar", "600 5 5 rlineto endchar"]))) == "the charstring of space holds the operator rlineto, which the font compile does not write"
+}
+
+/// The CFF table that ends after its four INDEXes, with these top DICTs.
+priv fn facts_of_dicts(dicts: [Vec<u8>]) -> str {
+    let bytes: Vec<u8> = [1, 0, 4, 2]
+    bytes.push_bytes(cff_index_of([[0x54]]))
+    bytes.push_bytes(cff_index_of(dicts))
+    bytes.push_bytes([0, 0, 0, 0, 0])
+    facts_told(bytes)
+}
+
+test "a table holds one top DICT" {
+    assert facts_of_dicts([]) == "its CFF table holds 0 top DICTs, where the font compile writes one"
+    assert facts_of_dicts([[139], [139]]) == "its CFF table holds 2 top DICTs, where the font compile writes one"
+    assert facts_of_dicts([[139]]) == "its CFF top DICT ends with operands no operator takes"
+}
+
+/// The operand that starts these bytes and the place after it, or the refusal.
+priv fn facts_operand_shown(bytes: [u8]) -> str {
+    let at: u64 = 1
+    let held = facts_operand(bytes, mut at, bytes[0]) catch { BuildError { message } => { return message.clone() } }
+    if held is .Some(value) { "$value to $at" } else { "a real number to $at" }
+}
+
+test "each form of a top DICT's operand reads to its value and its end" {
+    assert facts_operand_shown([32]) == "-107 to 1" && facts_operand_shown([139]) == "0 to 1" && facts_operand_shown([246, 9]) == "107 to 1"
+    assert facts_operand_shown([247, 0]) == "108 to 2" && facts_operand_shown([250, 255]) == "1131 to 2" && facts_operand_shown([251, 0]) == "-108 to 2" && facts_operand_shown([254, 255]) == "-1131 to 2"
+    assert facts_operand_shown([28, 0x80, 0, 9]) == "-32768 to 3" && facts_operand_shown([29, 0, 1, 0, 0, 9]) == "65536 to 5"
+    assert facts_operand_shown([30, 0x12, 0x3F, 9]) == "a real number to 3" && facts_operand_shown([30, 0xF1, 9]) == "a real number to 2"
+    let cut = "its CFF top DICT holds an operand cut short"
+    assert facts_operand_shown([28, 0]) == cut && facts_operand_shown([29, 0, 0, 0]) == cut && facts_operand_shown([247]) == cut && facts_operand_shown([30, 0x12]) == cut
+}
+
+/// A top DICT read alone, or its refusal. In the text `c` gives the charset at 40, `s` the CharStrings at 60 and `p` a Private DICT of no byte at 90; `0` is the number 0, `r` a real number, and `P` and `L` are the operators 18 and 19.
+priv fn facts_dict(text: str) -> str {
+    let bytes: Vec<u8> = []
+    for at in 0..text.len() {
+        match text[at..at + 1] {
+            "c" => bytes.push_bytes([179, 15]),
+            "s" => bytes.push_bytes([199, 17]),
+            "p" => bytes.push_bytes([139, 229, 18]),
+            "0" => bytes.push(139),
+            "r" => bytes.push_bytes([30, 0x1F]),
+            "P" => bytes.push(18),
+            "L" => bytes.push(19),
+            "m" => bytes.push_bytes([30, 0x1F, 30, 0x1F, 30, 0x1F, 30, 0x1F, 30, 0x1F, 30, 0x1F, 12, 7]),
+            _ => bytes.push_bytes([29, 0, 0]),
+        }
+    }
+    let top = facts_top_dict(bytes) catch { BuildError { message } => { return message.clone() } }
+    "${top.charset} ${top.private_size} ${top.private_offset}"
+}
+
+test "a top DICT is held to the one the compile writes" {
+    assert facts_dict("mcps") == "40 0 90"
+    assert facts_dict("c0Ps") == "its CFF top DICT gives Private 1 operands, where the font compile writes 2"
+    assert facts_dict("c00Ls") == "its CFF top DICT holds the operator 19, which the font compile does not write"
+    assert facts_dict("cs") == "its CFF top DICT names no Private DICT, which the font compile writes"
+    assert facts_dict("ps") == "its CFF top DICT names no charset, which the font compile writes"
+    assert facts_dict("cp") == "its CFF top DICT names no CharStrings INDEX, which the font compile writes"
+    assert facts_dict("ccps") == "its CFF top DICT gives charset twice"
+    assert facts_dict("c0rPs") == "its CFF top DICT gives Private a real number, where the font compile writes an integer"
+    assert facts_dict("0rPcs") == "its CFF top DICT gives Private a real number, where the font compile writes an integer"
+    assert facts_dict("cps0") == "its CFF top DICT ends with operands no operator takes"
+    assert facts_dict("x") == "its CFF top DICT holds an operand cut short"
+}
+
+/// The string ids of three glyphs by a charset that starts at 1.
+priv fn facts_ids(charset: [u8]) -> str {
+    let bytes: Vec<u8> = [0xAA]
+    bytes.push_bytes(charset)
+    shown_glyphs(facts_string_ids(bytes, 1, 3) catch { BuildError { message } => { return message.clone() } })
+}
+
+test "each charset format reads to one string id for each glyph" {
+    assert facts_ids([0, 0, 5, 0, 9]) == "0 5 9 " && facts_ids([1, 0, 5, 1]) == "0 5 6 " && facts_ids([2, 0, 5, 0, 1]) == "0 5 6 "
+    assert facts_ids([1, 0, 5, 2]) == "its CFF charset's runs name more glyphs than its 3 charstrings"
+    assert facts_ids([2, 0, 5, 0x80, 0]) == "its CFF charset's runs name more glyphs than its 3 charstrings"
+    assert facts_ids([1, 0xFF, 0xFF, 1]) == "its CFF charset runs past the last string id"
+    assert facts_ids([3, 0, 5]) == "its CFF charset is of format 3, which the CFF format does not define"
+    assert facts_ids([0, 0, 5]) == "its CFF charset lies past the table" && facts_ids([1, 0, 5]) == "its CFF charset lies past the table" && facts_ids([]) == "its CFF charset lies past the table"
+    let empty = facts_string_ids([0], 0, 0) catch { BuildError { message } => { assert message == "its CFF CharStrings INDEX holds no glyph, where the font compile writes .notdef first"; [] } }
+    assert empty.is_empty()
+}
+
+/// A font of these tables. Nothing here reads a table's checksum, so each is 0.
+priv fn font_of(tables: [(str, Vec<u8>)]) -> Vec<u8> {
+    let out: Vec<u8> = text_bytes("OTTO")
+    out.push_u16_be(tables.len().to_u16())
+    for _ in 0..3 { out.push_u16_be(0) }
+    let at = 12 + 16 * tables.len()
+    for (tag, bytes) in tables {
+        out.push_str(tag)
+        out.push_u32_be(0)
+        out.push_u32_be(at.to_u32())
+        out.push_u32_be(bytes.len().to_u32())
+        at += bytes.len()
+    }
+    for (_tag, bytes) in tables { out.push_bytes(bytes) }
+    out
+}
+
+/// The facts of a font of two glyphs whose `hhea` counts `metrics` long metrics, with a table left out.
+priv fn facts_of_font(version: u16, count: u16, metrics: u16, hmtx: [u16], without: str) -> str {
+    let hhea: Vec<u16> = Vec.filled(17, 0)
+    hhea.push(metrics)
+    let all: Vec<(str, Vec<u8>)> = [("CFF ", cff_bytes(facts_two())), ("hhea", otf_words(hhea)), ("hmtx", otf_words(hmtx)), ("maxp", otf_words([version, if version == 0 { 0x5000 } else { 0 }, count]))]
+    let tables: Vec<(str, Vec<u8>)> = []
+    for entry in all { if entry.0 != without { tables.push(entry.clone()) } }
+    let facts = read_font_facts(font_of(tables)) catch { BuildError { message } => { return message.clone() } }
+    let out = ""
+    for advance in facts.advances { out.push("$advance ") }
+    out
+}
+
+test "the metrics are the ones the compile writes" {
+    assert facts_of_font(0, 2, 2, [350, 0, 600, 0], "") == "350 600 "
+    // A glyph past the long metrics has the last one's advance.
+    assert facts_of_font(0, 2, 1, [350, 0, 7], "") == "350 350 "
+    assert facts_of_font(1, 2, 2, [350, 0, 600, 0], "") == "its maxp is of version 0x00010000, where the font compile writes 0x00005000, a CFF font's"
+    assert facts_of_font(0, 3, 2, [350, 0, 600, 0], "") == "its maxp counts 3 glyphs where its CFF charset names 2"
+    assert facts_of_font(0, 2, 0, [350, 0, 600, 0], "") == "its hhea counts 0 long metrics for its 2 glyphs" && facts_of_font(0, 2, 3, [350, 0, 600, 0], "").contains("counts 3 long metrics")
+    assert facts_of_font(0, 2, 2, [350, 0, 600], "") == "its hmtx is 6 bytes, short of the metrics of its 2 glyphs"
+    for table in ["hhea", "hmtx", "maxp"] { assert facts_of_font(0, 2, 2, [350, 0, 600, 0], table) == "it has no $table table, which the font compile writes" }
+    assert facts_of_font(0, 2, 2, [350, 0, 600, 0], "CFF ") == "it has no CFF table, which every font the compile writes holds"
+}
+
+/// What a pen records for a glyph's contours, as [`facts_drawn`] tells a charstring's.
+priv fn facts_pen(glyph: Glyph) -> str {
+    let out = ""
+    let from: u64 = 0
+    for end in glyph.outline.ends {
+        for at in from..end.to_u64() {
+            let p = glyph.outline.points[at]
+            out.push("${if at == from { "M" } else { "L" }} ${p.x},${p.y} ")
+        }
+        out.push("Z ")
+        from = end.to_u64()
+    }
+    out
+}
+
+priv fn facts_contours(name: str, advance: u16, contours: [Vec<(i64, i64)>]) -> Glyph {
+    let outline = Outline.empty()
+    for contour in contours {
+        for p in contour { outline.points.push(Point { x: p.0, y: p.1 }) }
+        outline.ends.push(outline.points.len().to_u32())
+    }
+    Glyph { name: name.clone(), advance, lsb: 0, outline }
+}
+
+test "what the font compile writes draws its contours" {
+    // More edges than one operator's 47.
+    let long: Vec<(i64, i64)> = []
+    for step in 0i64..60 {
+        long.push((step * 10, step * 10))
+        long.push(((step + 1) * 10, step * 10))
+    }
+    // A square of a side at each end of each form of an integer, whose edges are the side with both signs.
+    let squares: Vec<Vec<(i64, i64)>> = []
+    let x: i64 = 0
+    for side in [107i64, 108, 363, 364, 400, 619, 620, 875, 876, 1000, 1131, 1132] {
+        squares.push([(x, 0), (x + side, 0), (x + side, side), (x, side)])
+        x += side + 10
+    }
+    let glyphs = [
+        facts_contours(".notdef", 350, [[(50, 0), (250, 0), (250, 250), (50, 250)]]), facts_contours("space", 200, []),
+        facts_contours("qsPea", 600, [[(0, 0), (0, 300), (100, 300), (100, 0)], [(200, 50), (300, 50), (300, 2000), (200, 2000)], [(-40, -200), (-40, 30000), (-5, 30000), (-5, -200)]]),
+        facts_contours("qsTea", 450, [long]), facts_contours("squares", 9000, squares),
+        // A first move that is vertical alone.
+        facts_contours("vertical", 300, [[(0, 250), (100, 250), (100, 300), (0, 300)]]),
+        // Two edges of one direction in a row, which are two operators.
+        facts_contours("collinear", 300, [[(0, 0), (10, 0), (20, 0), (20, 10)], [(50, 0), (50, 10), (50, 20), (60, 20)]]),
+        facts_contours("copy", 500, [[(50, 0), (250, 0), (250, 250), (50, 250)]]),
+    ]
+    for glyph in glyphs {
+        let written = std.bytes.Bytes.new()
+        push_charstring(mut written, glyph)?
+        std.test.assert_eq_str(glyph.name, facts_drawn(written.view_of()), facts_pen(glyph))
+    }
+    assert facts_told(write_cff(CffNames { postscript: "T", full: "T", family: "T" }, 1000, glyphs)?) == ".notdef:0 space:1 qsPea:2 qsTea:3 squares:4 vertical:5 collinear:6 copy:0 "
+}

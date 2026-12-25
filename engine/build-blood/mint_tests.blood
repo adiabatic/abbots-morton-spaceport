@@ -1,0 +1,99 @@
+// The tests of minting glyphs.
+namespace ams_build
+
+/// A settled cell of ·May's with a glyph of one row.
+pub fn Chain.plain_glyph(mut c: Chain, stance: str, entry: str, name: str) -> ChainGlyph {
+    let cell = c.cell("qsMay", stance, entry, "-", [])
+    let record = rows_record(mut c.pool, ["###"])
+    record.name = c.pool.intern(name)
+    ChainGlyph { cell, record }
+}
+
+pub fn Chain.cosmetic_of(mut c: Chain, feature: str, stance: str, row: str) -> CosmeticRecord {
+    let bitmap: Vec<ams_kernel.Sym> = [c.pool.intern(row)]
+    CosmeticRecord { feature: c.pool.intern(feature), stance: c.pool.intern(stance), bitmap, y_offset: 1 }
+}
+
+/// Each cosmetic copy of ·May's two unjoined cells and its cell with an entry, as its key's repr, its name and its rows.
+pub fn Chain.copies_told(mut c: Chain, records: Vec<CosmeticRecord>) -> str {
+    let extras = no_extras()
+    extras.cosmetic.push((c.pool.intern("qsMay"), records.clone()))
+    let cells: Vec<ChainGlyph> = [c.plain_glyph("loop", "-", "qsMay.loop"), c.plain_glyph("loop", "b", "qsMay.loop.en-y0"), c.plain_glyph("flat", "-", "qsMay.flat")]
+    let made = mint_cosmetic(c.index, mut c.pool, extras, cells)
+    let out: Vec<str> = []
+    for at in 0..made.glyphs.len() {
+        let record: view ams_kernel.GlyphRecord = made.glyphs[at].record
+        assert record.y_offset == 1 && repr_cell(c.pool, made.glyphs[at].cell).contains("stance='cmap', entry=None, exit=None")
+        out.push("${c.pool.resolve(record.name)}=${std.text.join(pool_texts(c.pool, record.bitmap), "|")}")
+    }
+    for set in made.substitutions { for pair in set.1 { out.push("${c.pool.resolve(set.0)}:${c.pool.resolve(pair.0)}>${c.pool.resolve(pair.1)}") } }
+    for source in made.sources { out.push(c.pool.resolve(source.0).to_owned()) }
+    std.text.join(out, " ")
+}
+
+test "a stance's first cosmetic record redraws its unjoined cell" {
+    let c = chain()
+    let nine = c.cosmetic_of("ss09", "loop", "#")
+    let six = c.cosmetic_of("ss06", "loop", "##")
+    let flat = c.cosmetic_of("ss06", "flat", "  #")
+    let capability = c.cosmetic_of("ss04", "flat", " # ")
+    assert c.copies_told([nine.clone(), six.clone()]) == "qsMay.loop.ss09=# ss09:qsMay.loop>qsMay.loop.ss09 qsMay.loop.ss09"
+    assert c.copies_told([six, capability, flat]) == "qsMay.flat.ss06=  # qsMay.loop.ss06=## ss06:qsMay.flat>qsMay.flat.ss06 ss06:qsMay.loop>qsMay.loop.ss06 qsMay.loop.ss06 qsMay.flat.ss06"
+}
+
+test "a label past the most bytes a name may have is refused" {
+    let c = chain()
+    let bind = "ex-bind-cut"
+    let long = c.cell("qsMay", "loop", "-", "-", [bind.clone(), bind.clone(), bind.clone(), bind.clone(), bind.clone()])
+    let told = ""
+    let lists: Vec<Vec<ams_kernel.KernCell>> = [[long]]
+    mint_cells(c.index, mut c.pool, lists) catch { BuildError { message } => {
+        told = message.clone()
+        let none: Vec<ChainGlyph> = []
+        none
+    } }
+    assert told == "cell label 'qsMay.loop.ex-bind-cut.ex-bind-cut.ex-bind-cut.ex-bind-cut.ex-bind-cut' exceeds 63 bytes"
+}
+
+test "a variation sequence names a settled cell or draws its base" {
+    let c = chain()
+    let loop_name = c.pool.intern("loop")
+    let may = c.pool.intern("qsMay")
+    let other = c.pool.intern("qsZoo")
+    let no = c.cell("qsNo", "bare", "-", "-", [])
+    let extras = no_extras()
+    extras.variation_sequences.push(VariationSelector { selector: 0xFE01, fonts: ["senior"], runes: [(may, loop_name), (no.rune, no.stance), (other, loop_name)] })
+    extras.variation_sequences.push(VariationSelector { selector: 0xFE00, fonts: ["junior"], runes: [(may, loop_name)] })
+    let cells: Vec<ChainGlyph> = [c.plain_glyph("loop", "-", "qsMay.loop")]
+    let made = mint_variation(c.index, mut c.pool, extras, cells)?
+    assert made.report.len() == 2 && made.report[0].drawn == "settled cell" && made.report[1].drawn == BASE_DRAWING
+    assert made.sequences.len() == 1 && made.sequences[0].0 == 0xFE01 && made.sequences[0].1.len() == 2 && made.sequences[0].1[0].0 == 58981 && c.pool.resolve(made.sequences[0].1[1].1) == "qsNo.bare"
+    assert made.glyphs.len() == 1 && made.glyphs[0].cell == no && made.glyphs[0].record.bitmap.len() == 6
+    assert made.glyphs[0].record.entry_curs_only.is_none() && made.glyphs[0].record.safety_checks.is_empty()
+}
+
+test "a cosmetic copy's key names its set and its glyph, and its source is the cell it copies" {
+    let c = chain()
+    let extras = no_extras()
+    extras.cosmetic.push((c.pool.intern("qsMay"), [c.cosmetic_of("ss09", "loop", "#")]))
+    let cells: Vec<ChainGlyph> = [c.plain_glyph("loop", "baseline", "qsMay.loop.en-y0"), c.plain_glyph("loop", "-", "qsMay.loop")]
+    let made = mint_cosmetic(c.index, mut c.pool, extras, cells)
+    assert made.glyphs.len() == 1 && repr_cell(c.pool, made.glyphs[0].cell) == "CellId(rune='qsMay', stance='cmap', entry=None, exit=None, adjustments=('ss09', 'qsMay.loop.ss09'))"
+    assert made.sources.len() == 1 && c.pool.resolve(made.sources[0].0) == "qsMay.loop.ss09" && made.sources[0].1 == cells[1].cell
+}
+
+test "a stance drawn for a variation sequence alone has its cell's label and no anchor" {
+    let c = chain()
+    let may = c.cell("qsMay", "loop", "-", "-", [])
+    let no = c.cell("qsNo", "bare", "-", "-", [])
+    let extras = no_extras()
+    extras.variation_sequences.push(VariationSelector { selector: 0xFE01, fonts: ["senior"], runes: [(may.rune, may.stance), (no.rune, no.stance)] })
+    let cells: Vec<ChainGlyph> = [c.plain_glyph("loop", "-", "qsMay.loop")]
+    let made = mint_variation(c.index, mut c.pool, extras, cells)?
+    let named: Vec<str> = []
+    for pair in made.sequences[0].1 { named.push("${pair.0}=${c.pool.resolve(pair.1)}") }
+    assert named == ["58981=qsMay.loop", "58982=qsNo.bare"]
+    let record: view ams_kernel.GlyphRecord = made.glyphs[0].record
+    assert c.pool.resolve(record.name) == "qsNo.bare" && pool_texts(c.pool, record.bitmap) == ["   ", "   ", "   ", "   ", "   ", "###"]
+    assert record.entry.is_none() && record.exit.is_none()
+}

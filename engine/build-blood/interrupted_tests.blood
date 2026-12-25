@@ -1,0 +1,24 @@
+// The test that a read or a write which a signal interrupts is made again. The program makes its calls once a stream is ready, so no signal that a test sends comes in the middle of one: `fixtures/interrupts.c`, which is loaded into the command, fails them instead.
+namespace ams_build
+
+test "a build whose every other read and write is interrupted loses no row, answer or line" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_build()
+        let dir = std.r#test.TempDir.with_prefix("ams-tables-interrupted")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let library = "${stand.root}/interrupts.so"
+        assert shell_says("\"$$(command -v \"$${BLOOD_CC:-cc}\" || echo clang)\" -shared -fPIC -o '$library' '${package_file("fixtures/interrupts.c")}'", -1, [], false)? == ("", "", 0)
+        // The last program before the command sets the variable, since a Mac takes it from every program of its own.
+        let loaded = "exec env '${if std.os.linux() { "LD_PRELOAD" } else { "DYLD_INSERT_LIBRARIES" }}=$library' \"$TABLES_ARGUMENTS_VARIABLE=$$4\" \"$$2\" \"$$3\""
+        stand.write("at.start", ": >\"$$here/loaded.$$AMS_BUILD_TEST_INTERRUPTS\"\n")?
+        // The second build feeds the kernel the part of the first.
+        for (stamp, wrote) in [("stamp-1", "base"), ("stamp-2", "segment")] {
+            stand.serve(stamp, STAND_MOVED)?
+            let end = stand.runs(stand.request_text(stamp, true)?, "--timings", loaded)?
+            assert end.status == 0 && end.said.split("\"wrote\":\"$wrote\"").len() == 3 && end.said.ends_with("}\n") && end.errors.contains("[t] pack_windows_total ")
+        }
+        assert stand.has("loaded.yes") && stand.text("previous.default") == STAND_ROW.repeat(8) && stand.text("spec.seen") == stand.text("spec.json")
+        for config in ["default", "ss03"] { assert stand.stamp(config)? == "stamp-2" }
+    }
+}

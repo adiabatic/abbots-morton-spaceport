@@ -1,0 +1,317 @@
+// The kern stage: it builds the kern request over the minted glyphs, has the kernel collect the breaks and resolve the kern records over them, and writes `kern.tsv` and `kern-classes.json` from the resolution. The kernel's files `kern_breaks`, `kern_records`, `kern_sides` and `kern_pairs` say what a break, a side and a facing pair are and how a record decides one.
+//
+// **The request** ([`kern_request`]) serves the stage and the kern inventory. Its cells are the settled cells' glyphs in minting order, then the realized ones: the letters' isolated cells, which their ss10 copies draw, that no settled cell is, each once and in the spec's rune order. It keeps its names in a pool of its own, apart from the glyph pool. A cell's index counts through the cells, the realized cells and then the payload's kern glyphs, each of which stands for the cell `(glyph, #glyph)`.
+//
+// **Outcomes.** A request that does not fit its spec or its join tables, and a cell that has no label, are errors of the run. A broken invariant of the collection is the stage's internal error, and the authoring errors are its issues. None of them writes a file.
+//
+// **`kern.tsv`** is a comment line, the column line and a row for each facing pair in the resolution's order. A row's `record` lists its deciders joined by `, `, its `configs` lists the pair's configurations without `every-set`, which is no configuration, and its `mixed` lists which of its two sides are mixed.
+//
+// **`kern-classes.json`** gives each glyph's leading and following side, in glyph name order, and every facing pair's value, 0 included, in the resolution's order: `{"format": "ams-kern-classes/2", "leading": {glyph: side}, "following": {glyph: side}, "values": [[leading side, following side, by], …]}`, with `by` in pixels. The conformance sweep checks every break it shapes against it, and a kern request can carry it (`kern_compile.blood`).
+namespace ams_build
+
+pub const TSV_COMMENT: str = "# kern table: one row per facing pair (engine/pipeline/kern.py gives the columns)"
+pub const TSV_COLUMNS: str = "leading\tleading_side\tfollowing\tfollowing_side\tby\trecord\tconfigs\tmixed"
+pub const CLASSES_FORMAT: str = "ams-kern-classes/2"
+
+/// The resolution as the kern lookup's plan reads it.
+///
+/// A glyph's sides are those of the settled cell it draws or of the kern glyph it is. An ss10 copy, and then a cosmetic copy, has the sides of the cell it copies, wherever that cell has one. A later entry under a glyph name replaces an earlier one.
+@derive(Eq)
+pub struct KernSides {
+    /// Each side's name, by its index.
+    pub names: Vec<str>,
+    /// Whether each side leads.
+    pub leading_face: Vec<bool>,
+    /// Each glyph with a leading side and that side, in glyph name order.
+    pub leading: Vec<(str, u32)>,
+    pub following: Vec<(str, u32)>,
+    /// Each facing pair: its leading side, its following side and its value in pixels.
+    pub pairs: Vec<(u32, u32, i64)>,
+}
+
+pub fn no_kern_sides() -> KernSides { KernSides { names: [], leading_face: [], leading: [], following: [], pairs: [] } }
+
+/// The stage's resolution and what is written from it. Its cells and names are of the glyph pool.
+pub struct KernResolved {
+    /// The isolated cells realized here, in the request's order.
+    pub realized: Vec<ChainGlyph>,
+    /// Each ss10 copy's name with the cell it copies, in the spec's rune order.
+    pub ss10_sources: Vec<(ams_kernel.Sym, ams_kernel.KernCell)>,
+    /// Every cell an index of the resolution counts through: the settled cells, the realized ones, then the kern glyphs'.
+    pub cells: Vec<ams_kernel.KernCell>,
+    pub facing_pairs: u64,
+    pub tsv: str,
+    pub classes: str,
+    /// Each break of a facing pair with a value other than 0, as its two cells' indexes, with that value.
+    pub member_values: Vec<((u32, u32), i64)>,
+    /// The resolution as the kernel's `resolve-kern` answers it.
+    pub answer: str,
+    pub sides: KernSides,
+    /// The records that decide no pair, each by its file and path, in the order the stage lists its records. A narrowed spec has none, since its alphabet can lack the pairs a record is for.
+    pub undecided: Vec<str>,
+}
+
+/// What the stage comes to.
+pub enum KernStage {
+    Resolved(KernResolved),
+    /// The authoring errors.
+    Issues(Vec<ams_kernel.KernIssue>),
+    /// The message of an invariant that fails.
+    Internal(str),
+}
+
+/// The cell of a kern glyph.
+pub fn kern_glyph_cell(mut pool: ams_kernel.Interner, name: str) -> ams_kernel.KernCell { cell_of(pool.intern(name), pool.intern("#glyph"), .None, .None) }
+
+/// The kern request, with what the stage reads beside it. All but the request are of the glyph pool.
+pub struct KernBuilt {
+    pub request: ams_kernel.KernRequest,
+    /// The isolated cells realized here, in the request's order.
+    pub realized: Vec<ChainGlyph>,
+    /// Each ss10 copy's name with the cell it copies, in the spec's rune order.
+    pub sources: Vec<(ams_kernel.Sym, ams_kernel.KernCell)>,
+    /// Each cell's index in the request.
+    pub position: Map<ams_kernel.KernCell, u32>,
+}
+
+/// Adds a glyph to a request's cells, with its names in the request's pool.
+priv fn push_request_cell(pool: ams_kernel.Interner, mut request: ams_kernel.KernRequest, glyph: ChainGlyph) {
+    let cell = recast_cell(pool, mut request.symbols, glyph.cell)
+    let record = recast_record(pool, mut request.symbols, glyph.record)
+    for token in glyph.cell.adjustments { ams_kernel.intern_bound_drawing(mut request.symbols, pool.resolve(token)) }
+    request.cells.push(ams_kernel.CellGlyph { cell, record })
+}
+
+/// The index of a cell that the request is known to hold.
+priv fn position_of(position: Map<ams_kernel.KernCell, u32>, cell: ams_kernel.KernCell) -> u32 {
+    position.get(cell) catch { std.NotFound { .. } => { assert false } }
+}
+
+/// Builds the kern request over the settled cells' glyphs in minting order, each letter with its ss10 copy in the spec's rune order, and each configuration's paths and table in table order. `payload` is a request that holds the kern records alone, and may hold the inventory's section.
+pub fn kern_request(
+    index: ams_kernel.Index,
+    mut pool: ams_kernel.Interner,
+    move payload: ams_kernel.KernRequest,
+    cells: [ChainGlyph],
+    ss10_copies: [(ams_kernel.Sym, ams_kernel.Sym)],
+    paths: [TablePaths],
+    tables: [Table],
+) -> KernBuilt fails { BuildError } {
+    let request = move payload
+    let position: Map<ams_kernel.KernCell, u32> = Map.new()
+    for at in 0..cells.len() {
+        position.insert(cells[at].cell.clone(), at.to_u32())
+        push_request_cell(pool, mut request, cells[at])
+    }
+    request.minted = cells.len()
+    let sources: Vec<(ams_kernel.Sym, ams_kernel.KernCell)> = []
+    for pair in ss10_copies { sources.push((pair.1, isolated_cell(index, pair.0)?)) }
+    let realized: Vec<ChainGlyph> = []
+    for source in sources {
+        if position.contains(source.1) { continue }
+        let label = chain_label(index, pool, source.1)?
+        let plan = resolve_cell(index, pool, source.1)?
+        let name = pool.intern(label)
+        let glyph = ChainGlyph { cell: source.1.clone(), record: realize(index, mut pool, source.1, plan, name)? }
+        position.insert(source.1.clone(), request.cells.len().to_u32())
+        push_request_cell(pool, mut request, glyph)
+        realized.push(move glyph)
+    }
+    for at in 0..tables.len() {
+        let beside: Vec<ams_kernel.BesideList> = []
+        for list in tables[at].beside {
+            let labels: Vec<ams_kernel.Sym> = []
+            if list is .Some(held) { for label in held { labels.push(request.symbols.intern(label)) } }
+            beside.push(ams_kernel.BesideList { listed: list.is_some(), labels })
+        }
+        request.tables.push(ams_kernel.TableInput { config: request.symbols.intern(tables[at].config), joins: paths[at].joins.clone(), beside })
+    }
+    for source in sources {
+        let copy = request.symbols.intern(pool.resolve(source.0))
+        request.ss10.push(ams_kernel.Ss10Copy { copy, source: position_of(position, source.1).to_u64() })
+    }
+    KernBuilt { request, realized, sources, position }
+}
+
+/// The collection of a request's breaks over the join tables.
+pub fn kern_collection(index: ams_kernel.Index, move request: ams_kernel.KernRequest, joins: [ams_kernel.JoinTable]) -> ams_kernel.Collection fails { BuildError } {
+    let held = move request
+    let tables: Vec<ams_kernel.KernJoins> = []
+    for table in joins { tables.push(ams_kernel.KernJoins.of(mut held.symbols, table)) }
+    ams_kernel.Collection.new(index, move held, move tables) catch { ams_kernel.KernFault { message } => fail build_failure(message) }
+}
+
+/// Runs the stage over the minted glyphs and the tables. `payload` is a request that holds the kern records alone.
+pub fn run_kern_stage(
+    index: ams_kernel.Index,
+    mut pool: ams_kernel.Interner,
+    move payload: ams_kernel.KernRequest,
+    minted: Minted,
+    paths: [TablePaths],
+    tables: [Table],
+    joins: [ams_kernel.JoinTable],
+) -> KernStage fails { BuildError } {
+    let built = kern_request(index, mut pool, move payload, minted.cells, minted.raw.ss10_copies, paths, tables)?
+    let request = std.mem.replace(mut built.request, ams_kernel.empty_kern_request())
+    let c = kern_collection(index, move request, joins)?
+    let collected = try c.collect()
+    let breaks = ams_kernel.Breaks.new()
+    match move collected {
+        .Ok(found) => { breaks = move found },
+        .Err(error) => { return .Internal(error.message.clone()) },
+    }
+    let outcome = ams_kernel.resolve_breaks(index, c, breaks) catch { ams_kernel.KernFault { message } => fail build_failure(message) }
+    match move outcome {
+        .Issues(issues) => .Issues(move issues),
+        .Resolved(resolution) => {
+            let cells: Vec<ams_kernel.KernCell> = []
+            for glyph in minted.cells { cells.push(glyph.cell.clone()) }
+            for glyph in built.realized { cells.push(glyph.cell.clone()) }
+            for glyph in c.request.glyphs { cells.push(kern_glyph_cell(mut pool, c.request.text(glyph.key))) }
+            let member_values: Vec<((u32, u32), i64)> = []
+            for pair in resolution.pairs {
+                if pair.by == 0 { continue }
+                for member in resolution.members.of(pair.members.to_u64()) { member_values.push((breaks.pairs[member], pair.by)) }
+            }
+            let sides = stage_sides(pool, minted, built, c, resolution)
+            let undecided: Vec<str> = []
+            if !c.request.narrowed {
+                for class in undecided_classes(resolution.pairs, resolution.lists, resolution.records.len()) { undecided.push(resolution.records.decider_text(c.request, class, false)) }
+            }
+            let answer = ams_kernel.resolution_answer(c, breaks, resolution)
+            let tsv = kern_tsv(c, resolution)
+            let classes = classes_text(sides)
+            .Resolved(KernResolved {
+                realized: std.mem.take(mut built.realized),
+                ss10_sources: std.mem.take(mut built.sources),
+                cells,
+                facing_pairs: resolution.pairs.len(),
+                tsv,
+                classes,
+                member_values,
+                answer,
+                sides,
+                undecided,
+            })
+        },
+    }
+}
+
+/// The record classes that decide no pair. Every pair such a record matches takes its value from another, since a record that matches none is an authoring error. A record that a ligature inherits decides the pairs it decides there.
+priv fn undecided_classes(pairs: [ams_kernel.FacingPair], lists: ams_kernel.ListPool<u32>, classes: u64) -> Vec<u32> {
+    let decides = Vec.filled(classes, false)
+    for pair in pairs { for decider in lists.get(pair.deciders) { decides[decider >> 1] = true } }
+    let out: Vec<u32> = []
+    for class in 0..classes { if !decides[class] { out.push(class.to_u32()) } }
+    out
+}
+
+/// The text of `kern.tsv`.
+priv fn kern_tsv(c: ams_kernel.Collection, resolution: ams_kernel.Resolution) -> str {
+    let pool: view ams_kernel.Interner = c.request.symbols
+    let names: Vec<str> = []
+    for side in resolution.sides.sides { names.push(side.name(pool)) }
+    let out = "$TSV_COMMENT\n$TSV_COLUMNS\n"
+    for pair in resolution.pairs {
+        let leading: view ams_kernel.KernSide = resolution.sides.sides[pair.leading]
+        let following: view ams_kernel.KernSide = resolution.sides.sides[pair.following]
+        out.push(pool.resolve(leading.rune))
+        out.push("\t")
+        out.push(names[pair.leading])
+        out.push("\t")
+        out.push(pool.resolve(following.rune))
+        out.push("\t")
+        out.push(names[pair.following])
+        out.push("\t")
+        out.push_i64(pair.by)
+        out.push("\t")
+        let deciders = resolution.lists.get(pair.deciders)
+        for at in 0..deciders.len() {
+            if at > 0 { out.push(", ") }
+            out.push(resolution.records.decider_text(c.request, deciders[at] >> 1, (deciders[at] & 1) == 1))
+        }
+        out.push("\t")
+        let listed = false
+        for config in resolution.lists.get(pair.configs) {
+            if c.configs[config] == ams_kernel.EVERY_SET { continue }
+            if listed { out.push(",") }
+            out.push(c.configs[config])
+            listed = true
+        }
+        out.push("\t")
+        if leading.mixed { out.push("leading") }
+        if leading.mixed && following.mixed { out.push(",") }
+        if following.mixed { out.push("following") }
+        out.push("\n")
+    }
+    out
+}
+
+/// One face's sides by glyph, in glyph name order. `list` gives each cell's side, and `copies` each copy's name with the cell it copies. A realized cell names no glyph of its own.
+priv fn face_sides(pool: ams_kernel.Interner, minted: Minted, built: KernBuilt, c: ams_kernel.Collection, list: [(u32, u32)], copies: [(ams_kernel.Sym, u32)]) -> Vec<(str, u32)> {
+    let side_of = Vec.filled(c.request.cell_count(), std.u32.MAX)
+    let named: Map<str, u32> = Map.new()
+    for entry in list {
+        side_of[entry.0] = entry.1
+        let cell = entry.0.to_u64()
+        if cell < minted.cells.len() {
+            named.insert(pool.resolve(minted.cells[cell].record.name).to_owned(), entry.1)
+        } else if cell >= c.request.cells.len() {
+            named.insert(c.request.text(c.request.glyphs[cell - c.request.cells.len()].key).to_owned(), entry.1)
+        }
+    }
+    for copy in copies { if side_of[copy.1] != std.u32.MAX { named.insert(pool.resolve(copy.0).to_owned(), side_of[copy.1]) } }
+    let out = named.into_entries()
+    out.sort_by() { a, b => a.0.cmp(b.0) }
+    out
+}
+
+/// The resolution's sides as the kern lookup's plan reads them.
+priv fn stage_sides(pool: ams_kernel.Interner, minted: Minted, built: KernBuilt, c: ams_kernel.Collection, resolution: ams_kernel.Resolution) -> KernSides {
+    let copies: Vec<(ams_kernel.Sym, u32)> = []
+    for source in built.sources { copies.push((source.0, position_of(built.position, source.1))) }
+    for source in minted.cosmetic.sources { copies.push((source.0, position_of(built.position, source.1))) }
+    let out = no_kern_sides()
+    for side in resolution.sides.sides {
+        out.names.push(side.name(c.request.symbols))
+        out.leading_face.push(side.facing == .Leading)
+    }
+    out.leading = face_sides(pool, minted, built, c, resolution.sides.leading, copies)
+    out.following = face_sides(pool, minted, built, c, resolution.sides.following, copies)
+    for pair in resolution.pairs { out.pairs.push((pair.leading, pair.following, pair.by)) }
+    out
+}
+
+/// The text of `kern-classes.json`.
+priv fn classes_text(sides: KernSides) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.INDENTED)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(CLASSES_FORMAT)
+    pen.key("leading")
+    push_face(mut pen, sides, sides.leading)
+    pen.key("following")
+    push_face(mut pen, sides, sides.following)
+    pen.key("values")
+    pen.begin_list()
+    for pair in sides.pairs {
+        pen.begin_list()
+        pen.text(sides.names[pair.0])
+        pen.text(sides.names[pair.1])
+        pen.int(pair.2)
+        pen.end_list()
+    }
+    pen.end_list()
+    pen.end_map()
+    pen.out.push("\n")
+    pen.take()
+}
+
+priv fn push_face(mut pen: ams_sweep.JsonPen, sides: KernSides, list: [(str, u32)]) {
+    pen.begin_map()
+    for entry in list {
+        pen.key(entry.0)
+        pen.text(sides.names[entry.1])
+    }
+    pen.end_map()
+}

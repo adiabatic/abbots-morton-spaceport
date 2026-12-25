@@ -1,0 +1,388 @@
+{
+ "both": {
+  "tables": ["CFF ", "OS/2", "cmap", "gasp", "head", "hhea", "hmtx", "maxp", "name", "post"],
+  "glyph_order": [
+   ".notdef",
+   "space",
+   "periodcentered",
+   "periodcentered.lowered",
+   "uni200C",
+   "qsPea",
+   "qsPea.wide",
+   "qsTea",
+   "qsTea.half",
+   "qsTea_qsOy",
+   "qsOy"
+  ],
+  "cmap": {
+   "mapping": {
+    "0020": "space",
+    "00B7": "periodcentered",
+    "200C": "uni200C",
+    "E650": "qsPea",
+    "E652": "qsTea",
+    "E679": "qsOy"
+   },
+   "sequences": [],
+   "subtables": [[0, 3, 4, 0, []], [3, 1, 4, 0, []]]
+  },
+  "maxp": {"tableVersion": 20480, "numGlyphs": 11},
+  "post": {
+   "formatType": 3.0,
+   "italicAngle": 0.0,
+   "underlinePosition": -100,
+   "underlineThickness": 50,
+   "isFixedPitch": 0,
+   "minMemType42": 0,
+   "maxMemType42": 0,
+   "minMemType1": 0,
+   "maxMemType1": 0,
+   "glyphOrder": null
+  },
+  "gasp": {"version": 0, "gaspRange": {"65535": 1}}
+ },
+ "Regular": {
+  "glyphs": {
+   ".notdef": {
+    "advance": 350,
+    "lsb": 50,
+    "width": 350,
+    "contours": [[[50, 0], [250, 0], [250, 250], [50, 250]]]
+   },
+   "space": {"advance": 350, "lsb": 0, "width": 350, "contours": []},
+   "periodcentered": {
+    "advance": 150,
+    "lsb": 50,
+    "width": 150,
+    "contours": [[[50, 150], [100, 150], [100, 200], [50, 200]]]
+   },
+   "periodcentered.lowered": {
+    "advance": 150,
+    "lsb": 50,
+    "width": 150,
+    "contours": [[[50, 100], [100, 100], [100, 150], [50, 150]]]
+   },
+   "uni200C": {"advance": 0, "lsb": 0, "width": 0, "contours": []},
+   "qsPea": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [[[150, 0], [200, 0], [200, 150], [100, 150], [100, 300], [50, 300], [50, 100], [150, 100]]]
+   },
+   "qsPea.wide": {"advance": 200, "lsb": 0, "width": 200, "contours": []},
+   "qsTea": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [[[100, 0], [150, 0], [150, 250], [200, 250], [200, 300], [50, 300], [50, 250], [100, 250]]]
+   },
+   "qsTea.half": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [[[100, 0], [150, 0], [150, 300], [50, 300], [50, 250], [100, 250]]]
+   },
+   "qsTea_qsOy": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [
+     [[100, 0], [150, 0], [150, 50], [250, 50], [250, 300], [50, 300], [50, 250], [100, 250]],
+     [[150, 100], [150, 250], [200, 250], [200, 100]]
+    ]
+   },
+   "qsOy": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [
+     [[150, -150], [200, -150], [200, 300], [50, 300], [50, 100], [150, 100]],
+     [[100, 150], [100, 250], [150, 250], [150, 150]]
+    ]
+   }
+  },
+  "names": [
+   [1, 0, 0, 1, "AbbotsMortonSpaceportSenior Sans Senior"],
+   [1, 0, 0, 2, "Regular"],
+   [1, 0, 0, 3, "FontBuilder:AbbotsMortonSpaceportSenior Sans Senior.Regular"],
+   [1, 0, 0, 4, "AbbotsMortonSpaceportSenior Sans Senior Regular"],
+   [1, 0, 0, 5, "Version 1.000"],
+   [1, 0, 0, 6, "AbbotsMortonSpaceportSeniorSansSenior-Regular"],
+   [3, 1, 1033, 1, "AbbotsMortonSpaceportSenior Sans Senior"],
+   [3, 1, 1033, 2, "Regular"],
+   [3, 1, 1033, 3, "FontBuilder:AbbotsMortonSpaceportSenior Sans Senior.Regular"],
+   [3, 1, 1033, 4, "AbbotsMortonSpaceportSenior Sans Senior Regular"],
+   [3, 1, 1033, 5, "Version 1.000"],
+   [3, 1, 1033, 6, "AbbotsMortonSpaceportSeniorSansSenior-Regular"]
+  ],
+  "head": {
+   "tableVersion": 1.0,
+   "fontRevision": 1.0,
+   "magicNumber": 1594834165,
+   "flags": 3,
+   "unitsPerEm": 550,
+   "created": 2082840000,
+   "modified": 2082840000,
+   "xMin": 50,
+   "yMin": -150,
+   "xMax": 250,
+   "yMax": 300,
+   "macStyle": 0,
+   "lowestRecPPEM": 3,
+   "fontDirectionHint": 2,
+   "indexToLocFormat": 0,
+   "glyphDataFormat": 0
+  },
+  "hhea": {
+   "tableVersion": 65536,
+   "ascent": 550,
+   "descent": -150,
+   "lineGap": 0,
+   "advanceWidthMax": 350,
+   "minLeftSideBearing": 50,
+   "minRightSideBearing": 0,
+   "xMaxExtent": 250,
+   "caretSlopeRise": 1,
+   "caretSlopeRun": 0,
+   "caretOffset": 0,
+   "reserved0": 0,
+   "reserved1": 0,
+   "reserved2": 0,
+   "reserved3": 0,
+   "metricDataFormat": 0,
+   "numberOfHMetrics": 11
+  },
+  "OS/2": {
+   "version": 4,
+   "xAvgCharWidth": 225,
+   "usWeightClass": 400,
+   "usWidthClass": 5,
+   "fsType": 0,
+   "ySubscriptXSize": 0,
+   "ySubscriptYSize": 0,
+   "ySubscriptXOffset": 0,
+   "ySubscriptYOffset": 0,
+   "ySuperscriptXSize": 0,
+   "ySuperscriptYSize": 0,
+   "ySuperscriptXOffset": 0,
+   "ySuperscriptYOffset": 0,
+   "yStrikeoutSize": 50,
+   "yStrikeoutPosition": 200,
+   "sFamilyClass": 0,
+   "panose": {
+    "bFamilyType": 0,
+    "bSerifStyle": 0,
+    "bWeight": 0,
+    "bProportion": 0,
+    "bContrast": 0,
+    "bStrokeVariation": 0,
+    "bArmStyle": 0,
+    "bLetterForm": 0,
+    "bMidline": 0,
+    "bXHeight": 0
+   },
+   "ulUnicodeRange1": 2147483651,
+   "ulUnicodeRange2": 268435456,
+   "ulUnicodeRange3": 0,
+   "ulUnicodeRange4": 0,
+   "achVendID": "????",
+   "fsSelection": 192,
+   "usFirstCharIndex": 32,
+   "usLastCharIndex": 59001,
+   "sTypoAscender": 550,
+   "sTypoDescender": -150,
+   "sTypoLineGap": 0,
+   "usWinAscent": 550,
+   "usWinDescent": 150,
+   "ulCodePageRange1": 0,
+   "ulCodePageRange2": 0,
+   "sxHeight": 300,
+   "sCapHeight": 400,
+   "usDefaultChar": 0,
+   "usBreakChar": 32,
+   "usMaxContext": 0
+  },
+  "CFF": {
+   "names": ["AbbotsMortonSpaceportSeniorSansSenior-Regular"],
+   "top": {
+    "FullName": "AbbotsMortonSpaceportSenior Sans Senior Regular",
+    "FamilyName": "AbbotsMortonSpaceportSenior Sans Senior",
+    "FontMatrix": [0.0018181818, 0, 0, 0.0018181818, 0, 0],
+    "FontBBox": [50, -150, 250, 300]
+   },
+   "private": {}
+  }
+ },
+ "Bold": {
+  "glyphs": {
+   ".notdef": {
+    "advance": 350,
+    "lsb": 50,
+    "width": 350,
+    "contours": [[[50, 0], [275, 0], [275, 250], [50, 250]]]
+   },
+   "space": {"advance": 350, "lsb": 0, "width": 350, "contours": []},
+   "periodcentered": {
+    "advance": 150,
+    "lsb": 50,
+    "width": 150,
+    "contours": [[[50, 150], [125, 150], [125, 200], [50, 200]]]
+   },
+   "periodcentered.lowered": {
+    "advance": 150,
+    "lsb": 50,
+    "width": 150,
+    "contours": [[[50, 100], [125, 100], [125, 150], [50, 150]]]
+   },
+   "uni200C": {"advance": 0, "lsb": 0, "width": 0, "contours": []},
+   "qsPea": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [[[150, 0], [225, 0], [225, 150], [125, 150], [125, 300], [50, 300], [50, 100], [150, 100]]]
+   },
+   "qsPea.wide": {"advance": 200, "lsb": 0, "width": 200, "contours": []},
+   "qsTea": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [[[100, 0], [175, 0], [175, 250], [225, 250], [225, 300], [50, 300], [50, 250], [100, 250]]]
+   },
+   "qsTea.half": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [[[100, 0], [175, 0], [175, 300], [50, 300], [50, 250], [100, 250]]]
+   },
+   "qsTea_qsOy": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [
+     [[100, 0], [175, 0], [175, 50], [275, 50], [275, 300], [50, 300], [50, 250], [100, 250]],
+     [[175, 100], [175, 250], [200, 250], [200, 100]]
+    ]
+   },
+   "qsOy": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [
+     [[150, -150], [225, -150], [225, 300], [50, 300], [50, 100], [150, 100]],
+     [[125, 150], [125, 250], [150, 250], [150, 150]]
+    ]
+   }
+  },
+  "names": [
+   [1, 0, 0, 1, "AbbotsMortonSpaceportSenior Sans Senior"],
+   [1, 0, 0, 2, "Bold"],
+   [1, 0, 0, 3, "FontBuilder:AbbotsMortonSpaceportSenior Sans Senior.Bold"],
+   [1, 0, 0, 4, "AbbotsMortonSpaceportSenior Sans Senior Bold"],
+   [1, 0, 0, 5, "Version 1.000"],
+   [1, 0, 0, 6, "AbbotsMortonSpaceportSeniorSansSenior-Bold"],
+   [3, 1, 1033, 1, "AbbotsMortonSpaceportSenior Sans Senior"],
+   [3, 1, 1033, 2, "Bold"],
+   [3, 1, 1033, 3, "FontBuilder:AbbotsMortonSpaceportSenior Sans Senior.Bold"],
+   [3, 1, 1033, 4, "AbbotsMortonSpaceportSenior Sans Senior Bold"],
+   [3, 1, 1033, 5, "Version 1.000"],
+   [3, 1, 1033, 6, "AbbotsMortonSpaceportSeniorSansSenior-Bold"]
+  ],
+  "head": {
+   "tableVersion": 1.0,
+   "fontRevision": 1.0,
+   "magicNumber": 1594834165,
+   "flags": 3,
+   "unitsPerEm": 550,
+   "created": 2082840000,
+   "modified": 2082840000,
+   "xMin": 50,
+   "yMin": -150,
+   "xMax": 275,
+   "yMax": 300,
+   "macStyle": 1,
+   "lowestRecPPEM": 3,
+   "fontDirectionHint": 2,
+   "indexToLocFormat": 0,
+   "glyphDataFormat": 0
+  },
+  "hhea": {
+   "tableVersion": 65536,
+   "ascent": 550,
+   "descent": -150,
+   "lineGap": 0,
+   "advanceWidthMax": 350,
+   "minLeftSideBearing": 50,
+   "minRightSideBearing": -25,
+   "xMaxExtent": 275,
+   "caretSlopeRise": 1,
+   "caretSlopeRun": 0,
+   "caretOffset": 0,
+   "reserved0": 0,
+   "reserved1": 0,
+   "reserved2": 0,
+   "reserved3": 0,
+   "metricDataFormat": 0,
+   "numberOfHMetrics": 11
+  },
+  "OS/2": {
+   "version": 4,
+   "xAvgCharWidth": 225,
+   "usWeightClass": 400,
+   "usWidthClass": 5,
+   "fsType": 0,
+   "ySubscriptXSize": 0,
+   "ySubscriptYSize": 0,
+   "ySubscriptXOffset": 0,
+   "ySubscriptYOffset": 0,
+   "ySuperscriptXSize": 0,
+   "ySuperscriptYSize": 0,
+   "ySuperscriptXOffset": 0,
+   "ySuperscriptYOffset": 0,
+   "yStrikeoutSize": 50,
+   "yStrikeoutPosition": 200,
+   "sFamilyClass": 0,
+   "panose": {
+    "bFamilyType": 0,
+    "bSerifStyle": 0,
+    "bWeight": 0,
+    "bProportion": 0,
+    "bContrast": 0,
+    "bStrokeVariation": 0,
+    "bArmStyle": 0,
+    "bLetterForm": 0,
+    "bMidline": 0,
+    "bXHeight": 0
+   },
+   "ulUnicodeRange1": 2147483651,
+   "ulUnicodeRange2": 268435456,
+   "ulUnicodeRange3": 0,
+   "ulUnicodeRange4": 0,
+   "achVendID": "????",
+   "fsSelection": 160,
+   "usFirstCharIndex": 32,
+   "usLastCharIndex": 59001,
+   "sTypoAscender": 550,
+   "sTypoDescender": -150,
+   "sTypoLineGap": 0,
+   "usWinAscent": 550,
+   "usWinDescent": 150,
+   "ulCodePageRange1": 0,
+   "ulCodePageRange2": 0,
+   "sxHeight": 300,
+   "sCapHeight": 400,
+   "usDefaultChar": 0,
+   "usBreakChar": 32,
+   "usMaxContext": 0
+  },
+  "CFF": {
+   "names": ["AbbotsMortonSpaceportSeniorSansSenior-Bold"],
+   "top": {
+    "FullName": "AbbotsMortonSpaceportSenior Sans Senior Bold",
+    "FamilyName": "AbbotsMortonSpaceportSenior Sans Senior",
+    "FontMatrix": [0.0018181818, 0, 0, 0.0018181818, 0, 0],
+    "FontBBox": [50, -150, 275, 300]
+   },
+   "private": {}
+  }
+ }
+}

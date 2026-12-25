@@ -1,6 +1,6 @@
 metadata:
   font_name: Abbots Morton Spaceport
-  version: 17.009
+  version: 18.000
   copyright: © Nathan Galt, with glyphs from Departure Mono 1.500 © 2022–2024 Helena Zhang
 
   # The year the copyright notice names, after its first `© `. The compile writes it from here and not from the clock, so a build of the same inputs writes the same bytes in any year; `make bump-minor` and `make bump-major` set it to the year they run in (engine/tools/bump_version.py).

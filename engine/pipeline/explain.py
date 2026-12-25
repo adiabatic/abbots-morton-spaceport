@@ -3,7 +3,7 @@
 usage: uv run python -m engine.pipeline.explain <sequence>... [--features <list>]...
 For example: uv run python -m engine.pipeline.explain E665:E670:E665 --features ss03
 
-`ams-build explain` (`engine/build-rs`) reads the arguments, settles and writes the report; its `main.rs` gives the command line and the messages, and its `explain.rs` the report. This module hands the binary the dump of the rune files the spec loader loads, the whole alphabet whatever the alphabet switch says (`spec_load.default_dump`, `build_exec.run_command_line`).
+`ams-build explain` reads the arguments, settles and writes the report; `engine/build-blood/main.blood` gives the command line, and `engine/build-blood/explain.blood` the messages and the report. This module hands the binary the dump of the rune files the spec loader loads, the whole alphabet whatever the alphabet switch says (`spec_load.default_dump`, `build_exec.run_command_line`).
 """
 
 from __future__ import annotations

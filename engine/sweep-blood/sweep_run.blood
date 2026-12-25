@@ -1,0 +1,665 @@
+// The driver of a sweep, `sweep-run <request> [--lifeline=<path>] [--plan]`: it cuts the request into units ([`cut_request`]), runs each as a `sweep-font` process of this program, `jobs` at a time and started in unit order, merges what they answer ([`ConfigMerge`]), writes the summary file, and answers one JSON line. It exits 0 whether or not the font passed: the answer says that.
+//
+// **The run** is one loop in one thread. It sleeps in `poll` until a unit writes or ends, a stop arrives, or a report is due. A unit starts while the relink lock is held shared, and the lock is let go once it has started. The unit's standard error gives `[p] shaped <count>` lines and otherwise the lines of its failure, and its standard output gives its answer. When both have ended, the loop waits for the process to exit, reads its peak, and only then reaps it, so a kill never reaches a pid that is not a unit's. A targeted unit's texts are spelled when it is about to start and written to its standard input as it reads them.
+//
+// **Stops.** SIGINT, SIGTERM, SIGHUP and the closed lifeline are taken from before the request is read. While the request is read and cut there is nothing to clean up, and a watch in a task of its own ends the process at once. While units run, a stop kills every one of them, and the run ends once they are reaped. A signal ends it with 128 and the signal's number, and the lifeline with [`LIFELINE_EXIT`]. A step that fails yields to a stop that is there by then: a caller that stops closes its lifeline before the request it was writing, so a request cut short is the lifeline's stop and not a broken request. A unit's failure is held for [`STOP_GRACE_NS`] first, since a signal to the whole process group ends the units too. The last look for a stop comes just before the summary file is written, or a plan's answer. After it the run goes on to its end, whatever arrives.
+//
+// Killed outright, the driver cannot kill its units. They end by the units' lifeline ([`UnitLifeline`]), whose write end only the driver holds.
+namespace ams_sweep
+
+/// How long a unit's failure waits for a stop that may have caused it.
+priv const STOP_GRACE_NS: u64 = 500_000_000
+
+/// How long the driver waits between tries of the relink lock while a build holds it.
+priv const RELINK_WAIT_NS: u64 = 50_000_000
+
+/// The longest the driver leaves its readings alone while it prints reports, in seconds.
+priv const SAMPLE_SECONDS: f64 = 5.0
+
+/// The longest wait between two looks at a unit that has closed its output and not yet ended.
+priv const EXIT_WAIT_NS: u64 = 20_000_000
+
+/// What `sweep-font --progress` writes before its count.
+priv const PROGRESS_PREFIX: str = "[p] shaped "
+
+/// The most bytes of an answer that are kept. A unit that writes more is read to its end and fails the run.
+priv const ANSWER_CEILING: u64 = 16_777_216
+
+/// How many lines of a unit's failure are kept from its start, and how many from its end.
+priv const ERROR_LINES_KEPT: u64 = 64
+
+/// The most bytes that are kept of one such line.
+priv const ERROR_LINE_BYTES: u64 = 4096
+
+/// The variable that names the artifact cycle's counts file for its pass.
+priv const OUTPUT_COUNTS_ENV: str = "AMS_OUTPUT_COUNTS"
+
+/// The arguments of `sweep-run`.
+priv struct RunCommand {
+    request: str,
+    lifeline: Option<str>,
+    plan: bool,
+}
+
+/// Reads the arguments of `sweep-run`, or answers None for a usage error.
+priv fn plan_sweep_run(rest: [str]) -> Option<RunCommand> {
+    let request: Option<str> = .None
+    let lifeline: Option<str> = .None
+    let plan = false
+    for argument in rest {
+        if argument.starts_with("--lifeline=") {
+            if lifeline.is_some() || argument == "--lifeline=" { return .None }
+            lifeline = .Some(argument["--lifeline=".len()..argument.len()].clone())
+        } else if argument == "--plan" && !plan {
+            plan = true
+        } else if argument.starts_with("--") || argument.is_empty() || request.is_some() {
+            return .None
+        } else {
+            request = .Some(argument.clone())
+        }
+    }
+    let .Some(path) = request else { return .None }
+    .Some(RunCommand { request: path, lifeline, plan })
+}
+
+/// How a run ends without an answer.
+pub enum RunEnd {
+    Failed { message: str },
+    Stopped { cause: StopCause },
+}
+
+/// How a step that failed ends the run: as the stop that is there by now, or as its failure.
+priv fn failed_or_stopped(mut watch: StopWatch, message: str) -> RunEnd needs { Posix, std.sys.Poll } { if watch.take() is .Some(cause) { RunEnd.Stopped { cause } } else { RunEnd.Failed { message: message.clone() } } }
+
+/// The exit status of a stop.
+priv fn stop_status(cause: StopCause) -> i32 { match cause { .Lifeline => LIFELINE_EXIT, .Signal { number } => 128 + number } }
+
+/// The line a stop is told in. A plan has no units and writes nothing.
+priv fn stop_line(cause: StopCause, plan: bool) -> str {
+    let what = match cause { .Lifeline => "the lifeline closed, so the caller is gone", .Signal { number } => "stopped by signal $number" }
+    if plan { "ams-sweep: sweep-run --plan: $what — nothing planned\n" } else { "ams-sweep: sweep-run: $what, every unit's process killed — nothing written\n" }
+}
+
+/// The watch over a run that has started no unit yet: it goes to a task, which ends the process at a stop, and comes back when the task is cancelled.
+priv struct EarlyWatch {
+    hand: std.sync.Channel<StopWatch>,
+    back: std.sync.Channel<StopWatch>,
+    kept: std.sync.Latch,
+}
+
+priv fn EarlyWatch.keep(early: EarlyWatch, plan: bool) needs { Posix, std.sys.Poll, std.sys.Clock } {
+    let handed = try early.hand.recv()
+    early.kept.count_down()
+    match move handed {
+        .Ok(watch) => {
+            if watch.next() is .Some(cause) {
+                write_err(stop_line(cause, plan))
+                Posix.exit_now(stop_status(cause))
+            }
+            hand_over(early.back, move watch)
+        },
+        .Err(_) => {},
+    }
+}
+
+/// A request read and cut, and the answer of a plan, which is empty for a run.
+priv struct CutRun {
+    request: RunRequest,
+    work: SweepWork,
+    planned: str,
+}
+
+priv fn read_and_cut(command: RunCommand) -> CutRun needs { std.sys.Host } fails { SweepError } {
+    let request = parse_run_request(read_text_input(command.request)?)?
+    let work = cut_request(request)?
+    let planned = if command.plan { plan_line(request, work)? } else { "" }
+    CutRun { request: move request, work: move work, planned }
+}
+
+/// Runs `sweep-run`, or answers None for a usage error.
+pub fn sweep_run(rest: [str]) -> Option<u8> needs { std.sys.Host, std.tasks.Tasks, Posix } fails { SweepError } {
+    let .Some(command) = plan_sweep_run(rest) else { return .None }
+    default_child_signal()
+    let opened = StopWatch.open(command.lifeline)?
+    let early = EarlyWatch { hand: std.sync.Channel.new(1), back: std.sync.Channel.new(1), kept: std.sync.Latch.new(1) }
+    hand_over(early.hand, move opened)
+    let cut = scope {
+        let watcher = fork { early.keep(command.plan) }
+        defer std.tasks.Task.cancel(move watcher)
+        // The watch is kept before the request is read, so a read that never ends keeps no stop waiting.
+        early.kept.wait()
+        try read_and_cut(command)
+    }
+    let EarlyWatch { hand, back, .. } = early
+    hand.close_drain() { move left => StopWatch.close(move left) }
+    let returned = try back.recv()
+    back.close_drain() { move left => StopWatch.close(move left) }
+    match move returned {
+        .Ok(watch) => {
+            let ended = try finish_command(command, cut, mut watch)
+            watch.close()
+            .Some(end_status(ended, command.plan))
+        },
+        .Err(_) => fail sweep_failure("the stop signals' watch did not come back"),
+    }
+}
+
+/// Tells how a run ended, and answers its exit status.
+priv fn end_status(ended: Result<(), RunEnd>, plan: bool) -> u8 needs { Posix } {
+    let .Err(end) = ended else { return 0 }
+    match end {
+        .Failed { message } => {
+            let told: str = ""
+            for line in message.split("\n") { told.push("ams-sweep: $line\n") }
+            write_err(told)
+            1
+        },
+        .Stopped { cause } => {
+            write_err(stop_line(cause, plan))
+            stop_status(cause).to_u8()
+        },
+    }
+}
+
+/// What follows once the request is cut: the units' runs, the summary file and the answer, or a plan's answer alone.
+priv fn finish_command(command: RunCommand, cut: Result<CutRun, SweepError>, mut watch: StopWatch) needs { std.sys.Host, Posix } fails { RunEnd } {
+    match cut {
+        .Err(error) => fail failed_or_stopped(mut watch, error.message),
+        .Ok(run) => {
+            if watch.take() is .Some(cause) { fail RunEnd.Stopped { cause } }
+            let answer = if command.plan { run.planned.clone() } else { run_units_and_publish(run.request, run.work, mut watch)? }
+            write_answer(answer) catch { SweepError { message } => fail RunEnd.Failed { message } }
+        },
+    }
+}
+
+/// Runs the units, writes the summary file and answers the run's line.
+priv fn run_units_and_publish(request: RunRequest, work: SweepWork, mut watch: StopWatch) -> str needs { std.sys.Host, Posix } fails { RunEnd } {
+    let collected = run_units(request, work, mut watch)?
+    let (text, answer) = summarize_run(request, work, collected) catch { SweepError { message } => fail failed_or_stopped(mut watch, message) }
+    publish_summary(request.summary, text, mut watch)?
+    answer
+}
+
+/// Writes the summary file unless a stop is there first.
+priv fn publish_summary(path: str, text: str, mut watch: StopWatch) needs { std.sys.Host, Posix } fails { RunEnd } {
+    if watch.take() is .Some(cause) { fail RunEnd.Stopped { cause } }
+    write_unless_equal(path, text) catch { SweepError { message } => fail RunEnd.Failed { message } }
+}
+
+/// What the units gave: each one's result by its slot, and each configuration's highest peak in the request's order.
+pub struct CollectedUnits {
+    pub results: Vec<Option<ConfigResult>>,
+    pub peaks: Vec<ConfigPeak>,
+}
+
+/// Merges the results and checks that each configuration's units shaped every text they were to shape. Answers the summary file's text and the run's answer.
+priv fn summarize_run(request: RunRequest, work: SweepWork, collected: CollectedUnits) -> (str, str) needs { Posix, std.sys.Process } fails { SweepError } {
+    let expected: Vec<u64> = if request.texts is .Exhaustive { max_length, .. } { config_texts(request, work.alphabet, max_length)? } else { [] }
+    let merged: Vec<ConfigResult> = []
+    for config in 0..request.configs.len() {
+        let name = request.configs[config].name.clone()
+        let planned: Option<u64> = .None
+        if work.targeted is .Some(plan) { for texts in plan.configs { if texts.config == name { planned = .Some(texts.texts) } } }
+        if work.targeted.is_some() && planned.is_none() { continue }
+        let merge = ConfigMerge.new(name)
+        for slot in 0..work.units.len() {
+            if work.units[slot].config != config { continue }
+            let unit = describe_unit(request, work.units, slot)
+            let given = collected.results.get_view(slot)
+            let .Some(held) = given else { assert false }
+            if held is .Some(result) { merge.add(unit, result)? } else { fail sweep_failure("$unit returned no result") }
+        }
+        let result = merge.finish()?
+        if planned is .Some(texts) {
+            if result.sequences != texts { fail sweep_failure("${request.driver.label()}[$name]: its targeted units shaped ${result.sequences} texts, not the $texts planned for it") }
+        } else if result.sequences != expected[config] {
+            let clause = match request.groups_of(config).len() {
+                0 => "",
+                1 => " that contain one of its trigger letters",
+                _ => " that contain a letter of each of its trigger groups",
+            }
+            fail sweep_failure("${request.driver.label()}[$name]: its units shaped ${result.sequences} texts, not the ${expected[config]} of every length it sweeps$clause")
+        }
+        merged.push(move result)
+    }
+    let summary = summarize_results(request.font, merged, work.targeted.is_some())?
+    let text = summary.file_text()?
+    let peaks = RunPeaks { configs: collected.peaks.clone(), footprint: footprint_bytes(), resident: resident_peak_bytes() }
+    (text, answer_line(request, work, summary, merged, peaks))
+}
+
+/// Writes a file unless it holds these bytes already, and counts what it did.
+priv fn write_unless_equal(path: str, text: str) needs { Posix, std.sys.Fs, std.sys.Env } fails { SweepError } {
+    let bytes = std.bytes.of_str(text)
+    let found: Option<std.sys.Stat> = try std.sys.Fs.lstat(path)
+    let is_file = if found is .Some(entry) { entry.kind == .File } else { false }
+    if is_file {
+        let held: Option<Vec<u8>> = try std.sys.Fs.read(path)
+        if held is .Some(before) && before == bytes {
+            count_output("kept", bytes.len())
+            return
+        }
+    }
+    replace_bytes(path, staging_path(path, "", ".partial"), false, bytes)?
+    count_output(if found.is_some() && !is_file { "written" } else { "changed" }, bytes.len())
+}
+
+/// Adds a line to the counts file of the artifact cycle's pass, if there is one: what a write did and its length. The file is never made here, and a line that cannot be written is lost.
+priv fn count_output(outcome: str, bytes: u64) needs { Posix, std.sys.Env } {
+    let .Some(path) = std.sys.Env.var_non_empty(OUTPUT_COUNTS_ENV) else { return }
+    let opened = try open_file(path, std.os.O_WRONLY | std.os.O_APPEND, 0)
+    let .Ok(fd) = opened else { return }
+    let _ = try write_whole(fd, std.bytes.of_str("$outcome\t$bytes\n"))
+    let _ = Posix.close(fd)
+}
+
+/// The lines of a unit's failure: the first and the last ones, and how many between them are left out.
+pub struct ErrorLines {
+    priv head: Vec<str>,
+    /// The last lines, in a ring once it is full, whose oldest is at `oldest`.
+    priv tail: Vec<str>,
+    priv oldest: u64,
+    priv left_out: u64,
+}
+
+pub fn ErrorLines.new() -> ErrorLines { ErrorLines { head: [], tail: [], oldest: 0, left_out: 0 } }
+
+pub fn ErrorLines.is_empty(errors: ErrorLines) -> bool { errors.head.is_empty() }
+
+pub fn ErrorLines.push(mut errors: ErrorLines, move line: str) {
+    if errors.head.len() < ERROR_LINES_KEPT {
+        errors.head.push(move line)
+    } else if errors.tail.len() < ERROR_LINES_KEPT {
+        errors.tail.push(move line)
+    } else {
+        errors.tail[errors.oldest] = move line
+        errors.oldest = (errors.oldest + 1) % ERROR_LINES_KEPT
+        errors.left_out += 1
+    }
+}
+
+/// The lines, one a line, with a line between the first and the last that says how many are left out.
+pub fn ErrorLines.joined(errors: ErrorLines) -> str {
+    let lines = errors.head.clone()
+    if errors.left_out > 0 { lines.push("[… ${errors.left_out} lines left out …]") }
+    for at in 0..errors.tail.len() { lines.push(errors.tail[(errors.oldest + at) % errors.tail.len()].clone()) }
+    std.text.join(lines, "\n")
+}
+
+/// What a unit has written so far.
+pub struct UnitOutput {
+    pub answer: Vec<u8>,
+    /// Whether the answer went past [`ANSWER_CEILING`].
+    pub past_ceiling: bool,
+    pub errors: ErrorLines,
+    /// The count of texts the unit's last progress line gave.
+    pub shaped: u64,
+    /// The line of standard error that is not over yet, and how many of its bytes were left out.
+    priv line: Vec<u8>,
+    priv cut: u64,
+}
+
+pub fn UnitOutput.new() -> UnitOutput { UnitOutput { answer: [], past_ceiling: false, errors: ErrorLines.new(), shaped: 0, line: [], cut: 0 } }
+
+/// Keeps what the unit wrote to its standard output.
+pub fn UnitOutput.take_answer(mut output: UnitOutput, bytes: [u8]) {
+    let kept = std.num.min(bytes.len(), ANSWER_CEILING - output.answer.len())
+    output.answer.push_bytes(bytes[0..kept])
+    output.past_ceiling = output.past_ceiling || kept < bytes.len()
+}
+
+/// Reads what the unit wrote to its standard error.
+pub fn UnitOutput.take_errors(mut output: UnitOutput, bytes: [u8]) {
+    let start: u64 = 0
+    while start < bytes.len() {
+        let end = start
+        while end < bytes.len() && bytes[end] != '\n' { end += 1 }
+        let kept = std.num.min(end - start, ERROR_LINE_BYTES - output.line.len())
+        output.line.push_bytes(bytes[start..start + kept])
+        output.cut += end - start - kept
+        if end < bytes.len() { output.end_line() }
+        start = end + 1
+    }
+}
+
+/// Reads the last line of a standard error that has ended, if it has no end of its own.
+pub fn UnitOutput.finish_errors(mut output: UnitOutput) { if !output.line.is_empty() || output.cut > 0 { output.end_line() } }
+
+priv fn UnitOutput.end_line(mut output: UnitOutput) {
+    let line = std.text.from_utf8_lossy(output.line)
+    if output.cut > 0 { line.push(" [… ${output.cut} bytes left out]") }
+    output.line.clear()
+    output.cut = 0
+    if line.starts_with(PROGRESS_PREFIX) && ams_kernel.parse_count(line[PROGRESS_PREFIX.len()..line.len()]) is .Some(count) {
+        output.shaped = count
+    } else {
+        output.errors.push(move line)
+    }
+}
+
+/// A unit that is about to start or runs.
+priv struct RunningUnit {
+    slot: u64,
+    /// Its process, once it has started, and this process's ends of its pipes, each -1 once it is closed.
+    process: Option<UnitProcess>,
+    /// What its standard input is still to be given, from `fed_to` on.
+    fed: Option<Vec<u8>>,
+    fed_to: u64,
+    output: UnitOutput,
+    /// How long to wait before the next look at whether it has ended.
+    exit_wait: u64,
+}
+
+/// How a unit ended: its result and its peak, or its failure.
+priv enum UnitEnd {
+    Done { result: ConfigResult, peak: u64 },
+    Failed { message: str },
+}
+
+/// The units that run, and what they share.
+priv struct UnitPool {
+    program: str,
+    relink_lock: str,
+    lifeline: str,
+    running: Vec<RunningUnit>,
+    /// The next try of the relink lock, on the monotonic clock.
+    lock_at: u64,
+    buffer: Vec<u8>,
+}
+
+/// Kills every unit and waits until each has ended and is reaped.
+priv fn UnitPool.stop_all(mut pool: UnitPool) needs { Posix } {
+    for unit in pool.running { if unit.process is .Some(process) { kill_unit(process.pid) } }
+    for unit in pool.running {
+        if unit.process is .Some(process) {
+            close_unit(process)
+            let ended = try wait_exit(process.pid)
+            if ended.is_ok() { let _ = try reap(process.pid) }
+        }
+    }
+    pool.running.clear()
+}
+
+/// Closes what is still open of a unit's pipes.
+priv fn close_unit(process: UnitProcess) needs { Posix } { for fd in [process.stdin, process.stdout, process.stderr] { if fd >= 0 { let _ = Posix.close(fd) } } }
+
+/// Starts the units that wait to start, while the relink lock is free. Answers the first that cannot start, with why.
+priv fn UnitPool.start_waiting(mut pool: UnitPool, work: SweepWork, now: u64, mut started: Vec<Option<u64>>, mut ends: Vec<(u64, UnitEnd)>) needs { Posix, std.sys.Fs, std.sys.Clock } {
+    if now < pool.lock_at { return }
+    let at: u64 = 0
+    while at < pool.running.len() {
+        if pool.running[at].process.is_some() {
+            at += 1
+            continue
+        }
+        let slot = pool.running[at].slot
+        if pool.running[at].fed.is_none() && work.targeted is .Some(plan) && work.units[slot].listed is .Some(slice) { pool.running[at].fed = .Some(plan.texts_input(slice)) }
+        let tried = try start_locked(pool.program, pool.relink_lock, pool.lifeline, work.arguments[slot], pool.running[at].fed.is_some())
+        match tried {
+            .Ok(process) => {
+                if process.is_none() {
+                    pool.lock_at = std.sys.Clock.now() + RELINK_WAIT_NS
+                    return
+                }
+                pool.running[at].process = process
+                started[slot] = .Some(std.sys.Clock.now())
+                at += 1
+            },
+            .Err(error) => {
+                ends.push((slot, UnitEnd.Failed { message: error.message }))
+                let _ = try pool.running.remove(at)
+            },
+        }
+    }
+}
+
+/// Starts one unit under the relink lock, or answers None while a build holds it.
+priv fn start_locked(program: str, relink_lock: str, lifeline: str, arguments: [str], fed: bool) -> Option<UnitProcess> needs { Posix, std.sys.Fs } fails { SweepError } {
+    let .Some(held) = try_shared_lock(relink_lock)? else { return .None }
+    defer held.release()
+    let whole: Vec<str> = []
+    for argument in arguments { whole.push(argument.clone()) }
+    whole.push("--lifeline=$lifeline")
+    let process = start_unit(program, whole, fed)?
+    // The unit reads its input as fast as it likes, and the driver never waits for that.
+    if process.stdin >= 0 { let _ = try Posix.fcntl(process.stdin, std.os.F_SETFL, std.os.O_WRONLY | std.os.O_NONBLOCK) }
+    .Some(process)
+}
+
+/// Waits until a unit has something to say, a stop may be there, or the monotonic clock reaches `until`, and takes what the units wrote. A unit that has ended is reaped and joins `ends`.
+priv fn UnitPool.attend(mut pool: UnitPool, watched: (i32, i32), again: Option<u64>, until: Option<u64>, mut ends: Vec<(u64, UnitEnd)>) needs { Posix, std.sys.Clock } {
+    let asked: Vec<std.os.PollFd> = []
+    asked.push(std.os.PollFd { fd: watched.0, events: std.os.POLLIN, revents: 0 })
+    asked.push(std.os.PollFd { fd: watched.1, events: std.os.POLLIN, revents: 0 })
+    let wake = until ?? std.u64.MAX
+    let now = std.sys.Clock.now()
+    if again is .Some(wait) { wake = std.num.min(wake, now + wait) }
+    for unit in pool.running {
+        let process = unit.process ?? NO_PROCESS
+        if unit.process.is_none() { wake = std.num.min(wake, pool.lock_at) }
+        if unit.process.is_some() && process.stdin < 0 && process.stdout < 0 && process.stderr < 0 { wake = std.num.min(wake, now + unit.exit_wait) }
+        // A descriptor below zero is passed over.
+        asked.push(std.os.PollFd { fd: process.stdout, events: std.os.POLLIN, revents: 0 })
+        asked.push(std.os.PollFd { fd: process.stderr, events: std.os.POLLIN, revents: 0 })
+        asked.push(std.os.PollFd { fd: process.stdin, events: std.os.POLLOUT, revents: 0 })
+    }
+    let wait: i32 = if wake == std.u64.MAX { -1 } else if wake <= now { 0 } else { std.num.min((wake - now + 999_999) / 1_000_000, 60_000).to_i32() }
+    let count = std.ffi.CNfds.from_u64(asked.len())
+    let ready = try Posix.poll(mut asked, count, wait)
+    if ready.is_err() { return }
+    let at: u64 = 0
+    let place: u64 = 2
+    while at < pool.running.len() {
+        if pool.running[at].process is .Some(process) {
+            let open = process
+            if asked[place].revents != 0 { pool.read_answer(at, mut open) }
+            if asked[place + 1].revents != 0 { pool.read_errors(at, mut open) }
+            if asked[place + 2].revents != 0 { pool.feed(at, mut open) }
+            pool.running[at].process = .Some(open)
+            if open.stdin < 0 && open.stdout < 0 && open.stderr < 0 && pool.end_unit(at, open, mut ends) {
+                place += 3
+                continue
+            }
+        }
+        place += 3
+        at += 1
+    }
+}
+
+priv const NO_PROCESS: UnitProcess = UnitProcess { pid: 0, stdin: -1, stdout: -1, stderr: -1 }
+
+/// Reads once from a pipe that is ready, into the buffer. Answers how many bytes there were, 0 at the end and for a pipe that cannot be read, or None for an interrupted read.
+priv fn UnitPool.read_once(mut pool: UnitPool, fd: i32) -> Option<u64> needs { Posix } {
+    let tried = try Posix.read(fd, mut pool.buffer)
+    match tried {
+        .Ok(count) => .Some(count.to_u64()),
+        .Err(error) => if error.code == std.os.EINTR { .None } else { .Some(0) },
+    }
+}
+
+priv fn UnitPool.read_answer(mut pool: UnitPool, at: u64, mut process: UnitProcess) needs { Posix } {
+    let .Some(count) = pool.read_once(process.stdout) else { return }
+    if count > 0 {
+        pool.running[at].output.take_answer(pool.buffer[0..count])
+        return
+    }
+    let _ = Posix.close(process.stdout)
+    process.stdout = -1
+}
+
+priv fn UnitPool.read_errors(mut pool: UnitPool, at: u64, mut process: UnitProcess) needs { Posix } {
+    let .Some(count) = pool.read_once(process.stderr) else { return }
+    if count > 0 {
+        pool.running[at].output.take_errors(pool.buffer[0..count])
+        return
+    }
+    pool.running[at].output.finish_errors()
+    let _ = Posix.close(process.stderr)
+    process.stderr = -1
+}
+
+/// Writes what a unit's standard input takes now, and closes it after the last byte, once the unit reads no more, or after a write that takes no bytes.
+priv fn UnitPool.feed(mut pool: UnitPool, at: u64, mut process: UnitProcess) needs { Posix } {
+    let over = true
+    if pool.running[at].fed is .Some(texts) {
+        let tried = try Posix.write(process.stdin, texts[pool.running[at].fed_to..])
+        match tried {
+            .Ok(wrote) => {
+                pool.running[at].fed_to += wrote.to_u64()
+                over = wrote == 0 || pool.running[at].fed_to == texts.len()
+            },
+            .Err(error) => { over = error.code != std.os.EINTR && error.code != std.os.EAGAIN },
+        }
+    }
+    if !over { return }
+    let _ = Posix.close(process.stdin)
+    process.stdin = -1
+    pool.running[at].fed = .None
+}
+
+/// Reaps a unit whose pipes have ended, if it has ended too, and takes it off the running ones.
+priv fn UnitPool.end_unit(mut pool: UnitPool, at: u64, process: UnitProcess, mut ends: Vec<(u64, UnitEnd)>) -> bool needs { Posix } {
+    let read = try {
+        if !has_exited(process.pid)? {
+            pool.running[at].exit_wait = std.num.min(pool.running[at].exit_wait * 2, EXIT_WAIT_NS)
+            return false
+        }
+        let footprint = peak_footprint(process.pid)
+        let .Some(reaped) = reap(process.pid)? else { fail sweep_failure("process ${process.pid} exited and then had not") }
+        read_unit_end(pool.running[at].output, reaped, footprint ?? reaped.resident)?
+    }
+    let slot = pool.running[at].slot
+    let _ = try pool.running.remove(at)
+    ends.push((slot, match move read {
+        .Ok(end) => move end,
+        .Err(error) => UnitEnd.Failed { message: error.message },
+    }))
+    true
+}
+
+/// What a unit that ended this way gave.
+priv fn read_unit_end(output: UnitOutput, reaped: Reaped, peak: u64) -> UnitEnd fails { SweepError } {
+    if reaped.returncode != 0 { fail sweep_failure("the sweep binary exited ${reaped.returncode} on sweep-font: ${output.errors.joined()}") }
+    if !output.errors.is_empty() { fail sweep_failure("the sweep binary wrote to stderr on a clean exit: ${output.errors.joined()}") }
+    if output.past_ceiling { fail sweep_failure("the sweep binary's answer on sweep-font passed $ANSWER_CEILING bytes, more than any answer holds") }
+    let result = decode_result(output.answer) catch { SweepError { message } => fail sweep_failure("the sweep binary's answer on sweep-font does not read: $message") }
+    UnitEnd.Done { result: move result, peak }
+}
+
+/// The progress report. A run that asks for none keeps no record.
+priv struct RunReports {
+    asked: bool,
+    progress: SweepProgress,
+    times: ReportTimes,
+}
+
+priv fn RunReports.new(request: RunRequest, work: SweepWork) -> RunReports {
+    let units: Vec<PricedUnit> = []
+    let names: Vec<str> = []
+    for config in request.configs { names.push(config.name.clone()) }
+    for unit in work.units {
+        let kind: PriceKind = match request.configs[unit.config].roster { .Overlay => .Overlay, .Cosmetic => .Cosmetic, _ => .Settlement }
+        units.push(PricedUnit { config: unit.config, texts: unit.texts, kind })
+    }
+    RunReports { asked: request.report_seconds.is_some(), progress: SweepProgress.new(units, names, request.width(work.units.len())), times: ReportTimes.new(request.report_seconds ?? 0.0) }
+}
+
+priv fn seconds_since(epoch: u64, now: u64) -> f64 { (if now > epoch { now - epoch } else { 0 }).to_f64() / 1000000000.0 }
+
+/// Prints the report that a reading at `now` makes.
+priv fn RunReports.print(mut reports: RunReports, now: f64, running: [RunningUnit], units: u64) needs { Posix, std.sys.Fs, std.sys.Clock } {
+    let footprints: Vec<Option<u64>> = Vec.filled(units, .None)
+    for unit in running { if unit.process is .Some(process) { footprints[unit.slot] = footprint_now(process.pid) } }
+    let wall = std.sys.Clock.wall().ns.to_f64() / 1000000000.0
+    let text: str = ""
+    let lines = reports.progress.report(now, wall, footprints, swap_used()) { epoch => day_and_time(epoch) }
+    for line in lines {
+        text.push(line)
+        text.push("\n")
+    }
+    write_err(text)
+}
+
+/// Runs every unit and gives back what they answered.
+pub fn run_units(request: RunRequest, work: SweepWork, mut watch: StopWatch) -> CollectedUnits needs { std.sys.Host, Posix } fails { RunEnd } {
+    let line = UnitLifeline.open() catch { SweepError { message } => fail failed_or_stopped(mut watch, message) }
+    defer line.close()
+    let program = if request.unit_program is .Some(named) { named.clone() } else { own_program() catch { SweepError { message } => fail failed_or_stopped(mut watch, message) } }
+    let pool = UnitPool { program, relink_lock: request.relink_lock.clone(), lifeline: line.path(), running: [], lock_at: 0, buffer: Vec.filled(65_536, 0) }
+    let ran = try run_pool(mut pool, request, work, mut watch)
+    // Whatever ended the run, no unit outlives it.
+    pool.stop_all()
+    ran?
+}
+
+priv fn run_pool(mut pool: UnitPool, request: RunRequest, work: SweepWork, mut watch: StopWatch) -> CollectedUnits needs { std.sys.Host, Posix } fails { RunEnd } {
+    let count = work.units.len()
+    let width = request.width(count)
+    let results: Vec<Option<ConfigResult>> = Vec.from_fn(count) { _ => .None }
+    let started: Vec<Option<u64>> = Vec.filled(count, .None)
+    let peaks: Vec<Option<u64>> = Vec.filled(request.configs.len(), .None)
+    let epoch = std.sys.Clock.now()
+    let reports = RunReports.new(request, work)
+    let next: u64 = 0
+    let finished: u64 = 0
+    let ends: Vec<(u64, UnitEnd)> = []
+    loop {
+        while next < count && pool.running.len() < width {
+            pool.running.push(RunningUnit { slot: next, process: .None, fed: .None, fed_to: 0, output: UnitOutput.new(), exit_wait: 250_000 })
+            next += 1
+        }
+        if pool.running.is_empty() { break }
+        let until: Option<u64> = .None
+        if reports.asked {
+            let wait = std.f64.max(0.0, std.f64.min(reports.times.next - seconds_since(epoch, std.sys.Clock.now()), SAMPLE_SECONDS))
+            until = .Some(std.sys.Clock.now() + (wait * 1000000000.0).to_u64())
+        }
+        loop {
+            if watch.take() is .Some(cause) { fail RunEnd.Stopped { cause } }
+            pool.start_waiting(work, std.sys.Clock.now(), mut started, mut ends)
+            if ends.is_empty() { pool.attend(watch.descriptors(), watch.asks_again(), until, mut ends) }
+            if !ends.is_empty() || (until is .Some(due) && std.sys.Clock.now() >= due) { break }
+        }
+        if watch.take() is .Some(cause) { fail RunEnd.Stopped { cause } }
+        let now = seconds_since(epoch, std.sys.Clock.now())
+        if reports.asked {
+            for unit in pool.running { if started[unit.slot] is .Some(began) { reports.progress.observe(unit.slot, unit.output.shaped, now, seconds_since(epoch, began)) } }
+        }
+        let failure: Option<str> = .None
+        for (slot, end) in std.mem.replace(mut ends, []) {
+            match end {
+                .Done { result, peak } => {
+                    let config = work.units[slot].config
+                    peaks[config] = .Some(std.num.max(peak, peaks[config] ?? 0))
+                    if reports.asked { reports.progress.finish(slot, now, result.sequences, seconds_since(epoch, started[slot] ?? epoch)) }
+                    results[slot] = .Some(result.clone())
+                    finished += 1
+                    write_err("[progress] $finished/$count units\n")
+                },
+                .Failed { message } => { if failure.is_none() { failure = .Some("${describe_unit(request, work.units, slot)}: $message") } },
+            }
+        }
+        if failure is .Some(message) {
+            if wait_for_stop(mut watch) is .Some(cause) { fail RunEnd.Stopped { cause } }
+            fail RunEnd.Failed { message: message.clone() }
+        }
+        if reports.asked && (next < count || !pool.running.is_empty()) && reports.times.take_due(now) { reports.print(now, pool.running, count) }
+    }
+    let highest: Vec<ConfigPeak> = []
+    for config in 0..peaks.len() { if peaks[config] is .Some(bytes) { highest.push(ConfigPeak { config, bytes }) } }
+    CollectedUnits { results: move results, peaks: move highest }
+}
+
+/// Waits out the grace of a unit's failure, and answers the stop that arrives in it.
+priv fn wait_for_stop(mut watch: StopWatch) -> Option<StopCause> needs { Posix, std.sys.Poll, std.sys.Clock } {
+    let end = std.sys.Clock.now() + STOP_GRACE_NS
+    loop {
+        if watch.take() is .Some(cause) { return .Some(cause) }
+        let now = std.sys.Clock.now()
+        if now >= end { return .None }
+        let (signals, lifeline) = watch.descriptors()
+        let asked: [std.os.PollFd; 2] = [std.os.PollFd { fd: signals, events: std.os.POLLIN, revents: 0 }, std.os.PollFd { fd: lifeline, events: std.os.POLLIN, revents: 0 }]
+        let _ = try Posix.poll(mut asked, std.ffi.CNfds.from_u64(2), ((std.num.min(end - now, watch.asks_again() ?? std.u64.MAX) + 999_999) / 1_000_000).to_i32())
+    }
+}

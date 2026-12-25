@@ -1,0 +1,484 @@
+// The tests of the settlement lookup's dispatch, over the fifteen glyphs of `glyph_order`. A rule is written `{backtrack}|input|{lookahead}{…}>sequence:lookup,…`, its backtrack sets closest first.
+namespace ams_build
+
+priv fn ot_glyph_order() -> Vec<str> { "A B C D E F G H A.alt B.alt uni200C space X Y Z".split(" ") }
+
+priv fn ot_glyph_named(name: str) -> u16 {
+    let names = ot_glyph_order()
+    for i in 0..names.len() {
+        if names[i] == name { return i.to_u16() }
+    }
+    assert false
+}
+
+/// The sets of `{B,C}{D}`.
+priv fn OtRuleList.read_sets(mut list: OtRuleList, text: str) -> OtRun {
+    let sets: Vec<u32> = []
+    for part in text.split("}") {
+        if part.is_empty() { continue }
+        let glyphs: Vec<u16> = []
+        let names = part[1..part.len()].clone()
+        for name in names.split(",") { glyphs.push(ot_glyph_named(name)) }
+        glyphs.sort()
+        sets.push(list.add_set(glyphs))
+    }
+    list.add_slots(sets)
+}
+
+priv fn OtRuleList.read_rule(mut list: OtRuleList, text: str) {
+    let halves = text.split(">")
+    let parts = halves[0].split("|")
+    let words: Vec<u16> = []
+    for record in halves[1].split(",") {
+        for number in record.split(":") { words.push((std.num.parse_u64(number) ?? 0).to_u16()) }
+    }
+    let backtrack = list.read_sets(parts[0])
+    let lookahead = list.read_sets(parts[2])
+    let records = list.add_records(words)
+    list.rules.push(OtPackRule { backtrack, lookahead, records, input: ot_glyph_named(parts[1]) })
+}
+
+priv fn ot_rules_read(texts: [str]) -> OtRuleList {
+    let list = OtRuleList.new()
+    for text in texts { list.read_rule(text) }
+    list
+}
+
+priv fn ot_set_text(glyphs: [u16]) -> str {
+    let names: Vec<str> = []
+    for glyph in glyphs { names.push(ot_glyph_order()[glyph.to_u64()].clone()) }
+    let inside = std.text.join(names, ",")
+    std.text.join(["{", inside, "}"], "")
+}
+
+priv fn ot_rule_text(list: OtRuleList, rule: OtPackRule) -> str {
+    let before = ""
+    for s in rule.backtrack.start()..rule.backtrack.end() { before = "$before${ot_set_text(list.slot_glyphs(s))}" }
+    let after = ""
+    for s in rule.lookahead.start()..rule.lookahead.end() { after = "$after${ot_set_text(list.slot_glyphs(s))}" }
+    let records: Vec<str> = []
+    for r in 0..rule.records.len.to_u64() / 2 {
+        let at = rule.records.start() + 2 * r
+        records.push("${list.records[at]}:${list.records[at + 1]}")
+    }
+    let input = ot_glyph_order()[rule.input.to_u64()].clone()
+    "$before|$input|$after>${std.text.join(records, ",")}"
+}
+
+/// The buckets of rules on one input glyph.
+priv fn ot_bucketed(texts: [str]) -> Vec<str> {
+    let list = ot_rules_read(texts)
+    let buckets = list.buckets(0, texts.len(), OtFamilies.new(ot_glyph_order()).zwnj_id())
+    let out: Vec<str> = []
+    for b in 0..buckets.runs.len() {
+        let rules: Vec<str> = []
+        for r in buckets.runs[b].start()..buckets.runs[b].end() { rules.push(ot_rule_text(list, list.rules[buckets.rules[r].to_u64()])) }
+        let followers = "-"
+        if buckets.followers[b] != OT_NONE {
+            let run = list.sets[buckets.followers[b].to_u64()]
+            followers = ot_set_text(list.glyphs.view_of()[run.start()..run.end()])
+        }
+        out.push("$followers = ${std.text.join(rules, " ; ")}")
+    }
+    out
+}
+
+/// The rules of a run of subtables, a line for each: `G` and the rules of a format-2 subtable, `K` and the rule of a format-3 one.
+priv fn ot_subtable_texts(table: OtTable, run: OtRun) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in run.start()..run.end() {
+        let letter = if table.subtables[i] is .ChainClasses { .. } { "G " } else { "K " }
+        let list = ot_rule_list(table, OtRun.new(i, 1)) catch { BuildError { message } => { return [message.clone()] } }
+        let rules: Vec<str> = []
+        for rule in list.rules { rules.push(ot_rule_text(list, rule)) }
+        out.push("$letter${std.text.join(rules, " ; ")}")
+    }
+    out
+}
+
+/// The subtables a lookup's rules are grouped into, or the refusal.
+priv fn ot_grouped_rules(list: OtRuleList) -> Vec<str> {
+    let table = OtTable.new(false)
+    let ids: Vec<u32> = []
+    for i in 0..list.rules.len() { ids.push(i.to_u32()) }
+    let packed = ot_pack_rules(mut table, list, ids, OtFamilies.new(ot_glyph_order()), false) catch { BuildError { message } => { return [message.clone()] } }
+    ot_subtable_texts(table, packed.subtables)
+}
+
+priv fn ot_grouped(texts: [str]) -> Vec<str> { ot_grouped_rules(ot_rules_read(texts)) }
+
+/// Each subtable's letter and count of rules.
+priv fn ot_group_sizes(list: OtRuleList) -> Vec<str> {
+    let out: Vec<str> = []
+    for text in ot_grouped_rules(list) { out.push("${text[0..1]}${text.split(" ; ").len()}") }
+    out
+}
+
+/// Records of `count` lookups at sequence index 0.
+priv fn ot_records_text(count: u64) -> str {
+    let records: Vec<str> = []
+    for lookup in 1..=count { records.push("0:$lookup") }
+    std.text.join(records, ",")
+}
+
+test "followers that allow the same rules share a bucket" {
+    assert ot_bucketed(["|A|{B,C}>0:1", "|A|{B,C}{D}>0:2", "|A|{D}>0:3"]) == ["{B,C} = |A|{B,C}>0:1 ; |A|{B,C}{D}>0:2", "{D} = |A|{D}>0:3"]
+}
+
+test "overlapping first slots put a rule in every bucket it can match in" {
+    assert ot_bucketed(["|A|{B,C}>0:1", "|A|{B,D}>0:2", "|A|{C,D}{B}>0:3"]) == [
+        "{B} = |A|{B,C}>0:1 ; |A|{B,D}>0:2",
+        "{C} = |A|{B,C}>0:1 ; |A|{C,D}{B}>0:3",
+        "{D} = |A|{B,D}>0:2 ; |A|{C,D}{B}>0:3",
+    ]
+}
+
+test "a rule with no lookahead is in every bucket and last alone" {
+    assert ot_bucketed(["|A|{B}>0:1", "|A|>0:2", "|A|{B,C}>0:3"]) == ["{B} = |A|{B}>0:1 ; |A|>0:2 ; |A|{B,C}>0:3", "{C} = |A|>0:2 ; |A|{B,C}>0:3", "- = |A|>0:2"]
+    assert ot_bucketed(["|A|>0:1", "{B}|A|>0:2"]) == ["- = |A|>0:1 ; {B}|A|>0:2"]
+}
+
+test "the bucket that holds the ZWNJ is first" {
+    assert ot_bucketed(["|A|{B}>0:1", "|A|{C,uni200C}>0:2", "|A|{B,C}>0:3"]) == [
+        "{uni200C} = |A|{C,uni200C}>0:2",
+        "{B} = |A|{B}>0:1 ; |A|{B,C}>0:3",
+        "{C} = |A|{C,uni200C}>0:2 ; |A|{B,C}>0:3",
+    ]
+}
+
+test "a group refines its rules over its own atoms" {
+    assert ot_grouped(["|A|{B,C}>0:1", "|A|{B,D}>0:2", "{B}|A|{C}{B,C,D}>0:3"]) == [
+        "G |A|{B}>0:1 ; |A|{C}>0:1 ; |A|{B}>0:2 ; |A|{D}>0:2 ; {B}|A|{C}{B}>0:3 ; {B}|A|{C}{C}>0:3 ; {B}|A|{C}{D}>0:3",
+    ]
+}
+
+test "a group holds one family and the input glyphs with the most rules go first" {
+    assert ot_grouped(["|A|{B,C}>0:1", "|B|{B,C}>0:2", "|A.alt|{C,D}>0:3", "|A|{D}>0:4", "|B|{C}>0:5"]) == [
+        "G |B|{B}>0:2 ; |B|{C}>0:2 ; |B|{C}>0:5",
+        "G |A|{B}>0:1 ; |A|{C}>0:1 ; |A|{D}>0:4 ; |A.alt|{C}>0:3 ; |A.alt|{D}>0:3",
+    ]
+    assert ot_grouped(["|A.alt|{B}>0:1", "|A|{B}>0:2", "|A|{C}>0:3", "|A.alt|{C,D}>0:4", "|A|{B,C,D}>0:5"]) == [
+        "G |A|{B}>0:2 ; |A|{C}>0:3 ; |A|{B}>0:5 ; |A|{C}>0:5 ; |A|{D}>0:5 ; |A.alt|{B}>0:1 ; |A.alt|{C}>0:4 ; |A.alt|{D}>0:4",
+    ]
+}
+
+test "a slot short of the farthest that holds the ZWNJ is never cut" {
+    assert ot_grouped(["|A|{B,uni200C}{C}>0:1", "|A|{B}{D}>0:2", "|A|{C}{C,D}>0:3"]) == ["G |A|{B,uni200C}{C}>0:1", "G |A|{B}{D}>0:2 ; |A|{C}{C}>0:3 ; |A|{C}{D}>0:3"]
+    assert ot_grouped(["|A|{B,uni200C}{B}>0:1", "|A|{C}>0:2"]) == ["K |A|{B,uni200C}{B}>0:1", "G |A|{C}>0:2"]
+    assert ot_grouped(["|A|{B}{C,uni200C}>0:1", "|A|{B}{C}>0:2", "{B,uni200C}|A|>0:3", "{B}|A|>0:4"]) == [
+        "G |A|{B}{C}>0:1 ; |A|{B}{uni200C}>0:1 ; |A|{B}{C}>0:2 ; {B}|A|>0:3 ; {uni200C}|A|>0:3 ; {B}|A|>0:4",
+    ]
+}
+
+test "a kept rule takes a new group's place" {
+    assert ot_grouped(["|A|{B,uni200C}{B}>0:1", "|A|{C}>0:2", "|A|{D}>0:3", "|A.alt|{B,uni200C}{B}>0:4", "|A.alt|{D}>0:5"]) == [
+        "K |A.alt|{B,uni200C}{B}>0:4",
+        "K |A|{B,uni200C}{B}>0:1",
+        "G |A|{C}>0:2 ; |A|{D}>0:3 ; |A.alt|{D}>0:5",
+    ]
+}
+
+test "a rule joins a group within the slack and starts a new one past it" {
+    for (count, sizes) in [(OT_REFINE_SLACK, "G49"), (OT_REFINE_SLACK + 1, "G25 G1")] {
+        let list = OtRuleList.new()
+        for lookup in 1..=count { list.read_rule("|A|{B,C}>0:$lookup") }
+        list.read_rule("|A|{B}>0:99")
+        assert std.text.join(ot_group_sizes(list), " ") == sizes
+    }
+}
+
+test "a rule the held rules cut joins with as many pieces as the slack and one" {
+    // Five held glyphs cut each of the rule's two slots in five, 25 pieces for the one it takes alone; six cut them into 36.
+    for (names, sizes) in [("B,C,D,E,F", "G30"), ("B,C,D,E,F,G", "G6 G1")] {
+        let list = OtRuleList.new()
+        for name in names.split(",") { list.read_rule("|A|{$name}>0:1") }
+        let slot = std.text.join(["{", names.clone(), "}"], "")
+        list.read_rule("|A|$slot$slot>0:2")
+        assert std.text.join(ot_group_sizes(list), " ") == sizes
+    }
+}
+
+test "held rules never cut a slot short of the farthest that holds the ZWNJ" {
+    assert ot_grouped(["|A|{B}>0:1", "|A|{B,uni200C}{C}>0:2"]) == ["G |A|{B}>0:1", "G |A|{B,uni200C}{C}>0:2"]
+}
+
+test "a group stops at the byte cap" {
+    let hundred = ot_records_text(100)
+    for (count, sizes) in [(117u64, "G117"), (118u64, "G117 G1")] {
+        let list = OtRuleList.new()
+        for _ in 0..count { list.read_rule("|A|{B}>$hundred") }
+        assert list.rules[0].bytes() == 410
+        assert std.text.join(ot_group_sizes(list), " ") == sizes
+    }
+}
+
+test "the pieces a cut adds to held rules count against the byte cap" {
+    let many = ot_records_text(500)
+    for (count, sizes) in [(10u64, "G21"), (20u64, "G20 G1")] {
+        let list = OtRuleList.new()
+        for _ in 0..count { list.read_rule("|A|{B,C}>$many") }
+        list.read_rule("|A|{B}>0:1")
+        assert std.text.join(ot_group_sizes(list), " ") == sizes
+    }
+}
+
+test "a rule of more pieces than the cap holds is kept whole" {
+    let wide = ""
+    for _ in 0..9 { wide = "${wide}{A,B,C,D,E,F,G,H}" }
+    let endless = ""
+    let eight = "A B C D E F G H".split(" ")
+    for slot in 0..64 {
+        let names: Vec<str> = []
+        for i in 0..8 {
+            if i != slot % 8 { names.push(eight[i].clone()) }
+        }
+        endless = std.text.join([endless, "{", std.text.join(names, ","), "}"], "")
+    }
+    for lookahead in ["${wide[0..51]}{A,B,C,D}{A,B,E,F}{A,C,E,G}", "${wide}{A,B,C,D}{A,B,E,F}{A,C,E,G}", endless] {
+        let kept = "|A|$lookahead>0:1"
+        assert ot_grouped(["|A|{B}>0:1", kept.clone(), "|A|{C}>0:1"]) == ["G |A|{B}>0:1", "K $kept", "G |A|{C}>0:1"]
+    }
+}
+
+test "a rule that tells every glyph id apart is kept whole" {
+    let list = OtRuleList.new()
+    let sets: Vec<u32> = []
+    // The slots that hold a glyph are the digits 1 of its id plus one in base 2, so no two glyphs are in the same slots.
+    for slot in 0..17 {
+        let glyphs: Vec<u16> = []
+        for glyph in 0u64..0x10000 {
+            if ((glyph + 1) >> slot) & 1 == 1 { glyphs.push(glyph.to_u16()) }
+        }
+        sets.push(list.add_set(glyphs))
+    }
+    let records = list.add_records([0, 1])
+    let lookahead = list.add_slots(sets)
+    list.rules.push(OtPackRule { backtrack: OtRun.empty(), lookahead, records, input: 0 })
+    let table = OtTable.new(false)
+    let packed = ot_pack_rules(mut table, list, [0], OtFamilies.new(ot_glyph_order()), false) catch { BuildError { .. } => { assert false } }
+    assert packed.kept == 1 && packed.subtables.len == 1
+    let .ChainCoverages { lookahead: kept, .. } = table.subtables[packed.subtables.start()] else { assert false }
+    assert kept.len == 17
+}
+
+test "a rule with more slots than a cut marks is refused" {
+    let slots = ""
+    for _ in 0..65 { slots = "${slots}{B}" }
+    assert ot_grouped(["|A|$slots>0:1"]) == ["a chained-context rule has 65 slots on one side, past the 64 the packer cuts"]
+}
+
+/// A GSUB whose third of four lookups holds the rules, a format-3 subtable for each.
+priv fn ot_chained_gsub(texts: [str], extension: bool, flag: u16, mark_filtering_set: Option<u16>) -> OtTable {
+    let table = OtTable.new(false)
+    let list = ot_rules_read(texts)
+    let single = OtLookup { kind: 1, extension: false, flag: 0, mark_filtering_set: .None, subtables: OtRun.empty() }
+    for rule in list.rules {
+        let subtable = ot_whole_rule(mut table, list, rule)
+        table.subtables.push(subtable)
+    }
+    let chained = OtLookup { kind: 6, extension, flag, mark_filtering_set, subtables: OtRun.new(0, texts.len()) }
+    for lookup in [single, single, chained, single] { table.lookups.push(lookup) }
+    table
+}
+
+test "a lookup is dispatched on the glyph after the input" {
+    let toy = ["|A|{uni200C}>0:0", "{B}|A|{B,C}>0:1", "|A|{B,D}{B}>0:1", "|A|{B,C}>0:2", "|A|{B,D}>0:0", "|B|{C}>0:3", "|B|>0:3"]
+    let marked: Option<u16> = .Some(3)
+    let unmarked: Option<u16> = .None
+    for (extension, flag, set) in [(true, 0x18u16, marked), (false, 0u16, unmarked)] {
+        let table = ot_chained_gsub(toy, extension, flag, set)
+        let done = ot_pack_gsub(mut table, ot_glyph_order(), 1) catch { BuildError { .. } => { assert false } }
+        assert done.len() == 1
+        let d = done[0]
+        assert [d.lookup_index, d.rules, d.bucketed_rules, d.outer_rules, d.outer_packed_rules, d.nested_packed_rules, d.format2_subtables, d.kept_format3] == [2, 7, 12, 6, 6, 18, 8, 0]
+        assert d.nested_lookups == [4, 5, 6, 7]
+        assert table.lookups.len() == 8
+        for index in [0u64, 1, 3] { assert table.lookups[index].kind == 1 }
+        for index in [2u64, 4, 5, 6, 7] {
+            let lookup = table.lookups[index]
+            assert lookup.kind == 6 && lookup.extension == extension && lookup.flag == flag && lookup.mark_filtering_set == set
+        }
+        // The input glyph with the most rules is placed first, and the group of the next goes before it.
+        assert ot_subtable_texts(table, table.lookups[2].subtables) == ["G |B|{C}>0:4 ; |B|>0:5", "G |A|{uni200C}>0:4 ; |A|{B}>0:5 ; |A|{C}>0:6 ; |A|{D}>0:7"]
+        assert ot_subtable_texts(table, table.lookups[4].subtables) == ["G |A|{uni200C}>0:0", "G |B|{C}>0:3 ; |B|>0:3"]
+        assert ot_subtable_texts(table, table.lookups[5].subtables) == [
+            "G |B|>0:3",
+            "G {B}|A|{B}>0:1 ; {B}|A|{C}>0:1 ; |A|{B}{B}>0:1 ; |A|{D}{B}>0:1 ; |A|{B}>0:2 ; |A|{C}>0:2 ; |A|{B}>0:0 ; |A|{D}>0:0",
+        ]
+        assert ot_subtable_texts(table, table.lookups[6].subtables) == ["G {B}|A|{B,C}>0:1 ; |A|{B,C}>0:2"]
+        assert ot_subtable_texts(table, table.lookups[7].subtables) == ["G |A|{B}{B}>0:1 ; |A|{D}{B}>0:1 ; |A|{B}>0:0 ; |A|{D}>0:0"]
+    }
+}
+
+test "a lookup that does not qualify is left as compiled" {
+    let rules = ["|A|{B}>0:1", "|B|{C}>0:1"]
+    for (texts, least, dispatched) in [(["|A|{B}>0:1", "|B|{C}>0:1"], 2u64, 1u64), (["|A|{B}>0:1", "|B|{C}>0:1"], 3u64, 0u64), (["|A|{B}>0:1", "|B|{C}>1:1"], 1u64, 0u64)] {
+        let table = ot_chained_gsub(texts, false, 0, .None)
+        let done = ot_pack_gsub(mut table, ot_glyph_order(), least) catch { BuildError { .. } => { assert false } }
+        assert done.len() == dispatched
+        assert (table.lookups.len() == 4) == (dispatched == 0)
+    }
+    let two_inputs = ot_chained_gsub(rules, false, 0, .None)
+    let input = OtRun.new(two_inputs.pool.coverages.len(), 2)
+    for glyph in [0u16, 1] { let _ = two_inputs.pool.add_coverage([glyph]) }
+    two_inputs.subtables[1] = .ChainCoverages { backtrack: OtRun.empty(), input, lookahead: OtRun.empty(), records: OtRun.empty() }
+    assert !ot_qualifies(two_inputs, two_inputs.lookups[2], 1)
+    assert ot_subtable_texts(two_inputs, OtRun.new(1, 1)) == ["format-3 rule has 2 input slots, expected one"]
+    let glyph_rules = ot_chained_gsub(rules, false, 0, .None)
+    glyph_rules.subtables[1] = .ChainGlyphs { coverage: 0, sets: OtRun.empty() }
+    assert !ot_qualifies(glyph_rules, glyph_rules.lookups[2], 1)
+    assert ot_subtable_texts(glyph_rules, OtRun.new(1, 1)) == ["unexpected chained-context subtable format"]
+    let empty_slot = ot_chained_gsub(rules, false, 0, .None)
+    empty_slot.pool.coverages[1] = OtCoverage { ranges: false, words: OtRun.empty() }
+    assert ot_subtable_texts(empty_slot, OtRun.new(0, 1)) == ["a chained-context rule has a slot that holds no glyph"]
+}
+
+/// What reading a format-2 subtable that covers ·A alone says. Its backtrack class 1 is the glyph B, its lookahead class 1 the glyph C, `input` has input class 1, and its one rule is in the set of class 1.
+priv fn ot_class_rule_read(input: str, backtrack: [u16], more: [u16], lookahead: [u16]) -> str {
+    let table = OtTable.new(false)
+    let coverage = table.pool.add_coverage([ot_glyph_named("A")])
+    let backtrack_classes = table.pool.add_class_def([ot_glyph_named("B")], [1])
+    let input_classes = table.pool.add_class_def([ot_glyph_named(input)], [1])
+    let lookahead_classes = table.pool.add_class_def([ot_glyph_named("C")], [1])
+    let _ = table.add_rule(backtrack, more, lookahead, [0, 1])
+    table.runs.push(OtRun.none())
+    table.runs.push(OtRun.new(0, 1))
+    table.subtables.push(.ChainClasses { coverage, backtrack_classes, input_classes, lookahead_classes, sets: OtRun.new(0, 2) })
+    ot_subtable_texts(table, OtRun.new(0, 1))[0].clone()
+}
+
+test "a format-2 subtable that cannot be read as rules is refused" {
+    assert ot_class_rule_read("A", [1], [], [1]) == "G {B}|A|{C}>0:1"
+    assert ot_class_rule_read("B", [1], [], [1]) == "format-2 ChainSubClassSet 1 matches no covered glyph"
+    assert ot_class_rule_read("A", [1], [], [0]) == "packed rule references class 0"
+    assert ot_class_rule_read("A", [1], [1], [1]) == "format-2 rule has 2 input slots, expected one"
+    assert ot_class_rule_read("A", [2], [], [1]) == "packed rule references backtrack class 2, which classes no glyph"
+    assert ot_class_rule_read("A", [1], [], [3]) == "packed rule references lookahead class 3, which classes no glyph"
+}
+
+/// A ClassDef as fontTools would write it: its format and its words.
+priv fn ot_font_tools_class_def(glyphs: [u16], classes: [u16], arrays: bool) -> (u64, Vec<u16>) {
+    let pool = OtPool.new()
+    let at = ot_add_font_tools_class_def(mut pool, glyphs, classes, arrays)
+    let class_def = pool.class_defs[at.to_u64()]
+    let words: Vec<u16> = [class_def.start]
+    ot_append(mut words, pool.words_of(class_def.words))
+    (if class_def.ranges { 2 } else { 1 }, words)
+}
+
+test "a ClassDef takes the format fontTools writes" {
+    assert ot_font_tools_class_def([5, 6, 7], [1, 1, 1], false) == (2, [0, 5, 7, 1])
+    assert ot_font_tools_class_def([5, 7], [1, 1], false) == (1, [5, 1, 0, 1])
+    assert ot_font_tools_class_def([5, 6], [1, 2], false) == (1, [5, 1, 2])
+    assert ot_font_tools_class_def([5, 6, 7, 9, 10, 11], [1, 1, 1, 2, 2, 2], false) == (2, [0, 5, 7, 1, 9, 11, 2])
+    // Five glyphs in two ranges: three words a range are as many as a word a glyph and one more, a tie the array wins.
+    assert ot_font_tools_class_def([5, 6, 7, 9], [1, 1, 1, 2], false) == (1, [5, 1, 1, 1, 0, 2])
+    assert ot_font_tools_class_def([], [], false) == (2, [0])
+    assert ot_font_tools_class_def([5, 6, 7], [1, 1, 1], true) == (1, [5, 1, 1, 1])
+    assert ot_font_tools_class_def([], [], true) == (2, [0])
+}
+
+test "a group is one format-2 subtable over shared ClassDefs" {
+    let list = ot_rules_read(["|B|{C}>0:1", "|A|{D}{B}>0:2", "{H}|A|{B}>0:3", "|B|{D}>0:4"])
+    // The four rules are of two families, so a font that names the two glyphs as one family puts them together.
+    let families = OtFamilies.new(["A", "A.b"])
+    let table = OtTable.new(false)
+    let _ = ot_pack_rules(mut table, list, [0, 1, 2, 3], families, false) catch { BuildError { .. } => { assert false } }
+    assert table.subtables.len() == 1
+    let .ChainClasses { coverage, backtrack_classes, input_classes, lookahead_classes, sets } = table.subtables[0] else { assert false }
+    let covered: Vec<u16> = []
+    table.pool.coverage_glyphs(coverage, mut covered)
+    assert covered == [0, 1]
+    let said: Vec<str> = []
+    for class_def in [backtrack_classes, input_classes, lookahead_classes] {
+        let glyphs: Vec<u16> = []
+        let classes: Vec<u16> = []
+        table.pool.class_pairs(class_def, mut glyphs, mut classes)
+        let pairs: Vec<str> = []
+        for i in 0..glyphs.len() { pairs.push("${glyphs[i]}=${classes[i]}") }
+        said.push(std.text.join(pairs, " "))
+    }
+    assert said == ["7=1", "0=1 1=2", "1=1 2=2 3=3"]
+    assert table.runs[sets.start()].is_none()
+    let written: Vec<str> = []
+    for s in 1..sets.len.to_u64() {
+        let set = table.runs[sets.start() + s]
+        for r in set.start()..set.end() {
+            let rule = table.rules[r]
+            let words: Vec<str> = []
+            for w in rule.at.to_u64()..rule.records_run().end() { words.push("${table.pool.words[w]}") }
+            written.push("$s: ${rule.backtrack} ${rule.input} ${rule.lookahead}: ${std.text.join(words, " ")}")
+        }
+    }
+    assert written == ["1: 0 0 2: 3 1 0 2", "1: 1 0 1: 1 1 0 3", "2: 0 0 1: 2 0 1", "2: 0 0 1: 3 0 4"]
+}
+
+/// A GSUB of one lookup with one format-2 subtable, whose one rule set has `count` rules of 20 bytes.
+priv fn ot_one_big_group(count: u64) -> OtTable {
+    let table = OtTable.new(false)
+    let one: [u16] = [1]
+    let coverage = table.pool.add_coverage([0])
+    let backtrack_classes = ot_add_font_tools_class_def(mut table.pool, one, one, true)
+    let input_classes = ot_add_font_tools_class_def(mut table.pool, [0], one, false)
+    let lookahead_classes = ot_add_font_tools_class_def(mut table.pool, [2], one, true)
+    for i in 0..count { let _ = table.add_rule(one, [], one, [0, i.to_u16(), 0, i.to_u16() + 1]) }
+    table.runs.push(OtRun.none())
+    table.runs.push(OtRun.new(0, count))
+    table.subtables.push(.ChainClasses { coverage, backtrack_classes, input_classes, lookahead_classes, sets: OtRun.new(0, 2) })
+    table.lookups.push(OtLookup { kind: 6, extension: true, flag: 0, mark_filtering_set: .None, subtables: OtRun.new(0, 1) })
+    table
+}
+
+priv fn ot_size_refusal(count: u64, outer: [u64]) -> str {
+    ot_check_group_sizes(ot_one_big_group(count), outer) catch { BuildError { message } => { return message.clone() } }
+    ""
+}
+
+test "a group past what one subtable holds is refused" {
+    let over = "over the 64,000 bytes one chained-context subtable is held to, whose 16-bit offsets no serializer can split:"
+    assert ot_size_refusal(2906, []) == ""
+    assert ot_size_refusal(2906, [0]) == ""
+    assert ot_size_refusal(2907, []) == "GSUB lookup 0 subtable 0 holds 64,002 bytes, $over 58,140 bytes of format-2 rules, 5,816 bytes of rule sets (2,907 rules in 1 set), 0 bytes of context ClassDef arrays and 46 bytes of its header, Coverage and other ClassDefs"
+    assert ot_size_refusal(2907, [0]) == "GSUB lookup 0 subtable 0 holds 64,002 bytes, $over 58,140 bytes of format-2 rules, 5,816 bytes of rule sets (2,907 rules in 1 set), 16 bytes of context ClassDef arrays and 30 bytes of its header, Coverage and other ClassDefs"
+    assert ot_size_refusal(3200, [1]) == "GSUB lookup 0 subtable 0 holds 70,448 bytes, $over 64,000 bytes of format-2 rules, 6,402 bytes of rule sets (3,200 rules in 1 set), 0 bytes of context ClassDef arrays and 46 bytes of its header, Coverage and other ClassDefs"
+    assert (try ot_table_bytes(ot_one_big_group(2906))) is .Ok(_)
+    assert (try ot_table_bytes(ot_one_big_group(3200))) is .Err(_)
+}
+
+test "a number takes a comma between its thousands" {
+    let said: Vec<str> = []
+    for value in [0u64, 999, 1000, 64020, 1234567] { said.push(ot_thousands(value)) }
+    assert said == ["0", "999", "1,000", "64,020", "1,234,567"]
+    assert ot_counted(1, "set") == "1 set"
+    assert ot_counted(0, "rule") == "0 rules"
+}
+
+test "the glyph names give the families and the ZWNJ" {
+    let families = OtFamilies.new(ot_glyph_order())
+    assert families.zwnj_id() == ot_glyph_named("uni200C").to_u32()
+    assert families.family(ot_glyph_named("A")) == families.family(ot_glyph_named("A.alt"))
+    assert families.family(ot_glyph_named("A")) != families.family(ot_glyph_named("B"))
+    assert families.family(900) != families.family(901)
+    assert OtFamilies.new(["A", "B"]).zwnj_id() == OtFamilies.new([]).zwnj_id()
+}
+
+test "a lookup of 64 subtables is dispatched and one of 63 is not" {
+    for (count, dispatched) in [(63u64, 0u64), (64u64, 1u64)] {
+        let texts: Vec<str> = []
+        for at in 0..count { texts.push("|A|{B}>0:$at") }
+        let table = ot_chained_gsub(texts, false, 0, .None)
+        let done = ot_pack_gsub(mut table, ot_glyph_order(), OT_MIN_SUBTABLES) catch { BuildError { .. } => { assert false } }
+        assert done.len() == dispatched
+    }
+}
+
+test "the context classes of an outer lookup are arrays, and an empty side is not" {
+    let list = ot_rules_read(["|A|{B,D}>0:4", "|A|>0:5"])
+    let table = OtTable.new(false)
+    let _ = ot_pack_rules(mut table, list, [0, 1], OtFamilies.new(ot_glyph_order()), true) catch { BuildError { .. } => { assert false } }
+    let .ChainClasses { backtrack_classes, lookahead_classes, .. } = table.subtables[0] else { assert false }
+    let before = table.pool.class_defs[backtrack_classes.to_u64()]
+    let after = table.pool.class_defs[lookahead_classes.to_u64()]
+    assert before.ranges && before.words.len == 0
+    assert !after.ranges && after.start == ot_glyph_named("B") && table.pool.words_of(after.words) == [1, 0, 1]
+}

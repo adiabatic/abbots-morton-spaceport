@@ -1,0 +1,412 @@
+// What keeps a layout table from being written, in write-fonts' words: each list that is longer than its 16-bit count can say and each part that breaks another rule write-fonts holds a table to, with the way to it from the table's root. The serializer (`layout_write.blood`) notices such a part as it writes and asks here for the message, so a table without one pays nothing.
+namespace ams_build
+
+/// The faults found so far, and the way to the part looked at: a line for each table on it, with the field that leads on, indented by its depth.
+priv struct OtFaults {
+    found: Vec<str>
+    way: Vec<str>
+    depth: u64
+}
+
+/// Goes on through a field of a table to the table it holds.
+priv fn OtFaults.enter(mut f: OtFaults, table: str, field: str) {
+    f.way.push(ot_step(f.depth, table, field))
+    f.depth += 1
+}
+
+/// Goes on through an entry of a list of a table.
+priv fn OtFaults.enter_at(mut f: OtFaults, table: str, field: str, index: u64) {
+    f.way.push("${ot_step(f.depth, table, field)}[$index]")
+    f.depth += 1
+}
+
+priv fn OtFaults.leave(mut f: OtFaults) {
+    f.way.truncate(f.way.len() - 1)
+    f.depth -= 1
+}
+
+priv fn ot_step(depth: u64, table: str, field: str) -> str {
+    if depth == 0 { return "in: $table.$field" }
+    let line = "\n"
+    for _ in 0..depth { line.push("  ") }
+    line.push(table)
+    line.push(".")
+    line.push(field)
+    line
+}
+
+/// Notes a fault of a field of the table looked at.
+priv fn OtFaults.report(mut f: OtFaults, table: str, field: str, said: str) { f.report_last(ot_step(f.depth, table, field), said) }
+
+priv fn OtFaults.report_last(mut f: OtFaults, last: str, said: str) { f.found.push("\"$said\"\n${std.text.join(f.way, "")}$last\n") }
+
+/// Notes a list of the table looked at that its count cannot hold.
+priv fn OtFaults.list(mut f: OtFaults, table: str, field: str, len: u64) {
+    if len > 65535 { f.report(table, field, "array exceeds max length") }
+}
+
+/// All faults as one message, or none.
+priv fn OtFaults.message(f: OtFaults) -> Option<str> {
+    if f.found.is_empty() { return .None }
+    if f.found.len() == 1 { return .Some("Validation error:\n${f.found[0]}\n") }
+    let message = "${f.found.len()} validation errors:\n"
+    for i in 0..f.found.len() { message.push("#${i + 1}\n${f.found[i]}\n") }
+    .Some(message)
+}
+
+/// The faults of a GSUB or a GPOS, or none.
+pub fn ot_table_faults(table: OtTable) -> Option<str> {
+    let f = OtFaults { found: [], way: [], depth: 0 }
+    let root = if table.gpos { "Gpos" } else { "Gsub" }
+    f.enter(root, "script_list")
+    f.scripts(table)
+    f.leave()
+    f.enter(root, "feature_list")
+    f.features(table)
+    f.leave()
+    f.enter(root, "lookup_list")
+    f.lookups(table)
+    f.leave()
+    f.message()
+}
+
+priv fn OtFaults.scripts(mut f: OtFaults, table: OtTable) {
+    f.list("ScriptList", "script_records", table.scripts.len())
+    for s in 0..table.scripts.len() {
+        let script = table.scripts[s]
+        f.enter_at("ScriptList", "script_records", s)
+        f.enter("ScriptRecord", "script")
+        if script.default_language != OT_NONE {
+            f.enter("Script", "default_lang_sys")
+            f.list("LangSys", "feature_indices", table.languages[script.default_language.to_u64()].features.len.to_u64())
+            f.leave()
+        }
+        f.list("Script", "lang_sys_records", script.languages.len.to_u64())
+        for i in 0..script.languages.len.to_u64() {
+            f.enter_at("Script", "lang_sys_records", i)
+            f.enter("LangSysRecord", "lang_sys")
+            f.list("LangSys", "feature_indices", table.languages[script.languages.start() + i].features.len.to_u64())
+            f.leave()
+            f.leave()
+        }
+        f.leave()
+        f.leave()
+    }
+}
+
+priv fn OtFaults.features(mut f: OtFaults, table: OtTable) {
+    f.list("FeatureList", "feature_records", table.features.len())
+    for i in 0..table.features.len() {
+        let feature = table.features[i]
+        f.enter_at("FeatureList", "feature_records", i)
+        f.enter("FeatureRecord", "feature")
+        if feature.params is .CharacterVariant { characters, .. } {
+            f.enter("Feature", "feature_params")
+            f.list("CharacterVariantParams", "character", characters.len.to_u64() / 2)
+            f.leave()
+        }
+        f.list("Feature", "lookup_list_indices", feature.lookups.len.to_u64())
+        f.leave()
+        f.leave()
+    }
+}
+
+priv fn OtFaults.lookups(mut f: OtFaults, table: OtTable) {
+    f.list("LookupList", "lookups", table.lookups.len())
+    for i in 0..table.lookups.len() {
+        let lookup = table.lookups[i]
+        f.enter_at("LookupList", "lookups", i)
+        f.list("Lookup", "subtables", lookup.subtables.len.to_u64())
+        for s in 0..lookup.subtables.len.to_u64() {
+            f.enter_at("Lookup", "subtables", s)
+            if lookup.extension { f.enter(if table.gpos { "ExtensionPosFormat1" } else { "ExtensionSubstFormat1" }, "extension") }
+            f.subtable(table, lookup.kind, table.subtables[lookup.subtables.start() + s])
+            if lookup.extension { f.leave() }
+            f.leave()
+        }
+        let flagged = lookup.flag & OT_USE_MARK_FILTERING_SET != 0
+        if !flagged && lookup.mark_filtering_set.is_some() { f.report("Lookup", "mark_filtering_set", "'mark_filtering_set' is present but USE_MARK_FILTERING_SET not set") }
+        if flagged && lookup.mark_filtering_set.is_none() { f.report("Lookup", "mark_filtering_set", "USE_MARK_FILTERING_SET is set but 'mark_filtering_set' is None") }
+        f.leave()
+    }
+}
+
+/// The Coverage `index` that a field of a table holds.
+priv fn OtFaults.coverage(mut f: OtFaults, pool: OtPool, table: str, field: str, index: u32) {
+    if index == OT_NONE { return }
+    f.enter(table, field)
+    f.coverage_lists(pool, index)
+    f.leave()
+}
+
+priv fn OtFaults.coverage_lists(mut f: OtFaults, pool: OtPool, index: u32) {
+    let coverage = pool.coverages[index.to_u64()]
+    let count = coverage.words.len.to_u64()
+    if coverage.ranges { f.list("CoverageFormat2", "range_records", count / 3) } else { f.list("CoverageFormat1", "glyph_array", count) }
+}
+
+/// A list of Coverages.
+priv fn OtFaults.coverages(mut f: OtFaults, pool: OtPool, table: str, field: str, run: OtRun) {
+    f.list(table, field, run.len.to_u64())
+    for i in 0..run.len.to_u64() {
+        f.enter_at(table, field, i)
+        f.coverage_lists(pool, (run.start() + i).to_u32())
+        f.leave()
+    }
+}
+
+/// The ClassDef `index` that a field of a table holds.
+priv fn OtFaults.class_def(mut f: OtFaults, pool: OtPool, table: str, field: str, index: u32) {
+    if index == OT_NONE { return }
+    let class_def = pool.class_defs[index.to_u64()]
+    let words = pool.words_of(class_def.words)
+    f.enter(table, field)
+    if class_def.ranges {
+        f.list("ClassDefFormat2", "class_range_records", words.len() / 3)
+        for r in 0..words.len() / 3 {
+            if words[3 * r] <= words[3 * r + 1] { continue }
+            f.enter_at("ClassDefFormat2", "class_range_records", r)
+            f.report("ClassRangeRecord", "start_glyph_id", "start_glyph_id GID_${words[3 * r]} larger than end_glyph_id GID_${words[3 * r + 1]}")
+            f.leave()
+        }
+    } else {
+        f.list("ClassDefFormat1", "class_value_array", words.len())
+    }
+    f.leave()
+}
+
+priv fn OtFaults.subtable(mut f: OtFaults, table: OtTable, kind: u16, subtable: OtSubtable) {
+    let pool: view OtPool = table.pool
+    match subtable {
+        .SingleDelta { coverage, delta: _ } => f.coverage(pool, "SingleSubstFormat1", "coverage", coverage)
+        .SingleList { coverage, glyphs } => {
+            f.coverage(pool, "SingleSubstFormat2", "coverage", coverage)
+            f.list("SingleSubstFormat2", "substitute_glyph_ids", glyphs.len.to_u64())
+        }
+        .Multiple { coverage, sequences } => f.lists_of(table, coverage, sequences, ["MultipleSubstFormat1", "sequences", "Sequence", "substitute_glyph_ids"])
+        .Alternate { coverage, sets } => f.lists_of(table, coverage, sets, ["AlternateSubstFormat1", "alternate_sets", "AlternateSet", "alternate_glyph_ids"])
+        .Ligature { coverage, sets } => f.lists_of(table, coverage, sets, ["LigatureSubstFormat1", "ligature_sets", "LigatureSet", "ligatures"])
+        .ContextGlyphs { coverage, sets } => {
+            f.coverage(pool, "SequenceContextFormat1", "coverage", coverage)
+            f.rules(table, sets, false, ["SequenceContextFormat1", "seq_rule_sets", "SequenceRuleSet", "seq_rules", "SequenceRule"])
+        }
+        .ContextClasses { coverage, input_classes, sets } => {
+            f.coverage(pool, "SequenceContextFormat2", "coverage", coverage)
+            f.class_def(pool, "SequenceContextFormat2", "class_def", input_classes)
+            f.rules(table, sets, false, ["SequenceContextFormat2", "class_seq_rule_sets", "ClassSequenceRuleSet", "class_seq_rules", "ClassSequenceRule"])
+        }
+        .ContextCoverages { input, records } => {
+            f.coverages(pool, "SequenceContextFormat3", "coverages", input)
+            f.list("SequenceContextFormat3", "seq_lookup_records", records.len.to_u64() / 2)
+        }
+        .ChainGlyphs { coverage, sets } => {
+            f.coverage(pool, "ChainedSequenceContextFormat1", "coverage", coverage)
+            f.rules(table, sets, true, ["ChainedSequenceContextFormat1", "chained_seq_rule_sets", "ChainedSequenceRuleSet", "chained_seq_rules", "ChainedSequenceRule"])
+        }
+        .ChainClasses { coverage, backtrack_classes, input_classes, lookahead_classes, sets } => {
+            let name = "ChainedSequenceContextFormat2"
+            f.coverage(pool, name, "coverage", coverage)
+            f.class_def(pool, name, "backtrack_class_def", backtrack_classes)
+            f.class_def(pool, name, "input_class_def", input_classes)
+            f.class_def(pool, name, "lookahead_class_def", lookahead_classes)
+            f.rules(table, sets, true, [name, "chained_class_seq_rule_sets", "ChainedClassSequenceRuleSet", "chained_class_seq_rules", "ChainedClassSequenceRule"])
+        }
+        .ChainCoverages { backtrack, input, lookahead, records } => {
+            let name = "ChainedSequenceContextFormat3"
+            f.coverages(pool, name, "backtrack_coverages", backtrack)
+            f.coverages(pool, name, "input_coverages", input)
+            f.coverages(pool, name, "lookahead_coverages", lookahead)
+            f.list(name, "seq_lookup_records", records.len.to_u64() / 2)
+        }
+        .ReverseChain { coverage, backtrack, lookahead, glyphs } => {
+            let name = "ReverseChainSingleSubstFormat1"
+            f.coverage(pool, name, "coverage", coverage)
+            f.coverages(pool, name, "backtrack_coverages", backtrack)
+            f.coverages(pool, name, "lookahead_coverages", lookahead)
+            f.list(name, "substitute_glyph_ids", glyphs.len.to_u64())
+        }
+        .SingleValue { coverage, format: _, value: _ } => f.coverage(pool, "SinglePosFormat1", "coverage", coverage)
+        .SingleValues { coverage, format: _, count, values: _ } => {
+            f.coverage(pool, "SinglePosFormat2", "coverage", coverage)
+            f.list("SinglePosFormat2", "value_records", count.to_u64())
+        }
+        .PairGlyphs { coverage, first_format, second_format, sets } => {
+            f.coverage(pool, "PairPosFormat1", "coverage", coverage)
+            f.list("PairPosFormat1", "pair_sets", sets.len.to_u64())
+            if ot_pairs_differ(table, first_format, second_format, sets) {
+                for i in 0..sets.len.to_u64() {
+                    if table.runs[sets.start() + i].len > 0 { f.report("PairPosFormat1", "pair_sets[$i].pair_value_records", "all ValueRecords must have same format") }
+                }
+            }
+        }
+        .PairClasses { coverage, first_format: _, second_format: _, first_classes, second_classes, rows, columns, values: _ } => {
+            let name = "PairPosFormat2"
+            let first_count = pool.class_count(first_classes)
+            let second_count = pool.class_count(second_classes)
+            f.coverage(pool, name, "coverage", coverage)
+            f.class_def(pool, name, "class_def1", first_classes)
+            f.class_def(pool, name, "class_def2", second_classes)
+            f.list(name, "class1_records", rows.to_u64())
+            if columns > 65535 {
+                for i in 0..rows.to_u64() {
+                    f.enter_at(name, "class1_records", i)
+                    f.list("Class1Record", "class2_records", columns.to_u64())
+                    f.leave()
+                }
+            }
+            if first_count > 65535 || second_count > 65535 { f.report_last(ot_step_table(f.depth, name), "pair positioning class counts must fit in 16 bits") }
+            if rows.to_u64() != first_count { f.report_last(ot_step_table(f.depth, name), "class1_records length must match number of class1 classes") }
+            if columns.to_u64() != second_count {
+                for i in 0..rows.to_u64() {
+                    f.enter_at(name, "class1_records", i)
+                    f.report_last("", "class2_records length must match number of class2 classes ")
+                    f.leave()
+                }
+            }
+        }
+        .Cursive { coverage, anchors } => {
+            f.coverage(pool, "CursivePosFormat1", "coverage", coverage)
+            f.list("CursivePosFormat1", "entry_exit_record", anchors.len.to_u64() / 2)
+        }
+        .MarkAttach { mark_coverage, base_coverage, classes, marks, bases, anchors: _ } => {
+            let second = table.gpos && kind == 6
+            let name = if second { "MarkMarkPosFormat1" } else { "MarkBasePosFormat1" }
+            f.coverage(pool, name, if second { "mark1_coverage" } else { "mark_coverage" }, mark_coverage)
+            f.coverage(pool, name, if second { "mark2_coverage" } else { "base_coverage" }, base_coverage)
+            f.enter(name, if second { "mark1_array" } else { "mark_array" })
+            f.list("MarkArray", "mark_records", marks.len.to_u64())
+            f.leave()
+            let array = if second { "Mark2Array" } else { "BaseArray" }
+            let records = if second { "mark2_records" } else { "base_records" }
+            f.enter(name, if second { "mark2_array" } else { "base_array" })
+            f.list(array, records, bases.to_u64())
+            if classes > 65535 {
+                for i in 0..bases.to_u64() {
+                    f.enter_at(array, records, i)
+                    f.list(if second { "Mark2Record" } else { "BaseRecord" }, if second { "mark2_anchors" } else { "base_anchors" }, classes.to_u64())
+                    f.leave()
+                }
+            }
+            f.leave()
+        }
+        .MarkLigature { mark_coverage, ligature_coverage, classes, marks, ligatures } => {
+            let name = "MarkLigPosFormat1"
+            f.coverage(pool, name, "mark_coverage", mark_coverage)
+            f.coverage(pool, name, "ligature_coverage", ligature_coverage)
+            f.enter(name, "mark_array")
+            f.list("MarkArray", "mark_records", marks.len.to_u64())
+            f.leave()
+            f.enter(name, "ligature_array")
+            f.list("LigatureArray", "ligature_attaches", ligatures.len.to_u64())
+            for i in 0..ligatures.len.to_u64() {
+                let components = table.ligature_attaches[ligatures.start() + i].components
+                if components <= 65535 && classes <= 65535 { continue }
+                f.enter_at("LigatureArray", "ligature_attaches", i)
+                f.list("LigatureAttach", "component_records", components.to_u64())
+                if classes > 65535 {
+                    for c in 0..components.to_u64() {
+                        f.enter_at("LigatureAttach", "component_records", c)
+                        f.list("ComponentRecord", "ligature_anchors", classes.to_u64())
+                        f.leave()
+                    }
+                }
+                f.leave()
+            }
+            f.leave()
+        }
+    }
+}
+
+priv fn ot_step_table(depth: u64, table: str) -> str {
+    let line = "\n"
+    for _ in 0..depth { line.push("  ") }
+    line.push(table)
+    line
+}
+
+/// Whether a set of pairs has values of another format than the subtable's, which is that of the first pair of the first set, or no field where that set is empty.
+pub fn ot_pairs_differ(table: OtTable, first_format: u16, second_format: u16, sets: OtRun) -> bool {
+    if sets.len == 0 || table.runs[sets.start()].len > 0 || first_format | second_format == 0 { return false }
+    for i in sets.start()..sets.end() {
+        if table.runs[i].len > 0 { return true }
+    }
+    false
+}
+
+/// A subtable that is a list of lists. `names` are its name and its list's, and the inner table's and its list's.
+priv fn OtFaults.lists_of(mut f: OtFaults, table: OtTable, coverage: u32, lists: OtRun, names: [str; 4]) {
+    f.coverage(table.pool, names[0], "coverage", coverage)
+    f.list(names[0], names[1], lists.len.to_u64())
+    for i in 0..lists.len.to_u64() {
+        let len = table.runs[lists.start() + i].len.to_u64()
+        if len <= 65535 { continue }
+        f.enter_at(names[0], names[1], i)
+        f.list(names[2], names[3], len)
+        f.leave()
+    }
+}
+
+/// The rule sets of a contextual subtable, or of a chained one. `names` are the subtable's name and its list's, the set's and its list's, and the rule's.
+priv fn OtFaults.rules(mut f: OtFaults, table: OtTable, sets: OtRun, chained: bool, names: [str; 5]) {
+    f.list(names[0], names[1], sets.len.to_u64())
+    for i in 0..sets.len.to_u64() {
+        let set = table.runs[sets.start() + i]
+        if set.is_none() { continue }
+        f.enter_at(names[0], names[1], i)
+        f.list(names[2], names[3], set.len.to_u64())
+        for r in 0..set.len.to_u64() {
+            let rule = table.rules[set.start() + r]
+            if std.num.max(rule.backtrack, std.num.max(rule.lookahead, rule.records)) <= 65535 { continue }
+            f.enter_at(names[2], names[3], r)
+            if chained {
+                f.list(names[4], "backtrack_sequence", rule.backtrack.to_u64())
+                f.list(names[4], "lookahead_sequence", rule.lookahead.to_u64())
+            }
+            f.list(names[4], "seq_lookup_records", rule.records.to_u64())
+            f.leave()
+        }
+        f.leave()
+    }
+}
+
+/// The faults of a GDEF, or none.
+pub fn ot_gdef_faults(gdef: OtGdef) -> Option<str> {
+    let f = OtFaults { found: [], way: [], depth: 0 }
+    f.class_def(gdef.pool, "Gdef", "glyph_class_def", gdef.glyph_classes)
+    if gdef.attach_coverage != OT_NONE {
+        f.enter("Gdef", "attach_list")
+        f.coverage(gdef.pool, "AttachList", "coverage", gdef.attach_coverage)
+        f.list("AttachList", "attach_points", gdef.attach_points.len())
+        for i in 0..gdef.attach_points.len() {
+            if gdef.attach_points[i].len <= 65535 { continue }
+            f.enter_at("AttachList", "attach_points", i)
+            f.list("AttachPoint", "point_indices", gdef.attach_points[i].len.to_u64())
+            f.leave()
+        }
+        f.leave()
+    }
+    if gdef.caret_coverage != OT_NONE {
+        f.enter("Gdef", "lig_caret_list")
+        f.coverage(gdef.pool, "LigCaretList", "coverage", gdef.caret_coverage)
+        f.list("LigCaretList", "lig_glyphs", gdef.caret_ligatures.len())
+        for i in 0..gdef.caret_ligatures.len() {
+            if gdef.caret_ligatures[i].len <= 65535 { continue }
+            f.enter_at("LigCaretList", "lig_glyphs", i)
+            f.list("LigGlyph", "caret_values", gdef.caret_ligatures[i].len.to_u64())
+            f.leave()
+        }
+        f.leave()
+    }
+    f.class_def(gdef.pool, "Gdef", "mark_attach_class_def", gdef.mark_attach_classes)
+    if gdef.has_mark_sets || !gdef.mark_sets.is_empty() {
+        f.enter("Gdef", "mark_glyph_sets_def")
+        f.list("MarkGlyphSets", "coverages", gdef.mark_sets.len())
+        for i in 0..gdef.mark_sets.len() {
+            f.enter_at("MarkGlyphSets", "coverages", i)
+            f.coverage_lists(gdef.pool, gdef.mark_sets[i])
+            f.leave()
+        }
+        f.leave()
+    }
+    f.message()
+}

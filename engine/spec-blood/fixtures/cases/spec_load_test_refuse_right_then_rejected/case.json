@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_refuse_right_then_rejected",
+ "omissions": false
+}

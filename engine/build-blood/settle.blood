@@ -1,0 +1,277 @@
+// Settling a batch of texts, each under its own configuration, one position at a time. A text's code points are read into raw tokens and formed ([`TextReader`], [`TextFormation`]). Each letter of the formed text is then settled against the settled letter before it and the four formed tokens after it, and each boundary settles to itself and is the next letter's left.
+//
+// Under an isolated overlay, a registered feature whose `overlay` is `isolated`, the font puts every letter's anchor-free copy in its place before formation. So such a text does not form and nothing settles: each raw token is a position of its own, and a letter is its rune's default stance with no join on either side.
+//
+// A batch fails on its first error, in this order: the tokens of every overlay text, in request order; then every other text's tokens and formation, text by text; then the positions in waves, the first position of every text before any second one, within a wave the configurations in the order their first text names them, and within a configuration the texts in request order. A feature the spec never mentions is an error only where a letter settles under it. One engine serves each configuration, which changes no answer.
+namespace ams_build
+
+/// What a position settled into: a boundary, a letter under an isolated overlay, or a letter the engine settled.
+@derive(Copy, Eq)
+pub enum OutcomeKind { Boundary, Overlay, Settled }
+
+/// How the engine chose a letter's cell, for a report to show.
+pub struct Account {
+    pub stage: ams_kernel.DecidedStage,
+    pub joint: bool,
+    pub notes: Vec<ams_kernel.Note>,
+    pub ranked: Vec<ams_kernel.Ranked>,
+    pub eliminated: Vec<ams_kernel.Elimination>,
+    pub runner_up: ams_kernel.Candidate,
+}
+
+/// One position of a text: a token of the formed text, or under an isolated overlay a raw token.
+pub struct Outcome {
+    pub kind: OutcomeKind,
+    pub token: ams_kernel.Token,
+    /// The default stance of a letter under an overlay.
+    pub stance: ams_kernel.Sym,
+    /// The record of a letter the engine settled.
+    pub settled: ams_kernel.Settled,
+    /// One account for a settled letter of a settler that keeps them, and otherwise none.
+    pub account: Vec<Account>,
+}
+
+priv fn plain_outcome(kind: OutcomeKind, token: ams_kernel.Token, stance: ams_kernel.Sym) -> Outcome {
+    Outcome { kind, token, stance, settled: ams_kernel.Settled { head: 0, adjustments: [] }, account: [] }
+}
+
+/// One text to settle, and its configuration's features, sorted with no repeat.
+pub struct SettleRequest {
+    pub codepoints: Vec<Codepoint>,
+    pub features: Vec<str>,
+}
+
+/// Some features in name order, each once.
+pub fn sorted_features(features: [str]) -> Vec<str> {
+    let out = features.to_vec()
+    out.sort()
+    out.dedup()
+    out
+}
+
+pub fn SettleRequest.new(codepoints: Vec<Codepoint>, features: [str]) -> SettleRequest {
+    SettleRequest { codepoints: codepoints.clone(), features: sorted_features(features) }
+}
+
+/// The name of a configuration: its features joined by `+` in name order, or `default` for none.
+pub fn config_token(features: [str]) -> str {
+    if features.is_empty() { return ams_kernel.DEFAULT_CONFIG }
+    std.text.join(sorted_features(features), "+")
+}
+
+/// The two settlement modes a command line may turn off.
+@derive(Copy, Eq)
+pub struct SettleModes {
+    pub simulated: bool,
+    pub follower_slots: bool,
+}
+
+pub const SHIPPED_MODES: SettleModes = SettleModes { simulated: true, follower_slots: true }
+
+/// Turns off the mode a flag names, and answers false for an argument that is no mode flag. A flag given again changes nothing.
+pub fn mode_flag(argument: str, mut modes: SettleModes) -> bool {
+    match argument {
+        "--candidacy-prospect" => { modes.simulated = false },
+        "--follower-prefer-slots-off" => { modes.follower_slots = false },
+        _ => { return false },
+    }
+    true
+}
+
+/// The engine modes a settler runs in, with a memo of what it has settled.
+pub fn SettleModes.engine(modes: SettleModes) -> ams_kernel.Modes {
+    let out = ams_kernel.PLAIN_MODES
+    out.simulated = modes.simulated
+    out.follower_slots = modes.follower_slots
+    out.trace_memo = true
+    out
+}
+
+/// Whether any of some features is registered as an isolated overlay.
+pub fn isolated_overlay_active(index: ams_kernel.Index, features: [str]) -> bool {
+    for name in overlay_features(index, "isolated") { if has_text(features, index.resolve(name).to_owned()) { return true } }
+    false
+}
+
+/// A text being settled: what the next letter settles against, and the last letter's record, which an error names.
+priv struct PendingText {
+    request: u64,
+    config: u64,
+    tokens: Vec<ams_kernel.Token>,
+    left: ams_kernel.Left,
+}
+
+/// The settler over one spec.
+pub struct Settler {
+    /// What a message calls the spec.
+    priv spec: str,
+    priv modes: ams_kernel.Modes,
+    priv reader: TextReader,
+    priv formation: TextFormation,
+    /// Each configuration's features, and one plus the position of its engine, or zero before its first letter.
+    priv configs: Vec<Vec<str>>,
+    priv engine_of: Vec<u64>,
+    priv engines: Vec<ams_kernel.Engine>,
+}
+
+/// A settler over the spec read from `spec`. With `accounts` each settled letter keeps how it was chosen.
+pub fn Settler.new(index: ams_kernel.Index, spec: str, modes: SettleModes, accounts: bool) -> Settler {
+    let own = modes.engine()
+    own.explain = accounts
+    Settler { spec: spec.clone(), modes: own, reader: TextReader.new(index), formation: TextFormation.new(index), configs: [], engine_of: [], engines: [] }
+}
+
+/// Each request's positions, or the first error in the order the file's head gives.
+pub fn Settler.settle(mut s: Settler, index: ams_kernel.Index, requests: [SettleRequest]) -> Vec<Vec<Outcome>> fails { BuildError } {
+    let answers: Vec<Vec<Outcome>> = []
+    let configs: Vec<u64> = []
+    let overlaid: Vec<bool> = []
+    for request in requests {
+        let config = s.config_at(request.features)
+        while overlaid.len() < s.configs.len() { overlaid.push(isolated_overlay_active(index, s.configs[overlaid.len()])) }
+        configs.push(config)
+        answers.push(if overlaid[config] { overlay_outcomes(index, s.reader.tokens(index, request.codepoints)?) } else { [] })
+    }
+    let pending: Vec<PendingText> = []
+    let longest: u64 = 0
+    for at in 0..requests.len() {
+        if overlaid[configs[at]] { continue }
+        let raw = s.reader.tokens(index, requests[at].codepoints)?
+        let tokens = s.formation.form(index, raw) catch { ams_kernel.SettleError { message, .. } => fail build_failure("${s.spec}: $message") }
+        longest = std.num.max(longest, tokens.len())
+        pending.push(PendingText { request: at, config: configs[at], tokens, left: ams_kernel.Left.boundary(.Edge) })
+    }
+    // Each configuration's texts with a letter at this position, and the configurations that have one, in the order their first text names them.
+    let waves: Vec<Vec<u64>> = []
+    for _ in s.configs { waves.push([]) }
+    let order: Vec<u64> = []
+    for at in 0..longest {
+        order.clear()
+        for slot in 0..pending.len() {
+            if at >= pending[slot].tokens.len() { continue }
+            let token = pending[slot].tokens[at]
+            if token.is_letter() {
+                let config = pending[slot].config
+                if waves[config].is_empty() { order.push(config) }
+                waves[config].push(slot)
+            } else {
+                answers[pending[slot].request].push(plain_outcome(.Boundary, token, ams_kernel.NO_NAME))
+                pending[slot].left = ams_kernel.Left.boundary(token.kind())
+            }
+        }
+        for config in order {
+            let engine = s.engine_at(index, config)?
+            for slot in waves[config] {
+                let request = pending[slot].request
+                let done = settle_position(mut s.engines[engine], index, pending[slot].tokens, at, pending[slot].left, answers[request])?
+                pending[slot].left = ams_kernel.Left.of(done.settled)
+                answers[request].push(done)
+            }
+            waves[config].clear()
+        }
+    }
+    answers
+}
+
+/// The position of a configuration among the ones met.
+priv fn Settler.config_at(mut s: Settler, features: Vec<str>) -> u64 {
+    for at in 0..s.configs.len() { if s.configs[at] == features { return at } }
+    s.configs.push(features.clone())
+    s.engine_of.push(0)
+    s.configs.len() - 1
+}
+
+/// The position of a configuration's engine, made for its first letter.
+priv fn Settler.engine_at(mut s: Settler, index: ams_kernel.Index, config: u64) -> u64 fails { BuildError } {
+    if s.engine_of[config] == 0 {
+        let features = ams_kernel.feature_syms(index, s.spec, s.configs[config]) catch { ams_kernel.RunError { message, .. } => fail build_failure(message) }
+        s.engines.push(ams_kernel.Engine.new(index, features, s.modes))
+        s.engine_of[config] = s.engines.len()
+    }
+    s.engine_of[config] - 1
+}
+
+priv fn overlay_outcomes(index: ams_kernel.Index, tokens: Vec<ams_kernel.Token>) -> Vec<Outcome> {
+    let out: Vec<Outcome> = []
+    for token in tokens {
+        if !token.is_letter() {
+            out.push(plain_outcome(.Boundary, token, ams_kernel.NO_NAME))
+            continue
+        }
+        let .Some(stance) = index.default_stance(token.code()) else { assert false }
+        out.push(plain_outcome(.Overlay, token, stance))
+    }
+    out
+}
+
+/// Settles the letter at `at` against `left`. `before` holds the positions already settled, the last of which an error may name.
+priv fn settle_position(mut e: ams_kernel.Engine, index: ams_kernel.Index, tokens: [ams_kernel.Token], at: u64, left: ams_kernel.Left, before: Vec<Outcome>) -> Outcome fails { BuildError } {
+    let cx = ams_kernel.Cx { index }
+    let slots = ams_kernel.Slots.new(token_at(tokens, at + 1), token_at(tokens, at + 2), token_at(tokens, at + 3), token_at(tokens, at + 4))
+    let tried = if e.modes.explain { try e.explain(cx, left, tokens[at], slots) } else { try e.trace(cx, left, tokens[at], slots) }
+    match tried {
+        .Err(error) => {
+            let told = if left.is_letter() { error.naming(index, before[before.len() - 1].settled) } else { error.clone() }
+            fail build_failure(told.message)
+        },
+        .Ok(trace) => {
+            let settled = ams_kernel.settled_of(e.settled_words(trace.settled()))
+            let account: Vec<Account> = []
+            if e.modes.explain {
+                account.push(Account {
+                    stage: trace.stage(), joint: trace.joint_tiebreak(), notes: e.notes_of(trace.notes()).to_vec(), ranked: e.ranking.ranked.clone(),
+                    eliminated: e.eliminated(e.ranking.eliminated).to_vec(), runner_up: e.ranking.runner_up,
+                })
+            }
+            Outcome { kind: .Settled, token: tokens[at], stance: ams_kernel.NO_NAME, settled, account }
+        },
+    }
+}
+
+/// A text's token at a position, and the edge past its end.
+priv fn token_at(tokens: [ams_kernel.Token], at: u64) -> ams_kernel.Token { if at < tokens.len() { tokens[at] } else { ams_kernel.EDGE } }
+
+/// The command line of `explain` and of `probe`: the spec, the texts, the features its lists name together, or None where it has no list, and the modes.
+pub struct SettleLine {
+    pub spec: str,
+    pub texts: Vec<str>,
+    pub features: Option<Vec<str>>,
+    pub modes: SettleModes,
+}
+
+/// Reads a command line of a spec, texts, feature lists and mode flags. Every argument that starts with `-` is a flag. `--features <list>` takes the next argument as its list and `--features=<list>` holds it, a list is feature names between commas with an empty one skipped, and several lists are one. The spec is empty where the line has none.
+pub fn settle_line(rest: [str]) -> SettleLine fails { BadUsage } {
+    let line = SettleLine { spec: "", texts: [], features: .None, modes: SHIPPED_MODES }
+    let features: Vec<str> = []
+    let listed = false
+    let named = false
+    let at: u64 = 0
+    while at < rest.len() {
+        let argument: view str = rest[at]
+        at += 1
+        let list: Option<str> = .None
+        if argument == "--features" {
+            if at == rest.len() || rest[at].starts_with("-") { fail BadUsage { line: .Some("--features takes a list of feature names after it") } }
+            list = .Some(rest[at].clone())
+            at += 1
+        } else if argument.starts_with("--features=") {
+            list = .Some(argument["--features=".len()..].clone())
+        }
+        if list is .Some(names) {
+            listed = true
+            for name in names.split(",") { if !name.is_empty() { features.push(name.clone()) } }
+            continue
+        }
+        if mode_flag(argument, mut line.modes) { continue }
+        if argument.starts_with("-") { fail unknown_flag(argument) }
+        if named { line.texts.push(argument.to_owned()) } else { line.spec = argument.to_owned() }
+        named = true
+    }
+    if listed { line.features = .Some(features) }
+    line
+}
+
+/// Reads and indexes a spec dump.
+pub fn read_spec_index(path: str) -> ams_kernel.Index needs { std.sys.Fs } fails { BuildError } {
+    ams_kernel.read_index(path) catch { ams_kernel.RunError { message, .. } => fail build_failure(message) }
+}

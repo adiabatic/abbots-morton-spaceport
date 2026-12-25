@@ -1,0 +1,433 @@
+// The rules folded from an enumeration held to the engine over every short text, and what the replay says where a rule or a window is wrong.
+namespace ams_kernel
+
+/// The table of a spec without sets, as a build folds it.
+priv fn folded_table(index: Index) -> RuleTable {
+    let options = Options.new(index) catch { SettleError { .. } => { assert false } }
+    let folded = fold_alone(index, "default", mut options, enumerated(index, TABLE_MODES)) catch { SettleError { message, .. } => {
+        dbg(message.clone())
+        assert false
+    } }
+    std.mem.replace(mut folded.table, RuleTable { labels: LabelPool.new(), rules: [] })
+}
+
+/// The replay of a table over every text up to a length, with nothing kept past `ceiling` windows, or no ceiling for zero.
+priv fn replay_under(index: Index, table: RuleTable, longest: u64, ceiling: u64) -> Result<ReplayReport, str> needs { std.sys.Process } {
+    let texts = TextSet.all(longest)
+    texts.memo_windows = ceiling
+    let r = Replay.new(index, [], PLAIN_MODES, table.clone())
+    replayed(mut r, index, texts)
+}
+
+/// Checks a spec's own table against its engine over every text up to a length.
+priv fn agrees(index: Index, longest: u64, ceiling: u64) -> ReplayReport needs { std.sys.Process } {
+    match replay_under(index, folded_table(index), longest, ceiling) {
+        .Ok(report) => report.clone(),
+        .Err(message) => {
+            dbg(message.clone())
+            assert false
+        },
+    }
+}
+
+/// What a letter of one text settles into, by its place in the text as it forms, where the spec's own table has to agree.
+priv fn lone(index: Index, text: [Token], at: u64) -> Settled { settled_beside(index, folded_table(index), text, at) }
+
+priv fn settled_beside(index: Index, table: RuleTable, text: [Token], at: u64) -> Settled {
+    let r = Replay.new(index, [], PLAIN_MODES, table.clone())
+    let formed: Vec<Token> = []
+    let report = ReplayReport.new()
+    r.walk_text(index, text, mut formed, mut report) catch { RunError { .. } => { assert false } }
+    assert r.disagreements.is_empty() && r.walk.stream[at] != 0
+    r.walk.settled(r.walk.stream[at])
+}
+
+/// A stance that no other letter's join is needed for, at these heights.
+priv fn free_shape(name: str, entries: [str], exits: [str], given: [(str, str)]) -> (str, str) {
+    let surface: Vec<(str, str)> = [("entries", free_ends(entries)), ("exits", free_ends(exits))]
+    for item in given { surface.push(item.clone()) }
+    stance_json(name, surface, [])
+}
+
+/// ·Tea prefers its `full` stance where ·May, ·May and then ·It or ·Pea follow, and where a third ·May comes before those two, so its table has a class of the two at the third slot and at the fourth.
+priv fn deep_classes_dump() -> str {
+    let last = condition_json([("family", name_list(["qsIt", "qsPea"]))])
+    let third = hop_after("qsMay", hop_after("qsMay", last))
+    let full = ("stance", "\"full\"")
+    dump_json([
+        inclined("qsPea", [stance_json("half", [("entries", exits_at(["baseline"])), ("exits", exits_at(["x-height"]))], [])], []),
+        inclined("qsTea", [stance_json("half", [("entries", exits_at(["baseline"])), ("exits", exits_at(["x-height", "baseline"]))], []), stance_json("full", [], [])], [
+            prefer_json("qsTea", 0, [full.clone(), when_right(third)]), prefer_json("qsTea", 1, [full, when_right(hop_after("qsMay", third))]),
+        ]),
+        inclined("qsMay", [stance_json("bare", [("exits", exits_at(["baseline"]))], [])], []), inclined("qsIt", [stance_json("solo", [], [])], []),
+    ], false, [])
+}
+
+/// ·Pea leaves only where it is entered, as ·May and ·It enter it, and prefers its baseline exit before ·Tea, which prefers its x-height entry before ·May and ·It. ·Tea's two resolves settle that by whether a ·May whose own left is joined at `joined_at` comes before.
+priv fn joined_resolve_dump(joined_at: str) -> str {
+    let may = condition_json([("family", name_list(["qsMay"])), ("joined_at", json_str(joined_at))])
+    let settles: Vec<str> = []
+    for item in [(may.clone(), "x-height"), (condition_json([("except_", list_of([may.clone()]))]), "baseline")] {
+        settles.push(record_json([("kind", "\"resolve\""), ("against", "[\"qsPea\",null]"), ("when", when_json([("left", item.0.clone())])), ("pick", mapping([("exit", json_str(item.1))]))]))
+    }
+    let absolute = ("mode", "\"absolute\"")
+    let high = prefer_json("qsTea", 0, [absolute.clone(), ("cell", mapping([("entry", "\"x-height\"")])), when_right(letters_after(["qsMay", "qsIt"]))])
+    let unentered = ("pairings", "{\"never\":[{\"entry\":\"none\",\"exit\":\"baseline\"},{\"entry\":\"none\",\"exit\":\"x-height\"}],\"only\":null}")
+    dump_json([
+        inclined("qsPea", [free_shape("stroke", ["baseline"], ["baseline", "x-height"], [unentered])], [prefer_json("qsPea", 0, [absolute, ("cell", mapping([("exit", "\"baseline\"")])), when_right(letters_after(["qsTea"]))])]),
+        rune_json("qsTea", [free_shape("hook", ["baseline", "x-height"], ["baseline"], [never_both("baseline", "baseline")])], [("policy", policy_json([("prefer", list_of([high])), ("resolve", list_of(settles))]))]),
+        inclined("qsIt", [free_shape("solo", [], ["baseline"], [])], []), inclined("qsMay", [free_shape("plain", ["baseline"], ["baseline"], [])], []),
+    ], true, [])
+}
+
+test "a folded table agrees with its engine over every text" {
+    provide { std.sys.Host } {
+        assert agrees(mini_index(), 5, 0).texts == 6 + 36 + 216 + 1296 + 7776
+        for text in folding_specs() { assert agrees(index_of_dump(text), 4, 0).windows > 0 }
+        for text in [foreign_resolve_dump(["qsMay", "qsIt"]), joined_resolve_dump("baseline"), joined_resolve_dump("none")] { assert agrees(index_of_dump(text), 5, 0).windows > 0 }
+        assert agrees(index_of_dump(deep_classes_dump()), 6, 0).texts == 6 + 36 + 216 + 1296 + 7776 + 46656
+        assert agrees(index_of_dump(prospect_dump()), 6, 0).texts == 7 + 49 + 343 + 2401 + 16807 + 117649
+    }
+}
+
+test "every rule that reads a deep slot is the first match in some text of six tokens or fewer" {
+    for text in [deep_classes_dump(), prospect_dump()] {
+        // `certified_texts` holds that each rule is the first match in its certificate.
+        let folded = certified_texts(index_of_dump(text), [])?
+        let deep: u64 = 0
+        let classes: u64 = 0
+        for at in 0..folded.table.rules.len() {
+            let rule: view Rule = folded.table.rules[at]
+            if !rule.slots[3].constrained && !rule.slots[4].constrained { continue }
+            assert folded.certificates[at].len() <= 6
+            deep += 1
+            if rule.slots[3].members.len() > 1 || rule.slots[4].members.len() > 1 { classes += 1 }
+        }
+        assert deep > 0 && classes > 0
+    }
+}
+
+/// Any token but one letter, with ·It after it.
+priv fn hop_but(excepted: str) -> str { condition_json([("except_", list_of([letters_after([excepted.clone()])])), ("then", letters_after(["qsIt"]))]) }
+
+/// Before anything but ·May with ·It after it, ·Tea prefers no entry, which ·Pea reads as its follower's record. Before anything but ·Tea with ·It after it, ·May lengthens its entry. ·Pea prefers no exit where the first of those comes one or two letters further on. A boundary meets each of those conditions, and nothing is read past it.
+priv fn boundary_hop_dump() -> str {
+    let second = hop_after("qsMay", hop_but("qsMay"))
+    let longer = record_json([("kind", "\"extend\""), ("entry", "\"x-height\""), ("by", "1"), when_right(hop_but("qsTea")), ("provenance", "[\"qsMay.yaml\",\"policy.extend[0]\"]")])
+    dump_json([
+        inclined("qsPea", [free_shape("stroke", [], ["x-height"], [])], [unjoined_when("qsPea", 0, "exit", [("right", second.clone())]), unjoined_when("qsPea", 1, "exit", [("right", hop_after("qsMay", second))])]),
+        inclined("qsTea", [free_shape("hook", ["x-height"], [], [])], [unjoined_when("qsTea", 0, "entry", [("right", hop_but("qsMay"))])]),
+        rune_json("qsMay", [free_shape("plain", ["x-height"], [], [])], [("policy", policy_json([("extend", list_of([longer]))]))]),
+        inclined("qsIt", [free_shape("solo", [], [], [])], []),
+    ], true, [])
+}
+
+test "a condition past a boundary reads the end of the text, in the table as in the engine" {
+    provide { std.sys.Host } {
+        let index = index_of_dump(boundary_hop_dump())
+        // With a memo kept, a window's first text would answer for the texts that differ from it only past the boundary.
+        assert agrees(index, 5, 1).windows > 0
+        let (pea, tea, it) = (letter_named(index, "qsPea"), letter_named(index, "qsTea"), letter_named(index, "qsIt"))
+        let joined = lone(index, [pea, tea], 0)
+        assert joined.junction() != 0
+        for boundary in [SPACE, ZWNJ, NAMER_DOT] { assert lone(index, [pea, tea, boundary, it], 0) == joined }
+        assert lone(index, [pea, tea, pea, it], 0).junction() == 0
+    }
+}
+
+test "boundaries a record tells apart settle apart in the table as in the engine" {
+    provide { std.sys.Host } {
+        let index = index_of_dump(boundary_kinds_dump())
+        assert agrees(index, 6, 0).texts == 7 + 49 + 343 + 2401 + 16807 + 117649
+        // Each text, `?` its boundary, and whether its first letter joins the next where that boundary is a namer dot. At a space or a ZWNJ it does the opposite.
+        let cases: Vec<(str, bool)> = [
+            ("qsPea qsTea ?", true), ("qsPea qsIt ?", true), ("qsPea qsMay ?", false), ("qsPea qsMay qsMay ?", false), ("qsPea qsMay qsMay qsMay ?", false),
+            ("? qsMay qsMay qsTea", true),
+        ]
+        let table = folded_table(index)
+        for (spelled, at_a_dot) in cases {
+            for boundary in [NAMER_DOT, SPACE, ZWNJ] {
+                let text: Vec<Token> = []
+                for name in spelled.split(" ") { text.push(if name == "?" { boundary } else { letter_named(index, name) }) }
+                let joined = settled_beside(index, table, text, if spelled.starts_with("?") { 1 } else { 0 }).junction() != 0
+                assert joined == (at_a_dot == (boundary == NAMER_DOT))
+            }
+        }
+    }
+}
+
+/// ·Pea prefers its baseline exit before ·Tea and ·Tea its x-height entry after ·Pea. ·Tea's resolves settle that at the x-height under `high` and at the baseline under `low`, so they part ·Pea's outcomes by what comes before it, which no record of ·Pea's reads.
+priv fn follower_resolves_dump(high: str, low: str) -> str {
+    let wants = [("mode", "\"absolute\""), ("id", "\"wants\"")]
+    let first = wants.to_vec()
+    first.push(("cell", mapping([("exit", "\"baseline\"")])))
+    first.push(when_right(letters_after(["qsTea"])))
+    let second = wants.to_vec()
+    second.push(("cell", mapping([("entry", "\"x-height\"")])))
+    second.push(when_left(letters_after(["qsPea"])))
+    let resolves: Vec<str> = []
+    for item in [(high.clone(), "x-height"), (low.clone(), "baseline")] {
+        resolves.push(record_json([("kind", "\"resolve\""), ("against", "[\"qsPea\",\"wants\"]"), ("when", item.0.clone()), ("pick", mapping([("exit", json_str(item.1))]))]))
+    }
+    dump_json([
+        inclined("qsPea", [free_shape("stroke", [], ["baseline", "x-height"], [])], [prefer_json("qsPea", 0, first)]),
+        rune_json("qsTea", [free_shape("hook", ["baseline", "x-height"], [], [])], [("policy", policy_json([("prefer", list_of([prefer_json("qsTea", 0, second)])), ("resolve", list_of(resolves))]))]),
+    ], true, [])
+}
+
+test "a next letter's resolve that tells boundaries apart is in the table" {
+    provide { std.sys.Host } {
+        let dot = condition_json([("is_token", "\"namer-dot\"")])
+        let other = condition_json([("except_", list_of([dot.clone()]))])
+        let cases: Vec<(str, str, str)> = [
+            (when_json([("left", dot)]), when_json([("left", other)]), "x-height"), (when_json([("word", "\"initial\"")]), when_json([("word", "\"medial\"")]), "baseline"),
+        ]
+        for case in cases {
+            let index = index_of_dump(follower_resolves_dump(case.0, case.1))
+            assert agrees(index, 6, 0).windows > 0
+            for boundary in [SPACE, NAMER_DOT] {
+                let junction = lone(index, [boundary, letter_named(index, "qsPea"), letter_named(index, "qsTea")], 1).junction()
+                assert junction != 0 && (index.height_text(junction) == case.2) == (boundary == NAMER_DOT)
+            }
+        }
+    }
+}
+
+/// The place of ·Tea's rule whose third slot, or fourth, is the class of ·It and ·Pea.
+priv fn class_rule(table: RuleTable, slot: u64) -> u64 {
+    for at in 0..table.rules.len() { if table.labels.rule_text(table.rules[at].input) == "qsTea" && class_text(table, table.rules[at].slots[slot]) == "qsIt qsPea" { return at } }
+    assert false
+}
+
+test "a class changed at a deep slot is caught and its window named" {
+    provide { std.sys.Host } {
+        let index = index_of_dump(deep_classes_dump())
+        let table = folded_table(index)
+        let full: str = "settlement says qsTea.full, rules say qsTea.half"
+        let half: str = "settlement says qsTea.half, rules say qsTea.full"
+        // The slot, the member, whether the class gains it, the window it answers wrongly, and how.
+        let cases: Vec<(u64, str, bool, str, str)> = [
+            (3, "qsPea", false, "(qsTea, #EDGE, qsMay, qsMay, qsPea, ", full.clone()), (4, "qsPea", false, "(qsTea, #EDGE, qsMay, qsMay, qsMay, qsPea)", full),
+            (3, "qsTea", true, "(qsTea, #EDGE, qsMay, qsMay, qsTea, ", half.clone()), (4, "qsMay", true, "(qsTea, #EDGE, qsMay, qsMay, qsMay, qsMay)", half),
+        ]
+        for case in cases {
+            let changed = table.clone()
+            let member = changed.labels.intern_rule(case.1)
+            let at = class_rule(changed, case.0)
+            let kept: Vec<u32> = []
+            for held in changed.rules[at].slots[case.0].members { if held != member { kept.push(held) } }
+            if case.2 { kept.push(member) }
+            changed.rules[at].slots[case.0].members = kept
+            let .Err(said) = replay_under(index, changed, 5, 0) else { assert false }
+            let named = false
+            for line in said.split("; ") { if line.contains(case.3) && line.ends_with(case.4) { named = true } }
+            assert named
+        }
+    }
+}
+
+test "a rule that a deep slot's window does not reach is reported against its certificate" {
+    let index = index_of_dump(deep_classes_dump())
+    let folded = certified_texts(index, [])?
+    let configs: Vec<Configuration> = [Configuration { token: DEFAULT_CONFIG, features: [] }]
+    let spellings = Spellings.new(index, configs)
+    let count = folded.table.rules.len()
+    // Behind the rule after it, which is the same with the fourth slot open, the rule for the fourth slot is never first.
+    let fourth = class_rule(folded.table, 4)
+    let swapped = folded.table.clone()
+    let texts = folded.certificates.clone()
+    let ahead = swapped.rules[fourth + 1].clone()
+    assert ahead.input == swapped.rules[fourth].input && !ahead.slots[4].constrained && ahead.slots[3].constrained == swapped.rules[fourth].slots[3].constrained
+    swapped.rules[fourth + 1] = swapped.rules[fourth].clone()
+    swapped.rules[fourth] = ahead
+    let text = texts[fourth + 1].clone()
+    texts[fourth + 1] = texts[fourth].clone()
+    texts[fourth] = text
+    let shadowed = check_witnesses(index, configs, spellings, 0, PLAIN_MODES, swapped, texts)
+    assert shadowed.witnessed == count - 1 && shadowed.failures.len() == 1
+    assert shadowed.failures[0].starts_with("default rule ${fourth + 1} (") && shadowed.failures[0].contains("fires rules [$fourth, ")
+    // A class without the letter that the rule's certificate has there does not match the certificate's window.
+    for slot in 3u64..5 {
+        let at = class_rule(folded.table, slot)
+        let narrowed = folded.table.clone()
+        let kept: Vec<u32> = []
+        for held in narrowed.rules[at].slots[slot].members { if !folded.certificates[at].contains(narrowed.labels.rule_text(held).to_owned()) { kept.push(held) } }
+        assert kept.len() == 1
+        narrowed.rules[at].slots[slot].members = kept
+        let report = check_witnesses(index, configs, spellings, 0, PLAIN_MODES, narrowed, folded.certificates)
+        assert report.witnessed == count - 1 && report.failures.len() == 1
+        assert report.failures[0].starts_with("default rule $at (") && report.failures[0].ends_with("and never this one")
+    }
+}
+
+/// ·May and ·Tea demand different joins of ·May before ·Tea, and no resolve settles it.
+test "a window the engine refuses is a finding, which names it" {
+    provide { std.sys.Host } {
+        let low = ("cell", mapping([("entry", "\"baseline\"")]))
+        let index = set_letters([
+            sole_letter("qsTea", ["baseline", "x-height"], ["baseline"], [], [("prefer", list_of([gated_json("prefer", [("left", letters_after(["qsMay"]))], [("id", "\"theirs\""), ("mode", "\"absolute\""), low])]))]),
+            sole_letter("qsMay", ["x-height"], ["baseline", "x-height"], [], [("prefer", list_of([gated_json("prefer", [("right", letters_after(["qsTea"]))], [("id", "\"mine\""), ("mode", "\"absolute\""), ("cell", mapping([("exit", "\"none\"")]))])]))]),
+        ])
+        let r = Replay.new(index, [], PLAIN_MODES, RuleTable { labels: LabelPool.new(), rules: [] })
+        let formed: Vec<Token> = []
+        let report = ReplayReport.new()
+        let tried = try r.walk_text(index, [letter_named(index, "qsMay"), letter_named(index, "qsTea")], mut formed, mut report)
+        let .Some(error) = tried.err() else { assert false }
+        assert error.finding && error.message.starts_with("the engine refused the window (qsMay, #EDGE, qsTea, ") && error.message.contains("E-INCOMPARABLE")
+    }
+}
+
+test "a disagreement met again after a release is named once" {
+    provide { std.sys.Host } {
+        let index = mini_index()
+        let table = folded_table(index)
+        let wrong: str = "${table.labels.rule_text(table.rules[0].input)}.perturbed"
+        table.rules[0].outcome = table.labels.intern_rule(wrong)
+        let r = Replay.new(index, [], PLAIN_MODES, table.clone())
+        let formed: Vec<Token> = []
+        let report = ReplayReport.new()
+        let first: Vec<Token> = []
+        for text in texts_to(alphabet(index)?, 4) {
+            assert (try r.walk_text(index, text, mut formed, mut report)).is_ok()
+            if r.disagreements.is_empty() { continue }
+            first = text.clone()
+            break
+        }
+        let named = r.disagreements.clone()
+        assert !named.is_empty() && named[0].ends_with("rules say $wrong")
+        let windows = report.windows
+        r.release()
+        assert (try r.walk_text(index, first, mut formed, mut report)).is_ok()
+        assert report.windows > windows && r.disagreements == named
+        // A walk that releases before every text fails with the error of one that never does.
+        let .Err(whole) = replay_under(index, table, 4, 0) else { assert false }
+        let .Err(released) = replay_under(index, table, 4, 1) else { assert false }
+        assert released == whole
+    }
+}
+
+test "the end of a unit keeps the side memo, and a release clears it" {
+    let index = mini_index()
+    let w = Walk.new(index, [], PLAIN_MODES)
+    w.partition = 6
+    let formed: Vec<Token> = []
+    let pea = letter_named(index, "qsPea")
+    for text in [[pea, pea, SPACE].to_vec(), [pea, pea].to_vec()] { assert (try w.walk_text(index, text, mut formed)).is_ok() }
+    let side = w.side.len()
+    assert side > 0 && w.memo.len() > 0
+    w.clear_memos(false)
+    assert w.memo.len() == 0 && w.side.len() == side
+    w.release()
+    assert w.memo_windows() == 0
+}
+
+/// How many windows the `[c]` lines say the walk's memo held, a line each.
+priv fn memo_lengths(lines: [str]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for line in lines {
+        let .Some(parts) = split_once(line, " walk_memo len=") else { continue }
+        out.push(std.num.parse_u64(parts.1.split(" ")[0]) catch { std.Malformed { .. } => { assert false }, std.Overflow { .. } => { assert false } })
+    }
+    out
+}
+
+test "a walk's memos never hold more than their ceiling, and counting them moves no release" {
+    provide { std.sys.Host } {
+        let index = mini_index()
+        let table = folded_table(index)
+        let whole = agrees(index, 4, 0)
+        let half = whole.windows / 6 / 2
+        for ceiling in [1u64, 7, half, whole.windows + 4] {
+            let texts = TextSet.all(4)
+            texts.memo_windows = ceiling
+            let plain = Replay.new(index, [], PLAIN_MODES, table.clone())
+            let .Ok(report) = replayed(mut plain, index, texts) else { assert false }
+            assert report.texts == whole.texts && (plain.releases == 0) == (ceiling > whole.windows) && (report.windows == whole.windows) == (plain.releases == 0)
+            assert plain.walk.memo_windows() <= std.num.max(ceiling, 4)
+            // Each of these lines asks the system for the process's size, so only a ceiling with few releases counts them.
+            if ceiling != half { continue }
+            let counted = Replay.new(index, [], PLAIN_MODES, table.clone())
+            counted.with_cache_stats("default")
+            let .Ok(again) = replayed(mut counted, index, texts) else { assert false }
+            assert again.windows == report.windows && counted.releases == plain.releases
+            // A line for each release under the ceiling, for each unit's, and for the end.
+            let lengths = memo_lengths(counted.take_cache_stats())
+            assert lengths.len() == counted.releases + counted.units + 1
+            for length in lengths { assert length <= std.num.max(ceiling, 4) }
+        }
+        // The texts that end in one symbol keep every window in the one memo a line counts.
+        let ending = TextSet.all(4)
+        ending.last = .Some(alphabet(index)?[0])
+        ending.memo_windows = half
+        let one = Replay.new(index, [], PLAIN_MODES, table.clone())
+        one.with_cache_stats("default")
+        assert replayed(mut one, index, ending).is_ok() && one.releases > 0
+        for length in memo_lengths(one.take_cache_stats()) { assert length <= half }
+    }
+}
+
+test "a wrong rule is found by the walks narrowed to a symbol its window ends in or a letter it names" {
+    provide { std.sys.Host } {
+        let index = mini_index()
+        let table = wrong_table(index, "qsPea", 3)
+        let found: Vec<str> = []
+        for symbol in alphabet(index)? {
+            let texts = TextSet.all(3)
+            texts.last = .Some(symbol)
+            let r = Replay.new(index, [], PLAIN_MODES, table.clone())
+            if replayed(mut r, index, texts) is .Err(said) {
+                assert said.contains("rules say qsPea.wrong")
+                found.push(spell_text(index, [symbol]))
+            }
+        }
+        // The window is ·Pea's alone at the end of a text, so only the texts that end in ·Pea have it.
+        assert found == ["qsPea"]
+        let texts = TextSet.all(3)
+        texts.groups.push([known_sym(index, "qsPea")])
+        let r = Replay.new(index, [], PLAIN_MODES, table.clone())
+        let .Err(said) = replayed(mut r, index, texts) else { assert false }
+        assert said.contains("rules say qsPea.wrong")
+    }
+}
+
+test "a table built where a text's window conflicts is caught by the replay under the set" {
+    provide { std.sys.Host } {
+        let it = letters_after(["qsIt"])
+        let every = every_set_of(doubled_it(it, true))
+        let table = certified_texts(every, sets_of(every))?.table
+        let index = doubled_it(it, false)
+        for held in combinations(index) {
+            let said = replay_finding(index, held, table, 4)
+            assert if held.sets.is_empty() { said == "" } else { said.contains("E-INCOMPARABLE") }
+        }
+    }
+}
+
+/// A table for every set that lost the rows of a window a text starts with, and says nothing of it, does not fold or is caught by the replay.
+test "a window a text reaches without a row is found" {
+    provide { std.sys.Host } {
+        let index = index_of_dump(busy_dump())
+        let every = every_set_of(index)
+        let whole = enumerated_sets(every)
+        let stands = LetterCombinations.new(every).of_labels(every, whole.labels)
+        let starts: Vec<u64> = []
+        for at in 0..whole.bases.len() {
+            let base = whole.bases[at]
+            if whole.labels.text(base.left) == EDGE_LABEL && (stands[base.input.to_u64()] & stands[base.right1.to_u64()]) != 0 { starts.push(at) }
+        }
+        let found: u64 = 0
+        for pick in 0u64..6 {
+            let silent = without_base(whole, starts[pick * starts.len() / 6])
+            assert silent.rows.len() < whole.rows.len()
+            let options = Options.new(every)?
+            let folded = try fold_alone(every, EVERY_SET, mut options, move silent)
+            if folded is .Ok(done) {
+                let said = ""
+                for held in combinations(index) { if said == "" { said = replay_finding(index, held, done.table, 3) } }
+                if said == "" { continue }
+            }
+            found += 1
+        }
+        assert found == 6
+    }
+}

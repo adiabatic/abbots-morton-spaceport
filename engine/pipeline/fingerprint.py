@@ -14,15 +14,15 @@ The full font compile reads the non-Quikscript part of the font beside the runes
 
 A rune's `kern` block reaches no table, no settlement and nothing the review corpus shows, so it is in no key built from `rune_file_digest`: not the `data` component, the tables' stamp, or the string replay's and deep replay's narrowing (`rune_digests`). It reaches the run_build skip key alone, through one line per rune (`kern_lines`, `rune_kern_digest`: the records less their `why`), so a kern edit rebuilds the font and nothing else (`artifact_cycle.kern_only_rebuild`). The engine suite's input closure hashes rune files whole, kern block included (`rune_document_digest`), because a test can read any part of a file.
 
-The other data inputs have prose-insensitive digests too, chosen by `_data_digest`. A schema under engine/schema/ is hashed by `schema_file_digest`: its parsed JSON with key order kept and every `title` and `description` annotation removed from the positions where a schema sits. The spec loader's schema check (`engine/spec-rs/src/schema.rs`) lists both among the keywords it reads past without evaluating them (`IGNORED`). A property named `description` stays, because the projection removes keywords from schemas and never names from `properties`; engine/schema/script.schema.json declares one. The `$schema` and `$id` metadata stay too, because they identify the dialect and reference scope. The registry, glyph_data/script.yaml, is hashed by `loader_data_digest`, its parsed document with key order kept, which drops comments and formatting and nothing else; glyph_data/punctuation.yaml is hashed the same way less its kern lists (`glyph_file_digest`). Key order stays because no reader of these files has been shown not to depend on it, so a pure reorder still moves the digest. The files the spec loader reads, the rune files, the registry and glyph_data/punctuation.yaml, are parsed by the loader's own YAML reader (`spec_load.read_yaml`), which reads every one of them a key hashes in one process (`_read_loader_files`), so a digest is of what the loader reads. The font data is parsed as the font compile parses it (`spec_load.read_glyph_files`, `font_file_digest`), through the same crate, so a file the compile's YAML reader refuses never reads as the one a font was built from. The contact allow-list is parsed by PyYAML, which its reader uses. A file that fails to parse is hashed raw. `data_path_lines` hashes every data input this way wherever one reaches a key: the `data` component and the run_build skip key, `tables_value` and `run_build.locality_lines`. Rewording a schema hover or a comment in one of these files therefore moves none of them.
+The other data inputs have prose-insensitive digests too, chosen by `_data_digest`. A schema under engine/schema/ is hashed by `schema_file_digest`: its parsed JSON with key order kept and every `title` and `description` annotation removed from the positions where a schema sits. The spec loader's schema check (`engine/spec-blood/schema.blood`) reads past both without evaluating them (its `keyword_of` makes them `Keyword.Ignored`). A property named `description` stays, because the projection removes keywords from schemas and never names from `properties`; engine/schema/script.schema.json declares one. The `$schema` and `$id` metadata stay too, because they identify the dialect and reference scope. The registry, glyph_data/script.yaml, is hashed by `loader_data_digest`, its parsed document with key order kept, which drops comments and formatting and nothing else; glyph_data/punctuation.yaml is hashed the same way less its kern lists (`glyph_file_digest`). Key order stays because no reader of these files has been shown not to depend on it, so a pure reorder still moves the digest. The files the spec loader reads, the rune files, the registry and glyph_data/punctuation.yaml, are parsed by the loader's own YAML reader (`spec_load.read_yaml`), which reads every one of them a key hashes in one process (`_read_loader_files`), so a digest is of what the loader reads. The font data is parsed as the font compile parses it (`spec_load.read_glyph_files`, `font_file_digest`), through the same reader, so a file the compile's YAML reader refuses never reads as the one a font was built from. The contact allow-list is parsed by PyYAML, which its reader uses. A file that fails to parse is hashed raw. `data_path_lines` hashes every data input this way wherever one reaches a key: the `data` component and the run_build skip key, `tables_value` and `run_build.locality_lines`. Rewording a schema hover or a comment in one of these files therefore moves none of them.
 
-`code_file_digest` projects code files the same way. A `.py` file is hashed as its syntax tree with every docstring's text set to None, and a `.rs` file with its whole-line `//` comments removed, so rewording either moves no key built by `path_lines` or `hash_paths`. Everything the interpreter or compiler sees stays in: every identifier, every non-docstring string constant (matchers compare against error text), every annotation, default, and decorator, and every Rust code line including its trailing comment. The presence of each docstring stays too. A file that fails to parse or decode is hashed as raw bytes, as `_projected_digest` does, so the failure stays visible. Every other file type that reaches `path_lines`, such as the app's static files and the crate's manifest and lock, is hashed raw by `file_sha256`.
+`code_file_digest` projects code files the same way. A `.py` file is hashed as its syntax tree with every docstring's text set to None, and a `.rs` file with its whole-line `//` comments removed, so rewording either moves no key built by `path_lines` or `hash_paths`. Everything the interpreter or compiler sees stays in: every identifier, every non-docstring string constant (matchers compare against error text), every annotation, default, and decorator, and every Rust code line including its trailing comment. The presence of each docstring stays too. A file that fails to parse or decode is hashed as raw bytes, as `_projected_digest` does, so the failure stays visible. Every other file type that reaches `path_lines`, such as the app's static files and the crate's manifest and lock, is hashed raw by `file_sha256`. The Blood packages' sources reach the keys through `blood_build.key_lines`, which leaves out their whole-line comments in the same way and hashes their manifests and lock raw.
 
-Three closures outside this module hash code files raw. The engine suite's closure (`artifact_cycle._closure_digest`) and gate:make-test's closure (`artifact_cycle.make_test_closure_fingerprint`) do so because test fixtures and the closure tests read source text, so gate:engine-contracts and gate:make-test still run after a prose-only edit. The pyright gate's closure (`pyright_gate.closure_fingerprint`) does so because a `# pyright: ignore` comment changes pyright's result. The first two hash data inputs raw as well. The engine suite's closure hashes the schemas and the other YAML data inputs, so a schema hover or a data-file comment still re-runs the contracts tests whose closure holds the file. gate:make-test's closure hashes glyph_data/punctuation.yaml, which the Mono and Junior builds read, so a comment edit to it still runs `make test`. engine/test_fingerprint.py checks what the projection keeps and drops.
+Three closures outside this module hash code files raw. The engine suite's closure (`artifact_cycle._closure_digest`) and gate:make-test's closure (`artifact_cycle.make_test_closure_fingerprint`) do so because test fixtures and the closure tests read source text, so gate:engine-contracts and gate:make-test still run after a prose-only edit, except that gate:make-test takes the Blood packages' sources from `blood_build.key_lines`, which leaves their whole-line comments out. The pyright gate's closure (`pyright_gate.closure_fingerprint`) does so because a `# pyright: ignore` comment changes pyright's result. The first two hash data inputs raw as well. The engine suite's closure hashes the schemas and the other YAML data inputs, so a schema hover or a data-file comment still re-runs the contracts tests whose closure holds the file. gate:make-test's closure hashes glyph_data/punctuation.yaml, which the Mono and Junior builds read, so a comment edit to it still runs `make test`. engine/test_fingerprint.py checks what the projection keeps and drops.
 
 The fonts and `uv.lock`, which a version bump rewrites, have version-blind digests too, so neither moves a component or key that hashes it this way. The bump still reruns the engine suite and pyright, whose closures hash pyproject.toml raw, and gate:make-test, whose closure hashes glyph_data/metadata.yaml raw. A build writes the new version into each font's `name` table and `head.fontRevision`, and `make bump-minor` refreshes `uv.lock`, where only the project's own `[[package]]` block changes.
 
-- `font_content_digest` hashes a font table by table from the bytes the `sfnt` reader returns: the sorted table tags, then each table's length and digest, leaving out `head` and `name` (`FONT_VERSION_TABLES`). `head` holds the revision, the checksum adjustment, and the modification time, and `name` holds the version strings. A shaper reads neither to position a glyph. `head` also holds `unitsPerEm`, but an edit to `units_per_em` in glyph_data/metadata.yaml still reaches the digest through `CFF `: the font compile writes the matrix as 1/unitsPerEm (engine/build-rs/src/cff_write.rs), and engine/test_fingerprint.py checks that such fonts digest apart. Only a hand edit to `head.unitsPerEm` alone would go unseen, and nothing in the tree makes one. Every table that can affect a shaped run stays (`CFF `, `hmtx`, `GPOS`, `GSUB`, `cmap`), and so does the list of tables. A file fontTools cannot open, or whose table it cannot read, is hashed as raw bytes.
+- `font_content_digest` hashes a font table by table from the bytes the `sfnt` reader returns: the sorted table tags, then each table's length and digest, leaving out `head` and `name` (`FONT_VERSION_TABLES`). `head` holds the revision, the checksum adjustment, and the modification time, and `name` holds the version strings. A shaper reads neither to position a glyph. `head` also holds `unitsPerEm`, but an edit to `units_per_em` in glyph_data/metadata.yaml still reaches the digest through `CFF `: the font compile writes the matrix as 1/unitsPerEm (engine/build-blood/cff_write.blood), and engine/test_fingerprint.py checks that such fonts digest apart. Only a hand edit to `head.unitsPerEm` alone would go unseen, and nothing in the tree makes one. Every table that can affect a shaped run stays (`CFF `, `hmtx`, `GPOS`, `GSUB`, `cmap`), and so does the list of tables. A file fontTools cannot open, or whose table it cannot read, is hashed as raw bytes.
 - `lock_digest` (in `engine.tools.lock_digest`, a separate module because the pyright gate also hashes the lock and must not import engine.pipeline) removes the project's own block from the lock and hashes the rest, so a changed dependency pin or an added or removed package still moves it.
 """
 
@@ -40,7 +40,7 @@ import yaml
 
 from engine.pipeline import spec_load
 from engine.pipeline.font_sources import font_data_paths, registry_path
-from engine.tools import harfbuzz_source
+from engine.tools import blood_build, harfbuzz_source
 from engine.tools.lock_digest import lock_digest  # re-exported: callers read `fingerprint.lock_digest`
 
 FORMAT = "ams-inputs-fingerprint/2"
@@ -241,7 +241,13 @@ def harfbuzz_pin_line(repo_root: Path) -> str:
 def review_code_lines(repo_root: Path) -> list[str]:
     """Return the sorted lines the `review_code` component hashes: `path_lines` over `review_code_paths`, each code file projected by `code_file_digest` as every component's is, and `harfbuzz_pin_line`."""
     root = Path(repo_root)
-    return sorted([*path_lines(root, review_code_paths(root)), harfbuzz_pin_line(root)])
+    return sorted(
+        [
+            *path_lines(root, review_code_paths(root)),
+            harfbuzz_pin_line(root),
+            *blood_build.key_lines(root),
+        ]
+    )
 
 
 def review_code_value(repo_root: Path) -> str:
@@ -329,6 +335,11 @@ def digest_lines(lines: Iterable[str]) -> str:
 
 def hash_paths(repo_root: Path, paths: list[Path]) -> str:
     return digest_lines(path_lines(repo_root, paths))
+
+
+def hash_code(repo_root: Path, paths: list[Path]) -> str:
+    """`hash_paths` over code that the programs' sources are part of: while the Blood programs run, the lines that name them follow (`blood_build.key_lines`), so the value is never the one the Rust programs give."""
+    return digest_lines([*path_lines(repo_root, paths), *blood_build.key_lines(repo_root)])
 
 
 FONT_VERSION_TABLES = frozenset({"head", "name"})
@@ -587,7 +598,7 @@ def _projected_schema(schema: object) -> object:
 
 
 def schema_file_digest(path: Path) -> str:
-    """Return a schema's digest without its `title` and `description` annotations (`_projected_schema`). The spec loader's schema check reads past both without evaluating them (`IGNORED` in `engine/spec-rs/src/schema.rs`, whose tests show a schema and its projection checking alike), and engine/test_fingerprint.py holds `SCHEMA_ANNOTATIONS` to that list."""
+    """Return a schema's digest without its `title` and `description` annotations (`_projected_schema`). The spec loader's schema check reads past both without evaluating them (`keyword_of` in `engine/spec-blood/schema.blood` makes them `Keyword.Ignored`, and that file's tests show a schema and its projection checking alike), and engine/test_fingerprint.py holds `SCHEMA_ANNOTATIONS` to the keywords it ignores."""
     return _projected_digest(path, _projected_schema, json.loads)
 
 
@@ -668,7 +679,7 @@ def font_file_digest(path: Path) -> str:
 
 
 def shared_bitmaps_digest(path: Path) -> str:
-    """Return the digest of which glyph records of a glyph file share a bitmap (`spec_load.GlyphFileRead.shared_bitmaps`), whatever else the file holds. An accented letter takes its accent's adjustments from the combining mark whose bitmap the accent shares through an alias (engine/build-rs/src/assembly.rs), so writing an alias out changes the font, and no digest of the document's values can tell the two apart. A file the compile's YAML reader refuses digests to its raw bytes."""
+    """Return the digest of which glyph records of a glyph file share a bitmap (`spec_load.GlyphFileRead.shared_bitmaps`), whatever else the file holds. An accented letter takes its accent's adjustments from the combining mark whose bitmap the accent shares through an alias (engine/build-blood/assembly.blood), so writing an alias out changes the font, and no digest of the document's values can tell the two apart. A file the compile's YAML reader refuses digests to its raw bytes."""
     return _projected_digest(path, lambda shared: shared, _shared_bitmaps)
 
 
@@ -710,25 +721,25 @@ def data_value(repo_root: Path) -> str:
 
 
 def rune_digests(repo_root: Path) -> dict[str, str]:
-    """Return every rune file's `rune_file_digest`, keyed by family name (the file stem, which spec_load checks against the `rune:` field). The string replay narrows its walk on these (`engine/build-rs/src/table_gates/narrow.rs`)."""
+    """Return every rune file's `rune_file_digest`, keyed by family name (the file stem, which spec_load checks against the `rune:` field). The string replay narrows its walk on these (`engine/build-blood/gates_narrow.blood`)."""
     paths = rune_paths(Path(repo_root))
     _read_loader_files(paths)
     return {path.stem: rune_file_digest(path) for path in paths if path.is_file()}
 
 
 def table_code_paths(repo_root: Path) -> list[Path]:
-    """Return `pipeline_code_paths` without the gate-side code (`gate_side_paths`): the code half of `tables_value`. Everything that can change a table or the font stays, including the kernel crate, the spec loader and its crate, the emission, the compiler, and the gates that run inside the build. A file leaves only when it is gate-side, and engine/test_build_code_closure.py checks that the build never reaches one."""
+    """Return `pipeline_code_paths` without the gate-side code (`gate_side_paths`): the code half of `tables_value`. Everything that can change a table or the font stays, including the kernel, the spec loader, the emission, the compiler, and the gates that run inside the build. A file leaves only when it is gate-side, and engine/test_build_code_closure.py checks that the build never reaches one."""
     root = Path(repo_root)
     gate_side = gate_side_paths(root)
     return [path for path in pipeline_code_paths(root) if path not in gate_side]
 
 
 def tables_value(repo_root: Path) -> str:
-    """Return the content key over everything the decision-table fixpoint and the font compile read: `data_value` and the hash of `table_code_paths`. A serialized window enumeration carries it, and the conformance sweep stops with an error when it no longer matches. It is narrower than the Stage A record: the gate-side code (`gate_side_paths`) feeds no table, so editing it keeps the enumeration. The contact allow-list is in neither, and a rune's kern block is in no data line at all (`rune_file_digest` leaves it out): the kernel's spec dump leaves it out (`model.KERNEL_FIELD`), and only the kern stage, which runs after the tables exist, reads it: the build crate's glyph chain and kern inventory (`engine/build-rs/src/kern_stage.rs`), and `engine/pipeline/kern.py` and the kernel's kern resolution through the kern request (`kernel_io.kern_request_json`) for the review server, none of which a table key reads."""
+    """Return the content key over everything the decision-table fixpoint and the font compile read: `data_value` and the hash of `table_code_paths`. A serialized window enumeration carries it, and the conformance sweep stops with an error when it no longer matches. It is narrower than the Stage A record: the gate-side code (`gate_side_paths`) feeds no table, so editing it keeps the enumeration. The contact allow-list is in neither, and a rune's kern block is in no data line at all (`rune_file_digest` leaves it out): the kernel's spec dump leaves it out (`model.KERNEL_FIELD`), and only the kern stage, which runs after the tables exist, reads it: `ams-build`'s glyph chain and kern inventory (`engine/build-blood/kern_stage.blood`), and `engine/pipeline/kern.py` and the kernel's kern resolution through the kern request (`kernel_io.kern_request_json`) for the review server, none of which a table key reads."""
     root = Path(repo_root)
     lines = (
         f"table_data\t{data_value(root)}",
-        f"pipeline_code\t{hash_paths(root, table_code_paths(root))}",
+        f"pipeline_code\t{hash_code(root, table_code_paths(root))}",
     )
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
@@ -738,7 +749,7 @@ def stage_a(repo_root: Path) -> dict:
     root = Path(repo_root)
     values = {
         "data": data_value(root),
-        "pipeline_code": hash_paths(root, pipeline_code_paths(root)),
+        "pipeline_code": hash_code(root, pipeline_code_paths(root)),
     }
     alphabet = spec_load.alphabet_token()
     if alphabet is not None:

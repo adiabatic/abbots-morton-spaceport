@@ -1,0 +1,419 @@
+// The emission of the rune feature text and of what describes it, for the glyph chain ([`run_emission`]): the substitution half, the cursive registrations and the kern lookup, the three parts of the feature text; the behavior classes; the order the settlement rows ship in; and the plan that the read-back compares a compiled font with.
+//
+// **The request**, the `emit` of a glyph chain's request, is null for no emission, or an object of these fields:
+//
+// - `midword`: the glyphs after which a `·` is a mid-word middot and keeps its height, or null for those the glyph files of the request's `compile` give ([`midword_glyphs`]).
+// - `outputs`: `{"substitution", "cursive", "kern", "behavior_classes", "emitted_order", "plan"}`, each the path that text is written at, or null. No two outputs of the whole request are one path.
+// - `answered`: the texts the answer carries, a list of those names in that order, none of them one that `outputs` names a path for.
+// - `contexts`: whether the answer carries each table's label context.
+// - `ships`, which may be null or left out: `"every-set"` for the rules of the table of that name, which the request's `tables` then list, in place of the fold of the configurations' tables, whose request lists no such table. The other tables then give the emission their contexts alone.
+//
+// **The texts.** The rune feature text is `substitution`, a newline, `cursive`, and where a pair is kerned a newline and `kern`, which is empty otherwise ([`RuneFeatureTexts.joined`]). `behavior_classes` is `behavior_classes.json`: `{"format", "classes"}`, the sorted tokens of the shapes the substitution half and the kern lookup ask of a shaper. `emitted_order` is the shipped settlement order ([`emitted_order_tsv`]), and a context is [`emitted_context_tsv`]'s, both for the kernel's replay.
+//
+// **The answer's `emission`** is `{"refused": [exception, message]}`, or `{"gsub_rule_count", "kern_rules", "texts", "contexts"}`: how many settlement rows and kern rules there are, `{name: text}` for the texts `answered` names, and `{configuration: context}`, empty where the request asks for none.
+//
+// An emission that refuses its input names the Python exception it stands for: `KernPlanError` for the kern rules, which are planned first, and `EmitError` for the rest.
+//
+// **The plan** is one line of JSON, `{"format", "classes", "gsub", "cursive", "kern"}`. It and its `gsub` have their fields in the order given here, a mapping keyed by glyph or by stylistic set is in key order, and every set of glyphs is a sorted list.
+//
+// - `classes`: each set of glyphs that a slot of a settlement row names, in the order the rows first name them. A row names a class by its place here.
+// - `gsub`: `rule_count`, the settlement rows; `marker_glyphs`, `{marker copy: rune}`; `locked_glyphs`, `{lock output: lock input}`; `named_glyphs`, a set; `ss10_input`, `{cmap glyph: ss10 copy}`; `formation_guarded_rows`, `[[sequence], [lookahead set, …], ligature or null]` in the order they ship; `formation_plain`, `[[components], ligature]` in that order; `marker_lines`, `{set: {glyph: marker copy}}`; `settle_rules`, the rows in the order they ship, each `[input, backtrack class or null, [lookahead class, …], outcome, [[configuration, rule index], …]]`, its lookahead nearest first and its last list the table rules it folds; `namer_dot_stage`, `[dot, lowered dot, followers]` or null; `namer_midword`, a set; `calt_stages`, the names of the lookups of `calt` in order; and `cosmetic_lines`, `{set: {glyph: copy}}`.
+// - `cursive`: `[[y, [[glyph, entry, exit], …]], …]`, the heights ascending, `y` in pixels and each anchor `[x, y]` in font units or null.
+// - `kern`: `[[lead class, [glyph, …], follow class, [glyph, …], value], …]` in the order of the kern lookup's rules, the value in font units.
+namespace ams_build
+
+/// The texts of the emission, in the order a request lists them.
+pub const EMITTED_TEXTS: [str; 6] = ["substitution", "cursive", "kern", "behavior_classes", "emitted_order", "plan"]
+priv const SUBSTITUTION_TEXT: u64 = 0
+priv const CURSIVE_TEXT: u64 = 1
+priv const KERN_TEXT: u64 = 2
+priv const BEHAVIOR_TEXT: u64 = 3
+priv const ORDER_TEXT: u64 = 4
+priv const PLAN_TEXT: u64 = 5
+
+pub const EMIT_PLAN_FORMAT: str = "ams-emit-plan/1"
+
+/// A request's `emit`.
+pub struct EmitRequest {
+    /// The mid-word glyphs, or None for the ones the compile's glyph files give.
+    pub midword: Option<Vec<str>>,
+    /// Where each of [`EMITTED_TEXTS`] is written, or None for one that is not.
+    pub outputs: Vec<Option<str>>,
+    /// The texts the answer carries.
+    pub answered: Vec<str>,
+    pub contexts: bool,
+    /// Whether the table `every-set` ships.
+    pub every_set: bool,
+}
+
+/// Reads a request's `emit`, or None for null. `taken` holds the chain's own outputs, whose paths no text of the emission may name.
+pub fn read_emit_request(doc: ams_kernel.Json, node: u32, taken: [(str, Option<str>)]) -> Option<EmitRequest> fails { BuildError } {
+    if doc.kind(node) == .Null { return .None }
+    let fields: Vec<str> = ["midword", "outputs", "answered", "contexts"]
+    let ships: Option<u32> = if doc.kind(node) == .Object { doc.field(node, "ships") } else { .None }
+    if ships.is_some() { fields.push("ships") }
+    check_fields(doc, node, "emit", fields)?
+    let midword = read_midword(doc, request_field(doc, node, "midword"))?
+    let outputs = read_emit_outputs(doc, request_field(doc, node, "outputs"), taken)?
+    let answered = read_emit_answered(doc, request_field(doc, node, "answered"), outputs)?
+    let contexts = request_field(doc, node, "contexts")
+    if doc.kind(contexts) != .True && doc.kind(contexts) != .False { fail build_failure("emit.contexts is ${ams_sweep.shape_of(doc, contexts)}, not a boolean") }
+    let every_set = false
+    if ships is .Some(held) && doc.kind(held) != .Null {
+        every_set = ams_sweep.is_the_text(doc, held, ams_kernel.EVERY_SET)
+        if !every_set { fail build_failure("emit.ships is ${ams_sweep.json_value_text_of_build(doc, held)}, where it is ${ams_kernel.debug_str(ams_kernel.EVERY_SET)} for the table of that name or null for the fold of the configurations' tables") }
+    }
+    .Some(EmitRequest { midword, outputs, answered, contexts: doc.kind(contexts) == .True, every_set })
+}
+
+priv fn read_midword(doc: ams_kernel.Json, node: u32) -> Option<Vec<str>> fails { BuildError } {
+    if doc.kind(node) == .Null { return .None }
+    check_items(doc, node, "emit.midword")?
+    let out: Vec<str> = []
+    for at in 0..doc.len(node) {
+        let glyph = request_name(doc, doc.item(node, at), "emit.midword[$at]")?
+        if !admissible_label(glyph) { fail build_failure("emit.midword[$at] is ${ams_kernel.debug_str(glyph)}, which is no glyph name: a glyph name is printable ASCII with no space, quotation mark or backslash") }
+        out.push(glyph)
+    }
+    .Some(out)
+}
+
+priv fn read_emit_outputs(doc: ams_kernel.Json, node: u32, taken: [(str, Option<str>)]) -> Vec<Option<str>> fails { BuildError } {
+    check_fields(doc, node, "emit.outputs", EMITTED_TEXTS)?
+    let named: Vec<(str, str)> = []
+    for output in taken { if output.1 is .Some(path) { named.push(("outputs.${output.0}", path.clone())) } }
+    let out: Vec<Option<str>> = []
+    for field in EMITTED_TEXTS {
+        let path = request_opt_name(doc, request_field(doc, node, field), "emit.outputs.$field")?
+        if path is .Some(held) {
+            for earlier in named { if earlier.1 == held { fail build_failure("emit.outputs.$field names the path ${earlier.0} names, $held") } }
+            named.push(("emit.outputs.$field", held.clone()))
+        }
+        out.push(path)
+    }
+    out
+}
+
+priv fn read_emit_answered(doc: ams_kernel.Json, node: u32, outputs: [Option<str>]) -> Vec<str> fails { BuildError } {
+    let answered = request_texts(doc, node, "emit.answered")?
+    let next: u64 = 0
+    for at in 0..answered.len() {
+        let text: view str = answered[at]
+        while next < EMITTED_TEXTS.len() && EMITTED_TEXTS[next] != text { next += 1 }
+        if next == EMITTED_TEXTS.len() {
+            fail build_failure("emit.answered[$at] is ${ams_kernel.debug_str(text)}, where emit.answered lists ${ams_kernel.debug_strs(EMITTED_TEXTS)} in that order, each at most once")
+        }
+        if outputs[next].is_some() { fail build_failure("emit.answered[$at] asks for $text in the answer, and emit.outputs.$text names a path for it") }
+        next += 1
+    }
+    answered
+}
+
+pub struct Emitted {
+    /// The files to write, each with its path.
+    pub files: Vec<(str, str)>,
+    /// The answered texts, each with its name.
+    pub answered: Vec<(str, str)>,
+    /// Each table's name with its label context, where the request asks for them.
+    pub contexts: Vec<(str, str)>,
+    pub gsub_rule_count: u64,
+    pub kern_rules: u64,
+    /// The feature text's parts, where a compile in the same process reads them.
+    pub rune: Option<RuneFeatureTexts>,
+    /// Whether the rules that went out are the table `every-set`'s.
+    pub ships_every_set: bool,
+}
+
+/// What an emission comes to. A refusal is the Python exception it stands for and its message.
+pub enum Emission {
+    Refused(str, str),
+    Emitted(Emitted),
+}
+
+/// Emits the texts a request asks for, or refuses. `tables` are the request's, and `keep_rune` keeps the feature text's parts for a compile.
+pub fn run_emission(index: ams_kernel.Index, pool: ams_kernel.Interner, mut labels: Labels, request: EmitRequest, tables: [GsubTable], minted: Minted, sides: KernSides, midword: [str], keep_rune: bool) -> Emission fails { BuildError } {
+    let kern = kern_plan(sides, kern_ends(pool, minted.cells)) catch { BuildError { message } => { return .Refused("KernPlanError", message.clone()) } }
+    let shipped = tables
+    if request.every_set {
+        let place = tables.len()
+        for at in 0..tables.len() { if place == tables.len() && tables[at].config == ams_kernel.EVERY_SET { place = at } }
+        if place == tables.len() { fail build_failure("emit.ships names the table ${ams_kernel.EVERY_SET}, and the request's tables list none") }
+        shipped = tables[place..place + 1]
+    }
+    let markers = Markers.new(index)
+    let gsub = emit_gsub(index, pool, mut labels, shipped, request.every_set, minted, midword, markers) catch {
+        EmitRefusal { message } => { return .Refused("EmitError", message.clone()) },
+        BuildError { message } => fail build_failure(message),
+    }
+    let classes = behavior_classes(labels, gsub.plan, gsub.fold) catch { EmitRefusal { message } => { return .Refused("EmitError", message.clone()) } }
+    if !kern.is_empty() {
+        for token in KERN_BEHAVIOR_CLASSES { classes.push(token.clone()) }
+        classes = sorted_set(classes)
+    }
+    let handed: Vec<bool> = []
+    for at in 0..EMITTED_TEXTS.len() { handed.push(request.outputs[at].is_some() || has_text(request.answered, EMITTED_TEXTS[at])) }
+    let heights: Vec<CursHeight> = []
+    if handed[CURSIVE_TEXT] || handed[PLAN_TEXT] || keep_rune {
+        heights = cursive_registrations(index, pool, minted) catch { BuildError { message } => { return .Refused("EmitError", message.clone()) } }
+    }
+    let texts: Vec<str> = []
+    let substitution = std.mem.take(mut gsub.plan.fea)
+    for at in 0..EMITTED_TEXTS.len() {
+        if !handed[at] && !(keep_rune && at <= KERN_TEXT) {
+            texts.push("")
+            continue
+        }
+        texts.push(match at {
+            SUBSTITUTION_TEXT => std.mem.take(mut substitution),
+            CURSIVE_TEXT => emit_curs(pool, heights),
+            KERN_TEXT => emit_kern(kern),
+            BEHAVIOR_TEXT => behavior_text(classes),
+            ORDER_TEXT => emitted_order_tsv(labels, gsub.fold, shipped),
+            _ => plan_text(pool, labels, gsub, shipped, heights, kern),
+        })
+    }
+    let contexts: Vec<(str, str)> = []
+    if request.contexts { for table in tables { contexts.push((table.config.clone(), emitted_context_tsv(markers, table.config, table.shipping))) } }
+    let out = Emitted { files: [], answered: [], contexts, gsub_rule_count: gsub.fold.order.len(), kern_rules: kern.len(), rune: .None, ships_every_set: shipped.len() == 1 && shipped[0].config == ams_kernel.EVERY_SET }
+    let rune = RuneFeatureTexts { substitution: "", cursive: "", kern: "" }
+    for at in 0..texts.len() {
+        let text = std.mem.take(mut texts[at])
+        if keep_rune && at <= KERN_TEXT {
+            let part = if handed[at] { text.clone() } else { std.mem.take(mut text) }
+            match at {
+                SUBSTITUTION_TEXT => { rune.substitution = part },
+                CURSIVE_TEXT => { rune.cursive = part },
+                _ => { rune.kern = part },
+            }
+        }
+        if !handed[at] { continue }
+        if request.outputs[at] is .Some(path) { out.files.push((path.clone(), text)) } else { out.answered.push((EMITTED_TEXTS[at].clone(), text)) }
+    }
+    if keep_rune { out.rune = .Some(rune) }
+    .Emitted(out)
+}
+
+/// The text of the behavior classes' file.
+pub fn behavior_text(classes: [str]) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.dumps_form(true, .Some(2)))
+    pen.begin_map()
+    pen.key("format")
+    pen.text(BEHAVIOR_CLASSES_FORMAT)
+    pen.key("classes")
+    pen.texts(classes)
+    pen.end_map()
+    let out = pen.take()
+    out.push("\n")
+    out
+}
+
+/// Writes a mapping of texts to texts in key order.
+priv fn pen_pairs(mut pen: ams_sweep.JsonPen, pairs: [(str, str)]) {
+    let sorted = pairs.to_vec()
+    sorted.sort()
+    pen.begin_map()
+    for pair in sorted {
+        pen.key(pair.0)
+        pen.text(pair.1)
+    }
+    pen.end_map()
+}
+
+/// Writes an anchor as its two coordinates, or null.
+priv fn pen_anchor(mut pen: ams_sweep.JsonPen, anchor: Option<(i64, i64)>) {
+    let .Some(at) = anchor else {
+        pen.null()
+        return
+    }
+    pen.begin_list()
+    pen.int(at.0)
+    pen.int(at.1)
+    pen.end_list()
+}
+
+/// The set of some labels as a list in name order.
+priv fn label_set(labels: Labels, members: [u32]) -> Vec<u32> {
+    let sorted = members.to_vec()
+    sorted.sort_by() { a, b => labels.name(a).cmp(labels.name(b)) }
+    let out: Vec<u32> = Vec.with_capacity(sorted.len())
+    for id in sorted { if out.is_empty() || out[out.len() - 1] != id { out.push(id) } }
+    out
+}
+
+/// The plan's text.
+pub fn plan_text(pool: ams_kernel.Interner, labels: Labels, gsub: GsubEmission, tables: [GsubTable], heights: [CursHeight], kern: [KernPlanRule]) -> str {
+    let plan: view GsubPlan = gsub.plan
+    let fold: view GsubFold = gsub.fold
+    // The classes stand ahead of the rows that name them. Each row's five slots name a class or none.
+    let classes = LabelLists.new()
+    let named: Vec<u32> = Vec.with_capacity(fold.order.len() * RULE_SLOTS)
+    for row in fold.order {
+        for slot in 0..RULE_SLOTS {
+            let members = fold.rows.slot(row.to_u64(), slot)
+            named.push(if members.is_empty() { NO_ENTRY } else { classes.place(label_set(labels, members)) })
+        }
+    }
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    let size: u64 = 0x4_0000 + fold.order.len() * 96
+    for class in 0..classes.len() { for id in classes.list(class.to_u32()) { size += labels.name(id).len() + 3 } }
+    pen.out.reserve(size)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(EMIT_PLAN_FORMAT)
+    pen.key("classes")
+    pen.begin_list()
+    for class in 0..classes.len() {
+        pen.begin_list()
+        for id in classes.list(class.to_u32()) { pen.text(labels.name(id)) }
+        pen.end_list()
+    }
+    pen.end_list()
+    pen.key("gsub")
+    pen.begin_map()
+    pen_plan_start(mut pen, plan, fold.order.len())
+    pen.key("settle_rules")
+    pen.begin_list()
+    for number in 0..fold.order.len() {
+        let row = fold.order[number]
+        let head = fold.rows.rule(row.to_u64())
+        pen.begin_list()
+        pen.text(labels.name(head.input))
+        let backtrack = named[number * RULE_SLOTS]
+        if backtrack == NO_ENTRY { pen.null() } else { pen.count(backtrack.to_u64()) }
+        pen.begin_list()
+        for slot in 1..RULE_SLOTS {
+            let class = named[number * RULE_SLOTS + slot]
+            if class != NO_ENTRY { pen.count(class.to_u64()) }
+        }
+        pen.end_list()
+        pen.text(labels.name(head.outcome))
+        pen.begin_list()
+        let source = fold.first[row]
+        while source != NO_SOURCE {
+            let held = fold.sources[source]
+            pen.begin_list()
+            pen.text(tables[held.table].config)
+            pen.count(held.rule.to_u64())
+            pen.end_list()
+            source = held.next
+        }
+        pen.end_list()
+        pen.end_list()
+    }
+    pen.end_list()
+    pen_plan_end(mut pen, plan)
+    pen.end_map()
+    pen.key("cursive")
+    pen.begin_list()
+    for height in heights {
+        pen.begin_list()
+        pen.int(height.y)
+        pen.begin_list()
+        for glyph in height.glyphs {
+            pen.begin_list()
+            pen.text(pool.resolve(glyph.name))
+            pen_anchor(mut pen, glyph.entry)
+            pen_anchor(mut pen, glyph.exit)
+            pen.end_list()
+        }
+        pen.end_list()
+        pen.end_list()
+    }
+    pen.end_list()
+    pen.key("kern")
+    pen.begin_list()
+    for rule in kern {
+        pen.begin_list()
+        pen.text(rule.lead_class)
+        pen.texts(rule.lead)
+        pen.text(rule.follow_class)
+        pen.texts(rule.follow)
+        pen.int(rule.value)
+        pen.end_list()
+    }
+    pen.end_list()
+    pen.end_map()
+    let out = pen.take()
+    out.push("\n")
+    out
+}
+
+/// Writes the members of the plan's `gsub` ahead of the settlement rows.
+priv fn pen_plan_start(mut pen: ams_sweep.JsonPen, plan: GsubPlan, rules: u64) {
+    pen.key("rule_count")
+    pen.count(rules)
+    pen.key("marker_glyphs")
+    pen_pairs(mut pen, plan.markers.glyphs)
+    let locked: Vec<(str, str)> = []
+    for name in plan.lock_inputs { locked.push((locked_name(name), name.clone())) }
+    pen.key("locked_glyphs")
+    pen_pairs(mut pen, locked)
+    pen.key("named_glyphs")
+    pen.texts(plan.named_glyphs)
+    pen.key("ss10_input")
+    pen_pairs(mut pen, plan.ss10_input)
+    pen.key("formation_guarded_rows")
+    pen.begin_list()
+    for row in plan.formation.rows {
+        pen.begin_list()
+        pen.texts(row.sequence)
+        pen.begin_list()
+        for slot in row.lookahead { pen.texts(slot) }
+        pen.end_list()
+        pen.opt_text(row.ligature)
+        pen.end_list()
+    }
+    pen.end_list()
+    pen.key("formation_plain")
+    pen.begin_list()
+    for pair in plan.formation.pairs {
+        pen.begin_list()
+        pen.texts(pair.0)
+        pen.text(pair.1)
+        pen.end_list()
+    }
+    pen.end_list()
+    let sets: Vec<(str, u64)> = []
+    for at in 0..plan.markers.sets.len() { sets.push((plan.markers.sets[at].set.clone(), at)) }
+    sets.sort()
+    pen.key("marker_lines")
+    pen.begin_map()
+    for set in sets {
+        pen.key(set.0)
+        pen_pairs(mut pen, plan.markers.sets[set.1].pairs)
+    }
+    pen.end_map()
+}
+
+/// Writes the members of the plan's `gsub` after the settlement rows.
+priv fn pen_plan_end(mut pen: ams_sweep.JsonPen, plan: GsubPlan) {
+    pen.key("namer_dot_stage")
+    if plan.namer_followers.is_empty() {
+        pen.null()
+    } else {
+        pen.begin_list()
+        pen.text(NAMER_DOT_GLYPH)
+        pen.text(LOWERED_DOT_GLYPH)
+        pen.texts(plan.namer_followers)
+        pen.end_list()
+    }
+    pen.key("namer_midword")
+    pen.texts(plan.namer_midword)
+    pen.key("calt_stages")
+    pen.texts(plan.calt_stages)
+    pen.key("cosmetic_lines")
+    pen.begin_map()
+    for set in plan.cosmetic {
+        pen.key(set.0)
+        pen_pairs(mut pen, set.1)
+    }
+    pen.end_map()
+}
+
+/// Writes the answer's `emission` where the emission refused: the exception it stands for and its message.
+pub fn pen_refused_emission(mut pen: ams_sweep.JsonPen, error: str, message: str) {
+    pen.begin_map()
+    pen.key("refused")
+    pen.texts([error.clone(), message.clone()])
+    pen.end_map()
+}

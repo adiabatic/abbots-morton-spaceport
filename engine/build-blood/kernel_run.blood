@@ -1,0 +1,876 @@
+// One process of the kernel ([`execute_kernel`]), and the one a table build runs, `ams-kernel build-tables` ([`run_tables_kernel`]): started under its relink lock, the spec dump and every prior part fed to it through pipes it inherits, each configuration's window payload taken from a pipe as it writes it, its standard output and error drained, its exit waited for, its peaks read and its answer held to what was asked.
+//
+// **The pipes.** Each input is a pipe whose read end the kernel opens as `/dev/fd/<number>`; each payload is a pipe whose write end the kernel opens so. Nothing goes through the disk. This process closes its copies of the kernel's ends right after the start, so a feeder meets a broken pipe when the kernel exits early, and a payload ends when it exits. A feeder whose pipe breaks ends quietly, since the kernel's exit says why; after an exit of 0 a broken pipe fails the run, since some of that input had not gone into the pipe when the kernel closed it. An input that fits in what the pipe holds is written whole whether or not the kernel reads it, so what the kernel did with its inputs is for its answer to show.
+//
+// **The work.** Each payload has a worker of its own, since packing it is most of a build's work outside the kernel. The inputs, of which there may be hundreds, are shared among a few workers, and each writes whichever of its pipes has room, so that no input waits for another. The kernel reads the parts of one table side by side.
+//
+// **The waits.** The calling task waits for all of it at once: for the kernel's two streams and its exit, and for what the workers tell. Every wait for the kernel, for its pipes and for the relink lock has a limit ([`RunLimits`]). What the system does for the run itself has none: a read of a regular file, which every table file and the relink lock must be, and the start of the kernel's process, which holds up no stop. The kernel has `RunLimits.kernel` to exit, and `RunLimits.grace` once it has closed its standard output and error. Past either it is killed. Once it has exited its pipes have the grace to end, since another process may hold them open, and then every worker that still waits on one is woken and gives up. A killed kernel that does not exit within the grace, or a worker that does not end once woken, ends this process with a message ([`RunWatch.abandon`]): nothing else would return.
+//
+// **What ends it early.** A stop signal kills the kernel and wakes every worker. A payload's worker or a feeder that fails, by a full disk or a payload that is not one, kills the kernel, since the build is lost and the kernel holds gigabytes. The kill waits a moment ([`SETTLES_NS`]), since a kernel that is ending by itself fails its readers too, and its own exit says more.
+//
+// **Which failure is told.** A stop, before anything else. Then a wait for the kernel or a reap of it that failed, by its cause, after which no signal is sent to its pid. Then an exit of the kernel's own that is not 0, with its standard error, and beside it the first reader or feeder that failed, which may be its cause or its effect. Then what the kernel was killed for, with what it had written on standard error. After a clean exit: a feeder that failed, an input whose pipe broke, a reader that failed, a line on standard error that is no `[t]` line, and an answer that is not what was asked. A verb that checks something may answer with a finding, by an exit status of its own ([`KERNEL_FOUND`]): such an exit is no failure, unless the run killed the kernel or something else failed, since what the kernel found is then of an input cut short.
+namespace ams_build
+
+/// The status the kernel's checks of finished tables exit with when they ran and found the tables wrong.
+pub const KERNEL_FOUND: i32 = 3
+/// How often a held relink lock is asked for again.
+priv const RELINK_POLL_MS: i64 = 20
+/// How long two ends that may have one cause are given to be told apart: a kernel's own exit from a reader's failure before the kernel is killed for it, and a stop signal, which a terminal sends the whole process group, from a kernel that ended by it.
+priv const SETTLES_NS: u64 = 100_000_000
+/// How often the kernel's exit is asked for where no descriptor tells of it.
+priv const EXIT_POLL_NS: u64 = 10_000_000
+/// What a run says that ends its process since a killed kernel stays, and since a worker does.
+priv const UNKILLED: str = "the kernel does not end though it was killed"
+priv const UNENDED: str = "a thread of the run does not end"
+/// How many workers share the inputs.
+priv const FEED_WORKERS: u64 = 8
+/// How many bytes of inputs call for one more worker. One worker feeds any number of inputs as their pipes take them, and a thread for each small one would take more memory than the input.
+priv const FEED_SHARE: u64 = 4_194_304
+/// How many pieces of one input a worker writes before it looks at its other pipes.
+priv const FEED_ROUNDS: u64 = 4
+
+/// An input the kernel reads through a pipe. A descriptor is closed once it is fed.
+pub enum KernelInput {
+    Bytes { bytes: Vec<u8> },
+    /// What a gzip file unpacks to, all of it.
+    Whole { fd: i32 },
+    /// The rows of part `number` of a windows head, the lines before them checked and left out.
+    Part { fd: i32, head: Head, number: u64 },
+}
+
+/// One input with the pipe it goes into: this process's end, which never blocks. `label` names it in a message.
+pub struct KernelFeed {
+    pub label: str,
+    pub input: KernelInput,
+    pub sink: i32,
+}
+
+/// A process of the kernel, ready to start.
+pub struct KernelChild {
+    pub verb: str,
+    pub kernel: str,
+    pub relink_lock: str,
+    /// The SHA-256 the binary must have, where something names one.
+    pub binary: Option<str>,
+    pub arguments: Vec<str>,
+    /// Whether the kernel gives the memory it frees back to the system.
+    pub allocator: bool,
+    /// The read end of its standard input's pipe, or -1 for an empty input.
+    pub stdin: i32,
+    /// Its ends of the pipes its arguments name.
+    pub theirs: Vec<i32>,
+    /// What is written into each pipe it reads, its standard input among them.
+    pub feeds: Vec<KernelFeed>,
+    pub limits: RunLimits,
+    /// Whether an exit with the status [`KERNEL_FOUND`] is an answer.
+    pub finds: bool,
+    /// The files that are deleted once the binary is checked and its lock held, just before the start. One that cannot be deleted starts nothing.
+    pub withdrawn: Vec<str>,
+}
+
+/// The payloads a child writes into pipes: each one's configuration, this process's end of its pipe, and the route that takes it. With no routes every payload's head line is kept and the rest dropped.
+pub struct KernelPayloads {
+    pub configs: Vec<str>,
+    pub sources: Vec<i32>,
+    pub routes: Vec<WindowRoute>,
+    pub counts: OutputCounts,
+}
+
+pub fn KernelPayloads.none() -> KernelPayloads { KernelPayloads { configs: [], sources: [], routes: [], counts: OutputCounts.none() } }
+
+/// How a child ended that nothing went wrong with.
+pub struct KernelEnded {
+    /// Whether it exited with the status [`KERNEL_FOUND`], where that is an answer. `errors` is then what it found.
+    pub found: bool,
+    pub stdout: Vec<u8>,
+    /// Its standard error, trimmed.
+    pub errors: str,
+    /// Each payload that was taken. Every one is after a clean exit.
+    pub taken: Vec<Option<Taken>>,
+    pub resident: u64,
+    pub footprint: Option<u64>,
+}
+
+/// What a worker tells the calling task.
+priv enum KernelEvent {
+    /// The payload of the configuration at this place.
+    Taken { place: u64, taken: Result<Taken, str> },
+    /// The input this names, and whether all of it went into the pipe.
+    Fed { label: str, whole: Result<bool, str> },
+}
+
+/// One payload on its way to the worker that takes it, and back.
+priv struct PayloadJob {
+    source: i32,
+    route: Option<WindowRoute>,
+}
+
+/// One input as its worker feeds it.
+priv struct Feeding {
+    label: str,
+    sink: i32,
+    /// The file, or -1 for bytes that are here already.
+    fd: i32,
+    head: Option<Head>,
+    number: u64,
+    /// The lines before a part's rows are still to be read.
+    headed: bool,
+    bytes: Vec<u8>,
+    from: u64,
+    reader: GzipPartReader,
+}
+
+/// What the calling task shares with the workers.
+priv struct CrewState {
+    jobs: Vec<PayloadJob>,
+    /// Each feeding worker's inputs.
+    feeds: Vec<Vec<KernelFeed>>,
+    events: Vec<KernelEvent>,
+}
+
+/// The workers of one run.
+priv struct KernelCrew {
+    state: Mutex<CrewState>,
+    /// The write end of the pipe that says there are events.
+    bell: i32,
+    /// The read end of the run's wake.
+    wake: i32,
+    payloads: u64,
+    counts: OutputCounts,
+}
+
+/// Why the run killed the kernel.
+priv enum KilledFor {
+    /// Something of the run's own failed.
+    Lost { message: str },
+    /// It ran past its limit.
+    Late { waited: str },
+}
+
+/// The kinds of failure a run gathers, in the order they are told.
+priv const FAILED_STREAM: u64 = 0
+priv const FAILED_FEED: u64 = 1
+priv const FAILED_TAKER: u64 = 2
+
+/// What the wait for the kernel gathered.
+priv struct Gathered {
+    exited: Option<(i32, u64, Option<u64>)>,
+    stdout: std.bytes.Bytes,
+    stderr: std.bytes.Bytes,
+    taken: Vec<Option<Taken>>,
+    killed: Option<KilledFor>,
+    /// The first failure of each kind.
+    failures: Vec<Option<str>>,
+    broken: Vec<str>,
+}
+
+priv fn Gathered.fail_of(mut gathered: Gathered, kind: u64, message: str) { if gathered.failures[kind].is_none() { gathered.failures[kind] = .Some(message.clone()) } }
+
+priv fn Gathered.first_failure(gathered: Gathered) -> Option<str> {
+    for failure in gathered.failures { if failure is .Some(message) { return .Some(message.clone()) } }
+    .None
+}
+
+/// Waits for the relink lock at `path`, shared, as long as `limit` allows. Anything there but a regular file is refused before each try, since opening a pipe to write it waits for a reader.
+pub fn relink_shared(path: str, limit: u64, watch: RunWatch) -> ams_sweep.HeldLock needs { ams_sweep.Posix, std.sys.Fs, std.sys.Clock } fails { RunFailure } {
+    let deadline = deadline_after(limit)
+    loop {
+        let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+        if found is .Ok(stat) && stat.kind != .File { fail run_failure("$path: not a regular file") }
+        let tried = ams_sweep.try_shared_lock(path) catch { ams_sweep.SweepError { message } => fail run_failure(message) }
+        if move tried is .Some(held) { return held }
+        watch.check()?
+        if left_until(deadline) == 0 { fail run_failure("a build of the kernel has held $path for ${seconds_text(limit)} seconds") }
+        std.sys.Clock.sleep(std.time.millis(RELINK_POLL_MS))
+    }
+}
+
+priv fn no_kernel(kernel: str) -> RunFailure { run_failure("no kernel binary at $kernel — run `make kernel-build` first, or let the caller's cargo_build() build it") }
+
+/// Holds the binary at `kernel` to the SHA-256 the build's key names. The caller holds the relink lock.
+pub fn check_kernel_binary(kernel: str, binary: str) needs { ams_sweep.Posix, std.sys.Fs } fails { RunFailure } {
+    let found = parts_file_sha256(kernel) catch { PartsError { fault, message } => fail (if fault == .Missing { no_kernel(kernel) } else { run_failure(message) }) }
+    if found != binary { fail run_failure("$kernel hashes to $found, where the build's key names the binary $binary: it was built again since the key was taken") }
+}
+
+/// Makes a feed out of an input that its worker can take up.
+priv fn start_feeding(move feed: KernelFeed) -> Feeding {
+    let KernelFeed { label, input, sink } = feed
+    match move input {
+        .Bytes { bytes } => Feeding { label, sink, fd: -1, head: .None, number: 0, headed: false, bytes, from: 0, reader: GzipPartReader.new(-1) },
+        .Whole { fd } => Feeding { label, sink, fd, head: .None, number: 0, headed: false, bytes: [], from: 0, reader: GzipPartReader.handing(fd, PIPE_PIECE) },
+        .Part { fd, head, number } => Feeding { label, sink, fd, head: .Some(head), number, headed: true, bytes: [], from: 0, reader: GzipPartReader.handing(fd, PIPE_PIECE) },
+    }
+}
+
+/// Writes what the pipe takes now. True once all of the input has gone in, false once the pipe is broken, and None where there is more to write.
+priv fn Feeding.advance(mut feeding: Feeding) -> Option<bool> needs { ams_sweep.Posix } fails { BuildError } {
+    if feeding.headed {
+        if feeding.head is .Some(head) { strip_header(mut feeding.reader, head, feeding.number) catch { PartsError { message, .. } => fail build_failure(message) } }
+        feeding.headed = false
+    }
+    for _ in 0..FEED_ROUNDS {
+        let more = if feeding.fd < 0 { feeding.from < feeding.bytes.len() } else { feeding.reader.fill()? }
+        if !more { return .Some(true) }
+        let wrote = if feeding.fd < 0 {
+            try write_ready(feeding.sink, feeding.bytes.view_range(feeding.from, std.num.min(feeding.bytes.len(), feeding.from + PIPE_PIECE)))
+        } else {
+            let held = feeding.reader.held()
+            try write_ready(feeding.sink, held[0..std.num.min(held.len(), PIPE_PIECE)])
+        }
+        match wrote {
+            .Ok(count) => {
+                if count == 0 { return .None }
+                if feeding.fd < 0 { feeding.from += count } else { feeding.reader.consume(count) }
+            },
+            .Err(error) => {
+                if error.code == std.os.EPIPE { return .Some(false) }
+                fail build_failure(ams_sweep.errno_text(error))
+            },
+        }
+    }
+    .None
+}
+
+/// Hands an event to the calling task.
+priv fn KernelCrew.tell(crew: KernelCrew, move event: KernelEvent) needs { ams_sweep.Posix } {
+    let held: Option<KernelEvent> = .Some(move event)
+    crew.state.with { mut state => if std.mem.replace(mut held, .None) is .Some(told) { state.events.push(move told) } }
+    let _ = try ams_sweep.Posix.write(crew.bell, b"e")
+}
+
+/// Takes one payload. The pipe closes before the outcome is told, so a kernel still writing it meets a broken pipe.
+priv fn KernelCrew.take_payload(crew: KernelCrew, place: u64) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Poll, std.sys.Clock } {
+    let job = crew.state.with { mut state => std.mem.replace(mut state.jobs[place], PayloadJob { source: -1, route: .None }) }
+    let PayloadJob { source, route } = job
+    let payload = PipeSource.new(source, crew.wake)
+    let taken: Result<Taken, str> = .Err("")
+    let back: Option<WindowRoute> = .None
+    match move route {
+        .Some(held) => {
+            let mine = held
+            let tried = try take_windows(mut payload, mut mine, crew.counts)
+            taken = match move tried {
+                .Ok(done) => .Ok(done),
+                .Err(error) => .Err(error.message.clone()),
+            }
+            back = .Some(move mine)
+        },
+        .None => {
+            let tried = try take_head_line(mut payload)
+            taken = match move tried {
+                .Ok(done) => .Ok(done),
+                .Err(error) => .Err(error.message.clone()),
+            }
+        },
+    }
+    payload.close()
+    crew.state.with { mut state => state.jobs[place].route = std.mem.replace(mut back, .None) }
+    crew.tell(.Taken { place, taken })
+}
+
+/// Reads a payload whose rows are not kept: its head line, and how many bytes it held.
+priv fn take_head_line(mut payload: PipeSource) -> Taken needs { ams_sweep.Posix, std.sys.Poll, std.sys.Clock } fails { BuildError } {
+    let head = std.bytes.Bytes.new()
+    let received: u64 = 0
+    let ended = false
+    while payload.fill()? {
+        let held = payload.held()
+        let count = held.len()
+        if !ended {
+            let line = std.bytes.find_byte(held, 0, count, '\n')
+            ended = line < count
+            head.push_bytes(held[0..if ended { line + 1 } else { count }])
+        }
+        received += count
+        payload.consume(count)
+    }
+    Taken { head: head.view_of().to_vec(), received }
+}
+
+/// Feeds the inputs of one worker until each is in, broken or failed.
+priv fn KernelCrew.feed_inputs(crew: KernelCrew, worker: u64) needs { ams_sweep.Posix, std.sys.Poll, std.sys.Clock } {
+    let mine = crew.state.with { mut state => std.mem.replace(mut state.feeds[worker], []) }
+    let feedings: Vec<Feeding> = []
+    for feed in move mine { feedings.push(start_feeding(move feed)) }
+    let left = feedings.len()
+    let refusal: Option<str> = .None
+    let opened = try ReadyQueue.open(crew.wake)
+    match move opened {
+        .Err(error) => refusal = .Some(error.message.clone()),
+        .Ok(queue) => {
+            for number in 0..feedings.len() {
+                let added = try queue.add(feedings[number].sink, number, true)
+                if added is .Err(error) && refusal.is_none() { refusal = .Some(error.message.clone()) }
+            }
+            while left > 0 && refusal.is_none() {
+                let waited = try queue.wait(.None)
+                match waited {
+                    .Ok(found) => { if found == .Woken { refusal = .Some(PIPE_GIVEN_UP.clone()) } },
+                    .Err(error) => refusal = .Some(error.message.clone()),
+                }
+                if refusal.is_some() { break }
+                for number in queue.ready_numbers() {
+                    if feedings[number].sink < 0 { continue }
+                    let tried = try feedings[number].advance()
+                    let whole: Result<bool, str> = match tried {
+                        .Ok(.None) => continue,
+                        .Ok(.Some(all)) => .Ok(all),
+                        .Err(error) => .Err(error.message.clone()),
+                    }
+                    queue.drop_fd(feedings[number].sink)
+                    crew.end_feeding(mut feedings[number], whole)
+                    left -= 1
+                }
+            }
+            queue.close()
+        },
+    }
+    for number in 0..feedings.len() { if feedings[number].sink >= 0 { crew.end_feeding(mut feedings[number], .Err((refusal ?? "").clone())) } }
+}
+
+/// Closes an input's pipe and file, and tells what became of it.
+priv fn KernelCrew.end_feeding(crew: KernelCrew, mut feeding: Feeding, whole: Result<bool, str>) needs { ams_sweep.Posix } {
+    close_file(std.mem.replace(mut feeding.sink, -1))
+    close_file(std.mem.replace(mut feeding.fd, -1))
+    feeding.bytes = []
+    feeding.reader = GzipPartReader.new(-1)
+    crew.tell(.Fed { label: feeding.label.clone(), whole: whole.clone() })
+}
+
+priv fn KernelCrew.work(crew: KernelCrew, worker: u64) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Poll, std.sys.Clock } {
+    if worker < crew.payloads { crew.take_payload(worker) } else { crew.feed_inputs(worker - crew.payloads) }
+}
+
+/// The size of the file an input is fed from, or of its bytes: how much work it is.
+priv fn input_size(input: KernelInput) -> u64 needs { std.sys.Fs } {
+    let fd = match input {
+        .Bytes { bytes } => { return bytes.len() },
+        .Whole { fd } => fd,
+        .Part { fd, .. } => fd,
+    }
+    let found = try stat_open(fd)
+    match found {
+        .Ok(stat) => stat.len,
+        .Err(_) => 0,
+    }
+}
+
+/// Shares the inputs among the workers, each to the one with the least to feed so far.
+priv fn share_feeds(move feeds: Vec<KernelFeed>) -> Vec<Vec<KernelFeed>> needs { std.sys.Fs } {
+    let shares: Vec<Vec<KernelFeed>> = []
+    let sizes: Vec<u64> = []
+    let whole: u64 = 0
+    for feed in feeds { whole += input_size(feed.input) }
+    for _ in 0..std.num.min(std.num.min(FEED_WORKERS, feeds.len()), 1 + whole / FEED_SHARE) {
+        shares.push([])
+        sizes.push(0)
+    }
+    for feed in move feeds {
+        let least: u64 = 0
+        for at in 0..sizes.len() { if sizes[at] < sizes[least] { least = at } }
+        sizes[least] += input_size(feed.input) + 1
+        shares[least].push(move feed)
+    }
+    shares
+}
+
+/// Closes what a child that did not start would have been given.
+priv fn close_child(mut child: KernelChild, mut payloads: KernelPayloads) needs { ams_sweep.Posix } {
+    for fd in child.theirs { close_file(fd) }
+    close_file(child.stdin)
+    for feed in child.feeds {
+        close_file(feed.sink)
+        match feed.input {
+            .Bytes { .. } => {},
+            .Whole { fd } => close_file(fd),
+            .Part { fd, .. } => close_file(fd),
+        }
+    }
+    for fd in payloads.sources { close_file(fd) }
+    child.theirs = []
+    child.feeds = []
+    child.stdin = -1
+    payloads.sources = []
+}
+
+/// Takes the relink lock, checks the binary and starts the kernel, with `bell` as where a stop is told.
+priv fn start_child(child: KernelChild, watch: RunWatch, bell: i32) -> KernelProcess needs { ams_sweep.Posix, KernelPosix, std.sys.Fs, std.sys.Clock } fails { RunFailure } {
+    let relink = relink_shared(child.relink_lock, child.limits.relink, watch)?
+    defer relink.release()
+    if child.binary is .Some(binary) { check_kernel_binary(child.kernel, binary)? }
+    watch.may_start()?
+    for path in child.withdrawn { let _ = remove_if_there(path) catch { PartsError { message, .. } => fail run_failure(message) } }
+    let inherited = child.theirs.clone()
+    for fd in watch.handed { inherited.push(fd) }
+    if watch.lifeline >= 0 { inherited.push(watch.lifeline) }
+    let started = start_kernel(child.kernel, child.arguments, child.stdin, inherited, child.allocator, watch.lifeline) catch {
+        std.os.Errno { code } => fail (if code == std.os.ENOENT { no_kernel(child.kernel) } else { run_failure("${child.kernel}: ${ams_sweep.errno_text(std.os.Errno { code })}") })
+    }
+    watch.child_started(started.pid, bell)
+    started
+}
+
+/// Starts `child` under its relink lock, waits for it with everything it is given and writes, as the head of this file says, and answers how it ended once all of it is accounted for. The routes of the payloads come back in `payloads`, for the caller to commit or give up, whether or not the run went well. `wake` is the run's, which nothing has woken.
+pub fn execute_kernel(move child: KernelChild, mut payloads: KernelPayloads, mut wake: Wake, watch: RunWatch) -> KernelEnded needs { ams_sweep.Posix, KernelPosix, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } fails { RunFailure } {
+    let running = child
+    let bell = open_bell() catch { std.os.Errno { code } => {
+        close_child(mut running, mut payloads)
+        fail run_failure("the kernel's pipes: ${ams_sweep.errno_text(std.os.Errno { code })}")
+    } }
+    defer {
+        close_file(bell.0)
+        close_file(bell.1)
+    }
+    let tried = try start_child(running, watch, bell.1)
+    let process = match tried {
+        .Ok(started) => started,
+        .Err(failure) => {
+            close_child(mut running, mut payloads)
+            fail failure
+        },
+    }
+    for fd in running.theirs { close_file(fd) }
+    close_file(running.stdin)
+    let jobs: Vec<PayloadJob> = []
+    let routes = std.mem.replace(mut payloads.routes, [])
+    let routed = !routes.is_empty()
+    for route in move routes { jobs.push(PayloadJob { source: payloads.sources[jobs.len()], route: .Some(move route) }) }
+    while jobs.len() < payloads.sources.len() { jobs.push(PayloadJob { source: payloads.sources[jobs.len()], route: .None }) }
+    let feeds = std.mem.replace(mut running.feeds, [])
+    let waiting = jobs.len() + feeds.len() + 3
+    let shares = share_feeds(move feeds)
+    let workers = jobs.len() + shares.len()
+    let crew = KernelCrew { payloads: jobs.len(), counts: payloads.counts.clone(), bell: bell.1, wake: wake.read, state: Mutex.new(CrewState { jobs, feeds: shares, events: [] }) }
+    let gathered = scope {
+        let working = fork { std.tasks.run_workers(workers) { worker => crew.work(worker) } }
+        let came = gather_kernel(crew, process, bell.0, waiting, payloads.configs, running.limits, mut wake, watch)
+        let _ = std.tasks.Task.join_ok(move working)
+        came
+    }
+    watch.quiet()
+    let KernelCrew { state, .. } = crew
+    let CrewState { jobs: ended, .. } = Mutex.into_inner(move state)
+    if routed {
+        for job in move ended {
+            let PayloadJob { route, .. } = job
+            if move route is .Some(held) { payloads.routes.push(move held) }
+        }
+    }
+    watch.check()?
+    kernel_came_to(move gathered, running, watch)?
+}
+
+/// The pipe that wakes the calling task: neither end blocks, and both are out of the way of the kernel's pipes.
+priv fn open_bell() -> (i32, i32) needs { ams_sweep.Posix, KernelPosix } fails { std.os.Errno } {
+    let ends = open_pipe()?
+    never_block(ends.0)?
+    never_block(ends.1)?
+    (out_of_the_way(ends.0), out_of_the_way(ends.1))
+}
+
+/// The kernel's exit and its two streams as the calling task waits for them, under these numbers.
+priv const BELL_NUMBER: u64 = 0
+priv const STDOUT_NUMBER: u64 = 1
+priv const STDERR_NUMBER: u64 = 2
+priv const EXIT_NUMBER: u64 = 3
+
+/// The calling task's own end of the wait.
+priv struct KernelWait {
+    queue: ReadyQueue,
+    gathered: Gathered,
+    /// The kernel's streams, -1 for one that has ended.
+    streams: [i32; 2],
+    /// What tells of the kernel's exit, or -1.
+    exit: i32,
+    pid: i32,
+    waiting: u64,
+    limit: u64,
+    grace: u64,
+    /// What is told of a kernel that is killed at the limit.
+    late: str,
+    exited: bool,
+    killed: bool,
+    woken: bool,
+}
+
+/// Waits for everything of a run to tell what it came to, the kernel's exit among them, as **The waits** and **What ends it early** say. The kernel is reaped as soon as it has exited.
+priv fn gather_kernel(crew: KernelCrew, process: KernelProcess, bell: i32, waiting: u64, configs: [str], limits: RunLimits, mut wake: Wake, watch: RunWatch) -> Gathered needs { ams_sweep.Posix, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } {
+    let limit = deadline_after(limits.kernel)
+    let taken: Vec<Option<Taken>> = []
+    for _ in configs { taken.push(.None) }
+    let opened = try ReadyQueue.open(-1)
+    let queue = match move opened {
+        .Ok(made) => made,
+        .Err(error) => {
+            watch.abandon("the kernel cannot be waited for: ${error.message}")
+            assert false
+        },
+    }
+    let w = KernelWait {
+        queue, streams: [process.stdout, process.stderr], exit: open_exit(process.pid), pid: process.pid, waiting, limit, grace: limits.grace, exited: false, killed: false, woken: false,
+        late: "the kernel gave no answer within ${seconds_text(limits.kernel)} seconds",
+        gathered: Gathered { exited: .None, stdout: std.bytes.Bytes.new(), stderr: std.bytes.Bytes.new(), taken, killed: .None, failures: [.None, .None, .None], broken: [] },
+    }
+    for pair in [(bell, BELL_NUMBER), (process.stdout, STDOUT_NUMBER), (process.stderr, STDERR_NUMBER), (w.exit, EXIT_NUMBER)] {
+        if pair.0 < 0 { continue }
+        let added = try w.queue.add(pair.0, pair.1, false)
+        if added is .Err(error) { watch.abandon("the kernel cannot be waited for: ${error.message}") }
+    }
+    let buffer: Vec<u8> = Vec.zeroed_u8(PIPE_PIECE)
+    while w.waiting > 0 {
+        let until = if w.exit < 0 && !w.exited { std.num.min(w.limit, deadline_after(EXIT_POLL_NS)) } else { w.limit }
+        let found = try w.queue.wait(.Some(until))
+        if found is .Err(error) { watch.abandon("the kernel cannot be waited for: ${error.message}") }
+        let numbers = if found is .Ok(ready) && ready == .Now { w.queue.ready_numbers() } else { [] }
+        if w.exit < 0 && !w.exited {
+            let ended = ams_sweep.has_exited(w.pid) ?? true
+            if ended { numbers.push(EXIT_NUMBER) }
+        }
+        if numbers.is_empty() {
+            if left_until(w.limit) == 0 { w.past_limit(mut wake, watch) }
+            continue
+        }
+        for number in numbers {
+            if number == BELL_NUMBER {
+                w.hear(crew, bell, configs, mut wake)
+            } else if number == EXIT_NUMBER {
+                w.see_exit(watch)
+            } else {
+                w.read_stream(number - STDOUT_NUMBER, mut buffer)
+            }
+            w.look_for_lingering()
+        }
+    }
+    if w.exit >= 0 { close_file(w.exit) }
+    w.queue.close()
+    std.mem.replace(mut w.gathered, Gathered { exited: .None, stdout: std.bytes.Bytes.new(), stderr: std.bytes.Bytes.new(), taken: [], killed: .None, failures: [], broken: [] })
+}
+
+/// Wakes the workers, and gives up the kernel's streams as they do.
+priv fn KernelWait.wake_all(mut w: KernelWait, mut wake: Wake) needs { ams_sweep.Posix, std.sys.Poll, std.sys.Clock } {
+    wake.wake()
+    w.woken = true
+    for at in 0u64..2 { if w.streams[at] >= 0 { w.end_stream(at, .Some(PIPE_GIVEN_UP.clone())) } }
+}
+
+/// What follows once the limit has passed.
+priv fn KernelWait.past_limit(mut w: KernelWait, mut wake: Wake, watch: RunWatch) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } {
+    if !w.exited && !w.killed {
+        if w.gathered.killed.is_none() { w.gathered.killed = .Some(.Late { waited: w.late.clone() }) }
+        watch.kill_child()
+        w.killed = true
+    } else if w.exited && !w.woken {
+        w.gathered.fail_of(FAILED_STREAM, "the kernel exited and something still holds its pipes open after ${seconds_text(w.grace)} seconds")
+        w.wake_all(mut wake)
+    } else {
+        watch.abandon(if w.exited { UNENDED } else { UNKILLED })
+    }
+    w.limit = deadline_after(w.grace)
+}
+
+/// Takes what the workers, and a stop, have told.
+priv fn KernelWait.hear(mut w: KernelWait, crew: KernelCrew, bell: i32, configs: [str], mut wake: Wake) needs { ams_sweep.Posix, std.sys.Poll, std.sys.Clock } {
+    let told: [u8; 64] = [0; 64]
+    let count = ams_sweep.Posix.read(bell, mut told) ?? 0
+    let events = crew.state.with { mut state => std.mem.replace(mut state.events, []) }
+    for at in 0..count.to_u64() {
+        if told[at] == 's' {
+            // The watch has killed the kernel.
+            w.killed = true
+            if !w.woken { w.wake_all(mut wake) }
+            w.limit = deadline_after(w.grace)
+        }
+    }
+    for event in move events {
+        w.waiting -= 1
+        match move event {
+            .Taken { place, taken } => match move taken {
+                .Ok(done) => w.gathered.taken[place] = .Some(done),
+                .Err(error) => w.lose(FAILED_TAKER, "${configs[place]}: $error"),
+            },
+            .Fed { label, whole } => match whole {
+                .Ok(all) => { if !all { w.gathered.broken.push(label.clone()) } },
+                .Err(error) => w.lose(FAILED_FEED, "$label: $error"),
+            },
+        }
+    }
+}
+
+/// Records a failure of the run's own, for which the kernel is killed in a moment unless it ends by itself.
+priv fn KernelWait.lose(mut w: KernelWait, kind: u64, message: str) needs { std.sys.Clock } {
+    if !w.exited && !w.killed && w.gathered.killed.is_none() {
+        w.gathered.killed = .Some(.Lost { message: message.clone() })
+        w.limit = std.num.min(w.limit, deadline_after(SETTLES_NS))
+    }
+    w.gathered.fail_of(kind, message)
+}
+
+/// Takes the kernel's exit and reaps it.
+priv fn KernelWait.see_exit(mut w: KernelWait, watch: RunWatch) needs { ams_sweep.Posix, std.sys.Poll, std.sys.Clock } {
+    if w.exited { return }
+    if w.exit >= 0 { w.queue.drop_fd(w.exit) }
+    let waited = try ams_sweep.wait_exit(w.pid)
+    if waited is .Err(error) {
+        watch.lose_child()
+        w.gathered.fail_of(FAILED_STREAM, error.message)
+    } else {
+        let reaped = try watch.reap_child()
+        match reaped {
+            .Ok(ended) => w.gathered.exited = .Some((ended.0.returncode, ended.0.resident, ended.1)),
+            .Err(error) => {
+                watch.kill_child()
+                w.gathered.fail_of(FAILED_STREAM, error.message)
+            },
+        }
+    }
+    w.exited = true
+    // A kernel that ended by itself did so whatever it was about to be killed for.
+    if !w.killed { w.gathered.killed = .None }
+    w.limit = deadline_after(w.grace)
+    w.waiting -= 1
+}
+
+/// Reads one piece of the kernel's standard output, 0, or error, 1.
+priv fn KernelWait.read_stream(mut w: KernelWait, at: u64, mut buffer: Vec<u8>) needs { ams_sweep.Posix, std.sys.Poll, std.sys.Clock } {
+    if w.streams[at] < 0 { return }
+    let read = try ams_sweep.Posix.read(w.streams[at], mut buffer)
+    match read {
+        .Ok(count) => {
+            if count == 0 {
+                w.end_stream(at, .None)
+            } else if at == 0 {
+                w.gathered.stdout.push_bytes(buffer.view_range(0, count.to_u64()))
+            } else {
+                w.gathered.stderr.push_bytes(buffer.view_range(0, count.to_u64()))
+            }
+        },
+        .Err(error) => { if error.code != std.os.EINTR && error.code != std.os.EAGAIN { w.end_stream(at, .Some(ams_sweep.errno_text(error))) } },
+    }
+}
+
+/// Ends one of the kernel's streams, at its end or by a failure, which loses what was read of it.
+priv fn KernelWait.end_stream(mut w: KernelWait, at: u64, failure: Option<str>) needs { ams_sweep.Posix, std.sys.Poll, std.sys.Clock } {
+    w.queue.drop_fd(w.streams[at])
+    close_file(w.streams[at])
+    w.streams[at] = -1
+    w.waiting -= 1
+    if failure is .Some(message) {
+        if at == 0 { w.gathered.stdout = std.bytes.Bytes.new() } else { w.gathered.stderr = std.bytes.Bytes.new() }
+        w.lose(FAILED_STREAM, "the kernel's output: $message")
+    }
+}
+
+/// Gives a kernel that has closed both its streams the grace to exit.
+priv fn KernelWait.look_for_lingering(mut w: KernelWait) needs { std.sys.Clock } {
+    if w.streams[0] >= 0 || w.streams[1] >= 0 || w.exited || w.killed || w.gathered.killed.is_some() { return }
+    let lingers = deadline_after(w.grace)
+    if lingers < w.limit {
+        w.limit = lingers
+        w.late = "the kernel closed its output and did not exit within ${seconds_text(w.grace)} seconds"
+    }
+}
+
+/// What a run whose wait is over came to, or the failure that **Which failure is told** picks.
+priv fn kernel_came_to(move gathered: Gathered, child: KernelChild, watch: RunWatch) -> KernelEnded needs { std.sys.Clock } fails { RunFailure } {
+    let Gathered { exited, stdout, stderr, taken, killed, failures, broken } = gathered
+    let first: Option<str> = .None
+    for failure in failures { if first.is_none() { first = failure.clone() } }
+    let .Some(ended) = exited else { fail run_failure(first ?? "the kernel's exit was not seen") }
+    let (returncode, resident, footprint) = ended
+    if returncode != 0 && killed.is_none() {
+        std.sys.Clock.sleep(std.time.millis((SETTLES_NS / 1_000_000).to_i64()))
+        watch.check()?
+    }
+    let verb = child.verb
+    let errors = ams_sweep.trim_text(std.text.from_utf8_lossy(stderr.view_of()))
+    let command = "${child.kernel} ${std.text.join(child.arguments, " ")}"
+    if returncode == 2 { fail run_failure("kernel does not support $verb yet, or rejected the invocation as a usage error: $errors ($command)") }
+    let found = child.finds && returncode == KERNEL_FOUND && killed.is_none() && first.is_none()
+    if found { return KernelEnded { found, stdout: stdout.view_of().to_vec(), errors, taken, resident, footprint } }
+    if returncode > 0 || (returncode < 0 && killed.is_none()) {
+        let beside = if first is .Some(failure) { " (and $failure)" } else { "" }
+        fail run_failure("the kernel exited $returncode on $verb: $errors$beside")
+    }
+    let wrote = if errors.is_empty() { "" } else { " (the kernel wrote: $errors)" }
+    if killed is .Some(why) {
+        match why {
+            .Late { waited } => fail run_failure("$waited on $verb ($command)$wrote"),
+            .Lost { message } => fail run_failure("$message$wrote"),
+        }
+    }
+    for kind in [FAILED_STREAM, FAILED_FEED] { if failures[kind] is .Some(message) { fail run_failure(message) } }
+    if !broken.is_empty() {
+        broken.sort()
+        fail run_failure("the kernel exited 0 on $verb without reading all of ${std.text.join(broken, ", ")}")
+    }
+    if failures[FAILED_TAKER] is .Some(message) { fail run_failure(message) }
+    KernelEnded { found, stdout: stdout.view_of().to_vec(), errors, taken, resident, footprint }
+}
+
+/// What a table build's kernel is asked for.
+pub struct TablesCall {
+    pub kernel: str,
+    pub relink_lock: str,
+    /// The SHA-256 the binary must have, where the build's key names one.
+    pub binary: Option<str>,
+    /// The spec dump.
+    pub spec: Vec<u8>,
+    pub directory: str,
+    /// The tables to build, the configurations' and then, where it is asked for, the one for every combination of the sets, which the kernel answers last.
+    pub configs: Vec<str>,
+    /// The stamp the kernel writes into every head line.
+    pub inputs: str,
+    pub threads: u64,
+    pub scratch_beside_default: u64,
+    pub modes: Vec<str>,
+    pub limits: RunLimits,
+    /// The files that are deleted just before the kernel starts.
+    pub withdrawn: Vec<str>,
+}
+
+/// One table's answer: its digest and the bytes the kernel wrote of its payload.
+@derive(Eq)
+pub struct TableAnswer {
+    pub digest: str,
+    pub windows_bytes: u64,
+}
+
+/// What a clean run came to, `answers` and `taken` in the order the tables were asked for.
+pub struct TablesRan {
+    pub answers: Vec<TableAnswer>,
+    pub taken: Vec<Taken>,
+    /// The `[t]` lines the kernel wrote.
+    pub timings: Vec<str>,
+    pub resident: u64,
+    pub footprint: Option<u64>,
+}
+
+/// The failure of a pipe that cannot be made.
+pub fn pipes_failure(code: i32) -> RunFailure { run_failure("the kernel's pipes: ${ams_sweep.errno_text(std.os.Errno { code })}") }
+
+/// Makes the pipe of one input, and answers the path the kernel opens it by. The read end joins `child.theirs`.
+pub fn KernelChild.feed(mut child: KernelChild, label: str, move input: KernelInput) -> str needs { ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let made: Option<KernelInput> = .Some(move input)
+    let ends = open_pipe() catch { std.os.Errno { code } => fail pipes_failure(code) }
+    never_block(ends.1) catch { std.os.Errno { code } => fail pipes_failure(code) }
+    child.theirs.push(ends.0)
+    if std.mem.replace(mut made, .None) is .Some(held) { child.feeds.push(KernelFeed { label: label.clone(), input: move held, sink: ends.1 }) }
+    "/dev/fd/${ends.0}"
+}
+
+/// Runs the kernel over `call`, each payload taken by the route at its place in `routes`, or by none where there are none, and answers what the kernel answered once everything it was given and wrote is accounted for. The routes are left for the caller to commit or give up.
+pub fn run_tables_kernel(call: TablesCall, mut routes: Vec<WindowRoute>, counts: OutputCounts, watch: RunWatch) -> TablesRan needs { ams_sweep.Posix, KernelPosix, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } fails { RunFailure } {
+    let wake = Wake.open() catch { std.os.Errno { code } => fail pipes_failure(code) }
+    defer wake.close()
+    let child = KernelChild {
+        verb: "build-tables", kernel: call.kernel.clone(), relink_lock: call.relink_lock.clone(), binary: call.binary.clone(), arguments: ["build-tables"], allocator: true, stdin: -1, theirs: [], feeds: [], limits: call.limits, finds: false, withdrawn: call.withdrawn.clone(),
+    }
+    let payloads = KernelPayloads { configs: call.configs.clone(), sources: [], routes: [], counts: counts.clone() }
+    let made = try give_tables_pipes(mut child, mut payloads, mut routes, call)
+    if made is .Err(failure) {
+        close_child(mut child, mut payloads)
+        fail failure
+    }
+    payloads.routes = std.mem.replace(mut routes, [])
+    let tried = try execute_kernel(move child, mut payloads, mut wake, watch)
+    routes = std.mem.replace(mut payloads.routes, [])
+    match move tried {
+        .Ok(ended) => tables_ran(move ended, call.configs)?,
+        .Err(failure) => fail failure,
+    }
+}
+
+/// Makes every pipe of a table build's kernel, in the order its command line names them, and writes the command line.
+priv fn give_tables_pipes(mut child: KernelChild, mut payloads: KernelPayloads, mut routes: [WindowRoute], call: TablesCall) needs { ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    child.arguments.push(child.feed("spec", .Bytes { bytes: call.spec.clone() })?)
+    child.arguments.push(call.directory.clone())
+    let previous: Vec<str> = []
+    for route in mut routes {
+        let opened = std.mem.replace(mut route.opened, .None)
+        let .Some(parts) = move opened else { continue }
+        if route.prior is .Some(prior) {
+            let words: Vec<str> = []
+            for number in 0..parts.handles.len() {
+                let part = prior.part(number)
+                let path = child.feed(part.name, .Part { fd: parts.handles[number], head: prior.clone(), number })?
+                words.push("$path:${part.rows}")
+            }
+            previous.push("--previous=${route.config}=${std.text.join(words, ",")}")
+        }
+    }
+    let settled: Vec<str> = []
+    let every_set = false
+    for config in call.configs { if config == ams_kernel.EVERY_SET { every_set = true } else if !every_set { settled.push(config.clone()) } }
+    child.arguments.push("--configs=${std.text.join(settled, ",")}")
+    if every_set { child.arguments.push("--every-set") }
+    child.arguments.push("--inputs=${call.inputs}")
+    child.arguments.push("--threads=${call.threads}")
+    for mode in call.modes { child.arguments.push(mode.clone()) }
+    for words in previous { child.arguments.push(words.clone()) }
+    for config in call.configs {
+        let ends = open_pipe() catch { std.os.Errno { code } => fail pipes_failure(code) }
+        child.arguments.push("--windows=$config=/dev/fd/${ends.1}")
+        payloads.sources.push(ends.0)
+        child.theirs.push(ends.1)
+    }
+    if call.scratch_beside_default > 0 { child.arguments.push("--scratch-beside-default=${call.scratch_beside_default}") }
+    child.arguments.push("--timings")
+}
+
+/// Holds what the kernel wrote to what it was asked for.
+priv fn tables_ran(move ended: KernelEnded, configs: [str]) -> TablesRan fails { RunFailure } {
+    let timings = timing_lines("build-tables", ended.errors) catch { BuildError { message } => fail run_failure(message) }
+    let answers = parse_table_answers(ended.stdout, configs) catch { BuildError { message } => fail run_failure(message) }
+    let KernelEnded { taken, resident, footprint, .. } = ended
+    let received: Vec<Taken> = []
+    for one in move taken {
+        let .Some(payload) = move one else { fail run_failure("a payload's reader told nothing") }
+        received.push(move payload)
+    }
+    for place in 0..configs.len() {
+        if received[place].received != answers[place].windows_bytes { fail run_failure("${configs[place]}: the window payload's reader received ${received[place].received} bytes where the crate wrote ${answers[place].windows_bytes}") }
+    }
+    TablesRan { answers, taken: received, timings, resident, footprint }
+}
+
+/// The kernel's lines on standard error on a clean exit of a run with `--timings`, each of which must be a `[t]` line.
+pub fn timing_lines(verb: str, errors: str) -> Vec<str> fails { BuildError } {
+    let lines: Vec<str> = []
+    if errors.is_empty() { return lines }
+    let strays: Vec<str> = []
+    for line in errors.split("\n") {
+        if !line.starts_with("[t] ") { strays.push(line.clone()) }
+        lines.push(line.clone())
+    }
+    if !strays.is_empty() { fail build_failure("the kernel wrote ${strays.len()} non-timing lines to stderr on a clean $verb exit: ${strays[0]}") }
+    lines
+}
+
+/// The kernel's answer over `configs`: one line of JSON each, in the order asked for, exactly `config`, `digest`, a SHA-256, and `windows_bytes`, a count past zero, since a payload holds its head line at least.
+priv fn parse_table_answers(stdout: [u8], configs: [str]) -> Vec<TableAnswer> fails { BuildError } {
+    let text = std.text.from_utf8_slice(stdout) catch { std.Malformed { .. } => fail build_failure("the kernel wrote non-UTF-8 build-tables output: ${ams_kernel.utf8_flaw(stdout) ?? ""}") }
+    let named: Vec<str> = []
+    let answers: Vec<TableAnswer> = []
+    let number: u64 = 0
+    for line in text.lines() {
+        number += 1
+        let doc = unique_json(std.bytes.of_str(line)) catch { ams_kernel.JsonError { message } => fail build_failure("build-tables line $number is not JSON: $message") }
+        let count: Option<u64> = .None
+        if doc.kind(doc.root) == .Object && doc.len(doc.root) == 3 && doc.field(doc.root, "windows_bytes") is .Some(node) { count = ams_sweep.as_count(doc, node) }
+        let config: Option<str> = .None
+        let digest: Option<str> = .None
+        if count.is_some() {
+            config = json_text_at(doc, doc.root, "config")
+            digest = json_text_at(doc, doc.root, "digest")
+        }
+        let .Some(windows_bytes) = count else { fail build_failure("build-tables line $number is not a {config, digest, windows_bytes} answer") }
+        let .Some(name) = config else { fail build_failure("build-tables line $number is not a {config, digest, windows_bytes} answer") }
+        let .Some(sha256) = digest else { fail build_failure("build-tables line $number is not a {config, digest, windows_bytes} answer") }
+        if !is_sha256(sha256) || windows_bytes == 0 { fail build_failure("build-tables line $number answers $name with the digest ${ams_kernel.debug_str(sha256)} and $windows_bytes payload bytes") }
+        named.push(name)
+        answers.push(TableAnswer { digest: sha256, windows_bytes })
+    }
+    if named != configs { fail build_failure("build-tables answered for ${ams_kernel.debug_strs(named)} where ${ams_kernel.debug_strs(configs)} were asked for") }
+    answers
+}

@@ -1,0 +1,525 @@
+// The kern inventory's shape check, which is the authority on the document's shape: every way a parsed `kern-inventory.json` breaks the shape that the kernel's `kern_document` lays out, in a fixed order and fixed words. The inventory refuses a document of its own that breaks it, and the keep check does not keep one that does.
+//
+// The shape holds every field that the position check reads (`check_inventory` in `ams_sweep`), so a document that check cannot read is never kept.
+//
+// **Python's types and equality.** An integer is an `int` and so is a boolean, but an index is an integer that is no boolean. Two values are equal as Python compares them: a number equals a number of equal value, and a boolean equals 0 or 1. A value tested for truth is true as Python's is. A value that Python can iterate is read as its items: an object's are its keys and a string's are its characters, none of which is an index, so only an empty one passes for a list of indexes.
+//
+// A quoted value is written as Python's `repr` writes it, but for a float with an exponent, which has neither a `+` nor a leading zero in it (`1e16`, `1e-7`).
+namespace ams_build
+
+/// The reaches that a facing pair's `reach` names: a break in a word, one across a ZWNJ and one under the isolated overlay.
+pub const INVENTORY_REACHES: [str; 3] = ["word", "zwnj", "ss10"]
+
+/// The document's lists.
+@derive(Copy)
+priv enum ShapeList { Configs, Runes, Glyphs, Sides, Pairs, Joined, Texts, RunePairs }
+
+priv const SHAPE_LISTS: [str; 8] = ["configs", "runes", "glyphs", "sides", "pairs", "joined", "texts", "rune_pairs"]
+
+/// A document, the node of each of its lists, and the errors found.
+priv struct ShapeCheck {
+    doc: view ams_kernel.Json,
+    lists: Vec<u32>,
+    errors: Vec<str>,
+}
+
+/// An object's member, or None for one it lacks and for a value that is no object.
+priv fn shape_get(doc: ams_kernel.Json, value: Option<u32>, key: str) -> Option<u32> {
+    let .Some(node) = value else { return .None }
+    if doc.kind(node) == .Object { doc.field(node, key) } else { .None }
+}
+
+/// The integer a value is to Python, as whether it is negative and its magnitude, or None for any other value.
+priv fn shape_integer(doc: ams_kernel.Json, value: Option<u32>) -> Option<(bool, u64)> {
+    let .Some(node) = value else { return .None }
+    if doc.kind(node) == .True { return .Some((false, 1)) }
+    if doc.kind(node) == .False { return .Some((false, 0)) }
+    if doc.kind(node) != .Number || !is_plain_integer(doc.text(node)) { return .None }
+    let text = doc.text(node)
+    let negative = text.starts_with("-")
+    let from: u64 = if negative { 1 } else { 0 }
+    let magnitude: Option<u64> = try std.num.parse_u64(text[from..])
+    if magnitude is .Some(held) { .Some((negative, held)) } else { .None }
+}
+
+/// A number or a boolean as a float, or None for a number past every float.
+priv fn shape_float(doc: ams_kernel.Json, node: u32) -> Option<f64> {
+    if doc.kind(node) == .True { return .Some(1.0) }
+    if doc.kind(node) == .False { return .Some(0.0) }
+    finite_float(doc.text(node))
+}
+
+priv fn finite_float(text: str) -> Option<f64> {
+    let value = std.num.parse_f64(text) catch { std.Malformed { .. } => { return .None } }
+    if std.f64.is_infinite(value) { .None } else { .Some(value) }
+}
+
+/// The value as an index below `count`.
+priv fn shape_index(doc: ams_kernel.Json, value: Option<u32>, count: u64) -> Option<u64> {
+    let .Some(node) = value else { return .None }
+    if doc.kind(node) != .Number { return .None }
+    let .Some(found) = shape_integer(doc, value) else { return .None }
+    if !found.0 && found.1 < count { .Some(found.1) } else { .None }
+}
+
+/// Whether a value is a Unicode scalar value.
+priv fn is_code_point(doc: ams_kernel.Json, node: u32) -> bool {
+    if shape_index(doc, .Some(node), 0x110000) is .Some(point) { point < 0xD800 || point > 0xDFFF } else { false }
+}
+
+priv fn shape_is(doc: ams_kernel.Json, value: Option<u32>, kind: ams_kernel.JsonKind) -> bool { if value is .Some(node) { doc.kind(node) == kind } else { false } }
+
+priv fn is_absent(doc: ams_kernel.Json, value: Option<u32>) -> bool { value.is_none() || shape_is(doc, value, .Null) }
+
+/// The value tested for truth, as Python tests it.
+priv fn shape_truthy(doc: ams_kernel.Json, value: Option<u32>) -> bool {
+    let .Some(node) = value else { return false }
+    match doc.kind(node) {
+        .Null | .False => false,
+        .True => true,
+        .Number => (shape_float(doc, node) ?? 0.0) != 0.0,
+        .String => !doc.text(node).is_empty(),
+        .Array | .Object => doc.len(node) > 0,
+    }
+}
+
+priv fn is_numeric(kind: ams_kernel.JsonKind) -> bool { kind == .Number || kind == .True || kind == .False }
+
+/// Whether two values are equal as Python compares them.
+priv fn shape_equal(doc: ams_kernel.Json, left: Option<u32>, right: Option<u32>) -> bool {
+    if is_absent(doc, left) || is_absent(doc, right) { return is_absent(doc, left) && is_absent(doc, right) }
+    let one = left ?? 0
+    let other = right ?? 0
+    if is_numeric(doc.kind(one)) && is_numeric(doc.kind(other)) {
+        if shape_integer(doc, left) is .Some(a) { if shape_integer(doc, right) is .Some(b) { return a == b } }
+        return shape_float(doc, one) == shape_float(doc, other)
+    }
+    if doc.kind(one) != doc.kind(other) { return false }
+    match doc.kind(one) {
+        .String => doc.text(one) == doc.text(other),
+        .Array => {
+            if doc.len(one) != doc.len(other) { return false }
+            for at in 0..doc.len(one) { if !shape_equal(doc, .Some(doc.item(one, at)), .Some(doc.item(other, at))) { return false } }
+            true
+        },
+        .Object => {
+            if doc.len(one) != doc.len(other) { return false }
+            for at in 0..doc.len(one) {
+                let held = doc.field(other, doc.key(one, at))
+                if held.is_none() || !shape_equal(doc, .Some(doc.value(one, at)), held) { return false }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// Whether a value equals an integer.
+priv fn equals_integer(doc: ams_kernel.Json, value: Option<u32>, wanted: i64) -> bool {
+    let .Some(node) = value else { return false }
+    if !is_numeric(doc.kind(node)) { return false }
+    if shape_integer(doc, value) is .Some(found) { return found.0 == (wanted < 0) && found.1 == wanted.unsigned_abs() }
+    shape_float(doc, node) == .Some(wanted.to_f64())
+}
+
+priv fn equals_text(doc: ams_kernel.Json, value: Option<u32>, wanted: str) -> bool { if value is .Some(node) { doc.kind(node) == .String && doc.text(node) == wanted } else { false } }
+
+/// Appends a number as the messages quote it.
+priv fn push_number_repr(mut out: str, text: str) {
+    if is_plain_integer(text) {
+        out.push(text)
+        return
+    }
+    let .Some(value) = finite_float(text) else {
+        out.push(text)
+        return
+    }
+    let written = ams_sweep.py_float(value)
+    let mark = std.bytes.find_byte(written, 0, written.len(), 'e')
+    out.push(written[0..mark])
+    if mark == written.len() { return }
+    out.push("e")
+    let at = mark + 1
+    if written.byte(at) == '-' { out.push("-") }
+    at += 1
+    while written.byte(at) == '0' { at += 1 }
+    out.push(written[at..])
+}
+
+/// A parsed value as the messages quote it.
+priv fn repr_value(doc: ams_kernel.Json, value: Option<u32>) -> str {
+    let .Some(node) = value else { return "None" }
+    match doc.kind(node) {
+        .Null => "None",
+        .True => "True",
+        .False => "False",
+        .Number => {
+            let out: str = ""
+            push_number_repr(mut out, doc.text(node))
+            out
+        },
+        .String => repr_text(doc.text(node)),
+        .Array => {
+            let out: str = "["
+            for at in 0..doc.len(node) {
+                if at > 0 { out.push(", ") }
+                out.push(repr_value(doc, .Some(doc.item(node, at))))
+            }
+            out.push("]")
+            out
+        },
+        .Object => {
+            let out: str = "{"
+            for at in 0..doc.len(node) {
+                if at > 0 { out.push(", ") }
+                out.push(repr_text(doc.key(node, at)))
+                out.push(": ")
+                out.push(repr_value(doc, .Some(doc.value(node, at))))
+            }
+            out.push("}")
+            out
+        },
+    }
+}
+
+/// Every way the document breaks the inventory's shape. None means that it holds.
+pub fn check_inventory_shape(doc: ams_kernel.Json) -> Vec<str> {
+    let top = Option.Some(doc.root)
+    if !shape_is(doc, top, .Object) { return ["the inventory is not a JSON object"] }
+    let s = ShapeCheck { doc, lists: [], errors: [] }
+    let format = shape_get(doc, top, "format")
+    if !equals_text(doc, format, ams_kernel.INVENTORY_FORMAT) { s.errors.push("format is ${repr_value(doc, format)}, not ${repr_text(ams_kernel.INVENTORY_FORMAT)}") }
+    let stamp = shape_get(doc, top, "stamp")
+    if !shape_is(doc, shape_get(doc, stamp, "tables"), .String) || !shape_is(doc, shape_get(doc, stamp, "manual"), .String) { s.errors.push("stamp must name the tables and the Manual pages") }
+    if shape_integer(doc, shape_get(doc, top, "ink_x")).is_none() { s.errors.push("ink_x must be an integer") }
+    for key in SHAPE_LISTS {
+        let list = shape_get(doc, top, key)
+        if !shape_is(doc, list, .Array) { s.errors.push("$key must be a list") }
+        s.lists.push(list ?? 0)
+    }
+    if s.errors.is_empty() {
+        s.check_configs()
+        s.check_runes()
+        s.check_glyphs()
+        s.check_sides()
+        s.check_pairs()
+        s.check_joined()
+        s.check_texts()
+        s.check_rune_pairs()
+    }
+    std.mem.take(mut s.errors)
+}
+
+priv fn ShapeCheck.node(s: ShapeCheck, list: ShapeList) -> u32 {
+    s.lists[match list { .Configs => 0u64, .Runes => 1, .Glyphs => 2, .Sides => 3, .Pairs => 4, .Joined => 5, .Texts => 6, .RunePairs => 7 }]
+}
+
+priv fn ShapeCheck.count(s: ShapeCheck, list: ShapeList) -> u64 { s.doc.len(s.node(list)) }
+
+priv fn ShapeCheck.entry(s: ShapeCheck, list: ShapeList, at: u64) -> Option<u32> { .Some(s.doc.item(s.node(list), at)) }
+
+/// The entry of a list that a value names, by its place.
+priv fn ShapeCheck.index(s: ShapeCheck, value: Option<u32>, list: ShapeList) -> Option<u64> { shape_index(s.doc, value, s.count(list)) }
+
+priv fn ShapeCheck.names(s: ShapeCheck, value: Option<u32>, list: ShapeList) -> bool { s.index(value, list).is_some() }
+
+/// Whether every item of a value names an entry of a list.
+priv fn ShapeCheck.names_all(s: ShapeCheck, value: Option<u32>, list: ShapeList) -> bool {
+    let .Some(node) = value else { return false }
+    if s.doc.kind(node) == .Object || s.doc.kind(node) == .String { return !shape_truthy(s.doc, value) }
+    if s.doc.kind(node) != .Array { return false }
+    for at in 0..s.doc.len(node) { if !s.names(.Some(s.doc.item(node, at)), list) { return false } }
+    true
+}
+
+/// Whether a value is a list of two entries of the glyphs.
+priv fn ShapeCheck.names_two_glyphs(s: ShapeCheck, value: Option<u32>) -> bool { shape_is(s.doc, value, .Array) && s.doc.len(value ?? 0) == 2 && s.names_all(value, .Glyphs) }
+
+priv fn ShapeCheck.check_configs(mut s: ShapeCheck) {
+    for number in 0..s.count(.Configs) { if !shape_is(s.doc, s.entry(.Configs, number), .String) { s.errors.push("configs[$number] must be a configuration's name") } }
+}
+
+priv fn ShapeCheck.check_runes(mut s: ShapeCheck) {
+    for number in 0..s.count(.Runes) {
+        let rune = s.entry(.Runes, number)
+        let glyph = shape_get(s.doc, rune, "glyph")
+        let flagged = glyph.is_none() || shape_is(s.doc, glyph, .True) || shape_is(s.doc, glyph, .False)
+        if !flagged || !shape_is(s.doc, shape_get(s.doc, rune, "name"), .String) || !shape_is(s.doc, shape_get(s.doc, rune, "label"), .String) {
+            s.errors.push("runes[$number] must have a name and a label, and `glyph` true or absent")
+        }
+    }
+}
+
+/// Whether a value is a list of strings of `#` and blanks.
+priv fn is_drawing(doc: ams_kernel.Json, value: Option<u32>) -> bool {
+    if !shape_is(doc, value, .Array) { return false }
+    let rows = value ?? 0
+    for at in 0..doc.len(rows) {
+        let row = doc.item(rows, at)
+        if doc.kind(row) != .String { return false }
+        let text = doc.text(row)
+        for i in 0..text.len() { if text.byte(i) != '#' && text.byte(i) != ' ' { return false } }
+    }
+    true
+}
+
+priv fn ShapeCheck.check_glyphs(mut s: ShapeCheck) {
+    for number in 0..s.count(.Glyphs) {
+        let glyph = s.entry(.Glyphs, number)
+        if !shape_is(s.doc, glyph, .Object) {
+            s.errors.push("glyphs[$number] is not an object")
+            continue
+        }
+        if !shape_is(s.doc, shape_get(s.doc, glyph, "name"), .String) { s.errors.push("glyphs[$number] must have a name") }
+        if !s.names(shape_get(s.doc, glyph, "rune"), .Runes) { s.errors.push("glyphs[$number] names no rune") }
+        if !is_drawing(s.doc, shape_get(s.doc, glyph, "rows")) { s.errors.push("glyphs[$number].rows must be strings of `#` and blanks") }
+        if shape_integer(s.doc, shape_get(s.doc, glyph, "y")).is_none() || shape_integer(s.doc, shape_get(s.doc, glyph, "adv")).is_none() {
+            s.errors.push("glyphs[$number] must have an integer y and adv")
+        }
+    }
+}
+
+priv fn ShapeCheck.check_sides(mut s: ShapeCheck) {
+    for number in 0..s.count(.Sides) {
+        let side = s.entry(.Sides, number)
+        let facing = shape_get(s.doc, side, "facing")
+        if !equals_text(s.doc, facing, "leading") && !equals_text(s.doc, facing, "following") {
+            s.errors.push("sides[$number] must face leading or following")
+            continue
+        }
+        if !s.names(shape_get(s.doc, side, "rune"), .Runes) { s.errors.push("sides[$number] names no rune") }
+        let cells = shape_get(s.doc, side, "cells")
+        if !shape_truthy(s.doc, cells) || !s.names_all(cells, .Glyphs) { s.errors.push("sides[$number].cells must name glyphs") }
+    }
+}
+
+/// Checks that an entry's member is two glyphs, and that its witness text holds it at its gap: a facing pair at a break, and a joined group at a join, where the text's gap says -1. `wanted` is what the gap says.
+priv fn ShapeCheck.check_witness(mut s: ShapeCheck, place: str, item: Option<u32>, wanted: i64) {
+    let member = shape_get(s.doc, item, "member")
+    if !s.names_two_glyphs(member) { s.errors.push("$place.member must name two glyphs") }
+    let witness = shape_get(s.doc, item, "witness")
+    let at = shape_get(s.doc, item, "at")
+    if is_absent(s.doc, witness) {
+        if !is_absent(s.doc, at) { s.errors.push("$place has a gap but no witness text") }
+        return
+    }
+    let .Some(named) = s.index(witness, .Texts) else {
+        s.errors.push("$place.witness names no text")
+        return
+    }
+    let text = s.entry(.Texts, named)
+    let gaps = shape_get(s.doc, text, "gaps")
+    let count: u64 = if shape_is(s.doc, gaps, .Array) { s.doc.len(gaps ?? 0) } else { 0 }
+    let found = shape_integer(s.doc, at) ?? (true, 0)
+    if found.0 || found.1 >= count {
+        s.errors.push("$place.at is no gap of its witness")
+        return
+    }
+    let gap = found.1
+    if !equals_integer(s.doc, .Some(s.doc.item(gaps ?? 0, gap)), wanted) { s.errors.push("$place's witness does not hold it at gap ${repr_value(s.doc, at)}") }
+    let glyphs = shape_get(s.doc, text, "glyphs")
+    if !shape_is(s.doc, member, .Array) || !shape_is(s.doc, glyphs, .Array) { return }
+    let drawn = s.doc.len(glyphs ?? 0)
+    let beside = if gap >= drawn { 0u64 } else { std.num.min(drawn - gap, 2) }
+    let same = s.doc.len(member ?? 0) == beside
+    if same { for i in 0..beside { same = same && shape_equal(s.doc, .Some(s.doc.item(glyphs ?? 0, gap + i)), .Some(s.doc.item(member ?? 0, i))) } }
+    if !same { s.errors.push("$place.member is not the two glyphs at its witness's gap") }
+}
+
+/// Whether the side that a pair's member names faces so.
+priv fn ShapeCheck.side_faces(s: ShapeCheck, pair: Option<u32>, key: str, facing: str) -> bool {
+    let .Some(side) = s.index(shape_get(s.doc, pair, key), .Sides) else { return false }
+    equals_text(s.doc, shape_get(s.doc, s.entry(.Sides, side), "facing"), facing)
+}
+
+priv fn ShapeCheck.side_mixed(s: ShapeCheck, pair: Option<u32>, key: str) -> bool {
+    let .Some(side) = s.index(shape_get(s.doc, pair, key), .Sides) else { return false }
+    shape_truthy(s.doc, shape_get(s.doc, s.entry(.Sides, side), "mixed"))
+}
+
+/// Whether a value is a list of one or more reaches.
+priv fn names_reaches(doc: ams_kernel.Json, value: Option<u32>) -> bool {
+    if !shape_is(doc, value, .Array) || !shape_truthy(doc, value) { return false }
+    let reach = value ?? 0
+    for at in 0..doc.len(reach) {
+        let known = false
+        for name in INVENTORY_REACHES { known = known || equals_text(doc, .Some(doc.item(reach, at)), name) }
+        if !known { return false }
+    }
+    true
+}
+
+/// Whether a value is a list of one or more members, two glyphs each.
+priv fn ShapeCheck.names_members(s: ShapeCheck, value: u32) -> bool {
+    if s.doc.kind(value) != .Array || s.doc.len(value) == 0 { return false }
+    for at in 0..s.doc.len(value) { if !s.names_two_glyphs(.Some(s.doc.item(value, at))) { return false } }
+    true
+}
+
+priv fn ShapeCheck.check_pairs(mut s: ShapeCheck) {
+    for number in 0..s.count(.Pairs) {
+        let place = "pairs[$number]"
+        let pair = s.entry(.Pairs, number)
+        if !shape_is(s.doc, pair, .Object) {
+            s.errors.push("$place is not an object")
+            continue
+        }
+        if !s.side_faces(pair, "lead", "leading") { s.errors.push("$place.lead names no leading side") }
+        if !s.side_faces(pair, "follow", "following") { s.errors.push("$place.follow names no following side") }
+        // A pair that only combinations of the stylistic sets reach names the one its witness settles under, and with no witness it has none to name.
+        let configs = shape_get(s.doc, pair, "configs")
+        let unwitnessed = shape_is(s.doc, shape_get(s.doc, pair, "witness"), .Null)
+        if !s.names_all(configs, .Configs) || !(unwitnessed || shape_truthy(s.doc, configs)) { s.errors.push("$place.configs must name configurations") }
+        if !names_reaches(s.doc, shape_get(s.doc, pair, "reach")) {
+            let known = std.text.join(INVENTORY_REACHES.to_vec(), ", ")
+            s.errors.push("$place.reach must be some of $known")
+        }
+        let members = shape_integer(s.doc, shape_get(s.doc, pair, "members")) ?? (true, 0)
+        if members.0 || members.1 < 1 { s.errors.push("$place.members must count at least one member") }
+        s.check_witness(place, pair, number.to_i64())
+        if shape_get(s.doc, pair, "drawings") is .Some(drawings) {
+            if !s.side_mixed(pair, "lead") && !s.side_mixed(pair, "follow") { s.errors.push("$place carries drawings but no mixed side") }
+            if !s.names_members(drawings) { s.errors.push("$place.drawings must list members, two glyphs each") }
+        }
+    }
+}
+
+priv fn ShapeCheck.names_two_runes(s: ShapeCheck, value: Option<u32>) -> bool { s.names(shape_get(s.doc, value, "lead"), .Runes) && s.names(shape_get(s.doc, value, "follow"), .Runes) }
+
+priv fn ShapeCheck.check_joined(mut s: ShapeCheck) {
+    for number in 0..s.count(.Joined) {
+        let place = "joined[$number]"
+        let group = s.entry(.Joined, number)
+        if !shape_is(s.doc, group, .Object) {
+            s.errors.push("$place is not an object")
+            continue
+        }
+        if !s.names_two_runes(group) { s.errors.push("$place must name two runes") }
+        if !shape_is(s.doc, shape_get(s.doc, group, "height"), .String) { s.errors.push("$place.height must name a height") }
+        s.check_witness(place, group, -1)
+    }
+}
+
+/// Whether a value is a list of `count` integers that are no booleans.
+priv fn is_positions(doc: ams_kernel.Json, value: Option<u32>, count: u64) -> bool {
+    if !shape_is(doc, value, .Array) || doc.len(value ?? 0) != count { return false }
+    for at in 0..count {
+        let x = Option.Some(doc.item(value ?? 0, at))
+        if !shape_is(doc, x, .Number) || shape_integer(doc, x).is_none() { return false }
+    }
+    true
+}
+
+/// Checks a text's gaps and joins. `glyphs` counts its glyphs.
+priv fn ShapeCheck.check_gaps(mut s: ShapeCheck, place: str, text: Option<u32>, glyphs: u64) {
+    let gaps = shape_get(s.doc, text, "gaps")
+    if !shape_is(s.doc, gaps, .Array) || s.doc.len(gaps ?? 0) + 1 != glyphs {
+        s.errors.push("$place.gaps must give one entry per gap")
+        return
+    }
+    for at in 0..glyphs - 1 {
+        let gap = Option.Some(s.doc.item(gaps ?? 0, at))
+        if !equals_integer(s.doc, gap, -1) && !s.names(gap, .Pairs) {
+            s.errors.push("$place.gaps must name facing pairs or -1")
+            return
+        }
+    }
+    let joins = shape_get(s.doc, text, "joins")
+    let whole = shape_is(s.doc, joins, .Array) && s.doc.len(joins ?? 0) == glyphs - 1
+    if whole {
+        for at in 0..glyphs - 1 {
+            let group = Option.Some(s.doc.item(joins ?? 0, at))
+            let joined = equals_integer(s.doc, .Some(s.doc.item(gaps ?? 0, at)), -1)
+            whole = whole && (if joined { s.names(group, .Joined) } else { shape_is(s.doc, group, .Null) })
+        }
+    }
+    if !whole { s.errors.push("$place.joins must name a joined group at each join and null at each break") }
+}
+
+priv fn ShapeCheck.check_texts(mut s: ShapeCheck) {
+    for number in 0..s.count(.Texts) {
+        let place = "texts[$number]"
+        let text = s.entry(.Texts, number)
+        if !shape_is(s.doc, text, .Object) {
+            s.errors.push("$place is not an object")
+            continue
+        }
+        let glyphs = shape_get(s.doc, text, "glyphs")
+        if !shape_is(s.doc, glyphs, .Array) || !shape_truthy(s.doc, glyphs) || !s.names_all(glyphs, .Glyphs) {
+            s.errors.push("$place.glyphs must name glyphs")
+            continue
+        }
+        let count = s.doc.len(glyphs ?? 0)
+        if !is_positions(s.doc, shape_get(s.doc, text, "x"), count) { s.errors.push("$place.x must give one integer position per glyph") }
+        s.check_gaps(place, text, count)
+        let zwnj = shape_get(s.doc, text, "zwnj")
+        let gapped = shape_is(s.doc, zwnj, .Array)
+        if gapped { for at in 0..s.doc.len(zwnj ?? 0) { gapped = gapped && shape_index(s.doc, .Some(s.doc.item(zwnj ?? 0, at)), count - 1).is_some() } }
+        if !gapped { s.errors.push("$place.zwnj must name gaps") }
+        if !s.names(shape_get(s.doc, text, "config"), .Configs) { s.errors.push("$place.config names no configuration") }
+        let points = shape_get(s.doc, text, "cp")
+        let typed = shape_is(s.doc, points, .Array) && shape_is(s.doc, shape_get(s.doc, text, "notation"), .String)
+        if typed { for at in 0..s.doc.len(points ?? 0) { typed = typed && is_code_point(s.doc, s.doc.item(points ?? 0, at)) } }
+        if !typed { s.errors.push("$place must have its code points and its notation") }
+    }
+}
+
+/// Whether two entries of a list, by their places, are of the runes that a rune pair names. `list` is the sides or the glyphs.
+priv fn ShapeCheck.of_runes(s: ShapeCheck, list: ShapeList, lead: u64, follow: u64, found: Option<u32>) -> bool {
+    shape_equal(s.doc, shape_get(s.doc, s.entry(list, lead), "rune"), shape_get(s.doc, found, "lead"))
+        && shape_equal(s.doc, shape_get(s.doc, s.entry(list, follow), "rune"), shape_get(s.doc, found, "follow"))
+}
+
+priv fn ShapeCheck.check_rune_pairs(mut s: ShapeCheck) {
+    for number in 0..s.count(.RunePairs) {
+        let place = "rune_pairs[$number]"
+        let found = s.entry(.RunePairs, number)
+        if !s.names_two_runes(found) {
+            s.errors.push("$place must name two runes")
+            continue
+        }
+        let listed = shape_get(s.doc, found, "pairs")
+        if listed.is_some() && !(shape_is(s.doc, listed, .Array) && s.names_all(listed, .Pairs)) {
+            s.errors.push("$place.pairs must name facing pairs")
+            continue
+        }
+        let rep = shape_get(s.doc, found, "rep")
+        let represented = !is_absent(s.doc, rep)
+        let count: u64 = if listed is .Some(node) { s.doc.len(node) } else { 0 }
+        let rep_listed = false
+        for at in 0..count {
+            let .Some(index) = s.index(.Some(s.doc.item(listed ?? 0, at)), .Pairs) else { continue }
+            rep_listed = rep_listed || (represented && equals_integer(s.doc, rep, index.to_i64()))
+            let pair = s.entry(.Pairs, index)
+            let .Some(lead) = s.index(shape_get(s.doc, pair, "lead"), .Sides) else { continue }
+            let .Some(follow) = s.index(shape_get(s.doc, pair, "follow"), .Sides) else { continue }
+            if !s.of_runes(.Sides, lead, follow, found) { s.errors.push("$place lists pairs[$index], which faces other runes") }
+        }
+        if represented != (count > 0) || (represented && !rep_listed) { s.errors.push("$place.rep must be one of its pairs, and null only when it has none") }
+        let member = shape_get(s.doc, found, "rep_member")
+        if !represented {
+            if !is_absent(s.doc, member) { s.errors.push("$place.rep_member must be null with no representative") }
+        } else if !s.names_two_glyphs(member) {
+            s.errors.push("$place.rep_member must name two glyphs")
+        } else {
+            let lead = s.index(.Some(s.doc.item(member ?? 0, 0)), .Glyphs) ?? 0
+            let follow = s.index(.Some(s.doc.item(member ?? 0, 1)), .Glyphs) ?? 0
+            if !s.of_runes(.Glyphs, lead, follow, found) { s.errors.push("$place.rep_member must be two glyphs of its runes") }
+        }
+        let joined = shape_get(s.doc, found, "joined")
+        if joined.is_some() && !s.names_all(joined, .Joined) { s.errors.push("$place.joined must name joined groups") }
+        let manual = shape_get(s.doc, found, "manual")
+        if manual.is_some() && !s.names_manual_texts(manual) { s.errors.push("$place.manual must name the Manual's texts") }
+    }
+}
+
+/// Whether every item of a value names a text of the Manual's.
+priv fn ShapeCheck.names_manual_texts(s: ShapeCheck, value: Option<u32>) -> bool {
+    if !s.names_all(value, .Texts) { return false }
+    if !shape_is(s.doc, value, .Array) { return true }
+    for at in 0..s.doc.len(value ?? 0) {
+        let text = s.index(.Some(s.doc.item(value ?? 0, at)), .Texts) ?? 0
+        if !shape_truthy(s.doc, shape_get(s.doc, s.entry(.Texts, text), "manual")) { return false }
+    }
+    true
+}

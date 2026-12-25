@@ -1,0 +1,38 @@
+// The glyph names of an OpenType font, from the character set of its `CFF ` table.
+namespace ams_build
+
+/// What read-fonts calls a fault of the `CFF ` table, for the messages that carry its name.
+pub fn cff_fault_name(message: str) -> str {
+    if message == ams_sweep.cff_missing().message { return "MissingResource" }
+    if message == ams_sweep.cff_invalid().message { return "InvalidOperation" }
+    if message == ams_sweep.cff_limit().message { return "LimitExceeded" }
+    "Malformed"
+}
+
+/// The font's glyph names in glyph order. A font with no `CFF ` table or no character set is refused, as is a glyph with no name or a name that is not UTF-8, and a name two glyphs share.
+pub fn font_glyph_names(font: ams_sweep.FontFile) -> Vec<str> fails { BuildError } {
+    if font.find_table("CFF ").is_none() { fail build_failure("the font has no `CFF ` table") }
+    let (outlines, _, _) = font.first_font() catch { ams_sweep.FontFault { message } => fail build_failure("CFF: ${cff_fault_name(message)}") }
+    let .Some(ids) = font.first_string_ids(outlines) else { fail build_failure("CFF: the font has no charset") }
+    let names: Vec<str> = Vec.with_capacity(ids.len())
+    let seen: Set<str> = Set.new()
+    for glyph in 0..ids.len() {
+        let name: Option<str> = .None
+        if font.cff_string(outlines.table, ids[glyph]) is .Some(text) { name = font_names_utf8(text) }
+        let .Some(told) = name else { fail build_failure("CFF: glyph $glyph has no name") }
+        if !seen.insert(told.clone()) { fail build_failure("CFF: two glyphs are named $told") }
+        names.push(told)
+    }
+    names
+}
+
+/// The text whose UTF-8 bytes are a string's characters, each the character of one byte, or none when they are not UTF-8.
+priv fn font_names_utf8(text: str) -> Option<str> {
+    let plain = true
+    for at in 0..text.len() { plain = plain && text.byte(at) < 128 }
+    if plain { return .Some(text.clone()) }
+    let bytes: Vec<u8> = []
+    for ch in text.chars() { bytes.push((0 + ch).to_u8()) }
+    if !std.bytes.is_valid_utf8(bytes) { return .None }
+    .Some(std.text.from_utf8_lossy(bytes))
+}

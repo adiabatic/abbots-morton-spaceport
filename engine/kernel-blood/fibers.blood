@@ -1,0 +1,156 @@
+// The classes a live third or fourth slot is enumerated by. In one context, a letter and the two after it, letters that settle the first alike whatever stands around them share a fiber, and the enumeration writes one row for the fiber where it would write one for each member. Two letters are alike when the window settles to the same row, or fails the same way, behind every left the letter can tell apart, and for the fourth slot's tokens too where that slot is live. Where it is, the members of a fiber share the fourth slot's options as well, which are grouped the same way.
+//
+// The lefts are the ones the liveness probes keep, one for each answer the letter's left conditions can give. That any other left settles as the one that stands for it is assumed here, and the enumeration checks it at each class row by settling a second member behind the row's own left.
+namespace ams_kernel
+
+/// A group of a fourth slot's options: one boundary alone, or letters that settle alike.
+@derive(Copy)
+pub struct FourthGroup {
+    pub members: Mask,
+    pub first: Token,
+}
+
+@derive(Copy)
+pub struct Fiber {
+    pub members: Mask,
+    /// The first member in name order, which the fiber's row is settled at.
+    pub first: Token,
+    pub fourth_matters: bool,
+    /// Its fourth slot's groups, none where that slot is dead.
+    pub groups_from: u32,
+    pub groups_to: u32,
+}
+
+/// One context's third slot: the boundaries that can stand there, and its letters by fiber, in the order of each one's first member.
+@derive(Copy)
+pub struct FiberContext {
+    pub boundaries: Mask,
+    pub fibers_from: u32,
+    pub fibers_to: u32,
+}
+
+pub struct Fibers {
+    priv known: WordMap<u32>,
+    pub contexts: Vec<FiberContext>,
+    pub fibers: Vec<Fiber>,
+    pub groups: Vec<FourthGroup>,
+}
+
+pub fn Fibers.new() -> Fibers { Fibers { known: WordMap.new(0), contexts: [], fibers: [], groups: [] } }
+
+/// What the row of one probed window would hold, or how the window fails, as a word.
+priv fn probed_row(mut e: Engine, cx: Cx, left: Left, token: Token, slots: Slots) -> u64 {
+    let tried = try e.settled_in(cx, left, token, slots)
+    match tried {
+        .Ok(trace) => (trace.settled().to_u64() | (trace.notes().to_u64() << 16) | (trace.prospect().to_u64() << 32) | ((if trace.joint_tiebreak() { 1u64 } else { 0u64 }) << 33) | (1u64 << 40)),
+        .Err(error) => if error.kind == .Incomparable { 1 } else if error.kind == .Ambiguous { 2 } else { 3 },
+    }
+}
+
+/// The context of a letter and the two after it, worked out the first time it is asked for. Only a context whose third slot is live is asked for.
+pub fn Fibers.context(mut f: Fibers, mut e: Engine, cx: Cx, mut l: Liveness, mut o: Options, family: Token, right1: Token, right2: Token) -> FiberContext fails { SettleError } {
+    let key = family.code().to_u64() | (right1.code().to_u64() << 7) | (right2.code().to_u64() << 14)
+    if f.known.get(key) is .Some(at) { return f.contexts[at.to_u64()] }
+    let map: Option<u64> = if o.pairs[family.code().to_u64()].has(right1.code()) { o.map_of(family.code(), right1.code()) } else { .None }
+    let allowed = o.third(cx.index, right1, right2, map)?
+    let tokens = o.order.clone()
+    l.find_lefts(mut e, cx, family)?
+    let boundaries = NO_BITS
+    for token in tokens { if !token.is_letter() && allowed.has(token.code()) { boundaries.add(token.code()) } }
+    // Every candidate's rows, a left at a time, in one list; the ones that start a fiber stay in it.
+    let rows: Vec<u64> = []
+    let starts: Vec<u64> = []
+    let options: Vec<Mask> = []
+    let made: Vec<Fiber> = []
+    for third in tokens {
+        if !third.is_letter() || !allowed.has(third.code()) { continue }
+        let matters = l.fourth(mut e, cx, tokens, family, right1, right2, third)?
+        let own = if matters { o.fourth(cx.index, right1, right2, third)? } else { NO_BITS }
+        let from = rows.len()
+        for left in l.lefts_of(family) {
+            if matters {
+                for token in tokens { rows.push(probed_row(mut e, cx, left, family, Slots.new(right1, right2, third, token))) }
+            } else {
+                // A row of a dead fourth slot is settled before the end of the text alone, so no letter past it is read.
+                rows.push(probed_row(mut e, cx, left, family, Slots.new(right1, right2, third, EDGE)))
+            }
+            rows.push(probed_row(mut e, cx, left, family, Slots.new(right1, right2, third, UNKNOWN)))
+        }
+        let length = rows.len() - from
+        let found: Option<u64> = .None
+        for at in 0..made.len() {
+            if made[at].fourth_matters != matters || options[at] != own { continue }
+            let same = true
+            for i in 0..length {
+                if rows[starts[at] + i] != rows[from + i] {
+                    same = false
+                    break
+                }
+            }
+            if same {
+                found = .Some(at)
+                break
+            }
+        }
+        if found is .Some(at) {
+            made[at].members.add(third.code())
+            rows.truncate(from)
+            continue
+        }
+        let members = NO_BITS
+        members.add(third.code())
+        made.push(Fiber { members, first: third, fourth_matters: matters, groups_from: 0, groups_to: 0 })
+        starts.push(from)
+        options.push(own)
+    }
+    let fibers_from = f.fibers.len().to_u32()
+    let lefts = l.lefts_of(family).len()
+    for at in 0..made.len() {
+        let fiber = made[at]
+        if fiber.fourth_matters {
+            fiber.groups_from = f.groups.len().to_u32()
+            f.group_fourths(rows[starts[at]..], tokens, options[at], lefts)
+            fiber.groups_to = f.groups.len().to_u32()
+        }
+        f.fibers.push(fiber)
+    }
+    let out = FiberContext { boundaries, fibers_from, fibers_to: f.fibers.len().to_u32() }
+    f.known.put(key, f.contexts.len().to_u32())
+    f.contexts.push(out)
+    out
+}
+
+/// Groups a fiber's fourth options: each boundary alone where it stands, and the letters whose rows are the same behind every left together where the first of them stands.
+priv fn Fibers.group_fourths(mut f: Fibers, rows: [u64], tokens: [Token], allowed: Mask, lefts: u64) {
+    let from = f.groups.len()
+    let width = tokens.len() + 1
+    let columns: Vec<u64> = []
+    for at in 0..tokens.len() {
+        let token = tokens[at]
+        if !allowed.has(token.code()) { continue }
+        let joined = false
+        if token.is_letter() {
+            for group in from..f.groups.len() {
+                if !f.groups[group].first.is_letter() { continue }
+                let other = columns[group - from]
+                let same = true
+                for left in 0..lefts {
+                    if rows[left * width + other] != rows[left * width + at] {
+                        same = false
+                        break
+                    }
+                }
+                if same {
+                    f.groups[group].members.add(token.code())
+                    joined = true
+                    break
+                }
+            }
+        }
+        if joined { continue }
+        let members = NO_BITS
+        members.add(token.code())
+        f.groups.push(FourthGroup { members, first: token })
+        columns.push(at)
+    }
+}

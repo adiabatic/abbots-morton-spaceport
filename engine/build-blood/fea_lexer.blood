@@ -1,0 +1,151 @@
+// Reads a feature file into tokens. A word is told to be a keyword of the language here, whatever it means where it stands: a glyph may be named as a table block's keyword is, and the parser takes such a token as a name.
+namespace ams_build
+
+/// A token: its kind and the range of bytes it covers.
+@derive(Copy)
+pub struct FeaToken {
+    pub kind: u16
+    pub start: u32
+    pub end: u32
+}
+
+priv fn fea_space(byte: u8) -> bool { byte == ' ' || (byte >= 9 && byte <= 13) }
+
+priv fn fea_digit(byte: u8) -> bool { byte >= '0' && byte <= '9' }
+
+fn fea_hex_digit(byte: u8) -> bool { fea_digit(byte) || (byte >= 'a' && byte <= 'f') || (byte >= 'A' && byte <= 'F') }
+
+/// Whether a byte ends a word. A hyphen does not, since a glyph's name may hold one, and neither do a colon, a slash, a dollar sign, a quote and a hash.
+priv fn fea_ends_word(byte: u8) -> bool {
+    if byte > '=' { return byte <= '@' || (byte >= '[' && byte <= ']') || byte == '{' || byte == '}' }
+    byte <= ' ' && (byte == 0 || fea_space(byte)) || byte == '!' || (byte >= '\'' && byte <= ',') || byte >= ';'
+}
+
+/// The tokens of `text`, blanks and comments among them, and at the end as many empty `FK_EOF` tokens as the parser looks ahead. The parentheses after `include` hold one token, the path.
+pub fn fea_tokens(text: str) -> Vec<FeaToken> {
+    let bytes: [u8] = text
+    let length = bytes.len()
+    // Every place in the text, and every count of its parts, is held in 32 bits.
+    let last = ot_index(length)
+    let tokens = Vec.with_capacity<FeaToken>(length / 4 + 8)
+    let before: u16 = FK_EOF
+    // Whether `include` stands before, blanks between, and whether its parenthesis does.
+    let included = false
+    let path = false
+    let at: u64 = 0
+    while at < length {
+        let start = at
+        let kind = fea_token(text, before, path, mut at)
+        path = included && kind == FK_L_PAREN
+        included = kind == FK_INCLUDE_KW || (included && kind == FK_WHITESPACE)
+        before = kind
+        tokens.push(FeaToken { kind, start: start.to_u32(), end: at.to_u32() })
+    }
+    for _ in 0..FEA_AHEAD { tokens.push(FeaToken { kind: FK_EOF, start: last, end: last }) }
+    tokens
+}
+
+/// How many tokens the parser sees at once, the blanks and comments between them left out.
+pub const FEA_AHEAD: u64 = 4
+
+/// Reads the token at `at`, which it moves past the token, and answers its kind. `before` is the kind of the token before it, and `path` whether it is the path of an `include`.
+priv fn fea_token(text: str, before: u16, path: bool, mut at: u64) -> u16 {
+    let bytes: [u8] = text
+    let length = bytes.len()
+    let first = bytes[at]
+    at += 1
+    if first == 0 { return FK_EOF }
+    if path {
+        while at < length && bytes[at] != 0 && bytes[at] != ')' { at += 1 }
+        return FK_PATH
+    }
+    if fea_space(first) {
+        while at < length && fea_space(bytes[at]) { at += 1 }
+        return FK_WHITESPACE
+    }
+    match first {
+        '#' => {
+            while at < length && bytes[at] != '\n' && bytes[at] != '\r' && bytes[at] != 0 { at += 1 }
+            FK_COMMENT
+        },
+        '"' => {
+            while at < length && bytes[at] != 0 {
+                at += 1
+                if bytes[at - 1] == '"' { return FK_STRING }
+            }
+            FK_STRING_UNTERMINATED
+        },
+        ';' => FK_SEMI,
+        ':' => FK_COLON,
+        ',' => FK_COMMA,
+        '@' => {
+            fea_word(bytes, mut at)
+            FK_NAMED_GLYPH_CLASS
+        },
+        '\\' => FK_BACKSLASH,
+        '-' => {
+            let next: u8 = if at < length { bytes[at] } else { 0 }
+            if !fea_digit(next) { return FK_HYPHEN }
+            if next == '0' && at + 1 < length && (fea_digit(bytes[at + 1]) || bytes[at + 1] == 'x' || bytes[at + 1] == 'X') { return FK_HYPHEN }
+            fea_number(bytes, false, mut at)
+        },
+        '=' => FK_EQ,
+        '!' => FK_BANG,
+        '{' => FK_L_BRACE,
+        '}' => FK_R_BRACE,
+        '[' => FK_L_SQUARE,
+        ']' => FK_R_SQUARE,
+        '(' => FK_L_PAREN,
+        ')' => FK_R_PAREN,
+        '<' => FK_L_ANGLE,
+        '>' => FK_R_ANGLE,
+        '\'' => FK_SINGLE_QUOTE,
+        '$' => FK_DOLLAR,
+        '*' => FK_ASTERISK,
+        '+' => FK_PLUS,
+        '/' => FK_SLASH,
+        _ => {
+            if fea_digit(first) {
+                if before != FK_BACKSLASH { return fea_number(bytes, first == '0', mut at) }
+                while at < length && fea_digit(bytes[at]) { at += 1 }
+                return FK_CID
+            }
+            if (first == 'n' || first == 'u' || first == 'd') && (before == FK_NUMBER || before == FK_FLOAT) { return FK_NUMBER_SUFFIX }
+            let start = at - 1
+            fea_word(bytes, mut at)
+            if before == FK_BACKSLASH { return FK_IDENT }
+            fea_keyword(text[start..at])
+        },
+    }
+}
+
+/// Moves `at` to the end of the word it is in.
+priv fn fea_word(bytes: [u8], mut at: u64) {
+    while at < bytes.len() {
+        let byte = bytes[at]
+        if fea_ends_word(byte) && byte != '-' { return }
+        at += 1
+    }
+}
+
+/// Moves `at` past the number whose first digit, or sign, stands before it, and answers its kind.
+priv fn fea_number(bytes: [u8], zero: bool, mut at: u64) -> u16 {
+    let length = bytes.len()
+    let next: u8 = if at < length { bytes[at] } else { 0 }
+    if zero && next != '.' {
+        if next == 'x' || next == 'X' {
+            at += 1
+            if at == length || !fea_hex_digit(bytes[at]) { return FK_HEX_EMPTY }
+            while at < length && fea_hex_digit(bytes[at]) { at += 1 }
+            return FK_HEX
+        }
+        if !fea_digit(next) { return FK_NUMBER }
+        while at < length && bytes[at] >= '0' && bytes[at] <= '7' { at += 1 }
+        return FK_OCTAL
+    }
+    while at < length && fea_digit(bytes[at]) { at += 1 }
+    if at == length || bytes[at] != '.' { return FK_NUMBER }
+    at += 1
+    while at < length && fea_digit(bytes[at]) { at += 1 }
+    FK_FLOAT
+}

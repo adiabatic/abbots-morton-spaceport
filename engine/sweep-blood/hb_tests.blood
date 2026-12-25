@@ -1,0 +1,48 @@
+// What the binding to HarfBuzz makes of a feature list and of a file it cannot open.
+namespace ams_sweep
+
+test "HarfBuzz is the version its sources name" {
+    provide { std.sys.Host, Harfbuzz } {
+        let named = std.sys.Fs.read_text(sweep_package_file("harfbuzz/src/hb-version.h"))?
+        assert named.contains("#define HB_VERSION_STRING \"${harfbuzz_version()}\"")
+        let parts: Vec<str> = []
+        for part in harfbuzz_version().split(".") { parts.push(part.clone()) }
+        assert parts.len() == 3
+    }
+}
+
+test "a feature list keeps its order, those on before those off" {
+    provide { Harfbuzz } {
+        let features = features_of(["ss05", "ss03"], ["kern"])?
+        let whole = "0 4294967295"
+        let told: Vec<str> = []
+        for feature in features { told.push("${feature.tag} ${feature.value} ${feature.start} ${feature.end}") }
+        // The tags as the four bytes of each name make them.
+        assert told == ["1936928821 1 $whole", "1936928819 1 $whole", "1801810542 0 $whole"]
+        let refused = try features_of(["ss03", "toolong"], [])
+        assert refused is .Err(error) && error.message == "HarfBuzz cannot read the feature tag \"toolong\""
+    }
+}
+
+/// What opening a font file is refused with, or `opened`.
+priv fn opening_refusal(path: str) -> str needs { Harfbuzz } {
+    let opened = try Shaper.open(path, .MonotoneCharacters)
+    match move opened {
+        .Ok(shaper) => {
+            shaper.close()
+            "opened"
+        },
+        .Err(error) => error.message,
+    }
+}
+
+test "a file that is not there and one that is no font are refused by name" {
+    provide { std.sys.Host, Harfbuzz } {
+        assert opening_refusal("/nonexistent/font.otf") == "/nonexistent/font.otf: HarfBuzz cannot read the file"
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-hb")?
+        defer scratch.close()?
+        let path = "${scratch.path()}/f.otf"
+        std.sys.write_text(path, "no font")?
+        assert opening_refusal(path) == "$path: HarfBuzz finds no glyphs in the file"
+    }
+}

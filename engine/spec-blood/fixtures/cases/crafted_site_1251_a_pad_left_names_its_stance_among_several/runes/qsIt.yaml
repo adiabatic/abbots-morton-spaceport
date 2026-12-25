@@ -1,0 +1,23 @@
+rune: qsIt
+codepoint: 0xE670
+ductus:
+  full: |
+    A stroke.
+  half: |
+    A shorter stroke.
+stances:
+  full:
+    motion: full
+    bitmap: ["#", "#", "#", "#", "#", "#"]
+    surface:
+      exits:
+        baseline: {x: 1}
+  half:
+    motion: half
+    bitmap: ["#", "#", "#", "#", "#", "#"]
+    surface:
+      exits:
+        baseline: {x: 1}
+policy:
+  pad_left:
+  - {by: 1, when: {right: {family: qsDay}}}

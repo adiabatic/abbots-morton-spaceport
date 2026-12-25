@@ -1,6 +1,6 @@
 """Tests for the pin gate in `engine/pipeline/manual_pins.py`: `summarize` projects a report, the alphabet switch's scoping counts the letters a narrowed alphabet leaves out, and `run_gate` counts each status the checker answers, over pin pages and a font written for the test, as its module docstring says.
 
-The build checks the live gate itself: `run_build_gates.main()` exits when the gate fails, has no pins in scope, or does not check every pin in scope (`run_build_gates.manual_pin_gate_failure`), so no test repeats that `run_gate` call over the live pages. The checker's own reading is the sweep crate's to test: glyph names and modifiers in `engine/sweep-rs/src/pin_check.rs`'s unit tests, and pins, pending ones among them, through the command line in `engine/sweep-rs/tests/check_pins.rs`.
+The build checks the live gate itself: `run_build_gates.main()` exits when the gate fails, has no pins in scope, or does not check every pin in scope (`run_build_gates.manual_pin_gate_failure`), so no test repeats that `run_gate` call over the live pages. The checker's own reading is the sweep package's to test: glyph names in `engine/sweep-blood/glyph_name_tests.blood`, modifiers in `engine/sweep-blood/check_font_tests.blood`, and pins, pending ones among them, in `engine/sweep-blood/pin_check_tests.blood` and `engine/sweep-blood/check_pins_tests.blood`.
 """
 
 import json

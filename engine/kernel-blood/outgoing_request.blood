@@ -1,0 +1,280 @@
+// The documents `ligature-outgoing` reads beside the spec, with the parser the spec is read with and as strictly: an object carries exactly its fields.
+//
+// The request, which engine/build-blood/outgoing.blood writes, has the configurations to check, each a token in `--configs=` form, and one entry for each ligature stance to check with what the spec does not hold of its `outgoing:` declaration. The order of both is the order of the check. A configuration, a stance or an exception named twice is refused; whether the names fit the spec is the check's to say (ligature_outgoing.blood). Its keys:
+//
+// - `format`: `ams-outgoing-request/1`.
+// - `configs`: the configuration tokens.
+// - `mappings`: for each ligature stance, `ligature` and `stance`; `source`, the trailing component's stance it maps to, or `null` for that component's first; `exceptions`, the paths of the source's rows, unlocks and records that the declaration leaves out; and `replacements`, an object from the path of an excepted record to that of the ligature's own record in its place.
+//
+// The canned answers, which `--settle-answers=` names, stand in for the engine: for each mapping, each configuration and each of the two projections, the result of every case in the check's order, or `null`. The document is `{"format":"ams-outgoing-answers/1","answers":[[[actual, expected], …], …]}`, and [`canned_outcome`] reads one result.
+namespace ams_kernel
+
+pub const OUTGOING_REQUEST_FORMAT: str = "ams-outgoing-request/1"
+pub const OUTGOING_ANSWERS_FORMAT: str = "ams-outgoing-answers/1"
+
+/// Who the messages say names the fields of these objects.
+priv const REQUEST_AUTHORITY: str = "kernel_io writes"
+
+pub struct OutgoingRequest {
+    pub configs: Vec<str>,
+    pub mappings: Vec<OutgoingDeclaration>,
+}
+
+/// The `outgoing:` declaration of one ligature stance.
+pub struct OutgoingDeclaration {
+    pub ligature: str,
+    pub stance: str,
+    /// The trailing component's stance, or None for its first.
+    pub source: Option<str>,
+    pub exceptions: Vec<str>,
+    /// An excepted record of the source and the ligature's own record that stands for it, both as paths.
+    pub replacements: Vec<(str, str)>,
+}
+
+/// The canned answers, left in the document they were read from.
+pub struct CannedAnswers {
+    priv doc: Json,
+    priv answers: u32,
+}
+
+/// What one canned result says of its case.
+pub enum CannedOutcome {
+    /// The name of the height the record joins at, empty for none.
+    Settled { junction: str },
+    Refused { bucket: str, message: str },
+}
+
+/// Parses a document and checks its format marker. `what` is what the messages call it.
+priv fn open_marked(text: str, format: str, what: str) -> Json fails { IngestError } {
+    let doc = parse_json(text) catch {
+        JsonError { message } => fail IngestError { message: "not an $format $what: $message" },
+    }
+    if doc.kind(doc.root) != .Object { fail IngestError { message: "not an $format $what: the text is not a JSON object" } }
+    let marker = "absent"
+    if doc.field(doc.root, "format") is .Some(node) {
+        if doc.kind(node) != .String {
+            marker = doc.shape(node)
+        } else if doc.text(node) == format {
+            return doc
+        } else {
+            marker = debug_str(doc.text(node))
+        }
+    }
+    fail IngestError { message: "not an $format $what: format marker is $marker" }
+}
+
+priv fn read_texts(mut p: Parser, doc: Json, node: u32) -> Vec<str> fails { IngestError } {
+    let count = p.sequence(doc, node)?
+    let out: Vec<str> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        out.push(p.text(doc, doc.item(node, i))?)
+    }
+    p.leave()
+    out
+}
+
+/// The position of the first text that stands earlier in the list too.
+priv fn first_repeat(texts: Vec<str>) -> Option<u64> {
+    let seen: Set<str> = Set.new()
+    for i in 0..texts.len() { if !seen.insert(texts[i].clone()) { return .Some(i) } }
+    .None
+}
+
+/// Parses one request.
+pub fn parse_outgoing_request(text: str) -> OutgoingRequest fails { IngestError } {
+    let doc = open_marked(text, OUTGOING_REQUEST_FORMAT, "request")?
+    let p = Parser.new()
+    let f = p.open_as(doc, doc.root, "ligature outgoing request", ["format", "configs", "mappings"], REQUEST_AUTHORITY)?
+    let node = p.take(doc, mut f, "configs")
+    let configs = read_texts(mut p, doc, node)?
+    if first_repeat(configs) is .Some(at) {
+        p.enter()
+        p.step_index(at)
+        fail p.error(doc, "the configuration ${configs[at]} is listed twice")
+    }
+    let node = p.take(doc, mut f, "mappings")
+    let count = p.sequence(doc, node)?
+    let mappings: Vec<OutgoingDeclaration> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        mappings.push(read_declaration(mut p, doc, doc.item(node, i))?)
+    }
+    let seen: Set<(str, str)> = Set.new()
+    for i in 0..count {
+        if seen.insert((mappings[i].ligature.clone(), mappings[i].stance.clone())) { continue }
+        p.step_index(i)
+        fail p.error(doc, "${mappings[i].ligature}.${mappings[i].stance} is mapped twice")
+    }
+    OutgoingRequest { configs, mappings }
+}
+
+priv fn read_declaration(mut p: Parser, doc: Json, declaration: u32) -> OutgoingDeclaration fails { IngestError } {
+    let f = p.open_as(doc, declaration, "mapping", ["ligature", "stance", "source", "exceptions", "replacements"], REQUEST_AUTHORITY)?
+    // Of several faults the exceptions' is the one reported.
+    let node = p.take(doc, mut f, "exceptions")
+    let exceptions = read_texts(mut p, doc, node)?
+    if first_repeat(exceptions) is .Some(at) {
+        p.enter()
+        p.step_index(at)
+        fail p.error(doc, "the exception ${exceptions[at]} is named twice")
+    }
+    let ligature = p.take_text(doc, mut f, "ligature")?
+    let stance = p.take_text(doc, mut f, "stance")?
+    let source = p.take_opt_text(doc, mut f, "source")?
+    let node = p.take(doc, mut f, "replacements")
+    let count = p.mapping(doc, node)?
+    let replacements: Vec<(str, str)> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        replacements.push((doc.key(node, i).to_owned(), p.text(doc, doc.value(node, i))?))
+    }
+    p.leave()
+    p.leave()
+    OutgoingDeclaration { ligature, stance, source, exceptions, replacements }
+}
+
+/// Parses a canned-answer document and checks its whole shape, though not the results in it.
+pub fn parse_outgoing_answers(text: str) -> CannedAnswers fails { IngestError } {
+    let doc = open_marked(text, OUTGOING_ANSWERS_FORMAT, "answer document")?
+    let p = Parser.new()
+    let f = p.open_as(doc, doc.root, "answer document", ["format", "answers"], REQUEST_AUTHORITY)?
+    let answers = p.take(doc, mut f, "answers")
+    let mappings = p.sequence(doc, answers)?
+    p.enter()
+    for mapping in 0..mappings {
+        p.step_index(mapping)
+        let configs = doc.item(answers, mapping)
+        let count = p.sequence(doc, configs)?
+        p.enter()
+        for config in 0..count {
+            p.step_index(config)
+            check_pair(mut p, doc, doc.item(configs, config))?
+        }
+        p.leave()
+    }
+    CannedAnswers { doc, answers }
+}
+
+/// Checks one configuration's answers: two lists of texts, either of which may be null.
+priv fn check_pair(mut p: Parser, doc: Json, pair: u32) fails { IngestError } {
+    let halves = p.sequence(doc, pair)?
+    if halves != 2 { fail p.error(doc, "a configuration's answers are a pair of projections, not $halves entries") }
+    p.enter()
+    for half in 0..halves {
+        p.step_index(half)
+        let results = doc.item(pair, half)
+        if doc.kind(results) == .Null { continue }
+        let count = p.sequence(doc, results)?
+        p.enter()
+        for i in 0..count {
+            let result = doc.item(results, i)
+            if doc.kind(result) == .String { continue }
+            p.step_index(i)
+            fail p.error(doc, "expected a string, got ${doc.shape(result)}")
+        }
+        p.leave()
+    }
+    p.leave()
+}
+
+/// The node of the results for one projection of a mapping under a configuration, or None when the document answers none.
+pub fn CannedAnswers.results(canned: CannedAnswers, mapping: u64, config: u64, projection: u64) -> Option<u32> {
+    let doc: view Json = canned.doc
+    if mapping >= doc.len(canned.answers) { return .None }
+    let configs = doc.item(canned.answers, mapping)
+    if config >= doc.len(configs) { return .None }
+    let results = doc.item(doc.item(configs, config), projection)
+    if doc.kind(results) == .Null { .None } else { .Some(results) }
+}
+
+/// How many results a node of them holds.
+pub fn CannedAnswers.len(canned: CannedAnswers, results: u32) -> u64 { canned.doc.len(results) }
+
+/// One result as the document spells it.
+pub fn CannedAnswers.result(canned: CannedAnswers, results: u32, at: u64) -> view str from { canned } { canned.doc.text(canned.doc.item(results, at)) }
+
+/// Reads one result: a settled record as seven tab-separated fields, of which the sixth is the height it joins at and the seventh an integer, or an object with a refusal's `raise` bucket and `message`.
+pub fn canned_outcome(result: str) -> CannedOutcome fails { IngestError } {
+    if result.starts_with("{") { return canned_refusal(result)? }
+    let tabs: Vec<u64> = []
+    let bytes: [u8] = result
+    for i in 0..bytes.len() { if bytes[i] == '\t' { tabs.push(i) } }
+    if tabs.len() != 6 { fail IngestError { message: "the case result ${debug_str(result)} is not seven tab-separated fields" } }
+    if parse_integer(result[tabs[5] + 1..]).is_none() { fail IngestError { message: "the case result ${debug_str(result)} has no integer extension" } }
+    .Settled(result[tabs[4] + 1..tabs[5]].clone())
+}
+
+priv fn canned_refusal(result: str) -> CannedOutcome fails { IngestError } {
+    let doc = parse_json(result) catch {
+        JsonError { message } => fail IngestError { message: "the case result ${debug_str(result)} is not JSON: $message" },
+    }
+    let p = Parser.new()
+    let f = p.open_as(doc, doc.root, "refusal", ["raise", "message"], "a canned refusal holds")?
+    let bucket = p.take_text(doc, mut f, "raise")?
+    let message = p.take_text(doc, mut f, "message")?
+    .Refused { bucket, message }
+}
+
+/// The message a text is refused with, or nothing.
+priv fn request_refusal(text: str) -> str {
+    let _ = parse_outgoing_request(text) catch { IngestError { message } => return message }
+    ""
+}
+
+test "a request reads its configurations and each declaration" {
+    let request = parse_outgoing_request(r#"{"format":"ams-outgoing-request/1","configs":["default","ss03"],"mappings":[{"ligature":"qsPea_qsTea","stance":"joined","source":"half","exceptions":[],"replacements":{}},{"ligature":"qsPea_qsTea","stance":"wide","source":null,"exceptions":["surface.exits.baseline","policy.prefer.one"],"replacements":{"policy.prefer.one":"policy.prefer.two"}}]}"#)?
+    assert request.configs == ["default", "ss03"]
+    assert request.mappings[0].ligature == "qsPea_qsTea" && request.mappings[0].stance == "joined" && request.mappings[0].source == .Some("half")
+    assert request.mappings[0].exceptions.is_empty() && request.mappings[0].replacements.is_empty()
+    assert request.mappings[1].source.is_none()
+    assert request.mappings[1].exceptions == ["surface.exits.baseline", "policy.prefer.one"]
+    assert request.mappings[1].replacements == [("policy.prefer.one", "policy.prefer.two")]
+}
+
+test "a request that is not the form the build writes is refused" {
+    let mapped = r#"{"ligature":"qsPea_qsTea","stance":"joined","source":null,"exceptions":[],"replacements":{}}"#
+    let good = r#"{"format":"ams-outgoing-request/1","configs":["default"],"mappings":[MAPPED]}"#.replace("MAPPED", mapped)
+    assert request_refusal(good) == ""
+    assert request_refusal(good.replace("request/1", "request/2")) == "not an ams-outgoing-request/1 request: format marker is \"ams-outgoing-request/2\""
+    assert request_refusal(good.replace(",\"source\":null", "")).contains("missing [\"source\"]")
+    assert request_refusal(good.replace("\"configs\":", "\"threads\":1,\"configs\":")).contains("unknown [\"threads\"]")
+    assert request_refusal(good.replace("[\"default\"]", "[\"default\",\"default\"]")) == "at configs.1: the configuration default is listed twice"
+    assert request_refusal(good.replace(mapped, "$mapped,$mapped")) == "at mappings.1: qsPea_qsTea.joined is mapped twice"
+    assert request_refusal(good.replace("\"exceptions\":[]", "\"exceptions\":[\"one\",\"one\"]")) == "at mappings.0.exceptions.1: the exception one is named twice"
+    assert request_refusal(good.replace("\"replacements\":{}", "\"replacements\":{\"policy.refuse.one\":0}")).contains("replacements.policy.refuse.one")
+}
+
+test "a canned answer document holds a pair of projections per configuration" {
+    let canned = parse_outgoing_answers(r#"{"format":"ams-outgoing-answers/1","answers":[[[["a\tb"],null],[null,[]]]]}"#)?
+    if canned.results(0, 0, 0) is .Some(results) { assert canned.len(results) == 1 && canned.result(results, 0) == "a\tb" } else { assert false }
+    if canned.results(0, 1, 1) is .Some(results) { assert canned.len(results) == 0 } else { assert false }
+    assert canned.results(0, 0, 1).is_none() && canned.results(0, 1, 0).is_none() && canned.results(0, 2, 0).is_none() && canned.results(1, 0, 0).is_none()
+    let _ = parse_outgoing_answers(r#"{"format":"ams-outgoing-answers/1","answers":[[[null]]]}"#) catch { IngestError { message } => {
+        assert message == "at answers.0.0: a configuration's answers are a pair of projections, not 1 entries"
+        return
+    } }
+    assert false
+}
+
+/// A result's outcome in one line, or the message it is refused with.
+priv fn outcome_text(result: str) -> str {
+    let outcome = canned_outcome(result) catch { IngestError { message } => return message }
+    match outcome {
+        .Settled(junction) => "settled $junction",
+        .Refused { bucket, message } => "$bucket: $message",
+    }
+}
+
+test "a case result is a settled record's junction or a refusal" {
+    assert outcome_text("qsPea\thalf\tx-height\ttop\tlocked,en-ext-1\tbaseline\t1") == "settled baseline"
+    assert outcome_text("qsPea\thalf\t\t\t\t\t0") == "settled "
+    assert outcome_text(r#"{"raise":"E-AMBIGUOUS","message":"two left"}"#) == "E-AMBIGUOUS: two left"
+    for short in ["qsPea\thalf", "qsPea\thalf\t\t\t\t0", "qsPea\thalf\t\t\t\t\t0\t0"] { assert outcome_text(short).ends_with("is not seven tab-separated fields") }
+    assert outcome_text("qsPea\thalf\t\t\t\t\tone").ends_with("has no integer extension")
+    assert outcome_text(r#"{"raise":"E-AMBIGUOUS"}"#) == "a refusal carries exactly the fields a canned refusal holds: missing [\"message\"], unknown []"
+    assert outcome_text(r#"{"raise":"E-AMBIGUOUS","message":"two left","settled":null}"#) == "a refusal carries exactly the fields a canned refusal holds: missing [], unknown [\"settled\"]"
+}

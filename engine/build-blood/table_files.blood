@@ -1,0 +1,450 @@
+// The files of a table build's directory: which names are a configuration's ([`config_table_files`], [`stale_table_files`]), that none of them is a file the run reads or two of them one file ([`own_files`]), and the table-reuse record over them ([`reusable_tables`], [`restamped_lines`], [`pending_record`], [`settle_refusal`]).
+namespace ams_build
+
+pub const REUSE_FILENAME: str = "table-reuse.json"
+
+pub fn settlement_name(config: str) -> str { "settlement-$config.tsv" }
+
+pub fn joins_name(config: str) -> str { "joins-$config.tsv" }
+
+/// `text` without the ending `end`, where it has it.
+priv fn without_end(text: str, end: str) -> Option<str> { if text.ends_with(end) { .Some(text[0..text.len() - end.len()].clone()) } else { .None } }
+
+/// The configuration a table file's name names, its digits ASCII: a settlement or join table, a head file or its staging file, a windows head, or a part of its rows, each with or without the staging suffix. None for any other name.
+pub fn table_file_config(name: str) -> Option<str> {
+    let config: str = ""
+    for prefix in ["settlement-", "joins-"] {
+        if !name.starts_with(prefix) { continue }
+        let rest = name[prefix.len()..].clone()
+        if without_end(without_end(rest, STAGING_SUFFIX) ?? rest, ".tsv") is .Some(found) { config = found.clone() }
+        return if config.is_empty() { .None } else { .Some(config) }
+    }
+    if !name.starts_with("windows-") { return .None }
+    let rest = name[8..].clone()
+    if without_end(without_end(rest, HEAD_FILE_STAGING_SUFFIX) ?? rest, ".head.json.gz") is .Some(found) { return if found.is_empty() { .None } else { .Some(found.clone()) } }
+    let .Some(at) = std.bytes.rfind(rest, ".tsv.gz.") else { return .None }
+    let part = rest[at + 8..].clone()
+    part = without_end(part, STAGING_SUFFIX) ?? part
+    let is_part = part == "head"
+    if without_end(part, ".base") is .Some(number) { is_part = all_digits(number) }
+    if without_end(part, ".delta") is .Some(numbers) { is_part = two_numbers(numbers) }
+    if is_part && at > 0 { .Some(rest[0..at].clone()) } else { .None }
+}
+
+/// The names in `directory`, sorted.
+priv fn sorted_names_in(directory: str) -> Vec<str> needs { std.sys.Fs } fails { BuildError } {
+    let names = names_in(directory) catch { PartsError { message, .. } => fail build_failure(message) }
+    names.sort()
+    names
+}
+
+/// The names one configuration's table files have in a directory that lists `names`: its settlement and join tables, its windows head and head file, the staging name of each of those but the head's, every part a readable head lists, and every other file named for it, whether or not each is there.
+priv fn config_table_files(directory: str, names: [str], config: str) -> Vec<str> needs { ams_sweep.Posix, std.sys.Fs } fails { BuildError } {
+    let output = windows_output(config)
+    let head_file = head_file_name(config)
+    let files: Vec<str> = [settlement_name(config), joins_name(config), head_name(output), head_file.clone(), "$head_file$HEAD_FILE_STAGING_SUFFIX", staging_path(settlement_name(config)), staging_path(joins_name(config))]
+    let tried = try read_head(directory, output)
+    match tried {
+        .Ok(.Some(head)) => { for number in 0..head.part_count() { files.push(head.part(number).name.clone()) } },
+        .Ok(.None) => {},
+        .Err(error) => { if error.fault != .Head { fail build_failure(error.message) } },
+    }
+    let own = files.len()
+    for name in names {
+        if !name.starts_with("$output.") || names_one(files[0..own], name) { continue }
+        if table_file_config(name) is .Some(named) && named == config { files.push(name.clone()) }
+    }
+    files
+}
+
+/// The table files under `directory` named for a configuration that `kept` does not hold, which a build deletes. Only names the directory lists as they are spelled here are among them, and none whose configuration differs from one of `kept`'s in case alone, which on a volume that folds case may be that configuration's own file.
+pub fn stale_table_files(directory: str, kept: [str]) -> Vec<str> needs { ams_sweep.Posix, std.sys.Fs } fails { BuildError } {
+    let names = sorted_names_in(directory)?
+    let stale: Vec<str> = []
+    for name in names {
+        let .Some(config) = table_file_config(name) else { continue }
+        let held = names_one(stale, config)
+        for one in kept { held = held || std.text.eq_ignore_ascii_case(one, config) }
+        if !held { stale.push(config.clone()) }
+    }
+    stale.sort()
+    let files: Vec<str> = []
+    for config in stale {
+        for name in config_table_files(directory, names, config)? { if names_one(names, name) { files.push(ams_sweep.path_in(directory, name)) } }
+    }
+    files
+}
+
+/// Every table file that `configs` have on disk under `directory`.
+priv fn reuse_files(directory: str, configs: [str]) -> Vec<str> needs { ams_sweep.Posix, std.sys.Fs } fails { BuildError } {
+    let names = sorted_names_in(directory)?
+    let files: Vec<str> = []
+    for config in configs {
+        for name in config_table_files(directory, names, config)? { if is_regular(ams_sweep.path_in(directory, name)) { files.push(name.clone()) } }
+    }
+    files
+}
+
+/// Whether a regular file is at `path`, or a link leads to one.
+priv fn is_regular(path: str) -> bool needs { std.sys.Fs } {
+    let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    found is .Ok(stat) && stat.kind == .File
+}
+
+/// Deletes `path` when it is there.
+pub fn remove_table_file(path: str) needs { ams_sweep.Posix } fails { BuildError } { let _ = remove_if_there(path) catch { PartsError { message, .. } => fail build_failure(message) } }
+
+/// Deletes the table-reuse record, and the staging file that a stopped settle left of one.
+pub fn retract_reuse(directory: str) needs { ams_sweep.Posix } fails { BuildError } {
+    let record = ams_sweep.path_in(directory, REUSE_FILENAME)
+    remove_table_file(record)?
+    remove_table_file(staging_path(record))?
+}
+
+/// A file the run reads or holds open, by what names it, its path and what was found there.
+pub struct HeldFile {
+    pub what: str,
+    pub path: str,
+    /// None for a file that is not there yet, as the relink lock is before the first build.
+    pub found: Option<std.sys.Stat>,
+    /// Whether the run writes it, so that it may be no other file here.
+    pub written: bool,
+}
+
+/// What a path leads to, where something is there.
+pub fn stat_there(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } { (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok() }
+
+/// Whether `realpath` resolves a path. On macOS it does for a file's path with a slash after it, which `stat` refuses.
+priv fn is_resolved(path: str) -> bool needs { KernelPosix } {
+    let out: [u8; 4096] = [0; 4096]
+    provide { std.mem.Arena } {
+        let name = ams_sweep.c_path(path) catch { std.os.Errno { .. } => { return false } }
+        KernelPosix.realpath(name, mut out) != 0
+    }
+}
+
+/// Why [`own_files`] refuses a run.
+pub struct FilesRefusal {
+    /// Whether what stands in the directory is not a table build's: a link, no regular file, or one file under two names. Otherwise a file the run reads or writes for itself, or one of its own streams, is another file of the run's.
+    pub in_tables: bool,
+    pub message: str,
+}
+
+priv fn run_refusal(message: str) -> FilesRefusal { FilesRefusal { in_tables: false, message: message.clone() } }
+
+/// A file by its device and inode, and what it is to the run.
+priv struct KnownFile {
+    device: u64,
+    inode: u64,
+    name: str,
+}
+
+/// Names a file, and answers what it was known as before.
+priv fn know_file(mut known: Vec<KnownFile>, found: std.sys.Stat, name: str) -> Option<str> {
+    for file in mut known { if file.device == found.dev && file.inode == found.inode { return .Some(std.mem.replace(mut file.name, name.clone())) } }
+    known.push(KnownFile { device: found.dev, inode: found.inode, name: name.clone() })
+    .None
+}
+
+/// `path` with every link followed as far as it leads to something there, and the rest as it is spelled.
+priv fn resolved_path(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.resolve(if path.is_empty() { "." } else { path.clone() }) ?? path.clone() }
+
+/// Whether a name in the build's directory is one the build writes or deletes there, in any case.
+priv fn is_build_output(name: str) -> bool {
+    let lower = std.text.ascii_lower_str(name)
+    table_file_config(lower).is_some() || (without_end(lower, STAGING_SUFFIX) ?? lower) == REUSE_FILENAME
+}
+
+/// Whether a path that is held leads to a name the build writes in its directory, `place`.
+priv fn names_output(reached: str, place: str, there: bool) -> bool {
+    let .Some(name) = ams_sweep.path_name(reached) else { return false }
+    let parent = ams_sweep.parent_path(reached) ?? ""
+    // A directory that is not there has no spelling of its own yet to compare with.
+    (parent == place || (!there && std.text.eq_ignore_ascii_case(parent, place))) && is_build_output(name)
+}
+
+/// Holds the run to the rule that every file it writes is a file of its own, before it writes any: no name the run may write or delete under `directory` (a table file's, whatever its configuration, the record's, or a staging name of either) leads to a file in `held`, to the process's own standard output or error, or to the file another of them leads to, and none that stands there is a link or anything but a regular file. Nor is a file in `held` that the run writes, or a stream of its own that is a file, another file in `held`; the two streams may be one. A path in `held` that is a link to nothing is refused, since what the run makes may be what it leads to. A directory that is not there yet is known by where it will be. Names are compared in lower case, so two that one volume takes for one file are refused on every volume; what stands at a name is told by its device and inode, however the caller spelled the way to it. A staging name is left to its writer, which unlinks what is there and makes its own.
+pub fn own_files(directory: str, held: [HeldFile]) needs { std.sys.Fs, KernelPosix } fails { FilesRefusal } { own_files_beside(directory, held, [(1, "stdout"), (2, "stderr")])? }
+
+/// [`own_files`], of a run whose own streams are these descriptors.
+priv fn own_files_beside(directory: str, held: [HeldFile], outputs: [(i32, str)]) needs { std.sys.Fs, KernelPosix } fails { FilesRefusal } {
+    let there = is_resolved(directory)
+    let place = resolved_path(directory)
+    let known: Vec<KnownFile> = []
+    for file in held { check_held_file(file, place, there, mut known)? }
+    let streams: Vec<(std.sys.Stat, str)> = []
+    for stream in outputs {
+        let found = stat_open(stream.0) catch { std.sys.IoError { kind, .. } => fail run_refusal("${stream.1}: ${ams_kernel.io_text(kind)}") }
+        if found.kind != .File { continue }
+        for file in known { if file.device == found.dev && file.inode == found.inode { fail run_refusal("the run's own ${stream.1} and ${file.name} are one file") } }
+        streams.push((found, "the run's own ${stream.1}"))
+    }
+    for stream in streams { let _ = know_file(mut known, stream.0, stream.1) }
+    if !there { return }
+    let tables: Vec<KnownFile> = []
+    // Told once no file of the run's own is found among them, since a settle answers over it.
+    let refused: Option<str> = .None
+    let names = sorted_names_in(directory) catch { BuildError { message } => fail FilesRefusal { in_tables: true, message: message.clone() } }
+    for name in names {
+        if !is_build_output(name) || name.ends_with(STAGING_SUFFIX) || name.ends_with(HEAD_FILE_STAGING_SUFFIX) { continue }
+        let path = ams_sweep.path_in(directory, name)
+        let tried = try std.sys.Fs.lstat(path)
+        let found = match tried {
+            .Ok(stat) => stat,
+            .Err(error) => {
+                if error.kind == .NotFound { continue }
+                fail FilesRefusal { in_tables: true, message: "$path: ${ams_kernel.io_text(error.kind)}" }
+            },
+        }
+        if found.kind != .File {
+            if refused.is_none() { refused = .Some("$path is not a regular file, where the table build writes or deletes a file of its own") }
+            continue
+        }
+        let second_name = know_file(mut tables, found, "").is_some()
+        if know_file(mut known, found, "the table file $name") is .Some(other) {
+            let message = "$path and $other are one file"
+            if !second_name { fail run_refusal(message) }
+            if refused.is_none() { refused = .Some(message) }
+        }
+    }
+    if refused is .Some(message) { fail FilesRefusal { in_tables: true, message: message.clone() } }
+}
+
+/// Checks one file that the run holds against the directory and the files before it, for [`own_files`].
+priv fn check_held_file(file: HeldFile, place: str, there: bool, mut known: Vec<KnownFile>) needs { std.sys.Fs } fails { FilesRefusal } {
+    let path = file.path
+    let at = try std.sys.Fs.lstat(path)
+    let leads = stat_there(path).is_some()
+    if at is .Ok(stat) && stat.kind == .Symlink && !leads { fail run_refusal("${file.what} names $path, a link to nothing") }
+    // As the path is spelled and with every link followed: either may be a name the run writes.
+    let reached: Vec<str> = []
+    if ams_sweep.path_name(path) is .Some(name) { reached.push(ams_sweep.path_in(resolved_path(ams_sweep.parent_path(path) ?? ""), name)) }
+    if leads { reached.push(resolved_path(path)) }
+    for one in reached { if names_output(one, place, there) { fail run_refusal("${file.what} names $path, a name the table build writes in that directory") } }
+    if file.found is .Some(stat) && stat.kind == .File {
+        let name = "${file.what} ($path)"
+        if know_file(mut known, stat, name) is .Some(other) && file.written { fail run_refusal("$name and $other are one file") }
+    }
+}
+
+/// What a re-stamp starts from.
+pub struct ReusableTables {
+    /// Each configuration's table digest, in the order asked for.
+    pub digests: Vec<str>,
+    /// The SHA-256 of each table file, by name and in the order of the names, each held to the file.
+    pub files: Vec<NamedText>,
+    /// Which file each of those names led to as it was hashed, for the re-stamp's routes.
+    pub found: Map<str, FileId>,
+}
+
+/// What the reuse check came to.
+pub enum ReuseCheck {
+    Reusable { tables: ReusableTables },
+    /// Why the kernel runs.
+    Moved { why: str },
+}
+
+/// The record's member `name` where it is an object.
+priv fn record_member(doc: ams_kernel.Json, name: str) -> Option<u32> {
+    if doc.kind(doc.root) != .Object { return .None }
+    let .Some(node) = doc.field(doc.root, name) else { return .None }
+    if doc.kind(node) == .Object { .Some(node) } else { .None }
+}
+
+/// The names of the key's lines that the record holds another value for, sorted and joined.
+priv fn moved_lines(doc: ams_kernel.Json, recorded: u32, lines: [NamedText]) -> str {
+    let names: Vec<str> = []
+    for line in lines { names.push(line.name.clone()) }
+    for at in 0..doc.len(recorded) {
+        let name = doc.key(recorded, at).to_owned()
+        if !names_one(names, name) { names.push(name) }
+    }
+    names.sort()
+    let moved: Vec<str> = []
+    for name in names {
+        let same = false
+        for line in lines { if line.name == name && doc.field(recorded, name) is .Some(node) { same = ams_sweep.is_the_text(doc, node, line.value) } }
+        if !same { moved.push(name.clone()) }
+    }
+    std.text.join(moved, ", ")
+}
+
+/// Each configuration's table digest from the table-reuse record under `directory` when its key is `lines`, the table files on disk are the ones it names, each still holds the SHA-256 it records, each windows head records the digest it holds, and each part's SHA-256 is the one its head records; otherwise the reason the kernel runs. A stop is looked for between two files.
+pub fn reusable_tables(directory: str, lines: [NamedText], configs: [str], watch: RunWatch) -> ReuseCheck needs { ams_sweep.Posix, std.sys.Fs } fails { RunFailure } {
+    let read = try read_part_file(ams_sweep.path_in(directory, REUSE_FILENAME))
+    let raw = match move read {
+        .Ok(bytes) => bytes,
+        .Err(error) => { return .Moved { why: if error.fault == .Missing { "no green build recorded the tables on disk" } else { "$REUSE_FILENAME does not read" } } },
+    }
+    let parsed = try unique_json(raw)
+    let .Ok(doc) = move parsed else { return .Moved { why: "$REUSE_FILENAME does not read" } }
+    if json_text_at(doc, doc.root, "format") != .Some(TABLE_REUSE_FORMAT.clone()) { return .Moved { why: "$REUSE_FILENAME is not an $TABLE_REUSE_FORMAT record" } }
+    let shapeless = "$REUSE_FILENAME does not hold a key, digests and files"
+    let .Some(recorded) = record_member(doc, "lines") else { return .Moved { why: shapeless } }
+    let .Some(digests) = record_member(doc, "digests") else { return .Moved { why: shapeless } }
+    let .Some(files) = record_member(doc, "files") else { return .Moved { why: shapeless } }
+    let moved = moved_lines(doc, recorded, lines)
+    if !moved.is_empty() { return .Moved { why: "the key moved since the last green build: $moved" } }
+    let held: Vec<str> = []
+    for config in configs { if json_text_at(doc, digests, config) is .Some(digest) && is_sha256(digest) { held.push(digest.clone()) } }
+    if held.len() != configs.len() || doc.len(digests) != configs.len() { return .Moved { why: "$REUSE_FILENAME records the digests of other configurations" } }
+    let on_disk = reuse_files(directory, configs) catch { BuildError { message } => fail run_failure(message) }
+    let same = on_disk.len() == doc.len(files)
+    for name in on_disk { same = same && doc.field(files, name).is_some() }
+    if !same { return .Moved { why: "the table files on disk are not the ones the last green build left" } }
+    let hashed: Vec<NamedText> = []
+    let found: Map<str, FileId> = Map.new()
+    for at in 0..doc.len(files) {
+        watch.check()?
+        let name = doc.key(files, at).to_owned()
+        let tried = try hashed_file(ams_sweep.path_in(directory, name))
+        let .Ok(file) = tried else { return .Moved { why: "$name does not read" } }
+        if !ams_sweep.is_the_text(doc, doc.value(files, at), file.0) { return .Moved { why: "$name is not the file the last green build left" } }
+        found.insert(name.clone(), file.1)
+        hashed.push(NamedText { name: move name, value: file.0.clone() })
+    }
+    hashed.sort_by() { a, b => a.name.cmp(b.name) }
+    for place in 0..configs.len() {
+        let config = configs[place]
+        let tried = try windows_head(directory, config)
+        let .Ok(head) = tried else { return .Moved { why: "$config's windows head does not read" } }
+        if head.stamp(TABLE_DIGEST_STAMP) != .Some(held[place].clone()) { return .Moved { why: "$config's windows head records another table digest" } }
+        for number in 0..head.part_count() {
+            let part = head.part(number)
+            let listed = doc.field(files, part.name)
+            if listed.is_none() || !ams_sweep.is_the_text(doc, listed ?? 0, part.sha256) { return .Moved { why: "$config's windows head records another ${part.name}" } }
+        }
+    }
+    .Reusable { tables: ReusableTables { digests: held, files: hashed, found } }
+}
+
+/// One configuration's windows head and its head file's line.
+pub struct HeadLine {
+    pub head: Head,
+    pub line: Vec<u8>,
+}
+
+/// Each configuration's windows head beside its head file's line re-stamped with `inputs`, all of them before a pass that reuses its tables writes anything.
+pub fn restamped_lines(directory: str, configs: [str], inputs: str) -> Vec<HeadLine> needs { ams_sweep.Posix, std.sys.Fs } fails { BuildError } {
+    let heads: Vec<HeadLine> = []
+    for config in configs {
+        let (head, line) = read_head_line(directory, config) catch { PartsError { message, .. } => fail build_failure(message) }
+        let .Some(stamped) = head.stamp(WINDOWS_INPUTS_STAMP) else { fail build_failure("$config's windows head records no stamp") }
+        let restamped = restamped_head_line(line, config, stamped, inputs) catch { PartsError { message, .. } => fail build_failure(message) }
+        heads.push(HeadLine { head, line: restamped })
+    }
+    heads
+}
+
+/// A table whose head this build committed.
+pub struct CommittedTable {
+    pub config: str,
+    pub digest: str,
+    pub head: Head,
+}
+
+/// The value of `name` in a list of names, or None.
+priv fn value_named(items: [NamedText], name: str) -> Option<str> {
+    for item in items { if item.name == name { return .Some(item.value.clone()) } }
+    .None
+}
+
+/// The record a build whose heads are `committed` hands over for its caller to settle once its run is green: the key, each configuration's digest, and the SHA-256 of every table file on disk. A part's is its head's, which this pass verified or wrote; every other file is hashed, and a settlement or join table must be the one the build `checked` before its first commit. A directory that holds any other table file of theirs is refused, and so is one whose files are not `reused`'s, the ones a pass that ran no kernel checked before it re-stamped them, but for the heads and the head files it wrote.
+pub fn pending_record(directory: str, lines: [NamedText], committed: [CommittedTable], checked: [NamedText], reused: Option<Vec<NamedText>>) -> PendingRecord needs { ams_sweep.Posix, std.sys.Fs } fails { BuildError } {
+    let configs: Vec<str> = []
+    let digests: Vec<NamedText> = []
+    for table in committed {
+        configs.push(table.config.clone())
+        digests.push(NamedText { name: table.config.clone(), value: table.digest.clone() })
+    }
+    let files: Vec<NamedText> = []
+    for name in reuse_files(directory, configs)? {
+        let digest: Option<str> = .None
+        for table in committed { for number in 0..table.head.part_count() { if digest.is_none() && table.head.part(number).name == name { digest = .Some(table.head.part(number).sha256.clone()) } } }
+        if digest.is_none() {
+            if name.contains(".tsv.gz.") && !name.ends_with(".head") { fail build_failure("$name is on disk and no head of this build lists it") }
+            digest = .Some(parts_file_sha256(ams_sweep.path_in(directory, name)) catch { PartsError { message, .. } => fail build_failure(message) })
+        }
+        files.push(NamedText { name: name.clone(), value: (digest ?? "").clone() })
+    }
+    if reused is .Some(before) {
+        if moved_file(before, files) is .Some(name) { fail build_failure("$name is not the file this build checked before it reused the tables") }
+    }
+    for file in checked { if !files.contains(file) { fail build_failure("${file.name} is not the file this build checked before it committed its heads") } }
+    PendingRecord { lines: lines.to_vec(), digests, files }
+}
+
+/// The first table file, but for the heads and the head files, that is not the one it was before, or that is new.
+priv fn moved_file(before: [NamedText], files: [NamedText]) -> Option<str> {
+    for file in before { if keeps_through_reuse(file.name) && value_named(files, file.name) != .Some(file.value.clone()) { return .Some(file.name.clone()) } }
+    let new: Option<str> = .None
+    for file in files {
+        if !keeps_through_reuse(file.name) || value_named(before, file.name).is_some() { continue }
+        if new is .Some(held) && held <= file.name { continue }
+        new = .Some(file.name.clone())
+    }
+    new
+}
+
+priv fn keeps_through_reuse(name: str) -> bool { !name.ends_with(".head") && !name.ends_with(".head.json.gz") }
+
+priv fn push_named(mut pen: ams_sweep.JsonPen, key: str, items: [NamedText]) {
+    pen.key(key)
+    pen.begin_map()
+    for item in items {
+        pen.key(item.name)
+        pen.text(item.value)
+    }
+    pen.end_map()
+}
+
+/// Writes the record as a value.
+pub fn PendingRecord.push(record: PendingRecord, mut pen: ams_sweep.JsonPen) {
+    pen.begin_map()
+    pen.key("format")
+    pen.text(TABLE_REUSE_FORMAT)
+    push_named(mut pen, "lines", record.lines)
+    push_named(mut pen, "digests", record.digests)
+    push_named(mut pen, "files", record.files)
+    pen.end_map()
+}
+
+/// The record's text: `json.dumps(record, indent=1)` and a newline.
+pub fn PendingRecord.document(record: PendingRecord) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.INDENTED)
+    record.push(mut pen)
+    "${pen.take()}\n"
+}
+
+/// Why a settle writes no record over a directory that is not as the build left it.
+pub fn not_the_builds(what: str) -> str { "the table files are not the ones the build left — table-reuse record not written: $what" }
+
+priv fn unread_tables(error: str) -> str { "the table files did not read — table-reuse record not written: $error" }
+
+/// Why a settle writes no record, in the words that follow `run_build: green, but `; or None where the record may be written.
+pub fn settle_refusal(directory: str, pending: PendingRecord, current: [NamedText]) -> Option<str> needs { ams_sweep.Posix, std.sys.Fs } {
+    for line in pending.lines { if line.name != "spec" && named_text(current, line.name) != line.value { return .Some("the table build's code moved while it ran — table-reuse record not written") } }
+    let configs: Vec<str> = []
+    for digest in pending.digests { configs.push(digest.name.clone()) }
+    let on_disk = reuse_files(directory, configs) catch { BuildError { message } => { return .Some(unread_tables(message)) } }
+    for name in on_disk { if value_named(pending.files, name).is_none() { return .Some(not_the_builds("$name is new")) } }
+    for file in pending.files {
+        if !names_one(on_disk, file.name) { return .Some(not_the_builds("${file.name} is gone")) }
+        let found = parts_file_sha256(ams_sweep.path_in(directory, file.name)) catch { PartsError { message, .. } => { return .Some(unread_tables(message)) } }
+        if found != file.value { return .Some(not_the_builds("${file.name} holds other bytes")) }
+    }
+    for digest in pending.digests {
+        let config = digest.name
+        for name in [settlement_name(config), joins_name(config)] {
+            let path = ams_sweep.path_in(directory, name)
+            if !is_regular(path) { return .Some(not_the_builds("$path is missing")) }
+        }
+        let (head, _) = read_head_line(directory, config) catch { PartsError { message, .. } => { return .Some(unread_tables(message)) } }
+        if head.stamp(TABLE_DIGEST_STAMP) != .Some(digest.value.clone()) { return .Some(not_the_builds("$config's windows head records another table digest")) }
+        for number in 0..head.part_count() {
+            let part = head.part(number)
+            if value_named(pending.files, part.name) != .Some(part.sha256.clone()) { return .Some(not_the_builds("$config's windows head lists a part the build did not leave")) }
+        }
+    }
+    .None
+}

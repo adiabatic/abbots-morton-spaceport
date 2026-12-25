@@ -1,0 +1,144 @@
+// The tests of whole sweep facts. `fixtures/sweep-facts/` holds a request over the font of `fixtures/readback/letters/`, the spec, the tables and the kern assignment it names, the facts `sweep-facts` writes of it (`facts.json`) and its answer (`answer.json`). `cases.json` beside them holds what differs from it, one thing in each, and what comes of it: the refusal, or the edits that make the facts and the answer its own. The refusals, the facts and the answers are the program's own (`uv run python -m engine.tools.goldens sweep-facts`), but whether a case is refused is written by hand: a case that is has `refused`, which is `""` until the command writes it.
+//
+// The spec is the one of `fixtures/glyph-chain/letters/`, and the join tables are those of `fixtures/emit/letters/`, which no fact is taken from, though a request whose tables are damaged is refused. The heads and `kern-classes.json` go with the font. The edits are written by hand, as in `readback_cases_tests.blood`, and a file that changes in any byte moves the edits after it. The sweep reads such facts for every unit, so a change to `facts.json` changes what each of them reads.
+namespace ams_build
+
+priv const FACTS_CASES: str = "fixtures/sweep-facts"
+
+/// What the answer or the refusal of a case is to hold, whatever its goldens say.
+priv fn facts_case_part(name: str) -> str {
+    match name {
+        "as it is" => "{\"format\":\"ams-sweep-facts-answer/1\",\"glyphs\":68,\"cells\":20}\n",
+        "no table" => "\"glyphs\":68,\"cells\":0}",
+        "the output is request.json" => "output, request.json, names the file of the request, request.json, which the facts are read from",
+        "another stamp" => "windows-default.tsv.gz.head: the head is stamped \"emit-cli\" where the build is stamped \"another-stamp\"",
+        "kerning of another format" => "kern-classes.json: not a ams-kern-classes/2 document",
+        "CFF byte 135 is 0" => "font.otf: it has no glyph qsPea.half.ex-y5.locked, the glyph a settled cell of these tables is minted as: the font and these tables are not one build's",
+        "a file that is no font" => "font.otf: it is not an OpenType font: ",
+        _ => "",
+    }
+}
+
+/// What a run over a request with a case's edits comes to in the folder `dir`: its answer and the facts it writes, or the refusal and nothing.
+priv fn facts_case_run(files: [(str, Vec<u8>)], doc: ams_kernel.Json, case: u32, dir: str) -> Result<(str, str), str> needs { std.sys.Host, std.test.Asserts, ams_sweep.Posix } fails { std.sys.IoError, std.Malformed } {
+    let edits = doc.field(case, "files")
+    for (name, bytes) in files {
+        if name == "answer.json" || name == "facts.json" { continue }
+        let changed: Option<u32> = if edits is .Some(held) { doc.field(held, name) } else { .None }
+        if name == "request.json" {
+            let request = std.text.from_utf8(case_edited(bytes, doc, changed, false))?
+            for (other, _) in files { if other != "facts.json" { request = request.replace("\"$other\"", "\"$dir/$other\"") } }
+            // Where the facts go, which is a file of the folder only as their golden.
+            request = request.replace("\"facts.json\"", "\"$dir/facts.json\"")
+            put_text("$dir/$name", request)?
+        } else { std.sys.Fs.write_atomic("$dir/$name", case_edited(bytes, doc, changed, name.ends_with(".otf")))? }
+    }
+    if std.sys.Fs.exists("$dir/facts.json")? { std.sys.Fs.remove("$dir/facts.json")? }
+    let clock = ams_kernel.Timings.new(false)
+    let ran = try run_sweep_facts(FactsPlan { spec: "$dir/spec.json", request: "$dir/request.json", timings: false }, mut clock)
+    hold_verdict("the case `${doc.text(doc.field(case, "name") ?? 0)}`", if ran.is_err() { "refused" } else { "answered" }, if doc.field(case, "refused").is_some() { "refused" } else { "answered" }, "its having `refused` or not in $FACTS_CASES/cases.json")
+    let told = match ran {
+        .Err(error) => error.message.replace("$dir/", ""),
+        .Ok(answer) => answer.clone(),
+    }
+    assert told.contains(facts_case_part(text_at(doc, case, "name")))
+    match ran {
+        .Err(error) => .Err("${error.message.replace("$dir/", "")}${if std.sys.Fs.exists("$dir/facts.json")? { " and wrote" } else { "" }}"),
+        .Ok(answer) => .Ok((answer.clone(), std.sys.Fs.read_text("$dir/facts.json") ?? "no facts")),
+    }
+}
+
+/// The answer to a request with a case's edits and the facts it writes, or the refusal, which leaves no facts; and the one that is expected.
+priv fn facts_case_told(files: [(str, Vec<u8>)], doc: ams_kernel.Json, case: u32, dir: str) -> (str, str) needs { std.sys.Host, std.test.Asserts, ams_sweep.Posix } fails { std.sys.IoError, std.Malformed } {
+    let expected = ""
+    if doc.field(case, "refused") is .Some(message) { expected = "refused: ${doc.text(message)}" } else {
+        for wanted in ["answer", "facts"] { for (name, bytes) in files { if name == "$wanted.json" { expected.push(std.text.from_utf8(case_edited(bytes, doc, doc.field(case, wanted), false))?) } } }
+    }
+    match facts_case_run(files, doc, case, dir)? {
+        .Err(message) => ("refused: $message", expected),
+        .Ok(told) => ("${told.0}${told.1}", expected),
+    }
+}
+
+/// Leaves what a case is told: for the request as it is, the goldens beside it, and for one with edits, the refusal or what the answer and the facts change of those goldens.
+priv fn leave_facts_case(files: [(str, Vec<u8>)], doc: ams_kernel.Json, case: u32, at: [str], dir: str) needs { std.sys.Host, std.test.Asserts, ams_sweep.Posix } fails { std.sys.IoError, std.Malformed } {
+    match facts_case_run(files, doc, case, dir)? {
+        .Err(message) => {
+            assert !message.ends_with(" and wrote")
+            let _ = leave_members("$FACTS_CASES/cases.json", at, [("refused", .Some(ams_kernel.json_str(message))), ("answer", .None), ("facts", .None)])
+        },
+        .Ok(told) => {
+            assert told.1 != "no facts"
+            if doc.field(case, "files").is_none() {
+                let _ = leave_golden("$FACTS_CASES/answer.json", told.0)
+                let _ = leave_golden("$FACTS_CASES/facts.json", told.1)
+            } else {
+                let _ = leave_edits("$FACTS_CASES/cases.json", at, "answer", "$FACTS_CASES/answer.json", told.0)
+                let _ = leave_edits("$FACTS_CASES/cases.json", at, "facts", "$FACTS_CASES/facts.json", told.1)
+            }
+        },
+    }
+}
+
+/// The names of a group's cases that are not told as recorded.
+priv fn facts_cases_told_apart(group: str, dir: str) -> str needs { std.sys.Host, std.test.Asserts, ams_sweep.Posix } fails { std.sys.IoError, std.Malformed, ams_kernel.JsonError } {
+    let doc = ams_kernel.parse_json(std.sys.Fs.read_text(package_file("$FACTS_CASES/cases.json"))?)?
+    let files: Vec<(str, Vec<u8>)> = [("font.otf", std.sys.Fs.read(package_file("$CASES/letters/font.otf"))?)]
+    let folder = package_file(FACTS_CASES)
+    for entry in std.sys.Fs.list(folder)? { if entry.name != "cases.json" { files.push((entry.name.clone(), std.sys.Fs.read("$folder/${entry.name}")?)) } }
+    let apart = ""
+    let run: u64 = 0
+    if doc.field(doc.root, group) is .Some(cases) {
+        for at in 0..doc.len(cases) {
+            let case = doc.item(cases, at)
+            run += 1
+            if leaves_goldens() {
+                leave_facts_case(files, doc, case, [group.clone(), "$at"], dir)?
+                continue
+            }
+            let (told, expected) = facts_case_told(files, doc, case, dir)?
+            if told != expected { apart.push("${doc.text(doc.field(case, "name") ?? 0)}: $told\n") }
+        }
+    }
+    if run == 0 { "no case ran" } else { apart }
+}
+
+/// A group's cases that are told apart, in a scratch folder of their own.
+priv fn facts_cases_run(group: str) -> str needs { std.sys.Host, std.test.Asserts, ams_sweep.Posix } fails { std.sys.IoError, std.Malformed, ams_kernel.JsonError } {
+    let dir = std.r#test.TempDir.with_prefix("ams-facts-cases")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    facts_cases_told_apart(group, dir.path())?
+}
+
+@tag("golden", "golden-sweep-facts")
+test "each group of cases for sweep facts has its test" {
+    provide { std.sys.Host } {
+        let doc = ams_kernel.parse_json(whole_text("$FACTS_CASES/cases.json"))?
+        assert run_by_none(keys_of(doc, doc.root), "sweep_facts_cases_tests.blood", "facts_cases_run(") == ""
+    }
+}
+
+@tag("golden", "golden-sweep-facts")
+test "the facts of a font and its tables are as recorded" {
+    provide { std.sys.Host, ams_sweep.Posix } { assert facts_cases_run("whole")? == "" }
+}
+
+@tag("golden", "golden-sweep-facts")
+test "a request for sweep facts with one thing wrong is refused as recorded" {
+    provide { std.sys.Host, ams_sweep.Posix } { assert facts_cases_run("request")? == "" }
+}
+
+@tag("golden", "golden-sweep-facts")
+test "the sweep facts over another kern assignment are as recorded" {
+    provide { std.sys.Host, ams_sweep.Posix } { assert facts_cases_run("kerning")? == "" }
+}
+
+@tag("golden", "golden-sweep-facts")
+test "the sweep facts over another spec are as recorded" {
+    provide { std.sys.Host, ams_sweep.Posix } { assert facts_cases_run("spec")? == "" }
+}
+
+@tag("golden", "golden-sweep-facts")
+test "the sweep facts of a font with one thing changed are as recorded" {
+    provide { std.sys.Host, ams_sweep.Posix } { assert facts_cases_run("font")? == "" }
+}

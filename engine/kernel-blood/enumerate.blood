@@ -1,0 +1,853 @@
+// The enumeration of one configuration's table: every window a text can reach is settled once, starting from each letter after each boundary and following each settled letter to the one after it.
+//
+// An item of the worklist is a left, a letter, the token after it, and what the text that led there allows in the two slots past that. A settled left is only met with the next letter it was settled before, since a refusal or an unlock that hangs on that letter makes any other combination one the left would not have settled in; and what stood in its deeper slots stands one slot nearer now. The rows do not depend on the order the items are taken in. A row a second item reaches is not settled again.
+//
+// Where a deep slot is live, the row is one for a whole class of letters ([`Fibers`]), settled at the class's first member whether or not the item allows it there, and what the items allow gathers in the row until the worklist is empty. The class then gets its label, and a second member is settled behind the row's own left to check that the class is one.
+namespace ams_kernel
+
+/// How many rows a chunk of the log holds.
+priv const CHUNK: u64 = 5461
+
+/// The rows of one input in the order they were found. A full chunk is never moved, so the log grows without holding itself twice.
+priv struct Chain {
+    chunks: Vec<Vec<Row>>,
+    count: u32,
+}
+
+priv fn Chain.at(c: Chain, place: u32) -> Row { c.chunks[place.to_u64() / CHUNK][place.to_u64() % CHUNK] }
+
+priv fn Chain.push(mut c: Chain, row: Row) {
+    if c.count.to_u64() % CHUNK == 0 { c.chunks.push(Vec.with_capacity(CHUNK)) }
+    let last = c.chunks.len() - 1
+    c.chunks[last].push(row)
+    c.count += 1
+}
+
+/// The rows one item adds to a base: a run of its input's chain, and the base's next run plus one.
+@derive(Copy)
+priv struct Run {
+    from: u32,
+    to: u32,
+    next: u32,
+}
+
+/// The rows behind one input, left and first slot. `runs` and `last` are the places of its first and last run plus one, and `pending` that of its latest class row.
+@derive(Copy)
+priv struct Group {
+    input: u16,
+    left: u16,
+    right1: u16,
+    left_settled: u16,
+    chain: u32,
+    runs: u32,
+    last: u32,
+    pending: u32,
+}
+
+/// A class row while the worklist runs.
+@derive(Copy)
+priv struct Pending {
+    /// The members of its third slot that some item allows, or its boundary.
+    admitted: Mask,
+    group: u32,
+    /// The base's class row before this one plus one.
+    next: u32,
+    /// What it is found by in its base ([`fiber_slot`]).
+    slot: u64,
+    /// Its left and its letters, for the check of its class.
+    left: u32,
+    rune: u8,
+    right1: u8,
+    right2: u8,
+    /// The third slot's boundary, or `NO_BOUNDARY` for a class of letters.
+    boundary: u8,
+    third: u8,
+    /// The class of the fourth slot plus one, or zero where that slot is dead.
+    fourth: u32,
+    settled: u16,
+    notes: u16,
+    flags: u16,
+}
+
+priv const NO_BOUNDARY: u8 = 0xFF
+
+/// What tells a base's class rows apart: the class of the fourth slot, which belongs to one class of the third; or that class alone; or, for a boundary, the second slot and the boundary.
+priv fn fiber_slot(kind: u64, id: u64) -> u64 { (kind << 61) | id }
+
+/// An item as a word: its left in sixteen bits, its letter in seven, the token after it in seven, and the ids of what it allows past that in seventeen bits each, zero for anything.
+priv struct Items {
+    ids: WordMap<u32>,
+    items: Vec<u64>,
+    done: Vec<bool>,
+    /// The combinations of the sets under which some text leads to each item, a bit each.
+    under: Vec<u32>,
+    stack: Vec<u32>,
+    allowed: ListPool<u64>,
+}
+
+priv fn Items.push(mut w: Items, left: u32, rune: Token, right1: Token, second: Option<Mask>, third: Option<Mask>, under: u32) {
+    assert left < 0x1_0000
+    let ids: Vec<u64> = []
+    for mask in [second, third] {
+        let id: u32 = if mask is .Some(m) { w.allowed.intern([m.lo, m.hi]) } else { 0 }
+        assert id < 0x2_0000
+        ids.push(id.to_u64())
+    }
+    let key = left.to_u64() | (rune.code().to_u64() << 16) | (right1.code().to_u64() << 23) | (ids[0] << 30) | (ids[1] << 47)
+    let id: u32 = 0
+    if w.ids.get(key) is .Some(found) {
+        id = found
+    } else {
+        id = w.items.len().to_u32()
+        w.ids.put(key, id)
+        w.items.push(key)
+        w.done.push(false)
+        w.under.push(0)
+    }
+    w.under[id.to_u64()] |= under
+    w.stack.push(id)
+}
+
+priv fn Items.mask(w: Items, id: u64) -> Option<Mask> {
+    if id == 0 { return .None }
+    let held = w.allowed.get(id.to_u32())
+    .Some(Mask { lo: held[0], hi: held[1] })
+}
+
+/// The table of one enumeration while it is made.
+priv struct Log {
+    labels: LabelPool,
+    /// The label of a token by its code, and of an input after a ZWNJ.
+    token_labels: Vec<u16>,
+    locked_labels: Vec<u16>,
+    /// The label of a left by its number: a boundary's code, or a settled record's id plus four.
+    left_labels: Vec<u16>,
+    none: u16,
+    chains: Vec<Chain>,
+    groups: Vec<Group>,
+    group_ids: WordMap<u32>,
+    runs: Vec<Run>,
+    pending: Vec<Pending>,
+    /// What an item meets in a base some item was at before: each row's settled record with its left's mark above it, and each class row's place.
+    met: WordMap<u32>,
+    /// The records of lefts that share a label with the first left of their base, which the rows' flags mark.
+    other_lefts: Vec<u16>,
+    /// How often an item came to a base some item was at before.
+    revisits: u64,
+}
+
+/// The bytes the rows take, with the bases and runs that find them.
+priv fn Log.bytes(log: Log) -> u64 {
+    let total = log.chains.cap() * std.mem.size_of<Chain>() + log.groups.cap() * std.mem.size_of<Group>() + log.runs.cap() * std.mem.size_of<Run>() + log.group_ids.bytes()
+    for chain in log.chains {
+        total += chain.chunks.cap() * std.mem.size_of<Vec<Row>>()
+        for chunk in chain.chunks { total += chunk.cap() * std.mem.size_of<Row>() }
+    }
+    total
+}
+
+/// What a row's flags say of its left at a base: zero for the record the base was made with, and otherwise the place plus one of its own, two bits up.
+pub fn Log.left_mark(mut log: Log, group: u32, left_settled: u16) -> u16 {
+    if log.groups[group.to_u64()].left_settled == left_settled { return 0 }
+    for at in 0..log.other_lefts.len() { if log.other_lefts[at] == left_settled { return two_bytes((at.to_u32() + 1) << 2) } }
+    log.other_lefts.push(left_settled)
+    two_bytes(log.other_lefts.len().to_u32() << 2)
+}
+
+/// The left a row's flags mark.
+pub fn Log.marked_left(log: Log, group: u32, flags: u16) -> u16 { if flags < 4 { log.groups[group.to_u64()].left_settled } else { log.other_lefts[(flags >> 2).to_u64() - 1] } }
+
+priv const NO_ID: u16 = 0xFFFF
+
+/// One item's stay at one base.
+@derive(Copy)
+priv struct Stay {
+    group: u32,
+    /// Whether some item was here before, so that `met` holds what it left.
+    again: bool,
+    /// The run this stay adds to, or zero before its first row.
+    run: u32,
+}
+
+priv fn row_key(right2: u16, right3: u16, right4: u16) -> u64 { right2.to_u64() | (right3.to_u64() << 16) | (right4.to_u64() << 32) | (1u64 << 48) }
+
+/// Opens an item's stay at a base, making the base if it is new and gathering what it holds if it is not.
+pub fn Log.visit(mut log: Log, input: u16, left: u16, right1: u16, left_settled: u16, chain: u32) -> Stay {
+    let key = input.to_u64() | (left.to_u64() << 16) | (right1.to_u64() << 32) | (1u64 << 48)
+    let .Some(at) = log.group_ids.get(key) else {
+        let id = log.groups.len().to_u32()
+        log.groups.push(Group { input, left, right1, left_settled, chain, runs: 0, last: 0, pending: 0 })
+        log.group_ids.put(key, id)
+        return Stay { group: id, again: false, run: 0 }
+    }
+    log.revisits += 1
+    let group = log.groups[at.to_u64()]
+    if log.met.places() > 4096 { log.met = WordMap.new(0) } else { log.met.clear() }
+    let run = group.runs
+    while run != 0 {
+        let held = log.runs[(run - 1).to_u64()]
+        for place in held.from..held.to {
+            let row = log.chains[group.chain.to_u64()].at(place)
+            log.met.put(row_key(row.right2, row.right3, row.right4), row.settled.to_u32() | ((row.flags >> 2).to_u32() << 16))
+        }
+        run = held.next
+    }
+    let pending = group.pending
+    while pending != 0 {
+        let held: view Pending = log.pending[(pending - 1).to_u64()]
+        let next = held.next
+        log.met.put(held.slot, pending - 1)
+        pending = next
+    }
+    Stay { group: at, again: true, run: 0 }
+}
+
+/// Adds a row to a base.
+pub fn Log.append(mut log: Log, mut stay: Stay, row: Row) {
+    let group = log.groups[stay.group.to_u64()]
+    let chain = group.chain.to_u64()
+    if stay.run == 0 {
+        let from = log.chains[chain].count
+        log.runs.push(Run { from, to: from, next: 0 })
+        stay.run = log.runs.len().to_u32()
+        if group.last == 0 { log.groups[stay.group.to_u64()].runs = stay.run } else { log.runs[(group.last - 1).to_u64()].next = stay.run }
+        log.groups[stay.group.to_u64()].last = stay.run
+    }
+    log.chains[chain].push(row)
+    log.runs[(stay.run - 1).to_u64()].to += 1
+}
+
+/// The label of a set of a deep slot's members: the letter's own for one, and otherwise the class's, which is listed the first time it is met.
+priv fn Log.members_label(mut log: Log, index: Index, letters: [Token], members: Mask, mut classes: Vec<DeepClass>, mut known: ListPool<u64>, mut labels: Vec<u16>) -> u16 {
+    let id = known.intern([members.lo, members.hi]).to_u64()
+    while labels.len() <= id { labels.push(NO_ID) }
+    if labels[id] != NO_ID { return labels[id] }
+    let names: Vec<str> = []
+    let ids: Vec<u16> = []
+    for token in letters {
+        if !members.has(token.code()) { continue }
+        names.push(index.rune_text(token.code()).to_owned())
+        ids.push(log.token_labels[token.code().to_u64()])
+    }
+    let label = if ids.len() == 1 { ids[0] } else { log.labels.intern(class_label(names)) }
+    if ids.len() > 1 { classes.push(DeepClass { label, members: ids }) }
+    labels[id] = label
+    label
+}
+
+/// The windows of the every-set table that do not settle and that no text holds.
+priv struct PassedOver {
+    windows: Vec<(u64, u64)>,
+    /// The windows whose letters agree on the sets but which no text is known to reach. The table is refused if, once it is whole, some text does.
+    unsettled: Vec<Unsettled>,
+}
+
+/// A window that does not settle, by its labels, with the combinations of the sets its letters agree on and what it failed with.
+pub struct Unsettled {
+    pub window: Vec<u16>,
+    pub under: u32,
+    pub error: SettleError,
+}
+
+/// Takes in a window that failed, or the members of a class row that did. It is an error where a text leads to one of them, and where the spec is at fault, which no letters excuse.
+pub fn PassedOver.take(mut p: PassedOver, stands: [u32], windows: Vec<(Vec<u16>, Vec<Token>)>, error: SettleError, under: u32) fails { SettleError } {
+    let agreeing: Vec<Unsettled> = []
+    for window in windows {
+        let agree: u32 = 0xFFFF_FFFF
+        for token in window.1 { agree &= stands[token.code().to_u64()] }
+        if error.kind == .Plain || (agree & under) != 0 { fail error.clone() }
+        if agree != 0 { agreeing.push(Unsettled { window: window.0.clone(), under: agree, error: error.clone() }) }
+    }
+    if agreeing.is_empty() {
+        for window in windows {
+            let w: view Vec<u16> = window.0
+            p.windows.push((w[0].to_u64() | (w[1].to_u64() << 16) | (w[2].to_u64() << 32) | (w[3].to_u64() << 48), w[4].to_u64() | (w[5].to_u64() << 16)))
+        }
+    }
+    for item in agreeing { p.unsettled.push(item.clone()) }
+}
+
+/// The modes one table is enumerated under.
+@derive(Copy)
+pub struct TableModes {
+    pub simulated: bool,
+    pub follower_slots: bool,
+    /// Whether live deep slots are enumerated by class.
+    pub classes: bool,
+    pub prospect_entries: u64,
+    pub candidate_entries: u64,
+    pub trace_buckets: u64,
+    pub skip_concrete_deep: bool,
+}
+
+/// The limits a table's memos have unless the command line gives others: 2^20 buckets of prospects, 2^22 of candidates and 2^25 of traces, each seven eighths full before it is cleared.
+pub const TABLE_MODES: TableModes = TableModes {
+    simulated: true, follower_slots: true, classes: true, prospect_entries: 917_504, candidate_entries: 3_670_016, trace_buckets: 33_554_432, skip_concrete_deep: true,
+}
+
+/// A finished enumeration, with the options it ran over, whose guard the fold goes on asking.
+pub struct Enumeration {
+    pub product: Product,
+    pub options: Options,
+    pub unsettled: Vec<Unsettled>,
+}
+
+
+/// The number of a left in the worklist: a boundary's code, or a settled record's id plus four.
+priv const LETTER_LEFTS: u32 = 4
+
+priv fn left_of(e: Engine, number: u32) -> Left {
+    if number < LETTER_LEFTS { return Left { bits: number, extension: 0 } }
+    Left.of(Settled { head: e.settled_words(number - LETTER_LEFTS)[0], adjustments: [] })
+}
+
+/// What a table says that was stopped because another one failed, whose failure is the one the run reports.
+pub const STOPPED: str = "stopped, since another table of this build failed"
+
+/// Enumerates one configuration's table. `stands` gives, by a token's code, the combinations of the sets under which a text can hold it, all of them alike outside the every-set table. A set `stop` ends it at its next item, for a run another table has already failed.
+pub fn enumerate_table(index: Index, features: Vec<Sym>, modes: TableModes, stands: [u32], stop: std.sync.Atomic<bool>) -> Enumeration fails { SettleError } {
+    let untold: Vec<str> = []
+    enumerate_telling(index, features, modes, stands, stop, false, mut untold) { 0 }?
+}
+
+/// [`enumerate_table`], which, when `tells` is set, adds to `lines` what its tables hold once the worklist is empty, just before it frees them, and the process's resident size, which `resident` reads, there, after the memos are freed, and after the rows are sorted.
+pub fn enumerate_telling(index: Index, features: Vec<Sym>, modes: TableModes, stands: [u32], stop: std.sync.Atomic<bool>, tells: bool, mut lines: Vec<str>, resident: () -> u64) -> Enumeration fails { SettleError } {
+    let cx = Cx { index }
+    let settling = PLAIN_MODES
+    settling.simulated = modes.simulated
+    settling.follower_slots = modes.follower_slots
+    settling.trace_memo = true
+    settling.explain = false
+    settling.prospect_entries = modes.prospect_entries
+    settling.candidate_entries = modes.candidate_entries
+    settling.trace_buckets = modes.trace_buckets
+    settling.skip_concrete_deep = modes.skip_concrete_deep
+    let e = Engine.new(index, features, settling)
+    let o = Options.new(index)?
+    let live = Liveness.new(index, settling)
+    let fibers = Fibers.new()
+    let by_class = modes.classes && live.deep
+    let tokens = o.order.clone()
+    let log = new_log(index, tokens)
+    let w = Items { ids: WordMap.new(0), items: [], done: [], under: [], stack: [], allowed: ListPool.new() }
+    let passed = PassedOver { windows: [], unsettled: [] }
+    for boundary in [EDGE, SPACE, ZWNJ, NAMER_DOT] {
+        for letter in o.letters { w.push(boundary.code(), letter, UNKNOWN, .None, .None, 0xFFFF_FFFF) }
+    }
+    loop {
+        let id = w.stack.pop() catch { std.NotFound {} => { break } }
+        if w.done[id.to_u64()] { continue }
+        if stop.load(.Relaxed) { fail plain_error(STOPPED) }
+        w.done[id.to_u64()] = true
+        let word = w.items[id.to_u64()]
+        let number = (word & 0xFFFF).to_u32()
+        let rune = Token { bits: ((word >> 16) & 0x7F).to_u32() }
+        let after = Token { bits: ((word >> 23) & 0x7F).to_u32() }
+        let second = w.mask((word >> 30) & 0x1_FFFF)
+        let third = w.mask(word >> 47)
+        let under = w.under[id.to_u64()] & stands[rune.code().to_u64()]
+        let item = Item { number, left: left_of(e, number), rune, second, third }
+        if after != UNKNOWN {
+            settle_item(mut e, cx, mut o, mut live, mut fibers, mut log, mut w, mut passed, tokens, stands, item, after, by_class, under)?
+        } else {
+            for right1 in tokens { settle_item(mut e, cx, mut o, mut live, mut fibers, mut log, mut w, mut passed, tokens, stands, item, right1, by_class, under)? }
+        }
+    }
+    let config = if index.is_every_set() { EVERY_SET.clone() } else { feature_config_token(index, features) }
+    let seen = CacheSize { name: "seen", len: w.items.len(), capacity: w.ids.capacity() }
+    w = Items { ids: WordMap.new(0), items: [], done: [], under: [], stack: [], allowed: ListPool.new() }
+    let classes: Vec<DeepClass> = []
+    emit_classes(mut e, cx, o, fibers, mut log, mut classes)?
+    if tells {
+        lines.push("[c] $config row_log bytes=${log.bytes()} fragments=${log.runs.len()} revisited_bases=${log.revisits}")
+        lines.push(cache_line(config, seen.name, seen.len, seen.capacity))
+        lines.push(cache_line(config, "labels", log.labels.len(), log.labels.capacity()))
+        lines.push(cache_line(config, "pending_rows", log.pending.len(), log.pending.cap()))
+        for line in e.build_lines(config) { lines.push(line.clone()) }
+        push_resident(mut lines, config, "resident_before_release", resident())
+    }
+    log.pending = []
+    log.group_ids = WordMap.new(0)
+    log.met = WordMap.new(0)
+    let fired = e.all_fired()
+    e.release()
+    if tells { push_resident(mut lines, config, "resident_after_release", resident()) }
+    let product = finish(mut e, index, move log, move classes, move fired, config.clone())?
+    if tells { push_resident(mut lines, config, "resident_after_sort", resident()) }
+    passed.windows.sort()
+    for window in passed.windows { if product.passed_over.is_empty() || product.passed_over[product.passed_over.len() - 1] != window { product.passed_over.push(window) } }
+    if by_class && passed.unsettled.is_empty() { check_classes(product, mut e, cx, mut o, mut live, mut fibers, tokens)? }
+    let pools = (move e).into_pools()
+    product.settled = std.mem.replace(mut pools.0, ListPool.new())
+    product.notes = std.mem.replace(mut pools.1, ListPool.new())
+    Enumeration { product, options: o, unsettled: passed.unsettled.clone() }
+}
+
+priv fn new_log(index: Index, tokens: [Token]) -> Log {
+    let labels = LabelPool.new()
+    let token_labels = std.Vec.filled(CODES, NO_ID)
+    let locked_labels = std.Vec.filled(CODES, NO_ID)
+    let left_labels: Vec<u16> = []
+    let chains: Vec<Chain> = []
+    for token in tokens {
+        let label = labels.intern(token_label(index, token))
+        token_labels[token.code().to_u64()] = label
+        if token.is_letter() {
+            locked_labels[token.code().to_u64()] = labels.intern(locked_name(index.rune_text(token.code())))
+        } else {
+            left_labels.push(label)
+        }
+    }
+    for _ in 0..CODES * 2 { chains.push(Chain { chunks: [], count: 0 }) }
+    let none = labels.intern(NA_LABEL)
+    Log {
+        labels, token_labels, locked_labels, left_labels, none, chains, groups: [], group_ids: WordMap.new(0), runs: [], pending: [], met: WordMap.new(0), other_lefts: [], revisits: 0,
+    }
+}
+
+/// An item of the worklist, unpacked.
+priv struct Item {
+    number: u32,
+    left: Left,
+    rune: Token,
+    second: Option<Mask>,
+    third: Option<Mask>,
+}
+
+priv fn Log.left_label(mut log: Log, e: Engine, index: Index, number: u32) -> u16 {
+    while log.left_labels.len() <= number.to_u64() { log.left_labels.push(NO_ID) }
+    let held = log.left_labels[number.to_u64()]
+    if held != NO_ID { return held }
+    let label = log.labels.intern(cell_label(index, settled_of(e.settled_words(number - LETTER_LEFTS))))
+    log.left_labels[number.to_u64()] = label
+    label
+}
+
+priv fn allows(limit: Option<Mask>, token: Token) -> bool { if limit is .Some(mask) { mask.has(token.code()) } else { true } }
+
+priv fn single(token: Token) -> Mask {
+    let out = NO_BITS
+    out.add(token.code())
+    out
+}
+
+priv fn stands_with(stands: [u32], tokens: [Token], members: Mask) -> u32 {
+    let out: u32 = 0
+    for token in tokens { if members.has(token.code()) { out |= stands[token.code().to_u64()] } }
+    out
+}
+
+/// Settles every window of an item with one token after its letter.
+priv fn settle_item(
+    mut e: Engine, cx: Cx, mut o: Options, mut live: Liveness, mut fibers: Fibers, mut log: Log, mut w: Items, mut passed: PassedOver, tokens: [Token], stands: [u32],
+    item: Item, right1: Token, by_class: bool, reached: u32,
+) fails { SettleError } {
+    let index = cx.index
+    let rune = item.rune
+    let map: Option<u64> = .None
+    if right1.is_letter() && o.pairs[rune.code().to_u64()].has(right1.code()) {
+        map = o.map_of(rune.code(), right1.code())
+        // A pair that never stands unformed is in no formed text.
+        if map.is_none() { return }
+    }
+    if o.completes_longer(index, [rune], right1) { return }
+    let seconds = if right1.is_letter() { o.second(index, rune, right1, map, item.second)? } else { single(EDGE) }
+    let locked = item.number == ZWNJ.bits
+    let input_label = if locked { log.locked_labels[rune.code().to_u64()] } else { log.token_labels[rune.code().to_u64()] }
+    let left_label = log.left_label(e, index, item.number)
+    let left_settled: u16 = if item.number < LETTER_LEFTS { 0 } else { two_bytes(item.number - LETTER_LEFTS) }
+    let chain = rune.code() * 2 + (if locked { 1 } else { 0 })
+    let label1 = log.token_labels[right1.code().to_u64()]
+    let under1 = reached & stands[right1.code().to_u64()]
+    let stay: Option<Stay> = .None
+    for right2 in tokens {
+        if !seconds.has(right2.code()) { continue }
+        let under = under1 & stands[right2.code().to_u64()]
+        let deep = right1.is_letter() && right2.is_letter() && live.asks_third(rune.code()) && live.third(mut e, cx, tokens, rune, right1, right2)?
+        if deep && by_class {
+            let context = fibers.context(mut e, cx, mut live, mut o, rune, right1, right2)?
+            for turn in 0..2 {
+                let count = if turn == 0 { 4 } else { (context.fibers_to - context.fibers_from).to_u64() }
+                for at in 0..count {
+                    let admitted = NO_BITS
+                    let traced = UNKNOWN
+                    let boundary = NO_BOUNDARY
+                    let groups_from: u32 = 0
+                    let groups_to: u32 = 0
+                    let fiber_id: u64 = 0
+                    if turn == 0 {
+                        traced = tokens[at]
+                        if !context.boundaries.has(traced.code()) || !allows(item.third, traced) { continue }
+                        admitted = single(traced)
+                        boundary = traced.code().to_u8()
+                    } else {
+                        fiber_id = context.fibers_from.to_u64() + at
+                        let fiber = fibers.fibers[fiber_id]
+                        admitted = if item.third is .Some(mask) { fiber.members.both(mask) } else { fiber.members }
+                        if admitted.is_empty() { continue }
+                        traced = fiber.first
+                        if fiber.fourth_matters && live.asks_fourth(rune.code()) {
+                            groups_from = fiber.groups_from
+                            groups_to = fiber.groups_to
+                        }
+                    }
+                    // A dead fourth slot is one class row, whose fourth label is `#NA`.
+                    let dead = turn == 0 || groups_to == groups_from
+                    if turn == 1 && dead && fibers.fibers[fiber_id].fourth_matters && live.asks_fourth(rune.code()) { continue }
+                    if dead { groups_to = groups_from + 1 }
+                    for group in groups_from..groups_to {
+                        let held = if stay is .Some(s) { s } else { log.visit(input_label, left_label, label1, left_settled, chain) }
+                        let slot = if turn == 0 { fiber_slot(3, (right2.code().to_u64() << 7) | traced.code().to_u64()) } else if dead { fiber_slot(2, fiber_id) } else { fiber_slot(1, group.to_u64()) }
+                        let fourth = if dead { EDGE } else { fibers.groups[group.to_u64()].first }
+                        let settled: u32 = 0
+                        stay = .Some(held)
+                        let known: Option<u32> = if held.again { log.met.get(slot) } else { .None }
+                        if known is .Some(place) {
+                            let recorded = log.marked_left(held.group, log.pending[place.to_u64()].flags)
+                            if recorded != left_settled {
+                                let labels = [input_label, left_label, label1, log.token_labels[right2.code().to_u64()], log.token_labels[traced.code().to_u64()], if dead { log.none } else { log.token_labels[fourth.code().to_u64()] }]
+                                fail two_lefts(e, index, log.labels.spelled(labels), recorded, left_settled)
+                            }
+                            let row = log.pending[place.to_u64()]
+                            log.pending[place.to_u64()].admitted = row.admitted.either(admitted)
+                            settled = row.settled.to_u32()
+                        } else {
+                            let tried = try e.trace(cx, item.left, rune, Slots.new(right1, right2, traced, fourth))
+                            match tried {
+                                .Ok(trace) => {
+                                    settled = e.collapsed(index, trace.settled())
+                                    log.pending.push(Pending {
+                                        admitted, group: held.group, next: log.groups[held.group.to_u64()].pending, slot, left: item.number, rune: rune.code().to_u8(),
+                                        right1: right1.code().to_u8(), right2: right2.code().to_u8(), boundary, third: traced.code().to_u8(), fourth: if dead { 0 } else { group + 1 },
+                                        settled: two_bytes(settled), notes: two_bytes(trace.notes()), flags: flags_of(trace) | log.left_mark(held.group, left_settled),
+                                    })
+                                    log.groups[held.group.to_u64()].pending = log.pending.len().to_u32()
+                                },
+                                .Err(error) => {
+                                    let windows: Vec<(Vec<u16>, Vec<Token>)> = []
+                                    for member in tokens {
+                                        if !admitted.has(member.code()) { continue }
+                                        for last in tokens {
+                                            if dead { if last != EDGE { continue } } else if !fibers.groups[group.to_u64()].members.has(last.code()) { continue }
+                                            windows.push(([input_label, left_label, label1, log.token_labels[right2.code().to_u64()], log.token_labels[member.code().to_u64()],
+                                                if dead { log.none } else { log.token_labels[last.code().to_u64()] }], [rune, right1, right2, member, last]))
+                                        }
+                                    }
+                                    passed.take(stands, windows, named(e, index, error, item.number), under)?
+                                    continue
+                                },
+                            }
+                        }
+                        let past: Option<Mask> = if dead { .None } else { .Some(fibers.groups[group.to_u64()].members) }
+                        let leads = if past is .Some(members) { under & stands_with(stands, tokens, members) } else { under }
+                        w.push(settled + LETTER_LEFTS, right1, right2, .Some(admitted), past, leads)
+                    }
+                }
+            }
+            continue
+        }
+        let thirds = single(UNKNOWN)
+        if deep {
+            thirds = o.third(index, right1, right2, map)?
+            if item.third is .Some(mask) { thirds = thirds.both(mask) }
+        }
+        for at3 in 0..=tokens.len() {
+            // An undivided slot is settled as the end of the text and labeled `#NA`.
+            let right3 = if at3 == tokens.len() { UNKNOWN } else { tokens[at3] }
+            if !thirds.has(right3.code()) { continue }
+            let fourths = single(UNKNOWN)
+            if right3.is_letter() && live.asks_fourth(rune.code()) && live.fourth(mut e, cx, tokens, rune, right1, right2, right3)? { fourths = o.fourth(index, right1, right2, right3)? }
+            for at4 in 0..=tokens.len() {
+                let right4 = if at4 == tokens.len() { UNKNOWN } else { tokens[at4] }
+                if !fourths.has(right4.code()) { continue }
+                let held = if stay is .Some(s) { s } else { log.visit(input_label, left_label, label1, left_settled, chain) }
+                let label2 = if right1.is_letter() { log.token_labels[right2.code().to_u64()] } else { log.none }
+                let label3 = if right3 == UNKNOWN { log.none } else { log.token_labels[right3.code().to_u64()] }
+                let label4 = if right4 == UNKNOWN { log.none } else { log.token_labels[right4.code().to_u64()] }
+                let settled: u32 = 0
+                stay = .Some(held)
+                let known: Option<u32> = if held.again { log.met.get(row_key(label2, label3, label4)) } else { .None }
+                if known is .Some(found) {
+                    let recorded = log.marked_left(held.group, (found >> 16 << 2).to_u16())
+                    if recorded != left_settled { fail two_lefts(e, index, log.labels.spelled([input_label, left_label, label1, label2, label3, label4]), recorded, left_settled) }
+                    settled = found & 0xFFFF
+                } else {
+                    let third = if right3 == UNKNOWN { EDGE } else { right3 }
+                    let fourth = if right4 == UNKNOWN { EDGE } else { right4 }
+                    let tried = try e.trace(cx, item.left, rune, Slots.new(right1, right2, third, fourth))
+                    match tried {
+                        .Ok(trace) => {
+                            settled = e.collapsed(index, trace.settled())
+                            log.append(mut held, Row { right2: label2, right3: label3, right4: label4, settled: two_bytes(settled), notes: two_bytes(trace.notes()), flags: flags_of(trace) | log.left_mark(held.group, left_settled) })
+                            stay = .Some(held)
+                        },
+                        .Err(error) => {
+                            let window: Vec<u16> = [input_label, left_label, label1, label2, label3, label4]
+                            passed.take(stands, [(window, [rune, right1, right2, third, fourth])], named(e, index, error, item.number), under)?
+                            continue
+                        },
+                    }
+                }
+                if !right1.is_letter() { continue }
+                let next: Option<Mask> = .None
+                if right3 != UNKNOWN {
+                    next = .Some(single(right3))
+                } else {
+                    // What the third slot may hold is the second slot's business in the next window, though this one was not divided by it.
+                    if map is .Some(at) { next = o.maps[at].after(right2.code()) }
+                    if item.third is .Some(limit) { next = if next is .Some(mask) { .Some(mask.both(limit)) } else { .Some(limit) } }
+                }
+                let leads = under
+                if right3 != UNKNOWN { leads &= stands[right3.code().to_u64()] }
+                if right4 != UNKNOWN { leads &= stands[right4.code().to_u64()] }
+                w.push(settled + LETTER_LEFTS, right1, right2, next, if right4 == UNKNOWN { .None } else { .Some(single(right4)) }, leads)
+            }
+        }
+    }
+}
+
+priv fn flags_of(trace: Trace) -> u16 { (trace.prospect() | (if trace.joint_tiebreak() { 2 } else { 0 })).to_u16() }
+
+/// A settlement error with its left named.
+priv fn named(e: Engine, index: Index, error: SettleError, number: u32) -> SettleError {
+    if number < LETTER_LEFTS { error.clone() } else { error.naming(index, settled_of(e.settled_words(number - LETTER_LEFTS))) }
+}
+
+/// The error of a window reached from two lefts that share a label, which no spec should make.
+priv fn two_lefts(e: Engine, index: Index, key: Vec<str>, one: u16, other: u16) -> SettleError {
+    plain_error("window ${debug_strs(key)} reached from two left states sharing one label: ${left_text(e, index, one)} vs ${left_text(e, index, other)}")
+}
+
+priv fn left_text(e: Engine, index: Index, settled: u16) -> str {
+    if settled == 0 { return "a boundary left" }
+    let record = settled_of(e.settled_words(settled.to_u32()))
+    let junction = if record.junction() == 0 { "none" } else { index.height_text(record.junction()).to_owned() }
+    "${cell_label(index, record)} (junction $junction, extension ${record.extension()})"
+}
+
+/// Writes every class row into the log under its labels, first settling a second member of each class behind the row's own left. That second settlement is the check that the lefts the classes were worked out from stand for the ones the table has.
+priv fn emit_classes(mut e: Engine, cx: Cx, o: Options, fibers: Fibers, mut log: Log, mut classes: Vec<DeepClass>) fails { SettleError } {
+    let index = cx.index
+    let known: ListPool<u64> = ListPool.new()
+    let labels: Vec<u16> = []
+    for at in 0..log.pending.len() {
+        let row = log.pending[at]
+        let rune = Token { bits: row.rune.to_u32() }
+        let right1 = Token { bits: row.right1.to_u32() }
+        let right2 = Token { bits: row.right2.to_u32() }
+        let third = Token { bits: row.third.to_u32() }
+        let left = left_of(e, row.left)
+        let label2 = log.token_labels[right2.code().to_u64()]
+        let label3 = if row.boundary != NO_BOUNDARY { log.token_labels[row.boundary.to_u64()] } else { log.members_label(index, o.letters, row.admitted, mut classes, mut known, mut labels) }
+        let label4 = log.none
+        let group = FourthGroup { members: NO_BITS, first: EDGE }
+        if row.fourth != 0 {
+            group = fibers.groups[(row.fourth - 1).to_u64()]
+            label4 = if group.first.is_letter() { log.members_label(index, o.letters, group.members, mut classes, mut known, mut labels) } else { log.token_labels[group.first.code().to_u64()] }
+        }
+        let base = log.groups[row.group.to_u64()]
+        for turn in 0..2 {
+            // The last member that is not the one the row was settled at.
+            let slots = Slots.new(right1, right2, third, group.first)
+            let other: Option<Token> = .None
+            if turn == 0 && row.boundary == NO_BOUNDARY && count_of(row.admitted) > 1 {
+                for letter in o.letters { if letter != third && row.admitted.has(letter.code()) { other = .Some(letter) } }
+                if other is .Some(member) { slots = Slots.new(right1, right2, member, group.first) }
+            }
+            if turn == 1 && group.first.is_letter() && count_of(group.members) > 1 {
+                for letter in o.letters { if group.members.has(letter.code()) { other = .Some(letter) } }
+                if other is .Some(member) { slots = Slots.new(right1, right2, third, member) }
+            }
+            let .Some(member) = other else { continue }
+            let tried = try e.trace(cx, left, rune, slots)
+            match tried {
+                .Ok(trace) => {
+                    let settled = e.collapsed(index, trace.settled())
+                    if settled != row.settled.to_u32() || trace.notes() != row.notes.to_u32() || flags_of(trace) != (row.flags & 3) {
+                        let key = log.labels.spelled([base.input, base.left, base.right1, label2, label3, label4])
+                        fail plain_error("deep-class member mismatch at ${debug_strs(key)}: member ${token_label(index, member)} traces ${row_text(e, index, trace.settled(), trace.notes(), flags_of(trace))} where the representative traced ${row_text(e, index, row.settled.to_u32(), row.notes.to_u32(), row.flags)}")
+                    }
+                },
+                .Err(error) => { fail named(e, index, error, row.left) },
+            }
+        }
+        let stay = Stay { group: row.group, again: true, run: 0 }
+        // A row that ends its chain takes the next one of its base into the same run.
+        if base.last != 0 && log.runs[(base.last - 1).to_u64()].to == log.chains[base.chain.to_u64()].count { stay.run = base.last }
+        log.append(mut stay, Row { right2: label2, right3: label3, right4: label4, settled: row.settled, notes: row.notes, flags: row.flags })
+    }
+}
+
+priv fn count_of(m: Mask) -> u64 { m.lo.popcount() + m.hi.popcount() }
+
+priv fn row_text(e: Engine, index: Index, settled: u32, notes: u32, flags: u16) -> str {
+    let texts: Vec<str> = []
+    for note in e.notes_of(notes) { texts.push(note.text(index)) }
+    "${left_text(e, index, settled.to_u16())} prospect ${flags & 1}, joint ${(flags & 2) != 0}, provenance ${debug_strs(texts)}"
+}
+
+/// Sorts the log into a product. A row's outcome is the label of its settled cell. An input's chain is freed once its rows are in place.
+priv fn finish(mut e: Engine, index: Index, move log: Log, move classes: Vec<DeepClass>, move fired: Vec<u32>, move config: str) -> Product fails { SettleError } {
+    let total: u64 = 0
+    for chain in log.chains { total += chain.count.to_u64() }
+    let used: Vec<bool> = []
+    for chain in log.chains {
+        for chunk in chain.chunks {
+            for row in chunk {
+                while used.len() <= row.settled.to_u64() { used.push(false) }
+                used[row.settled.to_u64()] = true
+            }
+        }
+    }
+    let outcomes: Vec<u16> = []
+    let reached: Vec<u32> = []
+    for id in 0..used.len() {
+        if !used[id] {
+            outcomes.push(NO_ID)
+            continue
+        }
+        outcomes.push(log.labels.intern(cell_label(index, settled_of(e.settled_words(id.to_u32())))))
+        reached.push(id.to_u32())
+    }
+    let ranks = log.labels.ranks()
+    let order: Vec<(u64, u32)> = []
+    for at in 0..log.groups.len() {
+        let group = log.groups[at]
+        order.push(((ranks[group.input.to_u64()].to_u64() << 32) | (ranks[group.left.to_u64()].to_u64() << 16) | ranks[group.right1.to_u64()].to_u64(), at.to_u32()))
+    }
+    order.sort()
+    let rows: Vec<Row> = Vec.with_capacity(total)
+    let bases: Vec<Base> = Vec.with_capacity(order.len())
+    let keys: Vec<(u64, u32)> = []
+    let current: Option<u32> = .None
+    for item in order {
+        let group = log.groups[item.1.to_u64()]
+        if current is .Some(chain) { if chain != group.chain { log.chains[chain.to_u64()] = Chain { chunks: [], count: 0 } } }
+        current = .Some(group.chain)
+        if group.runs == 0 { continue }
+        keys.clear()
+        let run = group.runs
+        while run != 0 {
+            let held = log.runs[(run - 1).to_u64()]
+            for place in held.from..held.to {
+                let row = log.chains[group.chain.to_u64()].at(place)
+                keys.push(((ranks[row.right2.to_u64()].to_u64() << 32) | (ranks[row.right3.to_u64()].to_u64() << 16) | ranks[row.right4.to_u64()].to_u64(), place))
+            }
+            run = held.next
+        }
+        keys.sort()
+        let from = rows.len().to_u32()
+        for at in 0..keys.len() {
+            let row = log.chains[group.chain.to_u64()].at(keys[at].1)
+            if at > 0 && keys[at].0 == keys[at - 1].0 {
+                fail plain_error("deep-class window ${debug_strs(log.labels.spelled([group.input, group.left, group.right1, row.right2, row.right3, row.right4]))} collides with an existing row")
+            }
+            rows.push(row)
+        }
+        bases.push(Base { input: group.input, left: group.left, right1: group.right1, left_settled: group.left_settled, from, to: rows.len().to_u32() })
+    }
+    let labels = std.mem.replace(mut log.labels, LabelPool.new())
+    let other_lefts = std.mem.take(mut log.other_lefts)
+    Product {
+        config, rows, bases, labels, outcomes, classes, fired, settled: ListPool.new(), notes: ListPool.new(), reached, passed_over: [], other_lefts,
+    }
+}
+
+/// Checks a finished table by class against the decisions it was made by, worked out again: a third slot is divided exactly where it is live, its classes at one base share no member and each lies inside one fiber, the fourth slot is divided exactly where every member says so, by options they all have, and no class goes unused.
+priv fn check_classes(p: Product, mut e: Engine, cx: Cx, mut o: Options, mut live: Liveness, mut fibers: Fibers, tokens: [Token]) fails { SettleError } {
+    let index = cx.index
+    // What each label names: a token by its code, or a class by its members.
+    let names = std.Vec.filled(p.labels.len(), NO_BITS)
+    let letters = std.Vec.filled(p.labels.len(), UNKNOWN)
+    let class_of = std.Vec.filled(p.labels.len(), 0u32)
+    let used = std.Vec.filled(p.classes.len(), false)
+    for token in tokens {
+        if p.labels.find(token_label(index, token)) is .Some(id) {
+            letters[id.to_u64()] = token
+            names[id.to_u64()] = single(token)
+        }
+        if token.is_letter() { if p.labels.find(locked_name(index.rune_text(token.code()))) is .Some(id) { letters[id.to_u64()] = token } }
+    }
+    for at in 0..p.classes.len() {
+        let class: view DeepClass = p.classes[at]
+        class_of[class.label.to_u64()] = (at + 1).to_u32()
+        let members = NO_BITS
+        for member in class.members { members.add(letters[member.to_u64()].code()) }
+        names[class.label.to_u64()] = members
+    }
+    let none = p.labels.find(NA_LABEL) ?? NO_ID
+    for base in p.bases {
+        let family = letters[base.input.to_u64()]
+        let right1 = letters[base.right1.to_u64()]
+        let at = base.from
+        while at < base.to {
+            let label2 = p.rows[at.to_u64()].right2
+            let right2 = letters[label2.to_u64()]
+            let to = at
+            while to < base.to && p.rows[to.to_u64()].right2 == label2 { to += 1 }
+            let deep = right1.is_letter() && right2.is_letter() && live.asks_third(family.code()) && live.third(mut e, cx, tokens, family, right1, right2)?
+            if !deep {
+                for place in at..to {
+                    let row = p.rows[place.to_u64()]
+                    if row.right3 != none { fail plain_error("${debug_strs(p.key(base, row))}: right3 enumerated where the filters say dead") }
+                }
+                at = to
+                continue
+            }
+            let context = fibers.context(mut e, cx, mut live, mut o, family, right1, right2)?
+            let taken = NO_BITS
+            while at < to {
+                let row = p.rows[at.to_u64()]
+                let label3 = row.right3
+                let end = at
+                while end < to && p.rows[end.to_u64()].right3 == label3 { end += 1 }
+                let key = p.key(base, row)
+                if label3 == none { fail plain_error("${debug_strs(key)}: right3 #NA where the filters say live") }
+                if class_of[label3.to_u64()] != 0 { used[(class_of[label3.to_u64()] - 1).to_u64()] = true }
+                let members = names[label3.to_u64()]
+                if letters[label3.to_u64()].is_boundary() {
+                    for place in at..end { if p.rows[place.to_u64()].right4 != none { fail plain_error("${debug_strs(p.key(base, p.rows[place.to_u64()]))}: right4 enumerated past a boundary third slot") } }
+                    at = end
+                    continue
+                }
+                if !members.both(taken).is_empty() { fail plain_error("${debug_strs(key)}: r3 members belong to two tokens at one base") }
+                taken = taken.either(members)
+                let home: Option<u64> = .None
+                for fiber in context.fibers_from..context.fibers_to { if members.without(fibers.fibers[fiber.to_u64()].members).is_empty() { home = .Some(fiber.to_u64()) } }
+                if home.is_none() { fail plain_error("${debug_strs(key)}: r3 members straddle two fibers or lie outside the static option list") }
+                let fourth = false
+                let shared = NO_BITS
+                let first = true
+                for member in tokens {
+                    if !members.has(member.code()) { continue }
+                    let own = live.fourth(mut e, cx, tokens, family, right1, right2, member)?
+                    let allowed = if own { o.fourth(index, right1, right2, member)? } else { NO_BITS }
+                    if first {
+                        fourth = own
+                        shared = allowed
+                        first = false
+                    }
+                    if own != fourth { fail plain_error("${debug_strs(key)}: members disagree on the fourth_slot_matters verdict") }
+                    if allowed != shared { fail plain_error("${debug_strs(key)}: members induce different computed r4 option lists") }
+                }
+                fourth = fourth && live.asks_fourth(family.code())
+                let taken4 = NO_BITS
+                for place in at..end {
+                    let label4 = p.rows[place.to_u64()].right4
+                    if label4 == none {
+                        if fourth { fail plain_error("${debug_strs(p.key(base, p.rows[place.to_u64()]))}: right4 #NA where the filters say live") }
+                        continue
+                    }
+                    if !fourth { fail plain_error("${debug_strs(p.key(base, p.rows[place.to_u64()]))}: right4 enumerated where the filters say dead") }
+                    if class_of[label4.to_u64()] != 0 { used[(class_of[label4.to_u64()] - 1).to_u64()] = true }
+                    let members4 = names[label4.to_u64()]
+                    if !members4.both(taken4).is_empty() { fail plain_error("${debug_strs(p.key(base, p.rows[place.to_u64()]))}: r4 members belong to two tokens at one base") }
+                    taken4 = taken4.either(members4)
+                    if letters[label4.to_u64()] == UNKNOWN && !members4.without(shared).is_empty() { fail plain_error("${debug_strs(p.key(base, p.rows[place.to_u64()]))}: r4 members outside the computed option list") }
+                }
+                at = end
+            }
+        }
+    }
+    for at in 0..used.len() { if !used[at] { fail plain_error("unused deep-class map entries: ${p.labels.text(p.classes[at].label)}") } }
+}

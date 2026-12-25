@@ -1,4 +1,4 @@
-"""Tests for the glyph outlines the font compile draws (engine/build-rs/src/outline.rs, whose unit tests hold the tracing of a glyph's pixel rectangles into contours): in every glyph of all six fonts, the outline's nonzero winding number is 0 or 1 everywhere, so no two contours overlap and no contour runs clockwise around ink, no two contours share an edge, and every point is a corner."""
+"""Tests for the glyph outlines the font compile draws (engine/build-blood/outline.blood, whose tests hold the tracing of a glyph's pixel rectangles into contours): in every glyph of all six fonts, the outline's nonzero winding number is 0 or 1 everywhere, so no two contours overlap and no contour runs clockwise around ink, no two contours share an edge, and every point is a corner."""
 
 from pathlib import Path
 

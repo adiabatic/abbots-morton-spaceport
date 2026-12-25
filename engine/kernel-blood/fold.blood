@@ -1,0 +1,276 @@
+// A finished enumeration folded into its configuration's tables: the ordered settlement rules, the joins, and what the windows file says beside them. Every check on the way is an error where its invariant does not hold, so a table that is written is one whose rules answer every row.
+namespace ams_kernel
+
+/// The cells beside one boundary: those settled just before it and just after it, sorted.
+pub struct Beside {
+    pub before: Vec<str>,
+    pub after: Vec<str>,
+}
+
+/// One configuration's tables.
+pub struct Folded {
+    pub table: RuleTable,
+    pub joins: JoinTable,
+    pub identity_guards: i64,
+    /// The records that fired while the table was made, and those its rules cite.
+    pub cited: Vec<str>,
+    pub zwnj: Beside,
+    pub edge: Beside,
+    pub namer_dot: Beside,
+    /// The rows the table was folded from.
+    pub grain: Grain,
+    /// One certificate for each rule, in rule order.
+    pub certificates: Vec<Vec<str>>,
+    /// The windows imported from other configurations, in key order: six labels, the outcome, and the configuration each is live in.
+    pub imports: Vec<Vec<str>>,
+    /// The configurations of the build in the order the font's rules are folded from them, and for each rule the place in it where it is expected to ship. Both are empty for a table folded on its own.
+    pub fold_order: Vec<str>,
+    pub buckets: Vec<i64>,
+}
+
+/// One input's bases, from `first` to before `last`.
+@derive(Copy)
+pub struct InputRun {
+    pub input: u16,
+    pub first: u64,
+    pub last: u64,
+}
+
+pub fn Grain.inputs(g: Grain) -> Vec<InputRun> {
+    let out: Vec<InputRun> = []
+    for at in 0..g.product.bases.len() {
+        let input = g.product.bases[at].input
+        let count = out.len()
+        if count > 0 && out[count - 1].input == input { out[count - 1].last = at + 1 } else { out.push(InputRun { input, first: at, last: at + 1 }) }
+    }
+    out
+}
+
+/// The rules of one input, from its own rows and the ones it imports.
+pub fn Grain.fold_input(g: Grain, index: Index, run: InputRun, imports: [ImportedRow]) -> RuleFold fails { SettleError } {
+    let label = g.product.labels.text(run.input).to_owned()
+    let rune = family_of(label)
+    let code: u32 = 0
+    if index.sym_of(rune) is .Some(name) { if index.letter(name) is .Some(token) { if index.is_modeled(token.code()) { code = token.code() } } }
+    if code == 0 { fail plain_error("$label: the spec models no rune ${python_repr(rune)}") }
+    InputRows.of(g, run.first, run.last, imports).fold(g, imports, index, code)?
+}
+
+/// The part of a label before its first dot: the letter's name.
+pub fn family_of(label: str) -> str { if (try label.find(".")).ok() is .Some(at) { label[0..at].clone() } else { label.clone() } }
+
+/// How far a settled cell's own adjustments move its entry.
+priv fn entry_extension(words: [u64]) -> i64 {
+    let total: i64 = 0
+    for bits in words[1..words.len()] {
+        let a = Adjustment { bits }
+        if a.side() != .Entry { continue }
+        if a.form() == .Extend { total += a.value() }
+        if a.form() == .Contract { total -= a.value() }
+    }
+    total
+}
+
+priv const NO_JUNCTION: str = "break"
+
+/// The joins of a table: for each pair of settled letters some row has beside each other, the height and the connector pixels they join with, or a break.
+priv fn Grain.joins_of(g: Grain, index: Index) -> JoinTable {
+    let p: view Product = g.product
+    let seen: WordMap<bool> = WordMap.new(false)
+    let known: WordMap<bool> = WordMap.new(false)
+    let keys: Vec<(u64, u32, i64)> = []
+    for base in p.bases {
+        if base.left_settled == 0 { continue }
+        let last: u32 = 0
+        for at in base.from..base.to {
+            let row = p.rows[at.to_u64()]
+            let settled = row.settled
+            let left_settled = p.left_settled(base, row)
+            let pair = (settled.to_u32() << 16) | left_settled.to_u32()
+            if pair == last { continue }
+            last = pair
+            let word = (1u64 << 48) | (base.left.to_u64() << 32) | pair.to_u64()
+            if seen.get(word).is_some() { continue }
+            seen.put(word, true)
+            let head = p.settled.get(left_settled.to_u32())[0]
+            let height = head_junction(head)
+            let extension: i64 = 0
+            if height != 0 { extension = (Settled { head, adjustments: [] }).extension().to_i64() + entry_extension(p.settled.get(settled.to_u32())) }
+            let labels = (g.order.rank_of(base.left).to_u64() << 32) | (g.order.rank_of(p.outcomes[settled.to_u64()]).to_u64() << 16) | extension.to_i16().to_u16().to_u64()
+            let whole = (1u64 << 63) | (height.to_u64() << 48) | labels
+            if known.get(whole).is_some() { continue }
+            known.put(whole, true)
+            keys.push((labels >> 16, height, extension))
+        }
+    }
+    let rows: Vec<JoinRow> = Vec.with_capacity(keys.len())
+    keys.sort_by() { a, b =>
+        if a.0 != b.0 { return a.0.cmp(b.0) }
+        let one = if a.1 == 0 { NO_JUNCTION.clone() } else { index.height_text(a.1).to_owned() }
+        let other = if b.1 == 0 { NO_JUNCTION.clone() } else { index.height_text(b.1).to_owned() }
+        if one != other { return one.cmp(other) }
+        a.2.cmp(b.2)
+    }
+    for key in keys {
+        let left = p.labels.text(g.order.label[(key.0 >> 16)]).to_owned()
+        let right = p.labels.text(g.order.label[(key.0 & 0xFFFF)]).to_owned()
+        rows.push(JoinRow { left, right, junction: if key.1 == 0 { NO_JUNCTION } else { index.height_text(key.1).to_owned() }, extension: key.2 })
+    }
+    JoinTable { config: p.config.clone(), rows }
+}
+
+/// The cells settled just before and just after a boundary. A row whose first slot is a boundary reads nothing past it, and a row whose left is one nothing before it, so every cell of the first set meets every cell of the second in some text.
+priv fn Grain.beside(g: Grain, boundary: u16) -> Beside {
+    let before = Vec.filled(g.order.rank.len(), false)
+    let after = Vec.filled(g.order.rank.len(), false)
+    for base in g.product.bases {
+        if base.right1 != boundary && base.left != boundary { continue }
+        for at in base.from..base.to {
+            let rank = g.order.rank_of(g.product.outcomes[g.product.rows[at.to_u64()].settled.to_u64()]).to_u64()
+            if base.right1 == boundary { before[rank] = true }
+            if base.left == boundary { after[rank] = true }
+        }
+    }
+    Beside { before: g.ranked_texts(before), after: g.ranked_texts(after) }
+}
+
+priv fn Grain.ranked_texts(g: Grain, marks: [bool]) -> Vec<str> {
+    let out: Vec<str> = []
+    for rank in 0..marks.len() { if marks[rank] { out.push(g.product.labels.text(g.order.label[rank]).to_owned()) } }
+    out
+}
+
+/// Requires the rows to settle into exactly the records the enumeration says it reached.
+priv fn Grain.check_reached_cells(g: Grain, index: Index) fails { SettleError } {
+    let settled = Vec.filled(g.product.settled.len(), false)
+    for row in g.product.rows { settled[row.settled.to_u64()] = true }
+    let differing: Vec<str> = []
+    for id in g.product.reached { if settled[id.to_u64()] { settled[id.to_u64()] = false } else { differing.push(cell_label(index, settled_of(g.product.settled.get(id)))) } }
+    for id in 0..settled.len() { if settled[id] { differing.push(cell_label(index, settled_of(g.product.settled.get(id.to_u32())))) } }
+    if differing.is_empty() { return }
+    differing.sort()
+    fail plain_error("the product's reachable cells disagree with the fold rows': ${debug_strs(differing)}")
+}
+
+/// Adds the records a table's rules cite to those that fired. A rule can cite one that did not fire: an exit's `toward:` that keeps a stance out before some letter is why the letter takes another stance there.
+priv fn add_cited(mut cited: Vec<str>, rules: [Rule]) {
+    let known: Set<str> = Set.new()
+    for text in cited { known.insert(text.clone()) }
+    for rule in rules {
+        for note in rule.provenance {
+            for word in words_of(note) {
+                if word.contains(".yaml:") && known.insert(word.clone()) { cited.push(word.clone()) }
+            }
+        }
+    }
+}
+
+/// The words of a text between runs of spaces.
+priv fn words_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for piece in text.split(" ") {
+        let word = piece.trim()
+        if !word.is_empty() { out.push(word.clone()) }
+    }
+    out
+}
+
+/// The lefts of one input's bases, each once.
+priv fn Grain.lefts_of(g: Grain, run: InputRun) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for at in run.first..run.last {
+        let left = g.product.bases[at].left
+        if out.is_empty() || out[out.len() - 1] != left { out.push(left) }
+    }
+    out
+}
+
+/// Folds an enumeration on its own, with nothing imported, for a table of the name `token` whose labels no other table spells.
+pub fn fold_alone(index: Index, token: str, mut o: Options, move product: Product) -> Folded fails { SettleError } {
+    let folding = FoldingAlone.of(index, move product)?
+    let chains = folding.chains(index)?
+    folding.finish(index, token, mut o, move chains)?
+}
+
+/// An enumeration [`fold_alone`] folds, between its steps, for a caller that times them: its rows, and its rules input by input.
+pub struct FoldingAlone {
+    priv grain: Grain,
+    priv runs: Vec<InputRun>,
+    priv folds: Vec<RuleFold>,
+}
+
+/// Reads the rows and folds each input's rules.
+pub fn FoldingAlone.of(index: Index, move product: Product) -> FoldingAlone fails { SettleError } {
+    let grain = Grain.of(move product)
+    let runs = grain.inputs()
+    let folds: Vec<RuleFold> = []
+    let none: Vec<ImportedRow> = []
+    for run in runs { folds.push(grain.fold_input(index, run, none)?) }
+    FoldingAlone { grain, runs, folds }
+}
+
+/// The lines of the rows and their chains for a build that is asked for its caches' sizes ([`parked_line`]), and of how many windows were passed over.
+pub fn FoldingAlone.parked_lines(f: FoldingAlone, config: str, chains: Chains) -> Vec<str> { [parked_line(config, f.grain, chains), "[c] $config passed_over windows=${f.grain.product.passed_over.len()}"] }
+
+/// The chains of the rows. In the table for every set, it first drops the rows that no text reaches.
+pub fn FoldingAlone.chains(mut f: FoldingAlone, index: Index) -> Chains fails { SettleError } { if index.is_every_set() { f.grain.keep_held(index)? } else { Chains.over(f.grain)? } }
+
+pub fn FoldingAlone.finish(move f: FoldingAlone, index: Index, token: str, mut o: Options, move chains: Chains) -> Folded fails { SettleError } {
+    let guards = Guards { imports: [], first: [], spellings: Spellings.alone(token), receiver: 0 }
+    let runs = std.mem.take(mut f.runs)
+    finish_fold(index, mut o, std.mem.replace(mut f.grain, Grain.of(Product.empty())), move chains, std.mem.take(mut f.folds), runs, move guards)?
+}
+
+/// Joins the inputs' rules into a table and checks it against the rows.
+pub fn finish_fold(index: Index, mut o: Options, move g: Grain, move chains: Chains, move folds: Vec<RuleFold>, runs: [InputRun], move guards: Guards) -> Folded fails { SettleError } {
+    let table = RuleTable { labels: g.product.labels.clone(), rules: [] }
+    let identity_guards: i64 = 0
+    let covered: Vec<ReplayLefts> = []
+    for at in 0..folds.len() {
+        identity_guards += folds[at].identity_guards
+        for rule in folds[at].rules { table.rules.push(rule.clone()) }
+        // The rows a text reaches need not have the same keys at every left of a block, so in the every-set table no left speaks for another.
+        let lefts = if index.is_every_set() { g.lefts_of(runs[at]) } else { folds[at].replay_lefts.clone() }
+        covered.push(ReplayLefts { input: folds[at].input, lefts, first: runs[at].first, last: runs[at].last })
+    }
+    g.check_reached_cells(index)?
+    let joins = g.joins_of(index)
+    let matcher = Matcher.new(g, table, index)
+    let replayed = replay_rows(g, table, matcher, chains, covered)?
+    if index.is_every_set() {
+        // A rule that is the first to match no row a text reaches answers nothing, and without it every other row keeps its first match.
+        let rules = std.mem.take(mut table.rules)
+        let of_rules = std.mem.take(mut replayed.of_rules)
+        identity_guards = 0
+        for at in 0..rules.len() {
+            if of_rules[at].is_empty() { continue }
+            if rules[at].outcome == rules[at].input { identity_guards += 1 }
+            table.rules.push(rules[at].clone())
+            replayed.of_rules.push(of_rules[at].clone())
+        }
+        matcher = Matcher.new(g, table, index)
+    }
+    if !replayed.doubtful.is_empty() { check_continuations(g, table, matcher, chains, replayed.doubtful)? }
+    guards.first = imported_first_rows(table, guards.imports, guards.spellings.tokens)?
+    let reached: Vec<bool> = []
+    for rule in 0..table.rules.len() { reached.push(!replayed.of_rules[rule].is_empty() || !guards.first[rule].is_empty()) }
+    check_reached(table, reached)?
+    let certificates = certify(index, mut o, g, chains, table, replayed.of_rules, guards)?
+    let cited: Vec<str> = []
+    for pointer in g.product.fired { cited.push(index.pointer_text(pointer)) }
+    add_cited(mut cited, table.rules)
+    cited.sort()
+    cited.dedup()
+    let zwnj = g.beside(g.order.zwnj)
+    let edge = g.beside(g.order.edge)
+    let namer_dot = g.beside(g.order.namer_dot)
+    let imports: Vec<Vec<str>> = Vec.with_capacity(guards.imports.len())
+    for row in guards.imports {
+        let texts = table.labels.spelled(row.key.list())
+        texts.push(table.labels.text(row.outcome).to_owned())
+        texts.push(guards.spellings.tokens[row.source.to_u64()].clone())
+        imports.push(move texts)
+    }
+    let buckets = rule_buckets(guards.spellings, guards.receiver, table)
+    Folded { table, joins, identity_guards, cited, zwnj, edge, namer_dot, certificates, imports, fold_order: guards.spellings.fold_order(), buckets, grain: g }
+}

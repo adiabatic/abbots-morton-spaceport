@@ -1,0 +1,89 @@
+// The glyph facts that ship beside the font, `Senior.glyph-facts.json`: for every glyph the chain makes, what its name does not tell, which the checker of the `data-expect` pins reads.
+//
+// An entry has `bitmap`, the sibling drawing that the glyph's plan names, which a modifier that names the drawing asks for; `isolated`, true for the glyph of a rune's isolated cell and for its bare glyph, the two that a token's `.∅` accepts; and `traits`, its stance's traits in name order, which a modifier such as `.half` or `.alt` asks for. An entry leaves out what is empty or false. A settled cell and a variation glyph have their own plan's drawing. A raw glyph has its rune's isolated cell's traits and drawing. A cosmetic copy has the traits of the cell it copies and nothing else. The namer dot's glyphs have an empty entry.
+//
+// The document is `{"format": "ams-glyph-facts/1", "glyphs": {name: entry}}` with sorted keys, indented by one space. Read-back holds it to the compiled font's glyph order before a build writes it: every glyph of a rune has an entry, and no entry names a glyph the font lacks.
+namespace ams_build
+
+/// The format the document names.
+pub const GLYPH_FACTS_FORMAT: str = "ams-glyph-facts/1"
+
+priv struct GlyphFact {
+    traits: Vec<str>,
+    bitmap: str,
+    isolated: bool,
+}
+
+/// The fact of a glyph of this cell's stance.
+priv fn fact_of(index: ams_kernel.Index, pool: ams_kernel.Interner, cell: ams_kernel.KernCell, bitmap: Option<ams_kernel.Sym>, isolated: bool) -> GlyphFact fails { BuildError } {
+    let .Some(stance) = cell_stance(index, cell) else { fail build_failure("${pool.resolve(cell.rune)}.${pool.resolve(cell.stance)} is no stance of the spec") }
+    GlyphFact { traits: sorted_features(ams_kernel.texts_of(index, stance.traits)), bitmap: if bitmap is .Some(name) { pool.resolve(name).to_owned() } else { "" }, isolated }
+}
+
+/// The document over the chain's glyphs. Of two glyphs with one name the later one's entry stands, but a namer dot's never replaces another. Fails for a raw glyph whose name up to its first dot is no rune.
+pub fn glyph_facts_document(index: ams_kernel.Index, pool: ams_kernel.Interner, minted: Minted) -> str fails { BuildError } {
+    let isolated: Map<ams_kernel.Sym, ams_kernel.KernCell> = Map.new()
+    let drawings: Map<ams_kernel.Sym, Option<ams_kernel.Sym>> = Map.new()
+    for entry in index.spec.root.runes {
+        let cell = isolated_cell(index, entry.0)?
+        drawings.insert(entry.0, resolve_cell(index, pool, cell)?.bitmap)
+        isolated.insert(entry.0, cell)
+    }
+    let facts: Map<ams_kernel.Sym, GlyphFact> = Map.new()
+    for glyph in minted.cells {
+        let plan = resolve_cell(index, pool, glyph.cell)?
+        facts.insert(glyph.record.name, fact_of(index, pool, glyph.cell, plan.bitmap, isolated.lookup(glyph.cell.rune) == .Some(glyph.cell.clone()))?)
+    }
+    for glyph in minted.variation.glyphs {
+        let planned = variation_plan(index, pool, glyph.cell)
+        facts.insert(glyph.record.name, fact_of(index, pool, glyph.cell, planned.0.bitmap, isolated.lookup(glyph.cell.rune) == .Some(glyph.cell.clone()))?)
+    }
+    let copied: Map<ams_kernel.Sym, ams_kernel.KernCell> = Map.new()
+    for source in minted.cosmetic.sources { copied.insert(source.0, source.1.clone()) }
+    for list in 0..3 {
+        for glyph in if list == 0 { minted.raw.bare.view_of() } else if list == 1 { minted.raw.copies.view_of() } else { minted.cosmetic.glyphs.view_of() } {
+            let name = glyph.record.name
+            if copied.lookup(name) is .Some(source) {
+                facts.insert(name, fact_of(index, pool, source, .None, false)?)
+                continue
+            }
+            let text = pool.resolve(name)
+            let end = text.find(".") catch { NotFound { .. } => text.len() }
+            let rune = pool.find(text[..end]) ?? ams_kernel.NO_NAME
+            let .Some(cell) = isolated.lookup(rune) else { fail build_failure("raw glyph '$text' names no rune") }
+            facts.insert(name, fact_of(index, pool, cell, drawings.lookup(rune) ?? .None, name == rune)?)
+        }
+    }
+    for glyph in minted.dots { if !facts.contains(glyph.record.name) { facts.insert(glyph.record.name, GlyphFact { traits: [], bitmap: "", isolated: false }) } }
+    let names: Vec<(str, ams_kernel.Sym)> = []
+    for name in facts.keys_view() { names.push((pool.resolve(name).to_owned(), name)) }
+    names.sort()
+    let pen = ams_sweep.JsonPen.new(ams_sweep.INDENTED)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(GLYPH_FACTS_FORMAT)
+    pen.key("glyphs")
+    pen.begin_map()
+    for (text, name) in names {
+        pen.key(text)
+        pen.begin_map()
+        if facts.get_view(name) is .Some(fact) {
+            if !fact.bitmap.is_empty() {
+                pen.key("bitmap")
+                pen.text(fact.bitmap)
+            }
+            if fact.isolated {
+                pen.key("isolated")
+                pen.bool(true)
+            }
+            if !fact.traits.is_empty() {
+                pen.key("traits")
+                pen.texts(fact.traits)
+            }
+        }
+        pen.end_map()
+    }
+    pen.end_map()
+    pen.end_map()
+    "${pen.take()}\n"
+}

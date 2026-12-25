@@ -1,0 +1,735 @@
+// The check that a ligature stance keeps the outgoing joins of the trailing-component stance its `outgoing:` declaration maps it to. A bare build runs it before its tables, so that a record of the ligature that drops such a join, moves it to another height or joins where the component yields fails the build early.
+//
+// Two versions of each mapped stance are settled, each a spec of its own in which the ligature has that stance alone and no entry requirement. The actual projection is the ligature as authored, with the records that can apply to the stance. The expected projection carries the source stance's outgoing stroke in place of the ligature's policy: the scopes of the source's exit rows, its exit unlocks and the source's records that bear on an exit ([`carries_over`]), all named as the ligature stance's. A declared exception leaves out the row, the unlocks or the record it names, and a declared replacement puts a record of the ligature where the excepted one stood. A class the source's own groups define is carried under the name `<source>.<group>`. Each projection is written as a dump and parsed again, so it settles as a run over that dump would.
+//
+// The windows are every pair of tokens, a token being a rune of the spec or one of the four boundaries, and then for every record with a right condition the windows its `then:` chains name, as they are when they fill three slots or four, and behind the record's rune when they fill two or three. Each is settled after each of the four boundaries, so a record that waits for a letter on the left applies in none.
+//
+// Some changes to an outgoing join therefore go unseen. The spec loader refuses a refuse, prefer or resolve of the ligature's own that waits for the left and can move an inherited join (`refuse_unseen_conditions` in engine/spec-blood/resolve.blood). Three things neither catches: an exit that the ligature's own unlock grants only after a letter, an exit that its `pairings` or `require` tie to a joined entry, and a record of a neighbor that waits for a letter before the ligature.
+//
+// One mapping under one configuration is a unit. The units are taken in order, by mapping and then by configuration, and the verdict is the first unit's that does not come out clean, whatever the number of threads. Within a unit the first refusal of the actual projection comes before the first of the expected one, and both before a mismatch. A window that no stance can settle is no refusal: it joins at no height under the actual projection, and it is not compared under the expected one. A worker keeps the two projections of the mapping it is at.
+namespace ams_kernel
+
+/// A request the spec does not resolve, or a run that cannot go on.
+pub struct OutgoingError { pub message: str }
+
+/// Where a case falls: positions in the request's mappings and configurations, and the case's own, which is its window's times four plus its left's.
+@derive(Copy, Eq)
+pub struct OutgoingPlace {
+    pub mapping: u64,
+    pub config: u64,
+    pub case: u64,
+}
+
+/// What a check answers. A junction is a height's symbol id, or zero for none.
+@derive(Eq)
+pub enum OutgoingVerdict {
+    /// Every unit came out clean; `windows` counts the cases of each projection.
+    Clean { mappings: u64, windows: u64 },
+    Mismatch { at: OutgoingPlace, expected: u32, actual: u32 },
+    Refusal { at: OutgoingPlace, projection: u64, bucket: str, message: str },
+}
+
+/// Why a unit ends the run.
+priv enum OutgoingStop {
+    Verdict { verdict: OutgoingVerdict },
+    Fault { message: str },
+}
+
+/// The boundaries as the check lists them: the last four tokens, and the lefts.
+priv const CHECK_BOUNDARIES: [TokenKind; 4] = [.Edge, .Space, .Zwnj, .NamerDot]
+priv const LEFTS: u64 = 4
+
+priv const ACTUAL: u64 = 0
+priv const EXPECTED: u64 = 1
+priv const PROJECTION_TEXTS: [str; 2] = ["actual", "expected"]
+
+/// The outcome of a case no stance can settle, beside the symbol ids of heights and zero.
+priv const TOLERATED: u32 = 0xFFFF_FFFF
+
+/// A mapping of the request, resolved: runes by their position in the spec and stances by theirs in the rune.
+priv struct OutgoingMapping {
+    ligature: u64,
+    stance: u64,
+    source_rune: u64,
+    source_stance: u64,
+    exceptions: Vec<str>,
+    /// The excepted records with a replacement, and the position of the ligature's record of the same kind that stands in.
+    replacements: Vec<(str, u64)>,
+}
+
+/// One projection, indexed, with what the check asks of it: the ligature's token, each check token's, and each configuration's features.
+priv struct Projected {
+    index: Index,
+    ligature: Token,
+    tokens: Vec<Token>,
+    features: Vec<Vec<Sym>>,
+}
+
+/// The projections a worker holds, the actual one first, and the mapping they are of. The list is empty until the first is built.
+priv struct HeldPair {
+    mapping: u64,
+    pair: Vec<Projected>,
+}
+
+/// A request resolved against a spec, with the windows to settle.
+pub struct OutgoingCheck {
+    priv configs: Vec<ConfigRequest>,
+    priv mappings: Vec<OutgoingMapping>,
+    /// The spec's symbols, and the names of the source groups the expected projections carry.
+    priv pool: Interner,
+    /// Four check tokens each, eight bits a slot, the nearest lowest. A check token is a rune's position, or a boundary's after them.
+    priv windows: Vec<u32>,
+}
+
+/// What a record's list is called in an exception's path.
+priv fn kind_text(kind: RecordKind) -> str {
+    match kind {
+        .Refuse => "refuse",
+        .Prefer => "prefer",
+        .Extend => "extend",
+        .Contract => "contract",
+        .Resolve => "resolve",
+    }
+}
+
+/// The path an exception names a record by, or None for a record without an id.
+priv fn record_path(index: Index, record: PolicyRecord, kind: RecordKind) -> Option<str> {
+    if record.id is .Some(id) { .Some("policy.${kind_text(kind)}.${index.resolve(id)}") } else { .None }
+}
+
+/// The position of the first record of a list that a path names, or None.
+priv fn record_at_path(index: Index, list: [PolicyRecord], kind: RecordKind, path: str) -> Option<u64> {
+    for i in 0..list.len() {
+        if record_path(index, list[i], kind) is .Some(held) { if held == path { return .Some(i) } }
+    }
+    .None
+}
+
+/// The position of a modeled rune by name.
+priv fn rune_position(index: Index, wanted: Option<Sym>) -> Option<u64> {
+    let .Some(name) = wanted else { return .None }
+    let code = index.names.code(name)
+    if index.is_modeled(code) { .Some((code - LETTER_BASE - 1).to_u64()) } else { .None }
+}
+
+priv fn stance_position(rune: Rune, name: Option<Sym>) -> Option<u64> {
+    let .Some(wanted) = name else { return .None }
+    for i in 0..rune.stances.len() { if rune.stances[i].0 == wanted { return .Some(i) } }
+    .None
+}
+
+/// Resolves a request and lists the windows.
+pub fn OutgoingCheck.new(index: Index, request: OutgoingRequest, move configs: Vec<ConfigRequest>) -> OutgoingCheck fails { OutgoingError } {
+    let mappings: Vec<OutgoingMapping> = Vec.with_capacity(request.mappings.len())
+    let pool = index.spec.symbols.clone()
+    for i in 0..request.mappings.len() {
+        let mapping = resolve_mapping(index, request.mappings[i], mappings) catch {
+            OutgoingError { message } => fail OutgoingError { message: "mappings[$i]: $message" },
+        }
+        let source: view Rune = index.spec.root.runes[mapping.source_rune].1
+        for group in source.policy.groups { pool.intern(carried_name(index.spec.symbols, source, group.0)) }
+        mappings.push(move mapping)
+    }
+    OutgoingCheck { configs, mappings, pool, windows: right_windows(index)? }
+}
+
+/// Resolves one mapping, which has to come after the `earlier` ones in the spec's order of runes and stances. A replacement is resolved only when the source has the excepted record.
+priv fn resolve_mapping(index: Index, declared: OutgoingDeclaration, earlier: Vec<OutgoingMapping>) -> OutgoingMapping fails { OutgoingError } {
+    let runes: view Vec<(Sym, Rune)> = index.spec.root.runes
+    let .Some(ligature) = rune_position(index, index.sym_of(declared.ligature)) else {
+        fail OutgoingError { message: "${declared.ligature} is not a rune this spec models" }
+    }
+    let rune: view Rune = runes[ligature].1
+    let trailing: Option<Sym> = .None
+    if rune.sequence is .Some(sequence) { for part in sequence { trailing = .Some(part) } }
+    let .Some(component) = trailing else {
+        fail OutgoingError { message: "${declared.ligature} has no sequence, so no stance of it maps an outgoing stroke" }
+    }
+    let .Some(stance) = stance_position(rune, index.sym_of(declared.stance)) else {
+        fail OutgoingError { message: "${declared.ligature} has no stance ${declared.stance}" }
+    }
+    if !earlier.is_empty() {
+        let last = earlier.len() - 1
+        if earlier[last].ligature > ligature || (earlier[last].ligature == ligature && earlier[last].stance >= stance) {
+            fail OutgoingError { message: "${declared.ligature}.${declared.stance} is listed out of the spec's rune and stance order" }
+        }
+    }
+    let .Some(source_rune) = rune_position(index, trailing) else {
+        fail OutgoingError { message: "${declared.ligature}'s trailing component ${index.resolve(component)} is not a rune this spec models" }
+    }
+    let source: view Rune = runes[source_rune].1
+    let source_stance: u64 = 0
+    if declared.source is .Some(named) {
+        let .Some(found) = stance_position(source, index.sym_of(named)) else { fail OutgoingError { message: "${index.resolve(component)} has no stance $named" } }
+        source_stance = found
+    } else if source.stances.is_empty() {
+        fail OutgoingError { message: "${index.resolve(component)} has no stance to default to" }
+    }
+    let replacements: Vec<(str, u64)> = []
+    for kind in RECORD_KINDS {
+        let local = rune.policy.list(kind)
+        for record in source.policy.list(kind) {
+            let .Some(path) = record_path(index, record, kind) else { continue }
+            if !declared.exceptions.contains(path) { continue }
+            for item in declared.replacements {
+                if item.0 != path { continue }
+                let .Some(found) = record_at_path(index, local, kind, item.1) else {
+                    let name = kind_text(kind)
+                    fail OutgoingError { message: "$path's replacement ${item.1} is not policy.$name.<id> naming one of ${declared.ligature}'s ${local.len()} $name records" }
+                }
+                replacements.push((path.clone(), found))
+            }
+        }
+    }
+    OutgoingMapping { ligature, stance, source_rune, source_stance, exceptions: declared.exceptions.clone(), replacements }
+}
+
+// The windows.
+
+/// The right-hand windows of the check, in order: the pairs, then the windows of every record's chains, each of these the first time a chain gives it, even when it equals a pair.
+pub fn right_windows(index: Index) -> Vec<u32> fails { OutgoingError } {
+    let count = index.names.modeled + LEFTS.to_u32()
+    let edge = index.names.modeled
+    let out: Vec<u32> = []
+    for first in 0..count {
+        for second in 0..count { out.push(first | (second << 8) | (edge << 16) | (edge << 24)) }
+    }
+    let seen: WordMap<u8> = WordMap.new(0)
+    for entry in index.spec.root.runes {
+        let rune: view Rune = entry.1
+        let .Some(lead) = rune_position(index, .Some(rune.name)) else { fail OutgoingError { message: "${index.resolve(rune.name)} is no rune key of this spec" } }
+        for kind in RECORD_KINDS {
+            for record in rune.policy.list(kind) {
+                let paths: Vec<Vec<Mask>> = []
+                if record.when.right is .Some(right) { push_chains(index, rune, right, mut paths) }
+                for path in paths { push_chain_windows(index, rune, lead.to_u32(), path, mut seen, mut out)? }
+            }
+        }
+    }
+    out
+}
+
+/// Appends the chains a right condition starts, each as the tokens its slots draw from: the condition and its `then:`, the condition before each chain that `then:` starts, and the chains its exclusions start. A condition without a `then:` starts none of its own.
+priv fn push_chains(index: Index, rune: Rune, condition: Condition, mut out: Vec<Vec<Mask>>) {
+    for next in condition.then {
+        let first = condition_tokens(index, rune, condition)
+        out.push([first, condition_tokens(index, rune, next)])
+        let tails: Vec<Vec<Mask>> = []
+        push_chains(index, rune, next, mut tails)
+        for tail in tails {
+            let path: Vec<Mask> = [first]
+            for slot in tail { path.push(slot) }
+            out.push(move path)
+        }
+    }
+    for exclusion in condition.except_ { push_chains(index, rune, exclusion, mut out) }
+}
+
+/// The check tokens a condition draws its slot from: the runes that are a named family or a member of a named class, where the rune's own group comes before a class of the registry; with neither named, the boundaries its `is:` names; and with none of these, every token. A name the spec does not model draws none.
+priv fn condition_tokens(index: Index, rune: Rune, condition: Condition) -> Mask {
+    let out = NO_BITS
+    let named = !condition.family.is_empty()
+    for family in condition.family { add_rune(index, mut out, family) }
+    for class in condition.klass {
+        if members_named(rune.policy.groups, index.spec.root.registry.predicate_classes, class) is .Some(members) {
+            for i in 0..members.len() {
+                named = true
+                add_rune(index, mut out, members[i])
+            }
+        }
+    }
+    if named { return out }
+    let modeled = index.names.modeled
+    for i in 0..CHECK_BOUNDARIES.len() {
+        let kind = CHECK_BOUNDARIES[i]
+        if condition.is_token is .Some(name) { if name != index.names.vocab.boundary && name != index.names.vocab.kind(kind) { continue } }
+        out.add(modeled + i.to_u32())
+    }
+    if condition.is_token.is_none() { for at in 0..modeled { out.add(at) } }
+    out
+}
+
+priv fn add_rune(index: Index, mut out: Mask, name: Sym) {
+    if rune_position(index, .Some(name)) is .Some(at) { out.add(at.to_u32()) }
+}
+
+/// The members of the first list of that name, the first table's before the second's.
+priv fn members_named(first: Vec<(Sym, Vec<Sym>)>, second: Vec<(Sym, Vec<Sym>)>, name: Sym) -> Option<view Vec<Sym>> from { first, second } {
+    for i in 0..first.len() { if first[i].0 == name { return .Some(first[i].1) } }
+    for i in 0..second.len() { if second[i].0 == name { return .Some(second[i].1) } }
+    .None
+}
+
+/// Appends every window of one chain that is new, the last slot varying fastest.
+priv fn push_chain_windows(index: Index, rune: Rune, lead: u32, path: Vec<Mask>, mut seen: WordMap<u8>, mut out: Vec<u32>) fails { OutgoingError } {
+    let slots = path.len()
+    for tokens in path { if tokens.is_empty() { return } }
+    if slots > 4 { fail OutgoingError { message: "a right condition of ${index.resolve(rune.name)} fills $slots slots, past the four a window holds" } }
+    let lists: Vec<Vec<u32>> = []
+    let total: u64 = 1
+    for tokens in path {
+        let list: Vec<u32> = []
+        for at in 0..index.names.modeled + LEFTS.to_u32() { if tokens.has(at) { list.push(at) } }
+        total *= list.len()
+        lists.push(move list)
+    }
+    let edge = index.names.modeled
+    for number in 0..total {
+        // The slots' places in their lists are the digits of the window's number, the last slot's the lowest.
+        let rest = number
+        let window: u32 = 0
+        for back in 0..slots {
+            let slot = slots - 1 - back
+            window = (window << 8) | lists[slot][rest % lists[slot].len()]
+            rest /= lists[slot].len()
+        }
+        let filled = slots.to_u32() * 8
+        if slots >= 3 { push_window(padded(window, filled, edge), mut seen, mut out) }
+        if slots <= 3 { push_window(padded((window << 8) | lead, filled + 8, edge), mut seen, mut out) }
+    }
+}
+
+/// A window with the edge in every slot past the `filled` bits.
+priv fn padded(window: u32, filled: u32, edge: u32) -> u32 {
+    let out = window
+    for slot in filled / 8..4 { out |= edge << (slot * 8) }
+    out
+}
+
+priv fn push_window(window: u32, mut seen: WordMap<u8>, mut out: Vec<u32>) {
+    // The map's keys are nonzero.
+    let key = window.to_u64() + 1
+    if seen.get(key).is_some() { return }
+    seen.put(key, 1)
+    out.push(window)
+}
+
+// The projections.
+
+/// The name the expected projection carries a source group by.
+priv fn carried_name(symbols: Interner, source: Rune, group: Sym) -> str { "${symbols.resolve(source.name)}.${symbols.resolve(group)}" }
+
+/// The groups an expected projection holds while it is made: the ligature's, and those of the source's that a carried condition names.
+priv struct CarriedGroups { held: Vec<(Sym, Vec<Sym>)> }
+
+/// A condition of the source as the ligature carries it, its classes from the source's groups renamed and their members put in `groups`, in the place of a group of that name if the ligature holds one.
+priv fn OutgoingCheck.carried(check: OutgoingCheck, source: Rune, condition: Condition, mut groups: CarriedGroups) -> Condition {
+    let out = condition.clone()
+    out.klass.clear()
+    out.except_.clear()
+    out.then.clear()
+    for class in condition.klass {
+        let key = class
+        for group in source.policy.groups {
+            if group.0 != class { continue }
+            key = check.pool.find(carried_name(check.pool, source, class)) ?? class
+            let place: u64 = 0
+            while place < groups.held.len() && groups.held[place].0 != key { place += 1 }
+            if place == groups.held.len() { groups.held.push((key, group.1.clone())) } else { groups.held[place].1 = group.1.clone() }
+        }
+        out.klass.push(key)
+    }
+    for exclusion in condition.except_ { out.except_.push(check.carried(source, exclusion, mut groups)) }
+    for next in condition.then { out.then.push(check.carried(source, next, mut groups)) }
+    out
+}
+
+priv fn OutgoingCheck.carried_when(check: OutgoingCheck, source: Rune, when: When, mut groups: CarriedGroups) -> When {
+    let out = when.clone()
+    if when.right is .Some(right) { out.right = .Some(check.carried(source, right, mut groups)) }
+    out
+}
+
+/// The ligature with one stance, which has no entry requirement, and a policy that orders that stance alone.
+priv fn single_stance(index: Index, rune: Rune, move stance: Stance, move policy: Policy) -> Rune {
+    let require: Vec<Sym> = []
+    for side in stance.surface.require { if side != index.names.vocab.entry { require.push(side) } }
+    stance.surface.require = require
+    let name = stance.name
+    policy.order = [name]
+    Rune {
+        name: rune.name, codepoint: rune.codepoint, sequence: rune.sequence.clone(), ductus: rune.ductus.clone(), notes: rune.notes.clone(),
+        mono: rune.mono.clone(), stances: [(name, move stance)], policy,
+    }
+}
+
+/// Whether a record of the ligature can apply to a stance: it names no other, itself or in a pattern.
+priv fn concerns(index: Index, record: PolicyRecord, stance: Sym) -> bool {
+    if record.stance is .Some(name) { if name != stance { return false } }
+    let key = index.names.vocab.stance
+    if record.cell is .Some(cell) { if (pattern_value(cell, key) ?? stance) != stance { return false } }
+    if record.over is .Some(over) { if (pattern_value(over, key) ?? stance) != stance { return false } }
+    if record.pick is .Some(pick) { if (pattern_value(pick, key) ?? stance) != stance { return false } }
+    true
+}
+
+/// The ligature as authored.
+priv fn OutgoingCheck.actual(check: OutgoingCheck, index: Index, mapping: OutgoingMapping) -> Rune {
+    let rune: view Rune = index.spec.root.runes[mapping.ligature].1
+    let stance = rune.stances[mapping.stance].1.clone()
+    let policy = Policy { order: [], refuse: [], prefer: [], extend: [], contract: [], resolve: [], groups: rune.policy.groups.clone() }
+    for kind in RECORD_KINDS {
+        let kept: Vec<PolicyRecord> = []
+        for record in rune.policy.list(kind) { if concerns(index, record, stance.name) { kept.push(record.clone()) } }
+        set_list(mut policy, kind, move kept)
+    }
+    single_stance(index, rune, move stance, move policy)
+}
+
+priv fn set_list(mut policy: Policy, kind: RecordKind, move list: Vec<PolicyRecord>) {
+    match kind {
+        .Refuse => { policy.refuse = list },
+        .Prefer => { policy.prefer = list },
+        .Extend => { policy.extend = list },
+        .Contract => { policy.contract = list },
+        .Resolve => { policy.resolve = list },
+    }
+}
+
+/// Whether a source record bears on the outgoing stroke alone, so that the ligature carries it: it names no other stance and no entry, reads nothing to the left, and names an exit height of the source. An extend or a contract has to name one; a refuse may name none; and a prefer's `cell:`, and its `over:` if it has one, name an exit and nothing else, which may be `none`. The spec's loader applies the same rule (`is_outgoing` in engine/spec-blood/resolve.blood).
+priv fn carries_over(index: Index, record: PolicyRecord, source: Stance) -> bool {
+    if record.stance is .Some(name) { if name != source.name { return false } }
+    if record.entry.is_some() || waits_on_the_left(record.when) { return false }
+    match index.resolve(record.kind) {
+        "prefer" => {
+            let .Some(cell) = record.cell else { return false }
+            if !names_exit_alone(index, cell, source) { return false }
+            if record.over is .Some(over) { names_exit_alone(index, over, source) } else { true }
+        },
+        "refuse" => if record.exit is .Some(exit) { offers_exit(source, exit) } else { true },
+        "extend" | "contract" => if record.exit is .Some(exit) { offers_exit(source, exit) } else { false },
+        _ => false,
+    }
+}
+
+priv fn waits_on_the_left(when: When) -> bool { when.left.is_some() || when.word.is_some() || when.self_entry.is_some() }
+
+/// Whether a stance has an exit row or an exit unlock at a height.
+priv fn offers_exit(stance: Stance, height: Sym) -> bool {
+    for row in stance.surface.exits { if row.0 == height { return true } }
+    for unlock in stance.surface.unlocks { if unlock.exit == .Some(height) { return true } }
+    false
+}
+
+priv fn names_exit_alone(index: Index, pattern: Vec<(Sym, Sym)>, stance: Stance) -> bool {
+    for item in pattern { if item.0 != index.names.vocab.exit { return false } }
+    let .Some(exit) = pattern_value(pattern, index.names.vocab.exit) else { return false }
+    exit == index.names.vocab.none || offers_exit(stance, exit)
+}
+
+/// The ligature with its source stance's outgoing stroke.
+priv fn OutgoingCheck.expected(check: OutgoingCheck, index: Index, mapping: OutgoingMapping) -> Rune {
+    let rune: view Rune = index.spec.root.runes[mapping.ligature].1
+    let source: view Rune = index.spec.root.runes[mapping.source_rune].1
+    let stroke: view Stance = source.stances[mapping.source_stance].1
+    let stance = rune.stances[mapping.stance].1.clone()
+    let groups = CarriedGroups { held: rune.policy.groups.clone() }
+    for item in stroke.surface.exits {
+        if mapping.exceptions.contains("surface.exits.${index.resolve(item.0)}") { continue }
+        let scope: Vec<Condition> = []
+        for condition in item.1.scope { scope.push(check.carried(source, condition, mut groups)) }
+        let place: u64 = 0
+        while place < stance.surface.exits.len() && stance.surface.exits[place].0 != item.0 { place += 1 }
+        if place == stance.surface.exits.len() { stance.surface.exits.push((item.0, item.1.clone())) }
+        stance.surface.exits[place].1.scope = scope
+    }
+    let policy = Policy { order: [], refuse: [], prefer: [], extend: [], contract: [], resolve: [], groups: [] }
+    for kind in RECORD_KINDS {
+        let kept: Vec<PolicyRecord> = []
+        for record in source.policy.list(kind) {
+            if record_path(index, record, kind) is .Some(path) {
+                if mapping.exceptions.contains(path) {
+                    for item in mapping.replacements { if item.0 == path { kept.push(rune.policy.list(kind)[item.1].clone()); break } }
+                    continue
+                }
+            }
+            if !carries_over(index, record, stroke) { continue }
+            let copy = record.clone()
+            copy.stance = .Some(stance.name)
+            copy.when = check.carried_when(source, record.when, mut groups)
+            kept.push(move copy)
+        }
+        set_list(mut policy, kind, move kept)
+    }
+    for unlock in stroke.surface.unlocks {
+        let .Some(height) = unlock.exit else { continue }
+        if unlock.entry.is_some() || unlock.pairing.is_some() { continue }
+        let copy = unlock.clone()
+        if unlock.when is .Some(when) {
+            if waits_on_the_left(when) { continue }
+            // The classes of an excepted unlock are carried too.
+            copy.when = .Some(check.carried_when(source, when, mut groups))
+        }
+        if mapping.exceptions.contains("surface.unlocks.${index.resolve(unlock.feature)}.${index.resolve(height)}") { continue }
+        if !stance.surface.unlocks.contains(copy) { stance.surface.unlocks.push(move copy) }
+    }
+    policy.groups = std.mem.take(mut groups.held)
+    single_stance(index, rune, move stance, move policy)
+}
+
+/// The dump of the spec with one rune replaced.
+priv fn OutgoingCheck.projection_dump(check: OutgoingCheck, index: Index, mapping: OutgoingMapping, rune: Rune) -> str {
+    let e = Emitter.new()
+    e.open("{")
+    e.name("format")
+    push_json_str(mut e.out, SPEC_FORMAT)
+    e.name("runes")
+    e.open("{")
+    for i in 0..index.spec.root.runes.len() {
+        e.name(index.resolve(index.spec.root.runes[i].0))
+        if i == mapping.ligature { emit_rune(mut e, check.pool, rune) } else { emit_rune(mut e, check.pool, index.spec.root.runes[i].1) }
+    }
+    e.close("}")
+    e.name("registry")
+    emit_registry(mut e, check.pool, index.spec.root.registry)
+    e.close("}")
+    move e.out
+}
+
+/// The dump of one of a mapping's projections.
+priv fn projection_text(check: OutgoingCheck, index: Index, mapping: u64, projection: u64) -> str {
+    let resolved: view OutgoingMapping = check.mappings[mapping]
+    let rune = if projection == ACTUAL { check.actual(index, resolved) } else { check.expected(index, resolved) }
+    check.projection_dump(index, resolved, rune)
+}
+
+/// One of a mapping's projections, indexed from its dump.
+priv fn OutgoingCheck.projected(check: OutgoingCheck, index: Index, mapping: u64, projection: u64) -> Projected fails { OutgoingError } {
+    let runes: view Vec<(Sym, Rune)> = index.spec.root.runes
+    let ligature = index.resolve(runes[check.mappings[mapping].ligature].1.name).to_owned()
+    let spec = parse_spec(projection_text(check, index, mapping, projection)) catch {
+        IngestError { message } => fail OutgoingError { message: "a projection of $ligature does not parse back: $message" },
+    }
+    let own = Index.within(move spec) catch { IngestError { message } => fail OutgoingError { message: "a projection of $ligature: $message" } }
+    let tokens: Vec<Token> = Vec.with_capacity(runes.len() + LEFTS)
+    for i in 0..runes.len() { tokens.push(family_token(own, index.resolve(runes[i].0), ligature)?) }
+    for kind in CHECK_BOUNDARIES { tokens.push(token_of_kind(kind) ?? UNKNOWN) }
+    let token = family_token(own, ligature, ligature)?
+    let features: Vec<Vec<Sym>> = []
+    for config in check.configs {
+        let syms: Vec<Sym> = []
+        for name in config.features {
+            let .Some(found) = own.sym_of(name) else { fail OutgoingError { message: "${config.token} names $name, a feature this spec never mentions" } }
+            syms.push(found)
+        }
+        features.push(move syms)
+    }
+    Projected { index: move own, ligature: token, tokens, features }
+}
+
+/// A family's token in a projection, where the spec's name for it may be one the projection registers nowhere.
+priv fn family_token(own: Index, name: str, ligature: str) -> Token fails { OutgoingError } {
+    if own.sym_of(name) is .Some(found) { if own.letter(found) is .Some(token) { return token } }
+    fail OutgoingError { message: "a projection of $ligature registers no family $name" }
+}
+
+// The units.
+
+/// Checks every mapping under every configuration, at most `workers` units at once, and answers the verdict of the first that does not come out clean. With `canned` the cases are read from there and not settled.
+pub fn OutgoingCheck.run(check: OutgoingCheck, index: Index, canned: Option<CannedAnswers>, modes: Modes, workers: u64) -> OutgoingVerdict needs { std.tasks.Tasks } fails { OutgoingError } {
+    let configs = check.configs.len()
+    let units = check.mappings.len() * configs
+    let list = Worklist.new(units)
+    let made = std.tasks.run_workers(worker_count(workers, units)) { _ =>
+        let held = HeldPair { mapping: 0, pair: [] }
+        let mine: WorkerAnswers<u64, OutgoingStop> = WorkerAnswers.new()
+        while mine.next(list) is .Some(unit) { mine.put(list, unit, try check.unit(index, canned, modes, unit / configs, unit % configs, mut held)) }
+        mine
+    }
+    match gather(move made, units) {
+        .Ok(counts) => {
+            let windows: u64 = 0
+            for count in counts { windows += count }
+            .Clean { mappings: check.mappings.len(), windows }
+        },
+        .Err(stop) => match stop {
+            .Verdict(verdict) => verdict.clone(),
+            .Fault(message) => fail OutgoingError { message: message.clone() },
+        },
+    }
+}
+
+/// Checks one mapping under one configuration, and answers how many cases each projection has.
+priv fn OutgoingCheck.unit(check: OutgoingCheck, index: Index, canned: Option<CannedAnswers>, modes: Modes, mapping: u64, config: u64, mut held: HeldPair) -> u64 fails { OutgoingStop } {
+    let place = OutgoingPlace { mapping, config, case: 0 }
+    let actual: Vec<u32> = []
+    let expected: Vec<u32> = []
+    if canned is .Some(answers) {
+        actual = check.canned_outcomes(index, answers, place, ACTUAL)?
+        expected = check.canned_outcomes(index, answers, place, EXPECTED)?
+    } else {
+        if held.pair.is_empty() || held.mapping != mapping {
+            held.pair.clear()
+            held.mapping = mapping
+            for projection in [ACTUAL, EXPECTED] {
+                let made = check.projected(index, mapping, projection) catch { OutgoingError { message } => fail OutgoingStop.Fault(message) }
+                held.pair.push(move made)
+            }
+        }
+        actual = check.settled_outcomes(index, held.pair[ACTUAL], modes, place, ACTUAL)?
+        expected = check.settled_outcomes(index, held.pair[EXPECTED], modes, place, EXPECTED)?
+    }
+    for case in 0..expected.len() {
+        if expected[case] == TOLERATED { continue }
+        let got: u32 = if actual[case] == TOLERATED { 0 } else { actual[case] }
+        if got != expected[case] {
+            place.case = case
+            fail OutgoingStop.Verdict(OutgoingVerdict.Mismatch { at: place, expected: expected[case], actual: got })
+        }
+    }
+    expected.len()
+}
+
+/// The outcome of every case under one projection, each a junction or [`TOLERATED`], or the first refusal that is neither.
+priv fn OutgoingCheck.settled_outcomes(check: OutgoingCheck, index: Index, own: Projected, modes: Modes, place: OutgoingPlace, projection: u64) -> Vec<u32> fails { OutgoingStop } {
+    let e = Engine.new(own.index, own.features[place.config], modes)
+    let cx = Cx { index: own.index }
+    // The spec's symbol of each height of the projection, zero until a window joins there.
+    let heights: Vec<u32> = std.Vec.filled(MAX_HEIGHTS + 1, 0)
+    let out: Vec<u32> = Vec.with_capacity(check.windows.len() * LEFTS)
+    for window in check.windows {
+        let slots = Slots.new(own.slot(window, 0), own.slot(window, 1), own.slot(window, 2), own.slot(window, 3))
+        for kind in CHECK_BOUNDARIES {
+            let tried = try e.trace(cx, Left.boundary(kind), own.ligature, slots)
+            match tried {
+                .Ok(trace) => {
+                    let height = head_junction(e.settled_words(trace.settled())[0]).to_u64()
+                    if height != 0 && heights[height] == 0 {
+                        let text = own.index.height_text(height.to_u32())
+                        let .Some(name) = index.sym_of(text) else {
+                            fail OutgoingStop.Fault("a projection settles to the junction $text, which the spec never mentions")
+                        }
+                        heights[height] = name.id
+                    }
+                    out.push(heights[height])
+                },
+                .Err(error) => {
+                    if error.kind != .Incomparable && error.kind != .Ambiguous {
+                        out.push(TOLERATED)
+                        continue
+                    }
+                    let at = OutgoingPlace { case: out.len(), ..place }
+                    fail OutgoingStop.Verdict(OutgoingVerdict.Refusal { at, projection, bucket: error.kind.bucket(), message: error.message.clone() })
+                },
+            }
+        }
+    }
+    out
+}
+
+/// The projection's token in a slot of a window.
+priv fn Projected.slot(own: Projected, window: u32, slot: u32) -> Token { own.tokens[((window >> (slot * 8)) & 0xFF).to_u64()] }
+
+/// The same from canned answers.
+priv fn OutgoingCheck.canned_outcomes(check: OutgoingCheck, index: Index, answers: CannedAnswers, place: OutgoingPlace, projection: u64) -> Vec<u32> fails { OutgoingStop } {
+    let what = "the ${PROJECTION_TEXTS[projection]} projection of ${check.stance_label(index, place.mapping)} under ${check.configs[place.config].token}"
+    let .Some(results) = answers.results(place.mapping, place.config, projection) else { fail OutgoingStop.Fault("the canned answers hold none for $what") }
+    let count = check.windows.len() * LEFTS
+    let held = answers.len(results)
+    let out: Vec<u32> = Vec.with_capacity(count)
+    for case in 0..count {
+        if case >= held { fail OutgoingStop.Fault("the canned answers for $what end at window $case of $count") }
+        let outcome = canned_outcome(answers.result(results, case)) catch { IngestError { message } => fail OutgoingStop.Fault(message) }
+        match outcome {
+            .Settled(junction) => {
+                if junction.is_empty() {
+                    out.push(0)
+                    continue
+                }
+                let .Some(height) = index.sym_of(junction) else {
+                    fail OutgoingStop.Fault("a canned answer for $what settles to the junction $junction, which the spec never mentions")
+                }
+                out.push(height.id)
+            },
+            .Refused { bucket, message } => {
+                if bucket == SettleErrorKind.NoCandidate.bucket() {
+                    out.push(TOLERATED)
+                    continue
+                }
+                let at = OutgoingPlace { case, ..place }
+                fail OutgoingStop.Verdict(OutgoingVerdict.Refusal { at, projection, bucket: bucket.clone(), message: message.clone() })
+            },
+        }
+    }
+    out
+}
+
+/// The mapped stance as `<ligature>.<stance>`.
+priv fn OutgoingCheck.stance_label(check: OutgoingCheck, index: Index, mapping: u64) -> str {
+    let rune: view Rune = index.spec.root.runes[check.mappings[mapping].ligature].1
+    "${index.resolve(rune.name)}.${index.resolve(rune.stances[check.mappings[mapping].stance].1.name)}"
+}
+
+// The answer.
+
+/// The answer line: a clean check's counts, or an object with where a mismatch or a refusal fell and what it was. engine/build-blood/outgoing.blood reads it.
+pub fn OutgoingCheck.answer_line(check: OutgoingCheck, index: Index, verdict: OutgoingVerdict) -> str {
+    let e = Emitter.new()
+    e.open("{")
+    match verdict {
+        .Clean { mappings, windows } => {
+            e.name("mappings")
+            e.out.push_u64(mappings)
+            e.name("windows")
+            e.out.push_u64(windows)
+        },
+        .Mismatch { at, expected, actual } => {
+            e.name("mismatch")
+            e.open("{")
+            check.push_place(index, at, mut e)
+            e.name("expected")
+            push_junction(mut e, index, expected)
+            e.name("actual")
+            push_junction(mut e, index, actual)
+            e.close("}")
+        },
+        .Refusal { at, projection, bucket, message } => {
+            e.name("refusal")
+            e.open("{")
+            check.push_place(index, at, mut e)
+            push_text_field(mut e, "projection", PROJECTION_TEXTS[projection])
+            push_text_field(mut e, "bucket", bucket)
+            push_text_field(mut e, "message", message)
+            e.close("}")
+        },
+    }
+    e.close("}")
+    move e.out
+}
+
+priv fn push_text_field(mut e: Emitter, name: str, text: str) {
+    e.name(name)
+    push_json_str(mut e.out, text)
+}
+
+priv fn push_junction(mut e: Emitter, index: Index, junction: u32) {
+    if junction == 0 { e.null() } else { push_json_str(mut e.out, index.resolve(Sym { id: junction })) }
+}
+
+/// The fields that say where a case fell.
+priv fn OutgoingCheck.push_place(check: OutgoingCheck, index: Index, at: OutgoingPlace, mut e: Emitter) {
+    let mapping: view OutgoingMapping = check.mappings[at.mapping]
+    let rune: view Rune = index.spec.root.runes[mapping.ligature].1
+    let source: view (Sym, Rune) = index.spec.root.runes[mapping.source_rune]
+    push_text_field(mut e, "ligature", index.resolve(rune.name))
+    push_text_field(mut e, "stance", index.resolve(rune.stances[mapping.stance].1.name))
+    push_text_field(mut e, "source", index.resolve(source.0))
+    push_text_field(mut e, "source_stance", index.resolve(source.1.stances[mapping.source_stance].0))
+    push_text_field(mut e, "config", check.configs[at.config].token)
+    push_text_field(mut e, "left", CHECK_BOUNDARIES[at.case % LEFTS].text())
+    e.name("right")
+    e.open("[")
+    let window = check.windows[at.case / LEFTS]
+    let slots: u32 = 4
+    for slot in 0..slots {
+        e.item()
+        push_json_str(mut e.out, check_token_text(index, (window >> (slot * 8)) & 0xFF))
+    }
+    e.close("]")
+}
+
+/// A check token's name: a rune's, or a boundary's kind.
+priv fn check_token_text(index: Index, token: u32) -> str {
+    if token < index.names.modeled { return index.resolve(index.names.rune_syms[token.to_u64()]).to_owned() }
+    CHECK_BOUNDARIES[(token - index.names.modeled).to_u64()].text()
+}

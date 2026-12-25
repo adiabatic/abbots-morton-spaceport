@@ -1,0 +1,142 @@
+// Runs of `compile` against answers kept in `fixtures/kept/`. A file there holds the inputs of a few runs and, for each run, whether it is refused, what it printed and every file it wrote. `fixtures/make_kept_answers.py` says how the files are laid out and writes their answers again.
+//
+// A case's inputs are in its file and nowhere else, so a maintainer edits them there: unpack it, change or add a run, pack it again, and have `make_kept_answers.py` write the answer. `about` says what a case holds, and a run's `name` what is particular to it. A run is a compile request with the glyph files, feature texts and fonts it names, so a new one starts as a copy of a run that is close to it. The texts of `texts.json.gz` and the stores of `stores.json.gz` are generated, each with its number in the name of its run, and kept as they came out: no command generates them again. The fonts that the recompiles start from are whole compiled fonts, and Departure Mono in `mono.json.gz` is cut from `reference/DepartureMono-Regular.otf`.
+namespace ams_build
+
+/// A table longer than this many bytes is kept as its length and its hash.
+priv const KEPT_WHOLE: u64 = 1000
+
+/// Where a file of this package is, by its path from the package's folder. A test runs in the folder of whichever package of the workspace asked for it, or in the workspace's own.
+priv fn kept_package_file(path: str) -> str needs { std.sys.Fs } {
+    for place in [path.clone(), "../build-blood/$path", "build-blood/$path"] { if (std.sys.Fs.exists(place) catch { std.sys.IoError { .. } => false }) { return place.clone() } }
+    path.clone()
+}
+
+/// The bytes of a kept string, whose characters stand for one byte each.
+priv fn kept_input(text: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(text.len())
+    for point in text.chars() { out.push(point.to_u8()) }
+    out
+}
+
+/// The kept string of some bytes, with `at`, the folder of the run, written as `@AT@`.
+priv fn kept_output(bytes: [u8], at: str) -> str {
+    let out: str = ""
+    out.reserve(bytes.len())
+    for byte in bytes { out.push_scalar(byte.to_u32()) }
+    out.replace(at, "@AT@")
+}
+
+/// A table as it is kept.
+priv fn kept_font_table(bytes: [u8]) -> str {
+    if bytes.len() > KEPT_WHOLE { return "${bytes.len()} bytes, SHA-256 ${ams_kernel.sha256_hex(bytes)}" }
+    let out: str = ""
+    out.reserve(2 * bytes.len())
+    for byte in bytes { ams_kernel.push_hex(mut out, byte.to_u32(), 2) }
+    out
+}
+
+/// The part of a text around a byte.
+priv fn kept_part(text: str, at: u64) -> str {
+    let start = text.floor_char_boundary(std.num.min(if at > 40 { at - 40 } else { 0 }, text.len()))
+    text[start..text.floor_char_boundary(std.num.min(at + 80, text.len()))].clone()
+}
+
+/// Fails, showing the place where a text leaves the one that is kept, unless they are equal.
+priv fn assert_kept_text(label: str, got: str, want: str) needs { std.test.Asserts } {
+    if got == want { return }
+    let at: u64 = 0
+    while at < got.len() && at < want.len() && got.byte(at) == want.byte(at) { at += 1 }
+    std.test.assert_eq("$label, at character $at", kept_part(got, at), kept_part(want, at))
+}
+
+/// Checks a font table by table, and then as a whole, which holds its table directory and what lies between the tables.
+priv fn assert_kept_font(label: str, bytes: [u8], doc: ams_kernel.Json, kept: u32) needs { std.test.Asserts } {
+    let tables = ams_sweep.field_of(doc, kept, "tables")
+    let want: Vec<str> = []
+    for at in 0..doc.len(tables) { want.push(doc.key(tables, at).to_owned()) }
+    let got: Vec<str> = []
+    let count: u64 = if bytes.len() < 12 { 0 } else { std.bytes.load_u16_be(bytes, 4).to_u64() }
+    for at in 0..count { got.push(kept_output(bytes[12 + 16 * at..16 + 16 * at], "@AT@")) }
+    assert_kept_text("$label: the tables", std.text.join(got, " "), std.text.join(want, " "))
+    if got != want { return }
+    for at in 0..count {
+        let start = std.bytes.load_u32_be(bytes, 20 + 16 * at).to_u64()
+        let length = std.bytes.load_u32_be(bytes, 24 + 16 * at).to_u64()
+        assert_kept_text("$label: ${got[at]}", kept_font_table(bytes[start..start + length]), doc.text(doc.value(tables, at)).to_owned())
+    }
+    assert_kept_text("$label: its hash, every table being the same", ams_kernel.sha256_hex(bytes), doc.text(ams_sweep.field_of(doc, kept, "sha256")).to_owned())
+}
+
+/// Runs every kept run of a case and compares whether it is refused, what it prints and the files it writes.
+priv fn assert_compiles(name: str) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix, std.test.Asserts } fails { ams_sweep.SweepError, std.sys.IoError, std.Malformed, ams_kernel.JsonError } {
+    let packed = std.sys.Fs.read(kept_package_file("fixtures/kept/$name.json.gz"))?
+    let doc = ams_kernel.parse_json(std.text.from_utf8(ams_sweep.gunzip(packed)?)?)?
+    let runs = ams_sweep.field_of(doc, doc.root, "runs")
+    let shared = ams_sweep.field_of(doc, doc.root, "files")
+    let scratch = std.r#test.TempDir.with_prefix("ams-build-kept")?
+    defer scratch.close()?
+    assert doc.len(runs) > 0
+    for place in 0..doc.len(runs) {
+        let run = doc.item(runs, place)
+        let label = "$name, ${doc.text(ams_sweep.field_of(doc, run, "name"))}"
+        let at = "${scratch.path()}/$place"
+        std.sys.Fs.make_dir_all(at)?
+        let own = ams_sweep.field_of(doc, run, "files")
+        let laid: Set<str> = Set.new()
+        for files in [own, shared] {
+            for i in 0..doc.len(files) {
+                let file = doc.key(files, i).to_owned()
+                if laid.insert(file.clone()) { std.sys.Fs.write_atomic("$at/$file", kept_input(doc.text(doc.value(files, i)).to_owned().replace("@AT@", at)))? }
+            }
+        }
+        let (status, printed) = provide { std.sys.Stdio.Capture } { kept_compile("$at/request.json") }
+        assert_kept_text("$label: whether it is refused", "${status != 0}", "${doc.kind(ams_sweep.field_of(doc, run, "refused")) == .True}")
+        assert_kept_text("$label: the answer", kept_output(printed, at), doc.text(ams_sweep.field_of(doc, run, "printed")).to_owned())
+        let wrote = ams_sweep.field_of(doc, run, "wrote")
+        let want: Vec<str> = []
+        for i in 0..doc.len(wrote) { want.push(doc.key(wrote, i).to_owned()) }
+        let got: Vec<str> = []
+        for entry in std.sys.Fs.list(at)? { if !laid.contains(entry.name) { got.push(entry.name.clone()) } }
+        got.sort()
+        assert_kept_text("$label: the files written", std.text.join(got, "\n"), std.text.join(want, "\n"))
+        if got != want { continue }
+        for i in 0..want.len() {
+            let bytes = std.sys.Fs.read("$at/${want[i]}")?
+            let kept = doc.value(wrote, i)
+            if doc.kind(kept) == .String { assert_kept_text("$label: ${want[i]}", kept_output(bytes, at), doc.text(kept).to_owned()) } else { assert_kept_font("$label: ${want[i]}", bytes, doc, kept) }
+        }
+    }
+}
+
+/// Compiles a request. Answers the status and what is printed.
+priv fn kept_compile(request: str) -> (u8, Vec<u8>) needs { std.sys.Host, std.sys.Stdio.CaptureControl, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+    let status = run(["compile", request.clone()])
+    (status, std.sys.Stdio.Capture.stdout_bytes())
+}
+
+test "each kind of rule, class, flag, mark and language statement compiles to the kept fonts" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("rules")? } }
+
+test "each form of a `GDEF` block compiles to the kept fonts, or is refused as the kept answers say" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("gdef")? } }
+
+test "generated feature texts that mix the kinds of rules compile to the kept fonts" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("texts")? } }
+
+test "layout tables past 64 KB split and pack into the kept fonts" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("large")? } }
+
+test "the settlement lookup packs into the kept fonts" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("dispatch")? } }
+
+test "a font whose rune kern is replaced is the kept font" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("recompiles")? } }
+
+test "a font of other layout tables or larger glyphs whose rune kern is replaced is the kept font" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("splices")? } }
+
+test "the Mono font over Departure Mono's tables is the kept font" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("mono")? } }
+
+test "the Junior font is the kept font" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("junior")? } }
+
+test "Latin letters, marks and kerning compile to the kept fonts" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("latin")? } }
+
+test "the seeded stores compile to the kept fonts" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("stores")? } }
+
+test "the fields of the metadata and glyphs of odd shapes give the kept fonts" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("fonts")? } }
+
+test "requests, files, names and texts that hold a fault are refused as the kept answers say" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("refusals")? } }

@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "script.yaml:13 at variation_sequences[0].selector: U+FE10 is not a variation selector",
+  "issues": [
+   {
+    "file": "script.yaml",
+    "path": "variation_sequences[0].selector",
+    "line": 13,
+    "message": "U+FE10 is not a variation selector"
+   }
+  ]
+ }
+}

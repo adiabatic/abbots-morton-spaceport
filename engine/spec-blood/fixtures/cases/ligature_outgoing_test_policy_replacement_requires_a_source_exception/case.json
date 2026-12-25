@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_policy_replacement_requires_a_source_exception",
+ "omissions": false
+}

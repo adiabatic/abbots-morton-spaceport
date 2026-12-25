@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:22 at kern[0].stance: kern record names unknown stance 'loop' of qsIt",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "kern[0].stance",
+    "line": 22,
+    "message": "kern record names unknown stance 'loop' of qsIt"
+   }
+  ]
+ }
+}

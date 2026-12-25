@@ -1,0 +1,89 @@
+namespace ams_sweep
+
+test "an offset of eight bytes wraps, and leads to a place that is read or refused as any other is" {
+    // One entry, from the last place a u64 holds to 1. An entry counts from the byte before the first one, 18 here, so it starts at 17.
+    let index = hex_bytes("0001 08 FFFFFFFFFFFFFFFF 0000000000000001")
+    let (entries, _end) = index_entries(index, 0)?
+    assert entries.len() == 1 && entries[0].0 == 17
+    let far = hex_bytes("0001 08 7FFFFFFFFFFFFFFF 7FFFFFFFFFFFFFFF")
+    assert refusal_of(try index_entries(far, 0)).starts_with("it ends before byte 92233720368547758")
+}
+
+/// The entries of a font's CFF table with some further operators, in hexadecimal, at the start of its top dictionary.
+priv fn cff_entry_lines(top: str) -> Vec<str> fails { SweepError } {
+    let out: Vec<str> = []
+    for (name, held) in cff_entries(cff_bytes(CffRecipe { names: [".notdef", "qsPea"], charstrings: ["0E", "0E"], globals: [], locals: [], top: top.clone() }))? { out.push("$name: $held") }
+    out
+}
+
+test "an operator of a CFF's top dictionary, of one byte or two, has its operands or the string they name" {
+    // A copyright and a family name of the font's own string, a standard string as the weight, an underline position of -100 and a box.
+    assert cff_entry_lines("1C 0187 0C 00 1C 0187 03 8D 04 27 0C 03 8B 8C 8D 8E 05")? == [
+        "font name: A",
+        "private dictionary: 1d0000000613",
+        "top dictionary operator 12 0: \u{201C}qsPea\u{201D}",
+        "top dictionary operator 12 3: 27",
+        "top dictionary operator 3: \u{201C}qsPea\u{201D}",
+        "top dictionary operator 4: standard string 2",
+        "top dictionary operator 5: 8b8c8d8e",
+    ]
+    // The least and the greatest operand of each length, and a real number.
+    let lines = cff_entry_lines("20 F6 F7 00 FA FF 05 FB 00 FE FF 1C 8000 1D 80000000 0C 07 1E E2 A2 5F 0C 08")?
+    assert lines[2..5] == ["top dictionary operator 12 7: fb00feff1c80001d80000000", "top dictionary operator 12 8: 1ee2a25f", "top dictionary operator 5: 20f6f700faff"]
+}
+
+/// The names of a font from rows of `identifier language text`, all of the Macintosh platform.
+priv fn test_names(rows: [str]) -> FontNames fails { SweepError } {
+    let table = hex_bytes("0000")
+    table.push_u16_be(rows.len().to_u16())
+    table.push_u16_be((6 + 12 * rows.len()).to_u16())
+    let held = ""
+    for row in rows {
+        let parts = row.split(" ")
+        let text = row[parts[0].len() + parts[1].len() + 2..row.len()].clone()
+        table.push_bytes(hex_bytes("0001 0000"))
+        for number in [parts[1].clone(), parts[0].clone(), "${text.len()}", "${held.len()}"] { table.push_u16_be((std.num.parse_u64(number) ?? 0).to_u16()) }
+        held.push(text)
+    }
+    table.push_bytes(std.bytes.of_str(held))
+    FontNames.read(.Some(table))?
+}
+
+/// What is said of two fonts' names, and whether anything read of them differs.
+priv fn names_said(old: [str], new: [str]) -> str {
+    let said = try {
+        let found = name_lines(test_names(old)?, test_names(new)?)
+        "${found.read} ${std.text.join(found.lines, "; ")}"
+    }
+    match move said {
+        .Ok(text) => text,
+        .Err(error) => error.message,
+    }
+}
+
+test "a name that differs has a line, unless it is the version or the unique identifier" {
+    assert names_said(["1 0 Senior", "5 0 Version 17.004"], ["5 0 Version 17.004", "1 0 Senior"]) == "false "
+    assert names_said(["1 0 Senior", "3 0 a", "5 0 Version 17.004"], ["1 0 Senior", "3 0 b", "5 0 Version 17.005"]) == "true "
+    assert names_said(["5 0 Version 17.004"], ["5 0 17.005"]) == "true name 5, the version: \u{201C}Version 17.004\u{201D} -> \u{201C}17.005\u{201D}"
+    assert names_said(["1 0 Senior", "256 0 Alternate"], ["1 0 Junior", "257 0 Alternate"]) == "true name 1, the family name: \u{201C}Senior\u{201D} -> \u{201C}Junior\u{201D}; name 256, a feature's label: \u{201C}Alternate\u{201D} -> none; name 257, a feature's label: none -> \u{201C}Alternate\u{201D}"
+    assert names_said(["1 0 Senior"], ["1 1 Senior"]) == "true name 1, the family name, \u{201C}Senior\u{201D}, is given for other platforms or languages"
+    assert names_said(["5 0 Version 1"], ["5 0 Version 1", "5 1 Version 1"]) == "true name 5, the version, \u{201C}Version 1\u{201D}, is given for other platforms or languages"
+}
+
+/// What is said of two GDEF tables over the glyphs `a`, `b` and `c`, which stand in that order in both fonts.
+priv fn definitions_said(before: str, after: str) -> str fails { SweepError } {
+    let names = GlyphRanks { texts: ["a", "b", "c"], of_symbol: [], order: [[0, 1, 2], [0, 1, 2]], both: [true, true, false], letter: [false, false, false] }
+    let found = definition_lines(names, hex_bytes(before), hex_bytes(after))?
+    "${found.read} ${std.text.join(found.lines, "; ")}"
+}
+
+test "GDEF differs by the classes of the glyphs both fonts have" {
+    let none = "00010000 0000 0000 0000 0000"
+    // The first two glyphs are bases, or a mark and a ligature, by a table of ranges; the third, which one font lacks, is a base in one alone.
+    let bases = "00010000 000C 0000 0000 0000 0002 0001 0000 0001 0001"
+    let marks = "00010000 000C 0000 0000 0000 0002 0003 0000 0000 0003 0001 0001 0002 0002 0002 0001"
+    assert definitions_said(none, none)? == "false " && definitions_said(marks, marks)? == "false "
+    assert definitions_said(none, bases)? == "true the GDEF class of 2 glyphs: a none -> base; b none -> base"
+    assert definitions_said(bases, marks)? == "true the GDEF class of 2 glyphs: a base -> mark; b base -> ligature"
+    assert definitions_said(none, "00010000 0000 0000 0000 000C 0002 0001 0001 0001 0002")? == "true the mark attachment class of 1 glyph: b 0 -> 2"
+}

@@ -1,0 +1,131 @@
+// Whether two paths reach one file, however either is spelled ([`FileReach`]), which a run asks of each file it writes and each it reads before it writes anything; and the shipped settlement order, which the glyph chain hands to the walks of the table gates.
+namespace ams_build
+
+/// A directory entry: the device and inode of the directory and the entry's name in lower case, so that two names of one directory which differ only in case are one place on any volume.
+@derive(Eq)
+pub struct FilePlace {
+    pub device: u64,
+    pub inode: u64,
+    pub name: str,
+}
+
+/// What a path reaches: the device and inode of what is there, None for a path nothing is at, and the places that name it, as the path is spelled and, for what is there, with every link followed.
+pub struct FileReach {
+    pub inode: Option<(u64, u64)>,
+    pub places: Vec<FilePlace>,
+}
+
+/// Whether the two are one file.
+pub fn FileReach.is(reach: FileReach, other: FileReach) -> bool {
+    if reach.inode is .Some(own) && other.inode is .Some(theirs) && own == theirs { return true }
+    for place in reach.places { if other.places.contains(place) { return true } }
+    false
+}
+
+/// What [`file_reach`] says of a path.
+pub enum PathReach {
+    Found { reach: FileReach },
+    /// It lies in a directory that is not there.
+    Nowhere,
+    /// It is a symbolic link to no file.
+    Dangling,
+    /// It cannot be told, by an error of the file system's.
+    Untold { message: str },
+}
+
+/// The place that a path names as it is spelled: None for a path with no last name, or whose directory is not there.
+priv fn file_place(path: str) -> Option<FilePlace> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(name) = ams_sweep.path_name(path) else { return .None }
+    let above = ams_sweep.parent_path(path) ?? ""
+    let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(if above.is_empty() { "." } else { above }))
+    match found {
+        .Ok(stat) => .Some(FilePlace { device: stat.dev, inode: stat.inode, name: std.text.lower(name) }),
+        .Err(error) => {
+            if error.kind == .NotFound { return .None }
+            fail error
+        },
+    }
+}
+
+/// The device and inode of the file at `path`, of which the system says `stat` and whose path with every link followed is `real`. A path under `/dev/fd` has a device of its own and the low half of the inode, so there the file that is open on the descriptor is asked: opening such a path duplicates the descriptor, which neither waits nor truncates.
+priv fn inode_reached(path: str, stat: std.sys.Stat, real: Option<str>) -> (u64, u64) needs { ams_sweep.Posix, std.sys.Fs } {
+    let followed = (real ?? path).clone()
+    if followed == "/dev/fd" || followed.starts_with("/dev/fd/") {
+        for flags in [std.os.O_WRONLY, std.os.O_RDONLY] {
+            let opened = try ams_sweep.open_file(path, flags, 0)
+            if opened is .Ok(fd) {
+                let held = try stat_open(fd)
+                close_file(fd)
+                if held is .Ok(own) { return (own.dev, own.inode) }
+            }
+        }
+    }
+    (stat.dev, stat.inode)
+}
+
+/// What `path` reaches.
+pub fn file_reach(path: str) -> PathReach needs { ams_sweep.Posix, std.sys.Fs } {
+    let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    match found {
+        .Ok(stat) => {
+            let real = (try std.sys.Fs.resolve(path)).ok()
+            let spelled: Vec<str> = [path.clone()]
+            if real is .Some(followed) { spelled.push(followed.clone()) }
+            let places: Vec<FilePlace> = []
+            for one in spelled {
+                let named = try file_place(one)
+                match named {
+                    .Ok(place) => { if place is .Some(held) { places.push(held.clone()) } },
+                    .Err(error) => { return .Untold { message: "$path: ${ams_kernel.io_text(error.kind)}" } },
+                }
+            }
+            .Found { reach: FileReach { inode: .Some(inode_reached(path, stat, real)), places } }
+        },
+        .Err(error) => {
+            if error.kind != .NotFound { return .Untold { message: "$path: ${ams_kernel.io_text(error.kind)}" } }
+            if (try std.sys.Fs.lstat(path)).is_ok() { return .Dangling }
+            if ams_sweep.path_name(path).is_none() { return .Untold { message: "$path names no file" } }
+            let named = try file_place(path)
+            match named {
+                .Ok(.Some(place)) => .Found { reach: FileReach { inode: .None, places: [place.clone()] } },
+                .Ok(.None) => .Nowhere,
+                .Err(refusal) => .Untold { message: "$path: ${ams_kernel.io_text(refusal.kind)}" },
+            }
+        },
+    }
+}
+
+/// What stands at a path that the run writes through a staging file, a symbolic link taken for itself, since the run unlinks what is there and makes a file of its own.
+pub fn staging_reach(path: str) -> FileReach needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found = try std.sys.Fs.lstat(path)
+    let inode: Option<(u64, u64)> = match found {
+        .Ok(stat) => .Some((stat.dev, stat.inode)),
+        .Err(error) => {
+            if error.kind != .NotFound { fail error }
+            .None
+        },
+    }
+    let places: Vec<FilePlace> = []
+    if file_place(path)? is .Some(place) { places.push(place.clone()) }
+    FileReach { inode, places }
+}
+
+/// This process's standard output and error by their names, each with what is open on it.
+pub fn own_stream_reaches() -> Vec<(str, FileReach)> needs { std.sys.Fs } {
+    let out: Vec<(str, FileReach)> = []
+    for stream in [(1i32, "stdout"), (2i32, "stderr")] {
+        let held = try stat_open(stream.0)
+        if held is .Ok(stat) { out.push((stream.1.clone(), FileReach { inode: .Some((stat.dev, stat.inode)), places: [] })) }
+    }
+    out
+}
+
+/// The shipped settlement order and each configuration's label context, in table order, as the emission writes them: what the walks of the shipped order read.
+@derive(Eq)
+pub struct ShippedOrder {
+    pub order: str,
+    pub contexts: Vec<NamedText>,
+}
+
+/// The format of the first line of a shipped order that is written to a path.
+pub const SHIPPED_FORMAT: str = "ams-shipped-order/1"

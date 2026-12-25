@@ -1,0 +1,991 @@
+{
+  "summary": {
+    "sequences": 1884,
+    "shaping_runs": 15228,
+    "divergences": 1251,
+    "pass": false,
+    "notes": [],
+    "divergence_exemplars": [
+      "default E650:200C:E653 position 0 [split] expected qsPea.full (split halves) got qsPea.full (full)",
+      "default E650:200C:E667 position 0 [split] expected qsPea.full (split halves) got qsPea.full (full)",
+      "default E650:200C:E670 position 0 [split] expected qsPea.full (split halves) got qsPea.full (full)",
+      "default E670:200C:E650 position 0 [split] expected qsIt.sole (split halves) got qsIt.sole (full)",
+      "ss03 E650:200C:E653 position 0 [split] expected qsPea.full (split halves) got qsPea.full (full)",
+      "ss03 E650:200C:E667 position 0 [split] expected qsPea.full (split halves) got qsPea.full (full)",
+      "ss03 E650:200C:E670 position 0 [split] expected qsPea.full (split halves) got qsPea.full (full)",
+      "ss03 E670:200C:E650 position 0 [split] expected qsIt.sole (split halves) got qsIt.sole (full)",
+      "ss04 E670 position 0 [name] expected qsIt.sole got qsIt.ss04",
+      "ss04 0020:E670 position 1 [name] expected qsIt.sole got qsIt.ss04",
+      "ss04 00B7:E670 position 0 [name] expected periodcentered.lowered got periodcentered",
+      "ss04 200C:E670 position 1 [name] expected qsIt.sole.locked got qsIt.ss04.noentry",
+      "ss04 E650:E670 position 0 [name] expected qsPea.half.ex-y5 got qsPea.full",
+      "ss04 E652:E670 position 0 [name] expected qsTea.half.ex-y5 got qsTea.full",
+      "ss04 E653:E670 position 0 [name] expected qsDay.full.ex-y0 got qsDay.full",
+      "ss04 E65A:E670 position 1 [name] expected qsIt.sole got qsIt.ss04",
+      "ss04 E665:E670 position 0 [name] expected qsMay.loop.ex-y5.ex-ext-1 got qsMay.loop",
+      "ss04 E667:E670 position 0 [name] expected qsLow.sole.ex-y5 got qsLow.sole",
+      "ss04 E670:0020 position 0 [name] expected qsIt.sole got qsIt.ss04",
+      "ss04 E670:00B7 position 0 [name] expected qsIt.sole got qsIt.ss04"
+    ]
+  },
+  "sequences_by_config": {
+    "default": 1884,
+    "ss03": 1884,
+    "ss04": 1884,
+    "ss05": 1884,
+    "ss03+ss05": 1884,
+    "ss07": 1884,
+    "ss10": 156,
+    "ss06": 1884,
+    "ss06+ss07": 1884
+  },
+  "results": [
+    {
+      "config": "default",
+      "sequences": 1884,
+      "shaping_runs": 1884,
+      "divergences_by_kind": {
+        "split": 4
+      },
+      "first_seen": {
+        "split": [
+          3,
+          461,
+          0
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue650\u200c\ue653",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 461
+        },
+        {
+          "text": "\ue650\u200c\ue667",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 464
+        },
+        {
+          "text": "\ue650\u200c\ue670",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 465
+        },
+        {
+          "text": "\ue670\u200c\ue650",
+          "position": 0,
+          "expected": "qsIt.sole (split halves)",
+          "got": "qsIt.sole (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 1323
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss03",
+      "sequences": 1884,
+      "shaping_runs": 1884,
+      "divergences_by_kind": {
+        "split": 4
+      },
+      "first_seen": {
+        "split": [
+          3,
+          461,
+          0
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue650\u200c\ue653",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 461
+        },
+        {
+          "text": "\ue650\u200c\ue667",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 464
+        },
+        {
+          "text": "\ue650\u200c\ue670",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 465
+        },
+        {
+          "text": "\ue670\u200c\ue650",
+          "position": 0,
+          "expected": "qsIt.sole (split halves)",
+          "got": "qsIt.sole (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 1323
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss04",
+      "sequences": 1884,
+      "shaping_runs": 1884,
+      "divergences_by_kind": {
+        "name": 421,
+        "split": 2
+      },
+      "first_seen": {
+        "name": [
+          1,
+          9,
+          0
+        ],
+        "split": [
+          3,
+          461,
+          0
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue670",
+          "position": 0,
+          "expected": "qsIt.sole",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 1,
+          "rank": 9
+        },
+        {
+          "text": " \ue670",
+          "position": 1,
+          "expected": "qsIt.sole",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 2,
+          "rank": 9
+        },
+        {
+          "text": "\u00b7\ue670",
+          "position": 0,
+          "expected": "periodcentered.lowered",
+          "got": "periodcentered",
+          "kind": "name",
+          "length": 2,
+          "rank": 21
+        },
+        {
+          "text": "\u200c\ue670",
+          "position": 1,
+          "expected": "qsIt.sole.locked",
+          "got": "qsIt.ss04.noentry",
+          "kind": "name",
+          "length": 2,
+          "rank": 33
+        },
+        {
+          "text": "\ue650\ue670",
+          "position": 0,
+          "expected": "qsPea.half.ex-y5",
+          "got": "qsPea.full",
+          "kind": "name",
+          "length": 2,
+          "rank": 45
+        },
+        {
+          "text": "\ue652\ue670",
+          "position": 0,
+          "expected": "qsTea.half.ex-y5",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 2,
+          "rank": 57
+        },
+        {
+          "text": "\ue653\ue670",
+          "position": 0,
+          "expected": "qsDay.full.ex-y0",
+          "got": "qsDay.full",
+          "kind": "name",
+          "length": 2,
+          "rank": 69
+        },
+        {
+          "text": "\ue65a\ue670",
+          "position": 1,
+          "expected": "qsIt.sole",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 2,
+          "rank": 81
+        },
+        {
+          "text": "\ue665\ue670",
+          "position": 0,
+          "expected": "qsMay.loop.ex-y5.ex-ext-1",
+          "got": "qsMay.loop",
+          "kind": "name",
+          "length": 2,
+          "rank": 93
+        },
+        {
+          "text": "\ue667\ue670",
+          "position": 0,
+          "expected": "qsLow.sole.ex-y5",
+          "got": "qsLow.sole",
+          "kind": "name",
+          "length": 2,
+          "rank": 105
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "qsIt.sole",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue670\u00b7",
+          "position": 0,
+          "expected": "qsIt.sole",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 2,
+          "rank": 109
+        },
+        {
+          "text": "\ue670\u200c",
+          "position": 0,
+          "expected": "qsIt.sole",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 2,
+          "rank": 110
+        },
+        {
+          "text": "\ue670\ue650",
+          "position": 0,
+          "expected": "qsIt.sole",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 2,
+          "rank": 111
+        },
+        {
+          "text": "\ue670\ue652",
+          "position": 0,
+          "expected": "qsIt.sole",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 2,
+          "rank": 112
+        },
+        {
+          "text": "\ue670\ue653",
+          "position": 0,
+          "expected": "qsIt.sole.ex-y0",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 2,
+          "rank": 113
+        },
+        {
+          "text": "\ue670\ue65a",
+          "position": 0,
+          "expected": "qsIt.sole.ex-y0",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 2,
+          "rank": 114
+        },
+        {
+          "text": "\ue670\ue665",
+          "position": 0,
+          "expected": "qsIt.sole.ex-y0",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 2,
+          "rank": 115
+        },
+        {
+          "text": "\ue670\ue667",
+          "position": 0,
+          "expected": "qsIt.sole.ex-y0",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 2,
+          "rank": 116
+        },
+        {
+          "text": "\ue670\ue670",
+          "position": 0,
+          "expected": "qsIt.sole",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 2,
+          "rank": 117
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss05",
+      "sequences": 1884,
+      "shaping_runs": 1884,
+      "divergences_by_kind": {
+        "name": 398,
+        "split": 4
+      },
+      "first_seen": {
+        "name": [
+          1,
+          4,
+          0
+        ],
+        "split": [
+          3,
+          461,
+          0
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue652",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 1,
+          "rank": 4
+        },
+        {
+          "text": " \ue652",
+          "position": 1,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 4
+        },
+        {
+          "text": "\u00b7\ue652",
+          "position": 1,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 16
+        },
+        {
+          "text": "\u200c\ue652",
+          "position": 1,
+          "expected": "qsTea.full.locked",
+          "got": "qsTea.ss05.noentry",
+          "kind": "name",
+          "length": 2,
+          "rank": 28
+        },
+        {
+          "text": "\ue650\ue652",
+          "position": 1,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 40
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652\u00b7",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 49
+        },
+        {
+          "text": "\ue652\u200c",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 50
+        },
+        {
+          "text": "\ue652\ue650",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 51
+        },
+        {
+          "text": "\ue652\ue652",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 52
+        },
+        {
+          "text": "\ue652\ue653",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 53
+        },
+        {
+          "text": "\ue652\ue65a",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 54
+        },
+        {
+          "text": "\ue652\ue665",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 55
+        },
+        {
+          "text": "\ue652\ue667",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 56
+        },
+        {
+          "text": "\ue652\ue670",
+          "position": 0,
+          "expected": "qsTea.half.ex-y5",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 57
+        },
+        {
+          "text": "\ue652\ue67a",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 59
+        },
+        {
+          "text": "\ue653\ue652",
+          "position": 0,
+          "expected": "qsDay.full.ex-y0",
+          "got": "qsDay.full",
+          "kind": "name",
+          "length": 2,
+          "rank": 64
+        },
+        {
+          "text": "\ue65a\ue652",
+          "position": 0,
+          "expected": "qsSee.normal.ex-y8",
+          "got": "qsSee.normal",
+          "kind": "name",
+          "length": 2,
+          "rank": 76
+        },
+        {
+          "text": "\ue665\ue652",
+          "position": 1,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 88
+        },
+        {
+          "text": "\ue667\ue652",
+          "position": 1,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 100
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss03+ss05",
+      "sequences": 1884,
+      "shaping_runs": 1884,
+      "divergences_by_kind": {
+        "name": 398,
+        "split": 4
+      },
+      "first_seen": {
+        "name": [
+          1,
+          4,
+          0
+        ],
+        "split": [
+          3,
+          461,
+          0
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue652",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 1,
+          "rank": 4
+        },
+        {
+          "text": " \ue652",
+          "position": 1,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 4
+        },
+        {
+          "text": "\u00b7\ue652",
+          "position": 1,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 16
+        },
+        {
+          "text": "\u200c\ue652",
+          "position": 1,
+          "expected": "qsTea.full.locked",
+          "got": "qsTea.ss03_ss05.noentry",
+          "kind": "name",
+          "length": 2,
+          "rank": 28
+        },
+        {
+          "text": "\ue650\ue652",
+          "position": 1,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 40
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652\u00b7",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 49
+        },
+        {
+          "text": "\ue652\u200c",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 50
+        },
+        {
+          "text": "\ue652\ue650",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 51
+        },
+        {
+          "text": "\ue652\ue652",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 52
+        },
+        {
+          "text": "\ue652\ue653",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 53
+        },
+        {
+          "text": "\ue652\ue65a",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 54
+        },
+        {
+          "text": "\ue652\ue665",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 55
+        },
+        {
+          "text": "\ue652\ue667",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 56
+        },
+        {
+          "text": "\ue652\ue670",
+          "position": 0,
+          "expected": "qsTea.half.ex-y5",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 57
+        },
+        {
+          "text": "\ue652\ue67a",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 59
+        },
+        {
+          "text": "\ue653\ue652",
+          "position": 0,
+          "expected": "qsDay.full.ex-y0",
+          "got": "qsDay.full",
+          "kind": "name",
+          "length": 2,
+          "rank": 64
+        },
+        {
+          "text": "\ue65a\ue652",
+          "position": 0,
+          "expected": "qsSee.normal.ex-y8",
+          "got": "qsSee.normal",
+          "kind": "name",
+          "length": 2,
+          "rank": 76
+        },
+        {
+          "text": "\ue665\ue652",
+          "position": 0,
+          "expected": "qsMay.loop.ex-y5.ex-ext-1",
+          "got": "qsMay.loop",
+          "kind": "name",
+          "length": 2,
+          "rank": 88
+        },
+        {
+          "text": "\ue667\ue652",
+          "position": 0,
+          "expected": "qsLow.sole.ex-y5.ex-ext-1",
+          "got": "qsLow.sole",
+          "kind": "name",
+          "length": 2,
+          "rank": 100
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss07",
+      "sequences": 1884,
+      "shaping_runs": 1884,
+      "divergences_by_kind": {
+        "split": 4
+      },
+      "first_seen": {
+        "split": [
+          3,
+          461,
+          0
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue650\u200c\ue653",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 461
+        },
+        {
+          "text": "\ue650\u200c\ue667",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 464
+        },
+        {
+          "text": "\ue650\u200c\ue670",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 465
+        },
+        {
+          "text": "\ue670\u200c\ue650",
+          "position": 0,
+          "expected": "qsIt.sole (split halves)",
+          "got": "qsIt.sole (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 1323
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss10",
+      "sequences": 156,
+      "shaping_runs": 156,
+      "divergences_by_kind": {
+        "overlay-position": 4
+      },
+      "first_seen": {
+        "overlay-position": [
+          2,
+          41,
+          0
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue650\ue653",
+          "position": 0,
+          "expected": "offset (0, 0) advance 250 (qsPea.ss10)",
+          "got": "offset (0, 0) advance 200",
+          "kind": "overlay-position",
+          "length": 2,
+          "rank": 41
+        },
+        {
+          "text": "\ue650\ue667",
+          "position": 0,
+          "expected": "offset (0, 0) advance 250 (qsPea.ss10)",
+          "got": "offset (0, 0) advance 200",
+          "kind": "overlay-position",
+          "length": 2,
+          "rank": 44
+        },
+        {
+          "text": "\ue650\ue670",
+          "position": 0,
+          "expected": "offset (0, 0) advance 250 (qsPea.ss10)",
+          "got": "offset (0, 0) advance 200",
+          "kind": "overlay-position",
+          "length": 2,
+          "rank": 45
+        },
+        {
+          "text": "\ue670\ue650",
+          "position": 0,
+          "expected": "offset (0, 0) advance 100 (qsIt.ss10)",
+          "got": "offset (0, 0) advance 50",
+          "kind": "overlay-position",
+          "length": 2,
+          "rank": 111
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss06",
+      "sequences": 1884,
+      "shaping_runs": 1884,
+      "divergences_by_kind": {
+        "split": 4
+      },
+      "first_seen": {
+        "split": [
+          3,
+          461,
+          0
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue650\u200c\ue653",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 461
+        },
+        {
+          "text": "\ue650\u200c\ue667",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 464
+        },
+        {
+          "text": "\ue650\u200c\ue670",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 465
+        },
+        {
+          "text": "\ue670\u200c\ue650",
+          "position": 0,
+          "expected": "qsIt.sole (split halves)",
+          "got": "qsIt.sole (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 1323
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss06+ss07",
+      "sequences": 1884,
+      "shaping_runs": 1884,
+      "divergences_by_kind": {
+        "split": 4
+      },
+      "first_seen": {
+        "split": [
+          3,
+          461,
+          0
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue650\u200c\ue653",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 461
+        },
+        {
+          "text": "\ue650\u200c\ue667",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 464
+        },
+        {
+          "text": "\ue650\u200c\ue670",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 465
+        },
+        {
+          "text": "\ue670\u200c\ue650",
+          "position": 0,
+          "expected": "qsIt.sole (split halves)",
+          "got": "qsIt.sole (full)",
+          "kind": "split",
+          "length": 3,
+          "rank": 1323
+        }
+      ],
+      "notes": [],
+      "modes": []
+    }
+  ],
+  "targeted": null,
+  "summary_file": "{\n  \"font\": \"<font>\",\n  \"sequences\": 1884,\n  \"shaping_runs\": 15228,\n  \"divergences\": 1251,\n  \"divergences_by_kind\": {\n    \"split\": 30,\n    \"name\": 1217,\n    \"overlay-position\": 4\n  },\n  \"pass\": false,\n  \"notes\": []\n}\n"
+}

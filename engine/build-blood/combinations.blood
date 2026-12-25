@@ -1,0 +1,92 @@
+// Whether a text holds a join row that only the table for every set has.
+//
+// That table is folded over an alphabet with a letter for each state of its sets, so its windows also mix letters with a set on and letters with it off, which no text does. A join row does not keep the sets of its letters, so a row of that table that no configuration's table has comes either from a combination of the sets that has no table of its own, or from such a mixed window alone. [`row_holders`] tells the two apart by settling texts: under each of those combinations, the fewest sets first, the row's two letters with nothing, a letter or a boundary on each side. It does not find a row whose cells need more letters around them than that, so what a caller says of a row that is not found says how far the search went.
+namespace ams_build
+
+/// A join row to look for: its two cells by label, the height they join at, or None for a break, and the pixels the junction carries.
+@derive(Eq)
+pub struct JoinRow {
+    pub left: str,
+    pub right: str,
+    pub junction: Option<str>,
+    pub extension: i64,
+}
+
+/// The tokens a rune is typed with: its own, or its components' for a ligature. None for a name that is no rune.
+priv fn typed_tokens(index: ams_kernel.Index, name: str) -> Option<Vec<ams_kernel.Token>> {
+    let .Some(symbol) = index.sym_of(name) else { return .None }
+    let .Some(rune) = index.rune(symbol) else { return .None }
+    let out: Vec<ams_kernel.Token> = []
+    if rune.sequence is .Some(parts) {
+        for part in parts {
+            let .Some(token) = index.letter(part) else { return .None }
+            out.push(token)
+        }
+    } else {
+        let .Some(token) = index.letter(symbol) else { return .None }
+        out.push(token)
+    }
+    .Some(out)
+}
+
+/// How far a cell's own adjustments move its entry, which a join row counts with its left cell's extension.
+priv fn entry_extension(settled: ams_kernel.Settled) -> i64 {
+    let out: i64 = 0
+    for bits in settled.adjustments {
+        let adjustment = ams_kernel.Adjustment { bits }
+        if adjustment.side() != .Entry { continue }
+        match adjustment.form() {
+            .Extend => { out += adjustment.value() },
+            .Contract => { out -= adjustment.value() },
+            _ => {},
+        }
+    }
+    out
+}
+
+/// For each of `rows`, the junctions of the runes `left` and `right`, a text that holds it with its sets, as `qsNo qsMay with ss04 on`, or None. `tabled` names the configurations that have a table of their own, which hold none of the rows. A text the engine refuses holds nothing.
+pub fn row_holders(index: ams_kernel.Index, tabled: [str], left: str, right: str, rows: [JoinRow]) -> Vec<Option<str>> fails { BuildError } {
+    let found: Vec<Option<str>> = []
+    for _ in rows { found.push(.None) }
+    let .Some(before) = typed_tokens(index, left) else { return found }
+    let .Some(after) = typed_tokens(index, right) else { return found }
+    let pair = before
+    for token in after { pair.push(token) }
+    let around = ams_kernel.alphabet(index) catch { ams_kernel.WalkError { message } => fail build_failure(message) }
+    let missing = rows.len()
+    let formed: Vec<ams_kernel.Token> = []
+    for combination in ams_kernel.combinations(index) {
+        if has_text(tabled, combination.token) { continue }
+        let walk = ams_kernel.Walk.new(index, combination.sets, ams_kernel.PLAIN_MODES)
+        for first in 0..=around.len() {
+            for last in 0..=around.len() {
+                let text: Vec<ams_kernel.Token> = []
+                if first > 0 { text.push(around[first - 1]) }
+                for token in pair { text.push(token) }
+                if last > 0 { text.push(around[last - 1]) }
+                if (try walk.walk_text(index, text, mut formed)).is_err() { continue }
+                for at in 1..walk.stream.len() {
+                    if walk.stream[at - 1] == 0 || walk.stream[at] == 0 { continue }
+                    let one = walk.settled(walk.stream[at - 1])
+                    let two = walk.settled(walk.stream[at])
+                    let junction: Option<str> = .None
+                    let extension: i64 = 0
+                    if one.junction() != 0 {
+                        junction = .Some(index.height_text(one.junction()).to_owned())
+                        extension = one.extension().to_i64() + entry_extension(two)
+                    }
+                    for row in 0..rows.len() {
+                        if found[row].is_some() || rows[row].extension != extension || rows[row].junction != junction { continue }
+                        if rows[row].left != ams_kernel.cell_label(index, one) || rows[row].right != ams_kernel.cell_label(index, two) { continue }
+                        let letters: Vec<str> = []
+                        for token in text { letters.push(if token.is_letter() { index.rune_text(token.code()).to_owned() } else { token.kind().text() }) }
+                        found[row] = .Some("${std.text.join(letters, " ")} with ${std.text.join(ams_kernel.texts_of(index, combination.sets), " and ")} on")
+                        missing -= 1
+                    }
+                }
+                if missing == 0 { return found }
+            }
+        }
+    }
+    found
+}

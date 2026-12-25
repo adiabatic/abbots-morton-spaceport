@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:7 at stances.bar: single-stance rune must name its only stance 'sole' (the reserved name for one-stance runes; the pen-motion label lives in the ductus prose), not 'bar'",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.bar",
+    "line": 7,
+    "message": "single-stance rune must name its only stance 'sole' (the reserved name for one-stance runes; the pen-motion label lives in the ductus prose), not 'bar'"
+   }
+  ]
+ }
+}

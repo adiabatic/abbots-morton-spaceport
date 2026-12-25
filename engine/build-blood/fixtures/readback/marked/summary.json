@@ -1,0 +1,102 @@
+{
+  "pass": true,
+  "font": "font.otf",
+  "checked": {
+    "gsub_budget": {
+      "gsub_bytes": 2454,
+      "lookups": 15,
+      "subtables": 72,
+      "lookuplist_offset_headroom": 65385,
+      "subtable_offset_headroom": 64597,
+      "tightest_lookup_index": 12,
+      "floor": 16384,
+      "largest_group_rule_bytes": 52,
+      "largest_group_lookup_index": 12,
+      "largest_group_subtable_index": 12,
+      "group_rule_bytes_ceiling": 49151
+    },
+    "gsub_features": 3,
+    "gsub_lookups_flag_checked": 15,
+    "boundary_glyphs": {
+      "substituted_positions": 107,
+      "uni200C": {
+        "advance": 0,
+        "inked": false
+      },
+      "space": {
+        "advance": 350,
+        "inked": false
+      }
+    },
+    "ss10_substitutions": 5,
+    "isolation": {
+      "cmap_letters": 5,
+      "copies": 5,
+      "positions_checked": 100
+    },
+    "marker_substitutions": 0,
+    "plain_ligatures": 1,
+    "zwnj_lock_members": 6,
+    "settle_rules": 58,
+    "settle_input_glyphs": 12,
+    "settle_font_rules": 58,
+    "settle_bucketed_rules": 58,
+    "settle_nested_lookups": 0,
+    "settle_dispatched": false,
+    "settle_subtable_formats": {
+      "format2": 1,
+      "format3": 54
+    },
+    "namer_rows": 4,
+    "gpos_features": 3,
+    "gpos_lookups_flag_checked": 10,
+    "cursive_anchors": {
+      "y0": 27
+    },
+    "kern": {
+      "rules": 12,
+      "adjacent_rules": 6,
+      "one_zwnj_rules": 6,
+      "value_lookups": 3,
+      "pairs": 64,
+      "values": [
+        "qs_kern_value_m100",
+        "qs_kern_value_m50",
+        "qs_kern_value_p50"
+      ]
+    },
+    "anchorless_copies": 5,
+    "foreign_lookups": {
+      "gsub_lookups": 4,
+      "ccmp": 2,
+      "gpos_lookups": 5,
+      "kern": 2,
+      "mark": 3
+    },
+    "variation_sequences": {
+      "sequences": 0,
+      "glyphs": 0
+    },
+    "advances": 69,
+    "cmap": 27,
+    "glyph_classes": 8,
+    "ink": 69,
+    "latin": {
+      "kern_pairs": 70,
+      "ccmp_letters": 2,
+      "mark_attachments": 11
+    },
+    "table_values": {
+      "regular": 75,
+      "bold": 75
+    },
+    "intent_divergences": 0,
+    "bold": {
+      "glyphs": 69,
+      "overstruck": 67,
+      "overstrike": 25
+    }
+  },
+  "divergences": [],
+  "divergence_count": 0
+}

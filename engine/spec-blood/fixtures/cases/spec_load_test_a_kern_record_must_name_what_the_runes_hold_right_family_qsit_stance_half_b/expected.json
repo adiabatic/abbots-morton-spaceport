@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:22 at kern[0].right.stance: no follower this record names (qsIt) has a stance 'half'",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "kern[0].right.stance",
+    "line": 22,
+    "message": "no follower this record names (qsIt) has a stance 'half'"
+   }
+  ]
+ }
+}

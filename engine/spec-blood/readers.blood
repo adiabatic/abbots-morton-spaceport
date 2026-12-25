@@ -1,0 +1,246 @@
+// The loader's YAML reader for a text it does not load: `ams-spec read-yaml` reads each text as the loader reads a file (`read_document` after `\r\n` and a lone `\r` become `\n`), with the reader's refusals, and writes the value as JSON, so a Python caller that hashes or checks a rune file, the registry or the kern glyph file can read it as the loader does, in one process for many texts.
+//
+// The answer is one `ams-spec-yaml/1` document: `{"format": "ams-spec-yaml/1", "texts": [...]}`, one entry a text in the order given, either `{"documents": [...]}`, the text's documents as JSON values (none for a text that holds no document, one otherwise, since the reader refuses a second), or `{"error": <message>, "line": <line or null>}` for a text the reader refuses or whose value JSON cannot carry as it is.
+//
+// A mapping key is written as Python's `json.dumps` writes it: a string as itself, an integer in decimal, a boolean as `true` or `false`, and null as `null`. A key of any other type (a float, or a collection, which the reader reports as a key error) is refused, and so is a mapping two of whose keys would be written alike (`1` and `'1'`), since a JSON object holds one value a name. A float is written as Python's `repr` writes it, and an infinity or a NaN as `Infinity`, `-Infinity` or `NaN`, as Python's `json` module writes one.
+//
+// `ams-spec read-glyph-files` reads each text as the font compile reads a glyph file or the glyph-name map (`engine/build-blood/font_data.blood`), through `compose`, so a caller can tell whether a file still says what a font was compiled from. The answer is one `ams-spec-glyph-files/1` document, `{"format": …, "texts": [...]}`, one entry a text in the order given: `{"documents": [...], "shared_bitmaps": [...]}`, or the `error` entry above for a text refused.
+//
+// - `documents` holds every document of the text, null for an empty one, as `read-yaml` writes a value but for a float, which is the list `[<its value>, <its text>]`, since the compile holds the metadata's `version` to the digits it is written with. A list of the text's never reads as one, because no other list holds a bare JSON float.
+// - `shared_bitmaps` holds a list for every document of the text, in order, empty for one that shares nothing: for each `bitmap` more than one glyph record of the document reaches, those records' names in the document's order, the lists in the order of their first names. They stay apart by document because a later document's record takes the place of an earlier one's of its name, so the font depends on which document shares. A record reaches another's bitmap through an alias, of the bitmap or of anything that holds it. The compile tells one bitmap from a copy of it by its node and not by its rows (`BitmapId` there), so writing out an alias can move an accent though `documents` stays the same: an accented letter takes its accent's adjustments from the combining mark that shares the accent's bitmap.
+//
+// Beside what `compose` refuses, `read-glyph-files` refuses a key that is not a string and a key a mapping holds twice, as the compile does, and a document that expands past `MAX_NODES` nodes. What a record's fields may hold is the compile's to check.
+namespace ams_spec
+
+pub const YAML_FORMAT: str = "ams-spec-yaml/1"
+pub const GLYPH_FILES_FORMAT: str = "ams-spec-glyph-files/1"
+
+priv fn Writer.refusal(mut w: Writer, error: YamlError) {
+    w.key("error")
+    w.str(error.message)
+    w.key("line")
+    w.opt_int(error.line)
+}
+
+priv fn Writer.begin_texts(mut w: Writer, format: str) {
+    w.begin_object()
+    w.key("format")
+    w.str(format)
+    w.key("texts")
+    w.begin_array()
+}
+
+priv fn Writer.end_texts(mut w: Writer) {
+    w.end_array()
+    w.end_object()
+    w.out.push("\n")
+}
+
+/// The `ams-spec-yaml/1` document for `texts`, with a trailing newline.
+pub fn read_texts(texts: [str]) -> str {
+    let w = Writer.new()
+    w.begin_texts(YAML_FORMAT)
+    for text in texts {
+        w.begin_object()
+        try {
+            let json = documents_json(text)?
+            w.key("documents")
+            w.raw(json)
+        } catch {
+            YamlError { message, line, path } => w.refusal(YamlError { message, line, path }),
+        }
+        w.end_object()
+    }
+    w.end_texts()
+    w.out
+}
+
+/// The `ams-spec-glyph-files/1` document for `texts`, with a trailing newline.
+pub fn read_glyph_files(texts: [str]) -> str {
+    let w = Writer.new()
+    w.begin_texts(GLYPH_FILES_FORMAT)
+    for text in texts {
+        w.begin_object()
+        try {
+            let composed = compose(text, false)?
+            let json: str = "["
+            for i in 0..composed.roots.len() {
+                if i > 0 { json.push(",") }
+                let budget: u64 = 0
+                match composed.roots[i] {
+                    .Some(root) => composed.push_node_json(mut json, root, mut budget)?,
+                    .None => json.push("null"),
+                }
+            }
+            json.push("]")
+            w.key("documents")
+            w.raw(json)
+            w.key("shared_bitmaps")
+            w.begin_array()
+            for root in composed.roots {
+                w.begin_array()
+                if root is .Some(id) {
+                    for names in composed.shared_bitmaps(id) { w.str_array(names) }
+                }
+                w.end_array()
+            }
+            w.end_array()
+        } catch {
+            YamlError { message, line, path } => w.refusal(YamlError { message, line, path }),
+        }
+        w.end_object()
+    }
+    w.end_texts()
+    w.out
+}
+
+priv fn Composed.push_node_json(c: Composed, mut out: str, id: u32, mut budget: u64) fails { YamlError } {
+    let node = c.node(id)
+    spend(mut budget, node.line)?
+    match node.kind {
+        .Absent | .None => out.push("null"),
+        .Bool => out.push(if node.int != 0 { "true" } else { "false" }),
+        .Int => out.push_i64(node.int),
+        .Float => {
+            out.push("[")
+            out.push(float_json(node.float))
+            out.push(",")
+            push_json_str(mut out, c.text(node))
+            out.push("]")
+        }
+        .Str => push_json_str(mut out, c.text(node)),
+        .List => {
+            out.push("[")
+            let items = c.kids_of(node)
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                c.push_node_json(mut out, items[i], mut budget)?
+            }
+            out.push("]")
+        }
+        .Dict => {
+            let seen: Map<str, i64> = []
+            let kids = c.kids_of(node)
+            out.push("{")
+            for i in 0..kids.len() / 2 {
+                let key = c.node(kids[2 * i])
+                if key.kind != .Str {
+                    fail YamlError { message: "a mapping has a key that is not a string", line: .Some(key.line) }
+                }
+                let name = c.text(key).to_owned()
+                if seen.lookup(name) is .Some(first) { fail c.duplicate(key, first, "") }
+                if i > 0 { out.push(",") }
+                push_json_str(mut out, name)
+                out.push(":")
+                seen.insert(name, key.line)
+                c.push_node_json(mut out, kids[2 * i + 1], mut budget)?
+            }
+            out.push("}")
+        }
+    }
+}
+
+/// The node a mapping gives a string key, or None for a node that is no mapping or holds no such key.
+priv fn Composed.member(c: Composed, id: u32, name: str) -> Option<u32> {
+    let node = c.node(id)
+    if node.kind != .Dict { return .None }
+    let kids = c.kids_of(node)
+    for i in 0..kids.len() / 2 {
+        let key = c.node(kids[2 * i])
+        if key.kind == .Str && c.text(key) == name { return .Some(kids[2 * i + 1]) }
+    }
+    .None
+}
+
+/// The glyph names of a document that reach one `bitmap` node, for each such node more than one reaches.
+priv fn Composed.shared_bitmaps(c: Composed, root: u32) -> Vec<Vec<str>> {
+    let names: Vec<Vec<str>> = []
+    let .Some(glyphs) = c.member(root, "glyphs") else { return names }
+    if c.node(glyphs).kind != .Dict { return names }
+    let at: Map<u32, u64> = []
+    let kids = c.kids_of(c.node(glyphs))
+    for i in 0..kids.len() / 2 {
+        let key = c.node(kids[2 * i])
+        if key.kind == .Str && c.member(kids[2 * i + 1], "bitmap") is .Some(bitmap) {
+            if at.lookup(bitmap) is .Some(position) {
+                names[position].push(c.text(key).to_owned())
+            } else {
+                at.insert(bitmap, names.len())
+                names.push([c.text(key).to_owned()])
+            }
+        }
+    }
+    names.retain { found => found.len() > 1 }
+    names
+}
+
+/// One text's documents as a JSON array.
+priv fn documents_json(text: str) -> str fails { YamlError } {
+    let t = Tree.new()
+    let read = read_document(universal_newlines(text), mut t)?
+    if read.key_errors.len() > 0 {
+        let path: view str = read.key_errors[0].path
+        let message: view str = read.key_errors[0].message
+        fail YamlError { message: "$path: $message", line: read.index().line_for(path) }
+    }
+    if !read.document { return "[]" }
+    let out: str = "["
+    t.push_json(mut out, read.data)?
+    out.push("]")
+    out
+}
+
+priv fn Tree.push_json(t: Tree, mut out: str, v: Ref) fails { YamlError } {
+    match t.kind(v) {
+        .Absent | .None => out.push("null"),
+        .Bool => out.push(if t.as_int(v) != 0 { "true" } else { "false" }),
+        .Int => out.push_i64(t.as_int(v)),
+        .Float => out.push(float_json(t.as_float(v))),
+        .Str => push_json_str(mut out, t.text(v)),
+        .List => {
+            out.push("[")
+            let items = t.items(v)
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                t.push_json(mut out, items[i])?
+            }
+            out.push("]")
+        }
+        .Dict => {
+            let seen: Set<str> = []
+            out.push("{")
+            for i in 0..t.len(v) {
+                let entry = t.entry(v, i)
+                let name = t.key_name(entry.key)?
+                if i > 0 { out.push(",") }
+                push_json_str(mut out, name)
+                out.push(":")
+                let shown = str_repr(name)
+                if !seen.insert(name) {
+                    let key = t.repr(entry.key)
+                    fail YamlError {
+                        message: "the mapping key $key is written as $shown in JSON, as another key of its mapping is",
+                        line: .None,
+                    }
+                }
+                t.push_json(mut out, entry.value)?
+            }
+            out.push("}")
+        }
+    }
+}
+
+/// A mapping key as Python's `json.dumps` writes it, or a refusal for a key of a type it is not written for here.
+priv fn Tree.key_name(t: Tree, key: Ref) -> str fails { YamlError } {
+    match t.kind(key) {
+        .Str => t.text(key).to_owned(),
+        .Int => "${t.as_int(key)}",
+        .Bool => if t.as_int(key) != 0 { "true" } else { "false" },
+        .None => "null",
+        kind => {
+            let shown = t.repr(key)
+            let named = type_name(kind)
+            fail YamlError { message: "the mapping key $shown is a $named, which JSON does not write as a key", line: .None }
+        }
+    }
+}

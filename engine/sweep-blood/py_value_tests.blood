@@ -1,0 +1,62 @@
+// Python values: their `repr`, their order and their JSON.
+namespace ams_sweep
+
+/// A tuple of integers.
+priv fn int_tuple(items: [i64]) -> Py {
+    let out = Py.new()
+    out.begin()
+    for item in items { out.int(item) }
+    out.end()
+    out
+}
+
+priv fn text_value(text: str) -> Py {
+    let out = Py.new()
+    out.text(text)
+    out
+}
+
+test "a value's repr and its JSON are Python's" {
+    let value = Py.new()
+    value.begin()
+    value.begin()
+    value.value(int_tuple([0, -50]))
+    value.end()
+    value.begin()
+    value.end()
+    value.int(3)
+    value.opt_text(.None)
+    value.text("qsTea.half\0'")
+    value.end()
+    assert value.repr()? == "(((0, -50),), (), 3, None, \"qsTea.half\\x00'\")"
+    let pen = JsonPen.new(COMPACT)
+    pen.py(value)
+    let doc = JsonDoc.new()
+    let _ = doc.add_py(value)
+    assert pen.take() == "[[[0,-50]],[],3,null,\"qsTea.half\\u0000'\"]" && doc.dumps(COMPACT) == "[[[0,-50]],[],3,null,\"qsTea.half\\u0000'\"]"
+    assert text_value("\u{E9}\u{AD}\u{7F}").repr()? == "'\u{E9}\\xad\\x7f'"
+}
+
+test "a string past U+00FF has no repr here" {
+    let tried = try text_value("qsTea\u{2019}").repr()
+    match tried {
+        .Ok(text) => { assert false },
+        .Err(error) => { assert error.message == "\"qsTea\u{2019}\" holds U+2019, past U+00FF, whose Python `repr` the review corpus does not reproduce" },
+    }
+}
+
+test "values order as Python orders them" {
+    let none = Py.new()
+    none.none()
+    let one = Py.new()
+    one.int(-1)
+    let two = Py.new()
+    two.int(256)
+    let ordered: Vec<Py> = [
+        move none, move one, move two, text_value(""), text_value("Z"), text_value("a"), text_value("a\0"), text_value("a\u{1}"), text_value("ab"),
+        int_tuple([]), int_tuple([-2, 9]), int_tuple([1]), int_tuple([1, 0]), int_tuple([2]),
+    ]
+    for left in 0..ordered.len() {
+        for right in 0..ordered.len() { assert ordered[left].compare(ordered[right]) == left.cmp(right) }
+    }
+}

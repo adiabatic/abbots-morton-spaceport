@@ -1,0 +1,223 @@
+// The rune store the loader's tests load: a few files held in memory beside the checkout's own schemas, with what the tests ask of a load. A store that does not answer as a test needs fails it with `Unexpected`.
+namespace ams_spec
+
+/// A load that did not go as the test needs, and what it gave.
+pub struct Unexpected {
+    pub what: str
+}
+
+priv const REGISTRY: str = """
+    heights: {baseline: 0, x-height: 5, y6: 6, top: 8}
+    boundary_tokens:
+      space: {codepoint: 0x0020, splits_runs: true}
+    features:
+      ss04: {kind: capability, description: "test capability"}
+      ss06: {kind: taste, description: "test cosmetic", overlay: cosmetic}
+    predicate_classes:
+      can-enter-at-baseline: {can_enter_at: baseline}
+    families:
+      qsDay: {codepoint: 0xE653}
+      qsMay: {codepoint: 0xE665}
+      qsIt: {codepoint: 0xE670}
+
+    """
+
+/// ·It, of the one stance `sole`.
+priv const IT: str = """
+    rune: qsIt
+    codepoint: 0xE670
+    ductus:
+      sole: |
+        A vertical stroke.
+    stances:
+      sole:
+        motion: sole
+        bitmap:
+        - "#"
+        - "#"
+        - "#"
+        - "#"
+        - "#"
+        - "#"
+        surface:
+          entries:
+            baseline: {x: 0}
+          exits:
+            baseline: {x: 1, unjoined: safe}
+
+    """
+
+priv const LIGATURE: str = """
+    rune: qsDay_qsIt
+    sequence: [qsDay, qsIt]
+    ductus:
+      sole: |
+        A stroke.
+    stances:
+      sole:
+        motion: sole
+        outgoing: {exception: The drawing keeps no trailing stroke.}
+        bitmap: ["#", "#", "#", "#", "#", "#"]
+        surface:
+          entries: {baseline: {x: 0}}
+
+    """
+
+/// The registry with the ligature of ·Day and ·It.
+priv fn ligature_registry() -> str { "$REGISTRY  qsDay_qsIt: {sequence: [qsDay, qsIt]}\n" }
+
+priv fn day() -> str { IT.replace("qsIt", "qsDay").replace("0xE670", "0xE653") }
+
+priv fn may() -> str { IT.replace("qsIt", "qsMay").replace("0xE670", "0xE665") }
+
+/// ·It with a `policy:` block.
+priv fn with_policy(policy: str) -> str { "${IT}policy:\n$policy" }
+
+/// ·It with one unlock.
+priv fn with_unlock(unlock: str) -> str { "${IT}      unlocks:\n      - $unlock\n" }
+
+/// A text with the first `old` in it written `new`.
+priv fn replaced_once(text: str, old: str, new: str) -> str fails { Unexpected } {
+    let at = text.find(old) catch { std.NotFound { .. } => fail Unexpected { what: "no $old in the text" } }
+    "${text[0..at]}$new${text[at + old.len()..]}"
+}
+
+/// The one-based line of a text that reads `line`.
+priv fn line_of(text: str, line: str) -> Option<i64> fails { Unexpected } {
+    let at: i64 = 0
+    for candidate in text.lines() {
+        at += 1
+        if candidate == line { return .Some(at) }
+    }
+    fail Unexpected { what: "no line $line in the text" }
+}
+
+/// One file of a store, by its path there.
+pub struct StoredFile {
+    pub path: str
+    pub text: str
+}
+
+pub struct Store {
+    pub files: Vec<StoredFile>
+    /// Whether the load holds the store to its ledger.
+    pub ledger: bool = false
+    /// Whether the store has to hold every family of its registry.
+    pub whole: bool = false
+}
+
+/// A store of ·It alone, as `text` writes it.
+priv fn it(text: str) -> Store { Store.of(REGISTRY).rune("qsIt", text) }
+
+pub fn Store.of(registry: str) -> Store { Store { files: [StoredFile { path: "script.yaml", text: registry.clone() }] } }
+
+pub fn Store.file(store: Store, path: str, text: str) -> Store {
+    let next = store.clone()
+    next.files.push(StoredFile { path: path.clone(), text: text.clone() })
+    next
+}
+
+pub fn Store.rune(store: Store, name: str, text: str) -> Store { store.file("runes/${name}.yaml", text) }
+
+pub fn Store.with_ledger(store: Store, text: str) -> Store {
+    let next = store.file("ligature-omissions.yaml", text)
+    next.ledger = true
+    next
+}
+
+/// A schema of the checkout.
+priv fn schema_text(name: str) -> str needs { std.sys.Fs } fails { Unexpected } {
+    std.sys.Fs.read_text("../schema/$name") catch {
+        std.sys.IoError { .. } => fail Unexpected { what: "$name does not read" },
+        std.Malformed { .. } => fail Unexpected { what: "$name is not UTF-8" },
+    }
+}
+
+pub fn Store.load(store: Store) -> Loaded needs { std.sys.Fs } fails { Unexpected } {
+    let rune_schema = schema_text("rune.schema.json")?
+    let script_schema = schema_text("script.schema.json")?
+    provide { std.sys.MemFs } {
+        try {
+            std.sys.Fs.make_dir_all("/store/runes")?
+            std.sys.Fs.make_dir_all("/schema")?
+            std.sys.write_text("/schema/rune.schema.json", rune_schema)?
+            std.sys.write_text("/schema/script.schema.json", script_schema)?
+            for file in store.files { std.sys.write_text("/store/${file.path}", file.text)? }
+        } catch { std.sys.IoError { .. } => fail Unexpected { what: "the store is not written" } }
+        let omissions: Option<str> = .None
+        if store.ledger { omissions = .Some("/store/ligature-omissions.yaml") }
+        load_spec(Inputs {
+            runes_dir: "/store/runes",
+            registry: "/store/script.yaml",
+            schema_dir: "/schema",
+            glyphs: "/store/punctuation.yaml",
+            omissions,
+            whole: store.whole,
+            root: "/store",
+        })
+    }
+}
+
+/// The spec of a store that loads.
+pub fn Store.spec(store: Store) -> ResolvedSpec needs { std.sys.Fs } fails { Unexpected } {
+    match store.load()?.result {
+        .Ok(spec) => spec,
+        .Err(error) => fail Unexpected { what: "the store does not load:\n${error.message()}" },
+    }
+}
+
+/// Checks that a store loads.
+pub fn Store.loads(store: Store) needs { std.sys.Fs } fails { Unexpected } {
+    let spec = store.spec()?
+    if spec.runes.is_empty() { fail Unexpected { what: "the spec holds no rune" } }
+}
+
+/// The issues of a store that does not load.
+pub fn Store.issues(store: Store) -> Vec<SpecIssue> needs { std.sys.Fs } fails { Unexpected } {
+    match store.load()?.result {
+        .Ok(_) => fail Unexpected { what: "the store loads:\n${store.files[1].text}" },
+        .Err(.Spec(issues)) => issues,
+        .Err(.Py(error)) => fail Unexpected { what: "not a SpecError: ${error.kind}: ${error.message}" },
+    }
+}
+
+/// The first issue whose message holds `needle`.
+pub fn Store.issue(store: Store, needle: str) -> SpecIssue needs { std.sys.Fs } fails { Unexpected } {
+    let issues = store.issues()?
+    for issue in issues {
+        if issue.message.contains(needle) { return issue.clone() }
+    }
+    fail Unexpected { what: "no issue says $needle:\n${LoadError.Spec(issues).message()}" }
+}
+
+/// The issue of a store that has one.
+pub fn Store.only_issue(store: Store) -> SpecIssue needs { std.sys.Fs } fails { Unexpected } {
+    let issues = store.issues()?
+    if issues.len() != 1 { fail Unexpected { what: "not one issue:\n${LoadError.Spec(issues).message()}" } }
+    issues[0].clone()
+}
+
+/// Checks that ·It, as `text` writes it, is refused with one issue, at `path` and saying `message`, on some line.
+priv fn check_refused(text: str, path: str, message: str) needs { std.sys.Fs, std.test.Asserts } fails { Unexpected } {
+    let issue = it(text).only_issue()?
+    std.test.assert_eq_str("the path", issue.path, path)
+    std.test.assert_eq_str("the message", issue.message, message)
+    std.test.assert_msg(issue.line.is_some(), "the issue has a line")
+}
+
+/// A rune of a loaded spec.
+pub fn ResolvedSpec.rune(spec: ResolvedSpec, name: str) -> Rune fails { Unexpected } {
+    if spec.runes.get_view(name) is .Some(rune) { return rune.to_owned() }
+    fail Unexpected { what: "no rune $name" }
+}
+
+pub fn Rune.sole(rune: Rune) -> Stance fails { Unexpected } {
+    if rune.stances.get_view("sole") is .Some(stance) { return stance.to_owned() }
+    fail Unexpected { what: "${rune.name} has no stance sole" }
+}
+
+/// The left condition of the first record of a kind that a rune holds.
+pub fn Rune.first_left(rune: Rune, kind: RecordKind) -> Condition fails { Unexpected } {
+    if rune.policy.records(kind)[0].when.left is .Some(left) { return left.clone() }
+    fail Unexpected { what: "the record has no left condition" }
+}

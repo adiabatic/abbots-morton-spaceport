@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_cosmetic.py::TestTheLoader::test_the_spec_dump_leaves_the_block_out",
+ "omissions": false
+}

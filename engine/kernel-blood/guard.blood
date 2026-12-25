@@ -1,0 +1,157 @@
+// The late-formation guard, the only place its verdict is computed: whether a ligature yields to its components in one window because the trailing component, left unformed, would join toward the follower while the formed ligature could not. The trail is settled in full, with the lead's default stance, unjoined, as its left, so prefers count as well as candidacy; the ligature is only asked whether it has a cell that joins.
+//
+// The verdict hangs on the ligature and the two raw slots past its sequence alone, which is why it can compile into the lookup that forms ligatures. That lookup runs before the stylistic sets' substitutions and cannot see which are on, so a verdict blocks only where every subset of the features the spec is gated on blocks. Its engines read a follower's prefers against the end of the text past the two slots, so no verdict hangs on text the lookup cannot see. When the two slots themselves form a ligature, the checks face that ligature with the text ending after it.
+namespace ams_kernel
+
+priv const GUARD_MODES: Modes = Modes {
+    deep_slot: EDGE, simulated: false, follower_slots: false, trace_memo: false, journal: false, explain: false, prospect_entries: 0, candidate_entries: 0,
+    trace_buckets: 0, skip_concrete_deep: false,
+}
+
+/// The non-letter second slots a sweep covers after the letters, in the order it prints them. A non-letter first slot leaves the verdict free without a check.
+priv const TAIL: [Token; 5] = [EDGE, SPACE, ZWNJ, NAMER_DOT, UNKNOWN]
+
+/// A guard: the engines that must all block for a verdict to block, and the verdicts found. Ligatures form before the font reads which sets are on, so over the every-set spec the guard is the original's, and a marker copy is its letter.
+pub struct Guard {
+    pub engines: Vec<Engine>,
+    priv verdicts: WordMap<u8>,
+}
+
+/// Every feature settlement reads, in name order.
+pub fn capability_features(index: Index) -> Vec<Sym> {
+    let out = index.names.feature_syms.clone()
+    out.sort_by() { a, b => index.resolve(a).cmp(index.resolve(b)) }
+    out
+}
+
+/// The guard the font ships: one engine for each subset of the capability features, the smallest subsets first.
+pub fn Guard.new(index: Index) -> Guard {
+    let original = index.original()
+    let features = capability_features(original)
+    let engines: Vec<Engine> = []
+    for size in 0..=features.len() {
+        let chosen: Vec<u64> = []
+        for at in 0..size { chosen.push(at) }
+        loop {
+            let names: Vec<Sym> = []
+            for at in chosen { names.push(features[at]) }
+            engines.push(Engine.new(original, names, GUARD_MODES))
+            // The next subset of this size in lexicographic order moves the last position that can still move.
+            let moved = false
+            let at = size
+            while at > 0 && !moved {
+                at -= 1
+                if chosen[at] + size - at < features.len() {
+                    chosen[at] += 1
+                    for rest in at + 1..size { chosen[rest] = chosen[rest - 1] + 1 }
+                    moved = true
+                }
+            }
+            if !moved { break }
+        }
+    }
+    Guard { engines, verdicts: WordMap.new(0) }
+}
+
+/// The guard of one named configuration, which the engine suite compares with the shipped one.
+pub fn Guard.under(index: Index, features: Vec<Sym>) -> Guard {
+    Guard { engines: [Engine.new(index.original(), features, GUARD_MODES)], verdicts: WordMap.new(0) }
+}
+
+/// A token as the original spec spells it.
+priv fn spelled(index: Index, token: Token) -> Token { if token.is_letter() { index.original_token(token) } else { token } }
+
+/// Whether a ligature yields to its components before two raw slots. The ligature is named by its token.
+pub fn Guard.blocks(mut g: Guard, index: Index, liga: Token, right1: Token, right2: Token) -> bool fails { SettleError } {
+    if !right1.is_letter() { return false }
+    let original = index.original()
+    g.blocks_in(original, spelled(index, liga), spelled(index, right1), spelled(index, right2))?
+}
+
+priv fn Guard.blocks_in(mut g: Guard, index: Index, liga: Token, right1: Token, right2: Token) -> bool fails { SettleError } {
+    if !right1.is_letter() { return false }
+    let key = liga.code().to_u64() | (right1.code().to_u64() << 7) | (right2.code().to_u64() << 14)
+    if g.verdicts.get(key) is .Some(found) { return found == 1 }
+    let next = right1
+    let second = right2
+    if forms(index, right1, right2) is .Some(formed) {
+        next = formed
+        second = EDGE
+    }
+    let blocked = true
+    for at in 0..g.engines.len() {
+        if !blocked_under(mut g.engines[at], index, liga, next, second)? {
+            blocked = false
+            break
+        }
+    }
+    g.verdicts.put(key, if blocked { 1 } else { 0 })
+    blocked
+}
+
+/// The ligature two raw slots form themselves. Whether that one yields is asked with nothing known past it, and then it never does.
+priv fn forms(index: Index, right1: Token, right2: Token) -> Option<Token> {
+    if !right1.is_letter() || !right2.is_letter() { return .None }
+    for code in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled {
+        let rune = index.rune_at(code)
+        let .Some(sequence) = rune.sequence else { continue }
+        if sequence.len() == 2 && sequence[0] == index.rune_sym(right1.code()) && sequence[1] == index.rune_sym(right2.code()) {
+            return .Some(Token { bits: code })
+        }
+    }
+    .None
+}
+
+/// One configuration's verdict: blocked only when the unformed trail has a cell that joins the follower, its settlement commits one, and the formed ligature has none.
+priv fn blocked_under(mut e: Engine, index: Index, liga: Token, right1: Token, right2: Token) -> bool fails { SettleError } {
+    let cx = Cx { index }
+    let .Some(sequence) = index.rune_at(liga.code()).sequence else { assert false }
+    assert sequence.len() >= 2
+    let lead = index.names.code(sequence[sequence.len() - 2])
+    let trail = Token { bits: index.names.code(sequence[sequence.len() - 1]) }
+    let .Some(stance) = index.default_stance(lead) else { assert false }
+    let left = (Candidate { bits: cell_bits(lead, index.names.stance(stance), 0, 0) }).as_left()
+    let theirs = e.cells(cx, left, trail, right1, right2)?
+    if !joins_any(e.list(theirs.list)) { return false }
+    let settled = e.trace(cx, left, trail, Slots.new(right1, right2, EDGE, EDGE))?
+    if head_junction(e.settled_words(settled.settled())[0]) == 0 { return false }
+    let formed = e.cells(cx, Left.boundary(.Edge), liga, right1, right2)?
+    !joins_any(e.list(formed.list))
+}
+
+priv fn joins_any(cells: [Candidate]) -> bool {
+    for cell in cells { if cell.junction() != 0 { return true } }
+    false
+}
+
+/// The modeled letters' tokens in name order.
+pub fn letters_by_name(index: Index) -> Vec<Token> {
+    let out: Vec<Token> = []
+    for code in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled { out.push(Token { bits: code }) }
+    out.sort_by() { a, b => index.rune_text(a.code()).cmp(index.rune_text(b.code())) }
+    out
+}
+
+/// Every verdict a build can ask for, one tab-separated line for each ligature, first slot and second slot.
+pub fn sweep_guard(mut g: Guard, index: Index) -> str fails { SettleError } {
+    let out = ""
+    let letters = letters_by_name(index)
+    let seconds = letters.clone()
+    for token in TAIL { seconds.push(token) }
+    for liga in letters {
+        let .Some(sequence) = index.rune_at(liga.code()).sequence else { continue }
+        if sequence.is_empty() { continue }
+        for right1 in letters {
+            for right2 in seconds {
+                let blocked = g.blocks(index, liga, right1, right2)?
+                out.push(index.rune_text(liga.code()))
+                out.push("\t")
+                out.push(index.rune_text(right1.code()))
+                out.push("\t")
+                if right2.is_letter() { out.push(index.rune_text(right2.code())) } else { out.push(right2.kind().text()) }
+                out.push(if blocked { "\tblocked\n" } else { "\tfree\n" })
+            }
+        }
+    }
+    out
+}

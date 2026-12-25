@@ -1,4 +1,4 @@
-"""Tests for the land at its boundary with the Python, and for what the review server and the artifact cycle read of the land protocol (`engine/review/landing.py`). The land runs in the sweep binary (`ams-sweep land`, `engine/sweep-rs/src/land.rs`), whose own tests hold its steps, its goldens and what a kill or a stop signal leaves; these run it with the arguments `landing.land_argv` writes.
+"""Tests for the land at its boundary with the Python, and for what the review server and the artifact cycle read of the land protocol (`engine/review/landing.py`). The land runs in the sweep binary (`ams-sweep land`, `engine/sweep-blood/land.blood`), whose own tests hold its steps, its goldens and what a kill or a stop signal leaves; these run it with the arguments `landing.land_argv` writes.
 
 The review server keeps the store in memory and writes the same file under the same lock (`engine/review/verdict_store.py`, `serve.receive_autosave_locked`), so the server and the land exclude each other and read each other's writes: a save the server makes while a land holds the lock gets a retryable 503, a land that starts while a save holds the lock waits for it and carries what it saved, the land carries a store the server wrote, with every kind of verdict the app saves, the clears and the orphan document of its conflicts, to the bytes the server's own carry (`verdict_store.carry`) and writer give, and the server reads the store the land wrote as the land wrote it. A land that fails between its swap and its store write leaves the store on the old stamp, which the server's next save carries onto the served corpus. A store the land does not read stops it with nothing moved, where the server reads the same file as no store, or as a store out of the writers' shape it serves verdicts from. A swapped-out tree waits under a name `landing.discard_paths` finds. The code digest the server advertises covers the protocol's modules on both sides, the modules its other routes run and the modules its /status runs; `clone_tree` copies a tree without touching its source.
 """
@@ -614,6 +614,7 @@ ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/review/__init__.py": "an empty package file",
     "engine/review/store_lock.py": "a land-protocol module, which the digest covers by `PROTOCOL_MODULES`",
     "engine/tools/artifact_cycle.py": "imported inside run_build's and run_build_gates' build and gate functions, which the routes never call",
+    "engine/tools/blood_build.py": "the build of the Blood programs, which the digest covers by `STATUS_TOOL_MODULES`",
     "engine/tools/check_inventory_exec.py": "the kern inventory's position check, which run_build_gates' gates run and the routes never call",
     "engine/tools/console.py": "the build's terminal lines",
     "engine/tools/crate_build.py": "the check that a binary is the one its sources build, which the digest covers by `STATUS_TOOL_MODULES`",
@@ -625,6 +626,7 @@ ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/tools/memory_budget.py": "pool widths",
     "engine/tools/peak_rss.py": "memory telemetry",
     "engine/tools/pins_exec.py": "the pin checker's runner, which run_build_gates' Manual-pin gate runs and the routes never call",
+    "engine/tools/programs.py": "which language's programs run, which the digest covers by `STATUS_TOOL_MODULES`",
     "engine/tools/sweep_binary.py": "the sweep binary's build and spawn, which the conformance sweep and the corpus build's scan run and the routes never call",
     "engine/tools/sweep_facts_exec.py": "the sweep facts' runner, which run_build_gates' conformance sweep runs and the routes never call",
     "engine/tools/sweep_run_exec.py": "the sweep driver's runner, which run_build_gates' conformance sweep runs and the routes never call",

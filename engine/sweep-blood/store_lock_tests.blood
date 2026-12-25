@@ -1,0 +1,63 @@
+namespace ams_sweep
+
+test "two holders keep each other out, though both are this process" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-lock")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let lock = store_lock_path("$at/nested/verdicts-autosave.json")
+        assert lock == "$at/nested/verdicts-autosave.json.lock"
+        assert store_wait_line(lock) == "waiting for the verdict store's lock ($lock); another writer holds it"
+        let waits = std.sync.Atomic.new(0u64)
+        let first = hold_lock(lock) { => waits.store(9, .SeqCst) }?
+        assert waits.load(.SeqCst) == 0 && lock_holder(lock) == .Some("unknown")
+        std.sys.Fs.close_quiet(std.sys.Fs.open(lock, .WriteOnly)?)
+        write_pid(lock)?
+        assert lock_holder(lock) == .Some("4242")
+        assert try_shared_lock(lock)?.is_none()
+        let taken = std.sync.Atomic.new(false)
+        scope {
+            let second = fork { take_and_release(lock, waits, taken) }
+            while waits.load(.SeqCst) == 0 { std.sys.Clock.sleep(std.time.millis(1)) }
+            std.sys.Clock.sleep(std.time.millis(50))
+            assert !taken.load(.SeqCst)
+            first.release()
+            second.join_ok()
+        }
+        assert taken.load(.SeqCst) && waits.load(.SeqCst) == 1
+        assert lock_holder(lock) == .None && lock_holder("$at/missing.lock") == .None
+    }
+}
+
+priv fn write_pid(lock: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(lock, .WriteOnly)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, b"4242\n")?
+}
+
+priv fn take_and_release(lock: str, waits: Atomic<u64>, taken: Atomic<bool>) needs { Posix, std.sys.Fs } {
+    let tried = try hold_lock(lock) { => { let _ = waits.fetch_add(1, .SeqCst) } }
+    match move tried {
+        .Ok(held) => {
+            taken.store(true, .SeqCst)
+            held.release()
+        },
+        .Err(_) => {},
+    }
+}
+
+test "the relink lock is held by several units at once" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-lock")?
+        defer scratch.close()?
+        let lock = "${scratch.path()}/nested/.relink.lock"
+        let .Some(first) = try_shared_lock(lock)? else { fail sweep_failure("the lock is free") }
+        let second = try_shared_lock(lock)?
+        first.release()
+        match move second {
+            .Some(held) => held.release(),
+            .None => fail sweep_failure("the lock is not shared"),
+        }
+        assert lock_holder(lock) == .None
+    }
+}

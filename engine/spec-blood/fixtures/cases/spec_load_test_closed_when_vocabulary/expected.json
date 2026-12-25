@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:23 at policy.refuse[0].when.left2: unknown key 'left2' (closed vocabulary; expected one of ['feature', 'left', 'right', 'self', 'word'])",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.refuse[0].when.left2",
+    "line": 23,
+    "message": "unknown key 'left2' (closed vocabulary; expected one of ['feature', 'left', 'right', 'self', 'word'])"
+   }
+  ]
+ }
+}

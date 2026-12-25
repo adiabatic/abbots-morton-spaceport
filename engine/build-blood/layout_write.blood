@@ -1,0 +1,631 @@
+// The serializer of the layout tables: writes a model (`layout_model.blood`) into the object graph (`layout_graph.blood`), packs it and answers the bytes. A table's fields are written in their order, and what an offset points to is written when the offset is, so that objects are finished, and numbered, in the order write-fonts finishes them in.
+//
+// A table that write-fonts refuses, one with a list its 16-bit count cannot hold among them, is noticed as it is written and refused with write-fonts' message (`layout_faults.blood`). Three lists that write-fonts does not look at, and at which it ends the process, are refused in words of this package: the components of a ligature, the input of a contextual rule and the pairs of a pair set.
+//
+// The layout writer (the `layout_*` files) is a port of parts of `write-fonts` 0.55.0; its license is LICENSE-fontations beside this file.
+namespace ams_build
+
+/// The bytes of a GSUB or a GPOS. Fails when no order of its parts brings every offset in reach.
+pub fn ot_table_bytes(table: OtTable) -> std.bytes.Bytes fails { BuildError } {
+    let w = OtWriter.new(table.pool, table.anchors.len())
+    let root = w.table(table)
+    if w.fault { fail build_failure(ot_table_faults(table) ?? ot_past_count()) }
+    w.finish(root)?
+}
+
+/// The bytes of a GDEF.
+pub fn ot_gdef_bytes(gdef: OtGdef) -> std.bytes.Bytes fails { BuildError } {
+    let w = OtWriter.new(gdef.pool, 0)
+    let root = w.gdef(gdef)
+    if w.fault { fail build_failure(ot_gdef_faults(gdef) ?? ot_past_count()) }
+    w.finish(root)?
+}
+
+/// The bytes that the subtables of `run`, a run of `OtTable.subtables`, take with all below them when nothing else shares a table with them, or none when they do not fit together or write-fonts refuses one. The offsets that point to the subtables are not counted.
+pub fn ot_subtables_size(table: OtTable, run: OtRun) -> Option<u64> {
+    let w = OtWriter.new(table.pool, table.anchors.len())
+    w.store.begin()
+    for i in run.start()..run.end() { w.subtable_body(table, table.subtables[i]) }
+    w.store.graph.root = w.store.end(OT_KIND_OTHER)
+    if w.fault || w.store.graph.pack() > 0 { return .None }
+    let size: u64 = 0
+    for object in w.store.graph.order { size += w.store.graph.size_of(object) }
+    .Some(size)
+}
+
+priv fn ot_past_count() -> str { "a ligature, a contextual rule or a set of glyph pairs has more than the 65,535 entries its 16-bit count can say" }
+
+/// Writes tables into an object store. A part that a model shares is written once: `coverages`, `class_defs`, `devices` and `anchors` hold the object of each written one, `OT_NONE` before.
+pub struct OtWriter {
+    store: OtStore
+    /// Whether a count was past 16 bits or another part was one that write-fonts refuses. What is written then means nothing.
+    fault: bool
+    coverages: Vec<u32>
+    class_defs: Vec<u32>
+    devices: Vec<u32>
+    anchors: Vec<u32>
+}
+
+pub fn OtWriter.new(pool: OtPool, anchors: u64) -> OtWriter {
+    OtWriter { store: OtStore.new(), fault: false, coverages: Vec.filled(pool.coverages.len(), OT_NONE), class_defs: Vec.filled(pool.class_defs.len(), OT_NONE), devices: Vec.filled(pool.devices.len(), OT_NONE), anchors: Vec.filled(anchors, OT_NONE) }
+}
+
+pub fn OtWriter.finish(mut w: OtWriter, root: u32) -> std.bytes.Bytes fails { BuildError } {
+    w.store.graph.root = root
+    let overflows = w.store.graph.pack()
+    if overflows > 0 { fail build_failure("Table packing failed with $overflows overflows") }
+    w.store.graph.written()
+}
+
+pub fn OtWriter.word(mut w: OtWriter, word: u16) { w.store.word(word) }
+
+/// Writes a count, 0 and a fault for one past 16 bits.
+pub fn OtWriter.count(mut w: OtWriter, count: u64) {
+    if count > 65535 { w.fault = true }
+    w.store.word(if count > 65535 { 0 } else { count.to_u16() })
+}
+
+pub fn OtWriter.tag(mut w: OtWriter, tag: u32) {
+    w.store.word((tag >> 16).to_u16())
+    w.store.word((tag & 0xFFFF).to_u16())
+}
+
+/// Writes the offset of the Coverage `index`, an empty one for `OT_NONE`.
+pub fn OtWriter.coverage(mut w: OtWriter, pool: OtPool, index: u32) {
+    let object = w.coverage_object(pool, index)
+    w.store.link(object)
+}
+
+pub fn OtWriter.coverage_object(mut w: OtWriter, pool: OtPool, index: u32) -> u32 {
+    if index != OT_NONE && w.coverages[index.to_u64()] != OT_NONE { return w.coverages[index.to_u64()] }
+    w.store.begin()
+    if index == OT_NONE {
+        w.word(1)
+        w.word(0)
+        return w.store.end(OT_KIND_OTHER)
+    }
+    let coverage = pool.coverages[index.to_u64()]
+    let words = pool.words_of(coverage.words)
+    w.word(if coverage.ranges { 2 } else { 1 })
+    w.count(if coverage.ranges { words.len() / 3 } else { words.len() })
+    w.store.words(words)
+    let object = w.store.end(OT_KIND_OTHER)
+    w.coverages[index.to_u64()] = object
+    object
+}
+
+/// Writes the count and the offsets of a run of coverages.
+pub fn OtWriter.coverage_list(mut w: OtWriter, pool: OtPool, run: OtRun) {
+    w.count(run.len.to_u64())
+    for i in run.start()..run.end() { w.coverage(pool, i.to_u32()) }
+}
+
+/// Writes the offset of the ClassDef `index`, an empty one for `OT_NONE`.
+pub fn OtWriter.class_def(mut w: OtWriter, pool: OtPool, index: u32) {
+    if index != OT_NONE && w.class_defs[index.to_u64()] != OT_NONE {
+        w.store.link(w.class_defs[index.to_u64()])
+        return
+    }
+    w.store.begin()
+    if index == OT_NONE {
+        w.word(1)
+        w.word(0)
+        w.word(0)
+    } else {
+        let class_def = pool.class_defs[index.to_u64()]
+        let words = pool.words_of(class_def.words)
+        if class_def.ranges {
+            w.word(2)
+            w.count(words.len() / 3)
+            for r in 0..words.len() / 3 {
+                if words[3 * r] > words[3 * r + 1] { w.fault = true }
+            }
+        } else {
+            w.word(1)
+            w.word(class_def.start)
+            w.count(words.len())
+        }
+        w.store.words(words)
+    }
+    let object = w.store.end(OT_KIND_OTHER)
+    if index != OT_NONE { w.class_defs[index.to_u64()] = object }
+    w.store.link(object)
+}
+
+/// Writes the offset of a device, null for `OT_NONE`.
+pub fn OtWriter.device(mut w: OtWriter, pool: OtPool, index: u32) {
+    if index == OT_NONE {
+        w.word(0)
+        return
+    }
+    if w.devices[index.to_u64()] == OT_NONE {
+        let device = pool.devices[index.to_u64()]
+        w.store.begin()
+        w.word(device.first)
+        w.word(device.last)
+        w.word(device.format)
+        w.store.words(pool.words_of(device.words))
+        w.devices[index.to_u64()] = w.store.end(OT_KIND_OTHER)
+    }
+    w.store.link(w.devices[index.to_u64()])
+}
+
+/// Writes a 16-bit signed number.
+pub fn OtWriter.signed(mut w: OtWriter, number: i16) { w.store.word((number.to_i64() & 0xFFFF).to_u16()) }
+
+/// Writes the offset of an anchor, null for `OT_NONE`.
+pub fn OtWriter.anchor(mut w: OtWriter, table: OtTable, index: u32) {
+    if index == OT_NONE {
+        w.word(0)
+        return
+    }
+    if w.anchors[index.to_u64()] == OT_NONE {
+        let anchor = table.anchors[index.to_u64()]
+        w.store.begin()
+        w.word(anchor.format)
+        w.signed(anchor.x)
+        w.signed(anchor.y)
+        if anchor.format == 2 { w.word(anchor.point) }
+        if anchor.format == 3 {
+            w.device(table.pool, anchor.x_device)
+            w.device(table.pool, anchor.y_device)
+        }
+        w.anchors[index.to_u64()] = w.store.end(OT_KIND_OTHER)
+    }
+    w.store.link(w.anchors[index.to_u64()])
+}
+
+/// Writes the offsets of a run of anchors.
+pub fn OtWriter.anchor_run(mut w: OtWriter, table: OtTable, run: OtRun) {
+    for i in run.start()..run.end() { w.anchor(table, table.anchor_ids[i]) }
+}
+
+/// Writes a value whose fields start at `at`, and answers where they end.
+pub fn OtWriter.value(mut w: OtWriter, table: OtTable, format: u16, at: u64) -> u64 {
+    let next = at
+    for bit in 0..8 {
+        if (format >> bit.to_u16()) & 1 == 0 { continue }
+        let field = table.values[next]
+        next += 1
+        if bit < 4 { w.signed(field.to_i16()) } else { w.device(table.pool, if field < 0 { OT_NONE } else { field.to_u32() }) }
+    }
+    next
+}
+
+/// Writes a GSUB or a GPOS, and answers its object.
+pub fn OtWriter.table(mut w: OtWriter, table: OtTable) -> u32 {
+    w.store.begin()
+    w.word(1)
+    w.word(0)
+    w.script_list(table)
+    w.feature_list(table)
+    w.lookup_list(table)
+    w.store.end(OT_KIND_OTHER)
+}
+
+pub fn OtWriter.script_list(mut w: OtWriter, table: OtTable) {
+    w.store.begin()
+    w.count(table.scripts.len())
+    for script in table.scripts {
+        w.tag(script.tag)
+        w.store.begin()
+        if script.default_language == OT_NONE { w.word(0) } else { w.language(table, script.default_language.to_u64()) }
+        w.count(script.languages.len.to_u64())
+        for i in script.languages.start()..script.languages.end() {
+            w.tag(table.languages[i].tag)
+            w.language(table, i)
+        }
+        let object = w.store.end(OT_KIND_OTHER)
+        w.store.link(object)
+    }
+    let list = w.store.end(OT_KIND_OTHER)
+    w.store.link(list)
+}
+
+pub fn OtWriter.language(mut w: OtWriter, table: OtTable, index: u64) {
+    let language = table.languages[index]
+    w.store.begin()
+    w.word(0)
+    w.word(language.required)
+    w.counted_words(table.pool, language.features)
+    let object = w.store.end(OT_KIND_OTHER)
+    w.store.link(object)
+}
+
+/// Writes a run of numbers after its count.
+pub fn OtWriter.counted_words(mut w: OtWriter, pool: OtPool, run: OtRun) {
+    w.count(run.len.to_u64())
+    w.store.words(pool.words_of(run))
+}
+
+pub fn OtWriter.feature_list(mut w: OtWriter, table: OtTable) {
+    w.store.begin()
+    w.count(table.features.len())
+    for feature in table.features {
+        w.tag(feature.tag)
+        w.store.begin()
+        w.feature_params(table.pool, feature.params)
+        w.counted_words(table.pool, feature.lookups)
+        let object = w.store.end(OT_KIND_OTHER)
+        w.store.link(object)
+    }
+    let list = w.store.end(OT_KIND_OTHER)
+    w.store.link(list)
+}
+
+pub fn OtWriter.feature_params(mut w: OtWriter, pool: OtPool, params: OtParams) {
+    if params is .None {
+        w.word(0)
+        return
+    }
+    w.store.begin()
+    match params {
+        .None => {}
+        .StylisticSet { name } => {
+            w.word(0)
+            w.word(name)
+        }
+        .Size { design_size, identifier, name_entry, range_start, range_end } => {
+            for word in [design_size, identifier, name_entry, range_start, range_end] { w.word(word) }
+        }
+        .CharacterVariant { label, tooltip, sample, parameters, first_parameter, characters } => {
+            w.word(0)
+            for word in [label, tooltip, sample, parameters, first_parameter] { w.word(word) }
+            let words = pool.words_of(characters)
+            w.count(words.len() / 2)
+            for c in 0..words.len() / 2 {
+                w.store.open.push_byte((words[2 * c] & 0xFF).to_u8())
+                w.word(words[2 * c + 1])
+            }
+        }
+    }
+    let object = w.store.end(OT_KIND_OTHER)
+    w.store.link(object)
+}
+
+pub fn OtWriter.lookup_list(mut w: OtWriter, table: OtTable) {
+    w.store.begin()
+    w.count(table.lookups.len())
+    let extension: u16 = if table.gpos { OT_GPOS_EXTENSION } else { OT_GSUB_EXTENSION }
+    let family: u16 = if table.gpos { OT_KIND_GPOS } else { OT_KIND_GSUB }
+    for lookup in table.lookups {
+        let kind = if lookup.extension { extension } else { lookup.kind }
+        w.store.begin()
+        w.word(kind)
+        w.word(lookup.flag)
+        w.count(lookup.subtables.len.to_u64())
+        for i in lookup.subtables.start()..lookup.subtables.end() {
+            if lookup.extension {
+                w.store.begin()
+                w.word(1)
+                w.word(lookup.kind)
+                let subtable = w.subtable(table, table.subtables[i])
+                w.store.wide_link(subtable)
+                let wrapper = w.store.end(OT_KIND_OTHER)
+                w.store.link(wrapper)
+            } else {
+                let subtable = w.subtable(table, table.subtables[i])
+                w.store.link(subtable)
+            }
+        }
+        if (lookup.flag & OT_USE_MARK_FILTERING_SET != 0) != lookup.mark_filtering_set.is_some() { w.fault = true }
+        if lookup.mark_filtering_set is .Some(set) { w.word(set) }
+        let object = w.store.end(family + kind)
+        w.store.link(object)
+    }
+    let list = w.store.end(OT_KIND_OTHER)
+    w.store.link(list)
+}
+
+/// Writes a subtable, and answers its object.
+pub fn OtWriter.subtable(mut w: OtWriter, table: OtTable, subtable: OtSubtable) -> u32 {
+    w.store.begin()
+    w.subtable_body(table, subtable)
+    w.store.end(OT_KIND_OTHER)
+}
+
+pub fn OtWriter.subtable_body(mut w: OtWriter, table: OtTable, subtable: OtSubtable) {
+    match subtable {
+        .SingleDelta { coverage, delta } => {
+            w.word(1)
+            w.coverage(table.pool, coverage)
+            w.signed(delta)
+        }
+        .SingleList { coverage, glyphs } => {
+            w.word(2)
+            w.coverage(table.pool, coverage)
+            w.counted_words(table.pool, glyphs)
+        }
+        .Multiple { coverage, sequences } => w.glyph_lists(table, coverage, sequences)
+        .Alternate { coverage, sets } => w.glyph_lists(table, coverage, sets)
+        .Ligature { coverage, sets } => w.ligature_sets(table, coverage, sets)
+        .ContextGlyphs { coverage, sets } => {
+            w.word(1)
+            w.coverage(table.pool, coverage)
+            w.rule_sets(table, sets, false)
+        }
+        .ContextClasses { coverage, input_classes, sets } => {
+            w.word(2)
+            w.coverage(table.pool, coverage)
+            w.class_def(table.pool, input_classes)
+            w.rule_sets(table, sets, false)
+        }
+        .ContextCoverages { input, records } => {
+            w.word(3)
+            w.count(input.len.to_u64())
+            w.count(records.len.to_u64() / 2)
+            for i in input.start()..input.end() { w.coverage(table.pool, i.to_u32()) }
+            w.store.words(table.pool.words_of(records))
+        }
+        .ChainGlyphs { coverage, sets } => {
+            w.word(1)
+            w.coverage(table.pool, coverage)
+            w.rule_sets(table, sets, true)
+        }
+        .ChainClasses { coverage, backtrack_classes, input_classes, lookahead_classes, sets } => {
+            w.word(2)
+            w.coverage(table.pool, coverage)
+            w.class_def(table.pool, backtrack_classes)
+            w.class_def(table.pool, input_classes)
+            w.class_def(table.pool, lookahead_classes)
+            w.rule_sets(table, sets, true)
+        }
+        .ChainCoverages { backtrack, input, lookahead, records } => {
+            w.word(3)
+            w.coverage_list(table.pool, backtrack)
+            w.coverage_list(table.pool, input)
+            w.coverage_list(table.pool, lookahead)
+            w.count(records.len.to_u64() / 2)
+            w.store.words(table.pool.words_of(records))
+        }
+        .ReverseChain { coverage, backtrack, lookahead, glyphs } => {
+            w.word(1)
+            w.coverage(table.pool, coverage)
+            w.coverage_list(table.pool, backtrack)
+            w.coverage_list(table.pool, lookahead)
+            w.counted_words(table.pool, glyphs)
+        }
+        .SingleValue { coverage, format, value } => {
+            w.word(1)
+            w.coverage(table.pool, coverage)
+            w.word(format)
+            let _ = w.value(table, format, value.to_u64())
+        }
+        .SingleValues { coverage, format, count, values } => {
+            w.word(2)
+            w.coverage(table.pool, coverage)
+            w.word(if count == 0 { 0 } else { format })
+            w.count(count.to_u64())
+            let at = values.to_u64()
+            for _ in 0..count { at = w.value(table, format, at) }
+        }
+        .PairGlyphs { coverage, first_format, second_format, sets } => w.pair_sets(table, coverage, first_format, second_format, sets)
+        .PairClasses { coverage, first_format, second_format, first_classes, second_classes, rows, columns, values } => {
+            if rows.to_u64() != table.pool.class_count(first_classes) || columns.to_u64() != table.pool.class_count(second_classes) { w.fault = true }
+            w.word(2)
+            w.coverage(table.pool, coverage)
+            w.word(first_format)
+            w.word(second_format)
+            w.class_def(table.pool, first_classes)
+            w.class_def(table.pool, second_classes)
+            w.count(rows.to_u64())
+            w.count(columns.to_u64())
+            let at = values.to_u64()
+            for _ in 0..rows.to_u64() * columns.to_u64() {
+                at = w.value(table, first_format, at)
+                at = w.value(table, second_format, at)
+            }
+        }
+        .Cursive { coverage, anchors } => {
+            w.word(1)
+            w.coverage(table.pool, coverage)
+            w.count(anchors.len.to_u64() / 2)
+            w.anchor_run(table, anchors)
+        }
+        .MarkAttach { mark_coverage, base_coverage, classes, marks, bases, anchors } => {
+            if classes > 65535 { w.fault = true }
+            w.word(1)
+            w.coverage(table.pool, mark_coverage)
+            w.coverage(table.pool, base_coverage)
+            w.mark_array(table, marks)
+            w.store.begin()
+            w.count(bases.to_u64())
+            w.anchor_run(table, anchors)
+            let array = w.store.end(OT_KIND_OTHER)
+            w.store.link(array)
+        }
+        .MarkLigature { mark_coverage, ligature_coverage, classes, marks, ligatures } => {
+            if classes > 65535 { w.fault = true }
+            w.word(1)
+            w.coverage(table.pool, mark_coverage)
+            w.coverage(table.pool, ligature_coverage)
+            w.mark_array(table, marks)
+            w.store.begin()
+            w.count(ligatures.len.to_u64())
+            for i in ligatures.start()..ligatures.end() {
+                let attach = table.ligature_attaches[i]
+                w.store.begin()
+                w.count(attach.components.to_u64())
+                w.anchor_run(table, attach.anchors)
+                let object = w.store.end(OT_KIND_OTHER)
+                w.store.link(object)
+            }
+            let array = w.store.end(OT_KIND_OTHER)
+            w.store.link(array)
+        }
+    }
+}
+
+/// Writes the count of the classes of the marks and the offset of their array.
+pub fn OtWriter.mark_array(mut w: OtWriter, table: OtTable, marks: OtRun) {
+    let classes: Vec<u16> = []
+    for i in marks.start()..marks.end() { classes.push(table.marks[i].class) }
+    classes.sort()
+    let count: u64 = 0
+    for i in 0..classes.len() {
+        if i == 0 || classes[i] != classes[i - 1] { count += 1 }
+    }
+    w.count(count)
+    w.store.begin()
+    w.count(marks.len.to_u64())
+    for i in marks.start()..marks.end() {
+        w.word(table.marks[i].class)
+        w.anchor(table, table.marks[i].anchor)
+    }
+    let array = w.store.end(OT_KIND_OTHER)
+    w.store.link(array)
+}
+
+/// Writes a multiple or an alternate substitution.
+pub fn OtWriter.glyph_lists(mut w: OtWriter, table: OtTable, coverage: u32, lists: OtRun) {
+    w.word(1)
+    w.coverage(table.pool, coverage)
+    w.count(lists.len.to_u64())
+    for i in lists.start()..lists.end() {
+        w.store.begin()
+        w.counted_words(table.pool, table.runs[i])
+        let object = w.store.end(OT_KIND_OTHER)
+        w.store.link(object)
+    }
+}
+
+pub fn OtWriter.ligature_sets(mut w: OtWriter, table: OtTable, coverage: u32, sets: OtRun) {
+    w.word(1)
+    w.coverage(table.pool, coverage)
+    w.count(sets.len.to_u64())
+    for i in sets.start()..sets.end() {
+        let set = table.runs[i]
+        w.store.begin()
+        w.count(set.len.to_u64())
+        for l in set.start()..set.end() {
+            let ligature = table.ligatures[l]
+            w.store.begin()
+            w.word(ligature.glyph)
+            w.count(ligature.components.len.to_u64() + 1)
+            w.store.words(table.pool.words_of(ligature.components))
+            let object = w.store.end(OT_KIND_OTHER)
+            w.store.link(object)
+        }
+        let object = w.store.end(OT_KIND_OTHER)
+        w.store.link(object)
+    }
+}
+
+/// Writes the count and the offsets of the rule sets of a contextual subtable, or of a chained one.
+pub fn OtWriter.rule_sets(mut w: OtWriter, table: OtTable, sets: OtRun, chained: bool) {
+    w.count(sets.len.to_u64())
+    for i in sets.start()..sets.end() {
+        let set = table.runs[i]
+        if set.is_none() {
+            w.word(0)
+            continue
+        }
+        w.store.begin()
+        w.count(set.len.to_u64())
+        for r in set.start()..set.end() {
+            let rule = table.rules[r]
+            w.store.begin()
+            if chained {
+                w.counted_words(table.pool, rule.backtrack_run())
+                w.count(rule.input.to_u64() + 1)
+                w.store.words(table.pool.words_of(rule.input_run()))
+                w.counted_words(table.pool, rule.lookahead_run())
+                w.count(rule.records.to_u64())
+            } else {
+                w.count(rule.input.to_u64() + 1)
+                w.count(rule.records.to_u64())
+                w.store.words(table.pool.words_of(rule.input_run()))
+            }
+            w.store.words(table.pool.words_of(rule.records_run()))
+            let object = w.store.end(OT_KIND_OTHER)
+            w.store.link(object)
+        }
+        let object = w.store.end(OT_KIND_OTHER)
+        w.store.link(object)
+    }
+}
+
+pub fn OtWriter.pair_sets(mut w: OtWriter, table: OtTable, coverage: u32, first_format: u16, second_format: u16, sets: OtRun) {
+    // The formats are those of the first pair of the first set.
+    let some = sets.len > 0 && table.runs[sets.start()].len > 0
+    if ot_pairs_differ(table, first_format, second_format, sets) { w.fault = true }
+    w.word(1)
+    w.coverage(table.pool, coverage)
+    w.word(if some { first_format } else { 0 })
+    w.word(if some { second_format } else { 0 })
+    w.count(sets.len.to_u64())
+    for i in sets.start()..sets.end() {
+        let set = table.runs[i]
+        w.store.begin()
+        w.count(set.len.to_u64())
+        for p in set.start()..set.end() {
+            let pair = table.pairs[p]
+            w.word(pair.second)
+            let second = w.value(table, first_format, pair.values.to_u64())
+            let _ = w.value(table, second_format, second)
+        }
+        let object = w.store.end(OT_KIND_OTHER)
+        w.store.link(object)
+    }
+}
+
+/// Writes a GDEF, and answers its object.
+pub fn OtWriter.gdef(mut w: OtWriter, gdef: OtGdef) -> u32 {
+    let sets = gdef.has_mark_sets || !gdef.mark_sets.is_empty()
+    w.store.begin()
+    w.word(1)
+    w.word(if sets { 2 } else { 0 })
+    if gdef.glyph_classes == OT_NONE { w.word(0) } else { w.class_def(gdef.pool, gdef.glyph_classes) }
+    if gdef.attach_coverage == OT_NONE { w.word(0) } else { w.attach_list(gdef) }
+    if gdef.caret_coverage == OT_NONE { w.word(0) } else { w.caret_list(gdef) }
+    if gdef.mark_attach_classes == OT_NONE { w.word(0) } else { w.class_def(gdef.pool, gdef.mark_attach_classes) }
+    if sets {
+        w.store.begin()
+        w.word(1)
+        w.count(gdef.mark_sets.len())
+        for set in gdef.mark_sets {
+            let object = w.coverage_object(gdef.pool, set)
+            w.store.wide_link(object)
+        }
+        let object = w.store.end(OT_KIND_OTHER)
+        w.store.link(object)
+    }
+    w.store.end(OT_KIND_OTHER)
+}
+
+pub fn OtWriter.attach_list(mut w: OtWriter, gdef: OtGdef) {
+    w.store.begin()
+    w.coverage(gdef.pool, gdef.attach_coverage)
+    w.count(gdef.attach_points.len())
+    for points in gdef.attach_points {
+        w.store.begin()
+        w.counted_words(gdef.pool, points)
+        let object = w.store.end(OT_KIND_OTHER)
+        w.store.link(object)
+    }
+    let list = w.store.end(OT_KIND_OTHER)
+    w.store.link(list)
+}
+
+pub fn OtWriter.caret_list(mut w: OtWriter, gdef: OtGdef) {
+    w.store.begin()
+    w.coverage(gdef.pool, gdef.caret_coverage)
+    w.count(gdef.caret_ligatures.len())
+    for run in gdef.caret_ligatures {
+        w.store.begin()
+        w.count(run.len.to_u64())
+        for i in run.start()..run.end() {
+            let caret = gdef.carets[i]
+            w.store.begin()
+            w.word(caret.format)
+            w.word((caret.value & 0xFFFF).to_u16())
+            if caret.format == 3 { w.device(gdef.pool, caret.device) }
+            let object = w.store.end(OT_KIND_OTHER)
+            w.store.link(object)
+        }
+        let object = w.store.end(OT_KIND_OTHER)
+        w.store.link(object)
+    }
+    let list = w.store.end(OT_KIND_OTHER)
+    w.store.link(list)
+}

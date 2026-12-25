@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from engine.tools import blood_build
 from engine.tools.closure_record import (
     CRATES,
     KERNEL_PREFIX,
@@ -44,7 +45,10 @@ GLOBAL_LABELS = frozenset((*CONFTEST_PATHS, "pyproject.toml", "uv.lock", ".pytho
 
 def crate_inputs(files: dict[str, str]) -> dict[str, frozenset[str]]:
     """Return each crate's inputs among a record's labels, by the crate's directory, which a test that spawned the crate's binary or build depends on beyond its own reads (`Crate.inputs`). An input added since the record counts as an added input, so it runs the whole lane before these sets are used."""
-    return {crate.prefix: frozenset(label for label in files if crate.inputs(label)) for crate in CRATES}
+    blood = blood_build.labels(files)
+    return {
+        crate.prefix: blood | frozenset(label for label in files if crate.inputs(label)) for crate in CRATES
+    }
 
 
 def _module_files(name: str, importer: Path, root: Path, level: int) -> list[Path]:

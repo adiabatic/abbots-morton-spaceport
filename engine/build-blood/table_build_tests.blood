@@ -1,0 +1,1244 @@
+// The tests of the table build over a stand-in for the kernel, `fixtures/table-build/kernel.sh`, which writes what the test gives it and goes wrong where the test says.
+namespace ams_build
+
+priv const STAND_ROW: str = "qsPea\t-\t-\t-\t-\t-\tqsPea\n"
+priv const STAND_MOVED: str = "other\t-\t-\t-\t-\t-\tother\n"
+
+/// A directory that holds the stand-in, the files it serves for two configurations, and the tables it builds.
+pub struct TableStand {
+    root: str,
+    tables: str,
+}
+
+pub fn TableStand.new(root: str) -> TableStand needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
+    let stand = TableStand { root: root.clone(), tables: "$root/tables" }
+    std.sys.Fs.make_dir_all("${stand.root}/claims")?
+    stand.write("spec.json", "the spec dump, which only the kernel reads\n")?
+    let opened = try ams_sweep.open_file("${stand.root}/kernel.sh", std.os.O_WRONLY | std.os.O_CREAT, 0o755)
+    let .Ok(fd) = opened else { assert false }
+    assert (try ams_sweep.write_whole(fd, std.sys.Fs.read(package_file("fixtures/table-build/kernel.sh"))?)).is_ok()
+    close_file(fd)
+    stand.serve("stamp-1", "")?
+    stand
+}
+
+pub fn TableStand.write(stand: TableStand, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { put_text("${stand.root}/$name", text)? }
+
+/// Serves payloads of a stamp: a base of eight rows, so that no fold is due, and a segment of `moved`.
+pub fn TableStand.serve(stand: TableStand, stamp: str, moved: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for config in ["default", "ss03", ams_kernel.EVERY_SET] {
+        let head = "$WINDOWS_LINE_MARKER{\"config\":\"$config\",\"inputs\":\"$stamp\",\"cells\":[],\"certificates\":[[\"qsPea\"]],\"rules\":[[\"qsPea\",null,null,null,null,null,\"qsPea\",[],false]],\"identity_guard_rules\":0,\"cited_provenance\":[],\"deep_classes\":[]}\n"
+        stand.write("$config.base", "${head}input\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\n${STAND_ROW.repeat(8)}")?
+        stand.write("$config.segment", "$head$moved")?
+        stand.write("$config.settlement", "# settlement table, config $config\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\nqsPea\t-\t-\t-\t-\t-\tqsPea\t-\t\n")?
+        stand.write("$config.joins", "# join table, config $config\nleft\tright\tjunction\textension\n")?
+        stand.write("$config.digest", ams_kernel.sha256_hex(std.bytes.of_str(config)))?
+    }
+}
+
+pub fn TableStand.lines(stand: TableStand) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let spec = ams_kernel.sha256_hex(std.sys.Fs.read("${stand.root}/spec.json")?)
+    let binary = ams_kernel.sha256_hex(std.sys.Fs.read("${stand.root}/kernel.sh")?)
+    "{\"format\":\"ams-table-reuse/1\",\"spec\":\"$spec\",\"binary\":\"$binary\",\"structure\":\"${"5".repeat(64)}\",\"driver\":\"${"d".repeat(64)}\",\"configs\":\"default,ss03\",\"modes\":\"\"}"
+}
+
+/// The request of a build with a key.
+pub fn TableStand.request(stand: TableStand, stamp: str, force: bool) -> TableRequest needs { std.sys.Fs } fails { std.sys.IoError, BuildError } { parse_table_build(std.bytes.of_str(stand.request_text(stamp, force)?))? }
+
+pub fn TableStand.request_text(stand: TableStand, stamp: str, force: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = stand.root
+    let text = "{\"format\":\"ams-table-build-request/1\",\"kernel\":\"$root/kernel.sh\",\"relink_lock\":\"$root/relink.lock\",\"spec\":\"$root/spec.json\",\"directory\":\"$root/tables\",\"claims\":\"$root/claims\",\"configs\":[\"default\",\"ss03\"],\"settlement_configs\":[\"default\",\"ss03\"],\"inputs\":\"$stamp\",\"threads\":2,"
+    text.push("\"scratch_beside_default\":0,\"modes\":[],\"seconds\":{\"kernel\":20,\"relink\":10,\"grace\":10},\"record\":{\"structure\":\"${"5".repeat(64)}\",\"code\":\"c0de\",\"width\":2,\"runes\":7},\"reuse\":{\"force\":$force,\"lines\":${stand.lines()?}")
+    text.push("}")
+    text.push("}")
+    text
+}
+
+/// Builds under a watch, and stops it by SIGTERM once `stops_after` commits are made.
+pub fn TableStand.run(stand: TableStand, stamp: str, force: bool, watch: RunWatch, stops_after: u64) -> Result<BuiltTables, RunFailure> needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError } {
+    let request = stand.request(stamp, force)?
+    let run = TableRun { spec: std.sys.Fs.read(request.spec)?, request, counts: OutputCounts.none(), cycle: .None, lines: RunLines { timings: false, limit: 10_000_000_000 }, decides: true }
+    let commits: u64 = 0
+    try build_telling(run, watch, false, { move _ => .Ok(()) }, { _, _ =>
+        commits += 1
+        if commits == stops_after { let _ = watch.stop(15) }
+    })
+}
+
+/// Builds and settles, and answers the build.
+pub fn TableStand.green(stand: TableStand, stamp: str) -> BuiltTables needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError, RunFailure } {
+    let watch = RunWatch.new()
+    let tried: Option<Result<BuiltTables, RunFailure>> = try stand.run(stamp, false, watch, 0)
+    watch.release()
+    let .Some(built) = move tried else { fail build_failure("the build's request does not read") }
+    let ended: BuiltTables = match move built {
+        .Ok(done) => done,
+        .Err(failure) => fail failure,
+    }
+    let refused = stand.settled(ended.pending)?
+    assert refused == ""
+    ended
+}
+
+/// Settles a record, and answers why it is not written.
+priv fn TableStand.settled(stand: TableStand, pending: Option<PendingRecord>) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, BuildError, RunFailure } {
+    let .Some(record) = pending else { assert false }
+    let watch = RunWatch.new()
+    defer watch.release()
+    settle_tables(SettleTables { directory: stand.tables.clone(), lines: record.lines.clone(), pending: record.clone() }, watch)? ?? ""
+}
+
+/// The stamp that a configuration's windows head records.
+pub fn TableStand.stamp(stand: TableStand, config: str) -> str needs { ams_sweep.Posix, std.sys.Fs } fails { std.sys.IoError } {
+    let text = std.text.from_utf8_lossy(std.sys.Fs.read("${stand.tables}/windows-$config.tsv.gz.head")?)
+    let mark = "\"inputs\": \""
+    for at in 0..text.len() - mark.len() { if text[at..].starts_with(mark) { return text[at + mark.len()..at + mark.len() + 7].clone() } }
+    ""
+}
+
+pub fn TableStand.names(stand: TableStand) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(stand.tables)? { names.push(entry.name.clone()) }
+    names.sort()
+    names
+}
+
+pub fn TableStand.has(stand: TableStand, name: str) -> bool needs { std.sys.Fs } { stat_there("${stand.root}/$name").is_some() }
+
+/// What each configuration's part of an answer says was done.
+priv fn wrote(built: BuiltTables) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in built.configs { out.push("${one.route ?? "-"} ${one.reason ?? "-"} ${one.wrote ?? "-"}") }
+    out
+}
+
+/// What a failure says.
+priv fn failure_of<T>(ended: Result<T, RunFailure>) -> str {
+    match ended {
+        .Ok(_) => "no failure",
+        .Err(failure) => match failure {
+            .Stopped { signal } => "stopped $signal",
+            .Failed { message } => message.clone(),
+            .GivenUp => "given up",
+        },
+    }
+}
+
+test "the builds write a base, then a head alone, then a segment, and a build with nothing moved runs no kernel" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let first = stand.green("stamp-1")?
+        assert wrote(first) == ["base first base", "base first base"] && !first.reused && first.why == .Some("no green build recorded the tables on disk")
+        assert std.sys.Fs.read_text("${stand.root}/spec.seen")? == std.sys.Fs.read_text("${stand.root}/spec.json")?
+        let arguments = std.sys.Fs.read_text("${stand.root}/arguments")?
+        assert arguments.contains("\n${stand.tables}\n--configs=default,ss03\n--inputs=stamp-1\n--threads=2\n--windows=default=/dev/fd/") && arguments.ends_with("\n--timings\n") && !arguments.contains("--previous=")
+        std.sys.Fs.remove("${stand.root}/arguments")?
+        let again = stand.green("stamp-2")?
+        assert again.reused && again.why == .None && again.kernel == .None && wrote(again) == ["segment - head", "segment - head"] && !stand.has("arguments")
+        assert stand.stamp("default")? == "stamp-2" && stand.stamp("ss03")? == "stamp-2"
+        put_text("${stand.tables}/joins-ss03.tsv", "moved")?
+        stand.serve("stamp-3", STAND_MOVED)?
+        let moved = stand.green("stamp-3")?
+        assert wrote(moved) == ["segment - segment", "segment - segment"] && moved.why == .Some("joins-ss03.tsv is not the file the last green build left")
+        // The prior part goes to the kernel without its head line and its column line.
+        assert std.sys.Fs.read_text("${stand.root}/previous.default")? == STAND_ROW.repeat(8)
+        assert std.sys.Fs.read_text("${stand.root}/arguments")?.contains(":8\n--windows=default=/dev/fd/")
+    }
+}
+
+test "a stop between two commits leaves the rest their previous heads" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        for force in [true, false] {
+            let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let stand = TableStand.new(dir.path())?
+            let _ = stand.green("stamp-1")?
+            let before = stand.names()?
+            stand.serve("stamp-2", STAND_MOVED)?
+            let watch = RunWatch.new()
+            defer watch.release()
+            assert failure_of(stand.run("stamp-2", force, watch, 1)?) == "stopped 15"
+            assert stand.stamp("default")? == "stamp-2" && stand.stamp("ss03")? == "stamp-1"
+            for name in stand.names()? { assert !name.ends_with(".tmp") && !name.ends_with(".partial") && name != REUSE_FILENAME && (before.contains(name) || name.starts_with("windows-default.")) }
+            assert !stand.green("stamp-2")?.reused && stand.stamp("ss03")? == "stamp-2"
+        }
+    }
+}
+
+test "a stop before the first write writes nothing, and one after the last commit is too late" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let early = RunWatch.new()
+        defer early.release()
+        let _ = early.stop(2)
+        assert failure_of(stand.run("stamp-1", false, early, 0)?) == "stopped 2" && !stand.has("tables")
+        let late = RunWatch.new()
+        defer late.release()
+        assert stand.run("stamp-1", false, late, 2)?.is_ok() && stand.stamp("ss03")? == "stamp-1"
+        // A build that is one part of a run leaves the decision to the run.
+        let part = RunWatch.new()
+        defer part.release()
+        stand.serve("stamp-2", "")?
+        let request = stand.request("stamp-2", false)?
+        let run = TableRun { spec: std.sys.Fs.read(request.spec)?, request, counts: OutputCounts.none(), cycle: .None, lines: RunLines { timings: false, limit: 10_000_000_000 }, decides: false }
+        assert (try build_telling(run, part, false, { move _ => .Ok(()) }, { _, _ => () })).is_ok()
+        assert part.stop(15) == .Running
+        let alone = RunWatch.new()
+        defer alone.release()
+        assert stand.run("stamp-2", false, alone, 0)?.is_ok() && alone.stop(15) == .Decided
+    }
+}
+
+/// A record with the value of the first member called `name`, which is on one line, replaced.
+priv fn with_member(record: str, name: str, value: str) -> str {
+    let mark = "\"$name\": "
+    let from = (record.find(mark) ?? record.len()) + mark.len()
+    let line = record.find_from("\n", from) ?? record.len()
+    let end = if record.byte(line - 1) == ',' { line - 1 } else { line }
+    "${record[..from]}$value${record[end..]}"
+}
+
+/// Why the kernel runs over the tables on disk for a key, or nothing where they can be reused.
+priv fn TableStand.moved(stand: TableStand, lines: [NamedText], configs: [str]) -> str needs { std.sys.Host, ams_sweep.Posix } fails { RunFailure } {
+    let watch = RunWatch.new()
+    defer watch.release()
+    match reusable_tables(stand.tables, lines, configs, watch)? {
+        .Moved { why } => why.clone(),
+        .Reusable { .. } => "",
+    }
+}
+
+test "each way that the tables are not the key's is told as the reason to build them again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let _ = stand.green("stamp-1")?
+        let .Some(reuse) = stand.request("stamp-2", false)?.reuse else { assert false }
+        let lines = reuse.lines
+        let configs = ["default", "ss03"]
+        let path = "${stand.tables}/$REUSE_FILENAME"
+        let record = std.sys.Fs.read_text(path)?
+        assert stand.moved(lines, configs)? == ""
+        let shapeless = "table-reuse.json does not hold a key, digests and files"
+        let others = "table-reuse.json records the digests of other configurations"
+        let files = "the table files on disk are not the ones the last green build left"
+        let zeros = "\"${"0".repeat(64)}\""
+        let torn = "\"${ams_kernel.sha256_hex(std.bytes.of_str("torn"))}\""
+        // A member of the record and the value it gets, and a file and what it gets.
+        for (member, value, name, text, why) in [
+            ("format", "\"ams-table-reuse/0\"", "", "", "table-reuse.json is not an ams-table-reuse/1 record"),
+            ("lines", "[], \"rest\": {", "", "", "$shapeless"), ("digests", "[], \"rest\": {", "", "", "$shapeless"), ("files", "[], \"rest\": {", "", "", "$shapeless"),
+            ("lines", "{\"more\": 7,", "", "", "the key moved since the last green build: more"), ("modes", "null", "", "", "the key moved since the last green build: modes"),
+            ("lines", "{\"more\": \"x\",", "", "", "the key moved since the last green build: more"),
+            ("default", "$zeros}, \"rest\": {\"more\": 1", "", "", "$others"), ("digests", "{\"ss10\": $zeros,", "", "", "$others"), ("ss03", "\"x\"", "", "", "$others"), ("ss03", "7", "", "", "$others"),
+            ("", "", "windows-ss03.tsv.gz.9.base", "", "$files"), ("joins-ss03.tsv", "$zeros, \"joins-ss04.tsv\": $zeros", "", "", "$files"), ("files", "{\"joins-ss04.tsv\": $zeros}, \"rest\": {", "", "", "$files"),
+            ("", "", "settlement-default.tsv", "", "settlement-default.tsv is not the file the last green build left"),
+            ("", "", "windows-ss03.tsv.gz.0.base", "", "windows-ss03.tsv.gz.0.base is not the file the last green build left"),
+            ("joins-ss03.tsv", "7", "", "", "joins-ss03.tsv is not the file the last green build left"),
+            ("ss03", "$zeros", "", "", "ss03's windows head records another table digest"),
+            // The record and the disk agree on a file that the head does not list by that digest, or that is no head.
+            ("windows-ss03.tsv.gz.0.base", "$torn", "windows-ss03.tsv.gz.0.base", "torn", "ss03's windows head records another windows-ss03.tsv.gz.0.base"),
+            ("windows-ss03.tsv.gz.head", "$torn", "windows-ss03.tsv.gz.head", "torn", "ss03's windows head does not read"), ("windows-default.tsv.gz.head", "$torn", "windows-default.tsv.gz.head", "torn", "default's windows head does not read"),
+        ] {
+            if member != "" { put_text(path, with_member(record, member, value))? }
+            let at = "${stand.tables}/$name"
+            let kept: Option<Vec<u8>> = if name != "" { (try std.sys.Fs.read(at)).ok() } else { .None }
+            if name != "" { put_text(at, text)? }
+            assert stand.moved(lines, configs)? == why
+            put_text(path, record)?
+            if name != "" { std.sys.Fs.remove(at)? }
+            if move kept is .Some(bytes) { std.sys.Fs.write_atomic(at, bytes)? }
+        }
+        for torn_record in ["{", "[1"] {
+            put_text(path, torn_record)?
+            assert stand.moved(lines, configs)? == "table-reuse.json does not read"
+        }
+        put_text(path, "[]")?
+        assert stand.moved(lines, configs)? == "table-reuse.json is not an ams-table-reuse/1 record"
+        put_text(path, record)?
+        for (moved, too, told) in [("spec", "", "spec"), ("binary", "", "binary"), ("structure", "driver", "driver, structure"), ("modes", "", "modes"), ("configs", "", "configs")] {
+            let other: Vec<NamedText> = []
+            for line in lines { other.push(NamedText { name: line.name.clone(), value: if line.name == moved || line.name == too { "other" } else { line.value.clone() } }) }
+            assert stand.moved(other, configs)? == "the key moved since the last green build: $told"
+        }
+        assert stand.moved(lines, ["ss03"])? == others
+        // As many files as the record names, and not the same ones.
+        std.sys.Fs.rename("${stand.tables}/windows-ss03.tsv.gz.0.base", "${stand.tables}/windows-ss03.tsv.gz.9.base")?
+        assert stand.moved(lines, configs)? == files
+        std.sys.Fs.rename("${stand.tables}/windows-ss03.tsv.gz.9.base", "${stand.tables}/windows-ss03.tsv.gz.0.base")?
+        // A stop counts before each file is read.
+        let stopped = RunWatch.new()
+        defer stopped.release()
+        stopped.stop(15)
+        assert (try reusable_tables(stand.tables, lines, configs, stopped)) is .Err(.Stopped { signal: 15 })
+        let joins = "${stand.tables}/joins-ss03.tsv"
+        ams_sweep.set_mode(joins, 0) catch { std.os.Errno { .. } => assert false }
+        assert stand.moved(lines, configs)? == "joins-ss03.tsv does not read"
+        ams_sweep.set_mode(joins, 0o644) catch { std.os.Errno { .. } => assert false }
+        std.sys.Fs.rename(joins, "${stand.root}/aside")?
+        assert stand.moved(lines, configs)? == files
+        // A pipe that takes a file's place once the directory was listed: it is not read, and nobody writes it.
+        made_pipe(joins)?
+        assert (try hashed_file(joins)) is .Err(error) && error.message == "$joins: not a regular file" && stand.moved(lines, configs)? == files
+        std.sys.Fs.remove(joins)?
+        std.sys.Fs.rename("${stand.root}/aside", joins)?
+        assert stand.moved(lines, configs)? == ""
+        std.sys.Fs.remove(path)?
+        assert stand.moved(lines, configs)? == "no green build recorded the tables on disk"
+    }
+}
+
+/// Changes a table file, and its digest in the record, which then agree.
+priv fn TableStand.agree_on(stand: TableStand, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let path = "${stand.tables}/$REUSE_FILENAME"
+    put_text("${stand.tables}/$name", text)?
+    put_text(path, with_member(std.sys.Fs.read_text(path)?, name, "\"${ams_kernel.sha256_hex(std.bytes.of_str(text))}\""))?
+}
+
+test "a head line that does not re-stamp runs the kernel" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let _ = stand.green("stamp-1")?
+        let name = "windows-ss03.tsv.gz.head"
+        let head = std.sys.Fs.read_text("${stand.tables}/$name")?
+        let uncommitted = "windows-ss03.head.json.gz is not the head file its head records: the build that wrote it never committed"
+        let mark = "\"head_file\": "
+        let at = head.find(mark)?
+        // The head file's own members come after its name's; the base's are ahead of the stamps or after them.
+        let stamps = "${head[at..]}"
+        for (member, value, why) in [
+            ("size", "7", "$uncommitted"), ("sha256", "\"${"0".repeat(64)}\"", "$uncommitted"), ("name", "\"x\"", "windows-ss03.tsv.gz.head names no head file windows-ss03.head.json.gz"),
+        ] {
+            stand.agree_on(name, "${head[..at]}${with_member(stamps, member, value)}")?
+            assert (try restamped_lines(stand.tables, ["default", "ss03"], "stamp-2")) is .Err(error) && error.message == why
+        }
+        stand.agree_on(name, with_member(head, "inputs", "\"stamp-9\""))?
+        assert (try restamped_lines(stand.tables, ["ss03"], "stamp-2")) is .Err(error) && error.message == "the ss03 head line does not open with its configuration and the stamp 'stamp-9'"
+        std.sys.Fs.remove("${stand.root}/pid")?
+        stand.serve("stamp-2", STAND_MOVED)?
+        let built = stand.green("stamp-2")?
+        assert !built.reused && stand.has("pid") && built.why == .Some("a head line does not re-stamp: the ss03 head line does not open with its configuration and the stamp 'stamp-9'")
+        assert stand.stamp("ss03")? == "stamp-2" && stand.green("stamp-3")?.reused
+    }
+}
+
+test "a build over tables that change while its heads are committed has no record" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let .Some(whole) = stand.green("stamp-1")?.pending else { assert false }
+        let committed: Vec<CommittedTable> = []
+        for config in ["default", "ss03"] { committed.push(CommittedTable { config: config.clone(), digest: "a digest", head: windows_head(stand.tables, config)? }) }
+        let checked: Vec<NamedText> = []
+        for file in whole.files { if file.name.starts_with("joins-") || file.name.starts_with("settlement-") { checked.push(file.clone()) } }
+        assert checked.len() == 4 && pending_record(stand.tables, whole.lines, committed, checked, .Some(whole.files.clone()))?.files == whole.files
+        let reuse = "is not the file this build checked before it reused the tables"
+        let unlisted = "is on disk and no head of this build lists it"
+        let build = "is not the file this build checked before it committed its heads"
+        for (name, reused, why) in [
+            ("joins-ss03.tsv", true, "$reuse"), ("settlement-default.tsv", true, "$reuse"), ("joins-ss03.tsv", false, "$build"), ("settlement-default.tsv", false, "$build"), ("windows-ss03.tsv.gz.9.base", true, "$unlisted"), ("windows-ss03.tsv.gz.9.base", false, "$unlisted"),
+        ] {
+            let path = "${stand.tables}/$name"
+            let kept = (try std.sys.Fs.read(path)).ok()
+            put_text(path, "changed")?
+            assert (try pending_record(stand.tables, whole.lines, committed, checked, if reused { .Some(whole.files.clone()) } else { .None })) is .Err(error) && error.message == "$name $why"
+            std.sys.Fs.remove(path)?
+            if move kept is .Some(bytes) { std.sys.Fs.write_atomic(path, bytes)? }
+        }
+    }
+}
+
+test "a build whose tables change as its last head is committed has no record, on both of its ways" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        stand.serve("stamp-2", STAND_MOVED)?
+        for (force, name, text) in [
+            (false, "joins-ss03.tsv", "qsPea\tqsPea\tbreak\t0\n"), (true, "joins-ss03.tsv", "qsPea\tqsPea\tbreak\t0\n"), (true, "settlement-default.tsv", "other\t-\t-\t-\t-\t-\tother\t-\t\n"),
+            (false, "windows-ss03.tsv.gz.9.base", "x"), (false, "windows-ss03.tsv.gz.0.base", ""),
+        ] {
+            if !force { let _ = stand.green("stamp-2")? }
+            let request = stand.request("stamp-2", force)?
+            let run = TableRun { spec: std.sys.Fs.read(request.spec)?, request, counts: OutputCounts.none(), cycle: .None, lines: RunLines { timings: false, limit: 10_000_000_000 }, decides: true }
+            let watch = RunWatch.new()
+            defer watch.release()
+            let commits: u64 = 0
+            let built = build_telling(run, watch, false, { move _ => .Ok(()) }, { _, _ =>
+                commits += 1
+                let path = "${stand.tables}/$name"
+                // A table of the same form, which a check of the form alone would take. A part that goes is one that only the files checked before the reuse still name.
+                if commits == 2 && text == "" { let _ = try std.sys.Fs.remove(path) }
+                if commits == 2 && text != "" { let _ = try put_text(path, "${(try std.sys.Fs.read_text(path)).ok() ?? ""}$text") }
+            })?
+            assert built.reused == !force && built.pending.is_none() && commits == 2 && stand.stamp("ss03")? == "stamp-2"
+        }
+    }
+}
+
+/// Runs a request of the stand-in's from its text, with what it takes of the checked tables.
+priv fn TableStand.ran(stand: TableStand, text: str, keeps: bool, on_checked: (move CheckedTables) -> Result<(), RunFailure> from { on_checked }) -> Result<BuiltTables, RunFailure> needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError } {
+    let request = parse_table_build(std.bytes.of_str(text))?
+    let run = TableRun { spec: std.sys.Fs.read(request.spec)?, request, counts: OutputCounts.none(), cycle: .None, lines: RunLines { timings: false, limit: 10_000_000_000 }, decides: true }
+    let watch = RunWatch.new()
+    defer watch.release()
+    try build_telling(run, watch, keeps, on_checked, { _, _ => () })
+}
+
+test "a build that is refused before its first commit leaves the heads as they were" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let _ = stand.green("stamp-1")?
+        stand.serve("stamp-2", STAND_MOVED)?
+        std.sys.Fs.remove("${stand.root}/pid")?
+        let text = stand.request_text("stamp-2", false)?
+        // The key names another dump, or another binary, and the derived spec does not read: all of it before the record goes.
+        for (from, to, why) in [
+            ("\"spec\":\"${ams_kernel.sha256_hex(std.sys.Fs.read("${stand.root}/spec.json")?)}\"", "\"spec\":\"${"0".repeat(64)}\"", "reuse.lines.spec is \"${"0".repeat(64)}\", where the dump at ${stand.root}/spec.json hashes to "),
+            ("\"binary\":\"${ams_kernel.sha256_hex(std.sys.Fs.read("${stand.root}/kernel.sh")?)}\"", "\"binary\":\"${"0".repeat(64)}\"", "${stand.root}/kernel.sh hashes to "),
+        ] {
+            assert text.contains(from) && failure_of(stand.ran(text.replace(from, to), false) { move _ => .Ok(()) }?).starts_with(why) && stand.has("tables/$REUSE_FILENAME")
+        }
+        stand.write("derived", "no spec")?
+        let every = text.replace("\"threads\"", "\"every_set\":true,\"threads\"").replace("\"default,ss03\"", "\"default,ss03,every-set\"")
+        assert failure_of(stand.ran(every, false) { move _ => .Ok(()) }?).starts_with("the spec derived for every combination of the sets: ") && stand.has("tables/$REUSE_FILENAME") && !stand.has("pid")
+        // The heads that cannot be read, of which the first is told and none is written over.
+        let fresh = stand.request_text("stamp-2", true)?
+        for config in ["default", "ss03"] { ams_sweep.set_mode("${stand.tables}/windows-$config.tsv.gz.head", 0) catch { std.os.Errno { .. } => assert false } }
+        let unread = failure_of(stand.ran(fresh, false) { move _ => .Ok(()) }?)
+        assert unread.contains("windows-default.tsv.gz.head") && unread.contains("Permission denied") && !stand.has("pid")
+        for config in ["default", "ss03"] { ams_sweep.set_mode("${stand.tables}/windows-$config.tsv.gz.head", 0o644) catch { std.os.Errno { .. } => assert false } }
+        // What is told of the checked tables refuses the build, on both of its ways.
+        for force in [false, true] {
+            stand.serve("stamp-1", "")?
+            let _ = stand.green("stamp-1")?
+            stand.serve("stamp-2", STAND_MOVED)?
+            let counted: Vec<u64> = []
+            let ended = stand.ran(stand.request_text("stamp-2", force)?, true) { move checked =>
+                for table in checked.tables { counted.push(table.rules) }
+                if checked.kernel.is_some() == force && !checked.lines.is_empty() { counted.push(9) }
+                .Err(run_failure("the gates are red"))
+            }?
+            assert failure_of(ended) == "the gates are red" && counted == [1, 1, 9] && stand.stamp("default")? == "stamp-1" && stand.stamp("ss03")? == "stamp-1"
+        }
+        // A head file that cannot be staged for one of the heads that are stamped again refuses them all.
+        stand.serve("stamp-1", "")?
+        for config in ["ss03", "default"] {
+            let _ = stand.green("stamp-1")?
+            let staging = "${stand.tables}/windows-$config.head.json.gz.tmp"
+            std.sys.Fs.create_dir(staging)?
+            put_text("${stand.root}/pid", "none")?
+            assert failure_of(stand.ran(text, false) { move _ => .Ok(()) }?).contains(staging) && std.sys.Fs.read_text("${stand.root}/pid")? == "none" && stand.stamp("default")? == "stamp-1" && stand.stamp("ss03")? == "stamp-1"
+            std.sys.Fs.rename(staging, "${stand.root}/$config.staging")?
+        }
+    }
+}
+
+test "a part that is replaced after it is checked is not committed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        // A part the build reuses and one it adds to, each by a file of as many bytes.
+        for force in [false, true] {
+            stand.serve("stamp-1", "")?
+            let _ = stand.green("stamp-1")?
+            stand.serve("stamp-2", STAND_MOVED)?
+            let base = "${stand.tables}/windows-default.tsv.gz.0.base"
+            let kept = std.sys.Fs.read(base)?
+            let ended = stand.ran(stand.request_text("stamp-2", force)?, true) { move _ =>
+                let _ = try std.sys.Fs.rename(base, "${stand.root}/aside")
+                let _ = try std.sys.Fs.write_atomic(base, kept)
+                .Ok(())
+            }?
+            assert failure_of(ended) == "windows-default.tsv.gz.0.base is not the file this pass wrote or was planned over"
+            assert stand.stamp("default")? == "stamp-1" && stand.stamp("ss03")? == "stamp-1" && !stand.has("tables/$REUSE_FILENAME")
+        }
+    }
+}
+
+test "a build with no stamp keeps no windows" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        stand.serve(UNSTAMPED, "")?
+        let text = stand.request_text("stamp-1", false)?
+        let bare = "${text[..text.find("\"reuse\"")?]}\"reuse\":null"
+        bare.push("}")
+        let ended = stand.ran(bare.replace("\"inputs\":\"stamp-1\"", "\"inputs\":null"), false) { move _ => .Ok(()) }?
+        let failed = failure_of(ended)
+        assert failed == "no failure"
+        let .Ok(built) = move ended else { assert false }
+        assert built.pending.is_none() && built.why.is_none() && built.configs.len() == 2 && built.configs[1].route.is_none() && built.configs[1].digest == ams_kernel.sha256_hex(std.bytes.of_str("ss03"))
+        assert built.lines.len() == 2 && built.lines[1].contains(" structure=${"5".repeat(64)} code=c0de width=2 runes=7 ") && !stand.has("tables/windows-ss03.tsv.gz.head")
+    }
+}
+
+test "a failure once a head is in place says that it is" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let _ = stand.green("stamp-1")?
+        stand.serve("stamp-2", STAND_MOVED)?
+        let request = stand.request("stamp-2", true)?
+        let run = TableRun { spec: std.sys.Fs.read(request.spec)?, request, counts: OutputCounts.none(), cycle: .None, lines: RunLines { timings: false, limit: 10_000_000_000 }, decides: true }
+        let watch = RunWatch.new()
+        defer watch.release()
+        // A directory under a part's name, which no head lists and which cannot be deleted as a file.
+        let stray = "${stand.tables}/windows-ss03.tsv.gz.7.base"
+        let told = failure_of(try build_telling(run, watch, false, { move _ => .Ok(()) }, { _, _ => { let _ = try std.sys.Fs.create_dir(stray) } }))
+        assert told.starts_with("ss03's new windows head is in place, and then: ") && told.contains("windows-ss03.tsv.gz.7.base")
+        assert stand.stamp("default")? == "stamp-2" && stand.stamp("ss03")? == "stamp-2"
+        // The configurations after the one that fails so are given up, on both ways of a build.
+        std.sys.Fs.rename(stray, "${stand.root}/stray")?
+        for force in [true, false] {
+            let _ = stand.green("stamp-2")?
+            let before = stand.names()?
+            stand.serve("stamp-3", STAND_MOVED)?
+            let first = "${stand.tables}/windows-default.tsv.gz.7.base"
+            let ended = stand.ran(stand.request_text("stamp-3", force)?, true) { move _ =>
+                let _ = try std.sys.Fs.create_dir(first)
+                .Ok(())
+            }?
+            assert failure_of(ended).starts_with("default's new windows head is in place, and then: $first: ")
+            assert stand.stamp("default")? == "stamp-3" && stand.stamp("ss03")? == "stamp-2"
+            std.sys.Fs.rename(first, "${stand.root}/stray.$force")?
+            for name in stand.names()? { assert before.contains(name) || name.starts_with("windows-default.tsv.gz.0.") }
+            stand.serve("stamp-2", STAND_MOVED)?
+        }
+    }
+}
+
+test "the record is deleted before the tables that no build keeps" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let _ = stand.green("stamp-1")?
+        put_text("${stand.tables}/$REUSE_FILENAME.partial", "half")?
+        // A table of no configuration of the build's that cannot be deleted as a file, which ends the build there.
+        std.sys.Fs.create_dir("${stand.tables}/joins-ss99.tsv")?
+        let watch = RunWatch.new()
+        defer watch.release()
+        assert failure_of(stand.run("stamp-2", false, watch, 0)?).contains("joins-ss99.tsv")
+        assert !stand.has("tables/$REUSE_FILENAME") && !stand.has("tables/$REUSE_FILENAME.partial")
+    }
+}
+
+test "the kernel starts only as the binary that the key names" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        std.sys.Fs.make_dir_all(stand.tables)?
+        let kernel = "${stand.root}/kernel.sh"
+        let own = ams_kernel.sha256_hex(std.sys.Fs.read(kernel)?)
+        let watch = RunWatch.new()
+        defer watch.release()
+        for named in ["0".repeat(64), own.clone()] {
+            let call = TablesCall {
+                kernel: kernel.clone(), relink_lock: "${stand.root}/relink.lock", binary: .Some(named.clone()), spec: std.bytes.of_str("a dump"), directory: stand.tables.clone(), configs: ["default", "ss03", ams_kernel.EVERY_SET], inputs: "stamp-1", threads: 1, scratch_beside_default: 7, modes: [],
+                limits: RunLimits { kernel: 20_000_000_000, relink: 20_000_000_000, grace: 20_000_000_000 }, withdrawn: [],
+            }
+            let ran = try run_tables_kernel(call, mut [], OutputCounts.none(), watch)
+            if named == own {
+                assert ran.is_ok() && stand.has("pid") && std.sys.Fs.read_text("${stand.root}/arguments")?.contains("\n--configs=default,ss03\n--every-set\n--inputs=stamp-1\n--threads=1\n") && std.sys.Fs.read_text("${stand.root}/arguments")?.contains("\n--scratch-beside-default=7\n--timings\n")
+            } else {
+                assert ran is .Err(.Failed { message }) && message == "$kernel hashes to $own, where the build's key names the binary $named: it was built again since the key was taken" && !stand.has("pid")
+            }
+        }
+    }
+}
+
+test "the relink lock is held from the look at the binary until the kernel is started" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        std.sys.Fs.make_dir_all(stand.tables)?
+        // The kernel stays, so that it is there for as long as the test looks.
+        stand.write("at.start", "exec sleep 30\n")?
+        let kernel = "${stand.root}/kernel.sh"
+        let own = ams_kernel.sha256_hex(std.sys.Fs.read(kernel)?)
+        let lock = "${stand.root}/relink.lock"
+        stand.write("relink.lock", "")?
+        let seen = false
+        // A build of the kernel that asks for the lock over and over may miss a hold of it on a busy machine.
+        for _ in 0..50 {
+            if seen { break }
+            let watch = RunWatch.new()
+            defer watch.release()
+            let call = TablesCall {
+                kernel: kernel.clone(), relink_lock: lock.clone(), binary: .Some(own.clone()), spec: std.bytes.of_str("a dump"), directory: stand.tables.clone(), configs: ["default"], inputs: "stamp-1", threads: 1, scratch_beside_default: 0, modes: [],
+                limits: RunLimits { kernel: 20_000_000_000, relink: 20_000_000_000, grace: 20_000_000_000 }, withdrawn: [],
+            }
+            scope {
+                let builder = fork { asks_for_lock(lock, watch) }
+                let ran = try run_tables_kernel(call, mut [], OutputCounts.none(), watch)
+                assert ran is .Err(.Stopped { signal: 15 })
+                let found = std.tasks.Task.join_ok(move builder)
+                assert found != .Some(false)
+                seen = found.is_some()
+            }
+        }
+        assert seen
+    }
+}
+
+/// Asks for the relink lock alone until the kernel is there, which it then stops, and answers whether it was there as the lock came free again: none where the lock was never seen held.
+priv fn asks_for_lock(lock: str, watch: RunWatch) -> Option<bool> needs { std.sys.Clock, ams_sweep.Posix } {
+    let fd = ams_sweep.open_file(lock, std.os.O_RDWR, 0) catch { std.os.Errno { .. } => { return .Some(false) } }
+    defer close_file(fd)
+    let held = false
+    let out: Option<bool> = .None
+    while out.is_none() {
+        let there = watch.has_child()
+        if (try ams_sweep.Posix.flock(fd, 6)).is_ok() {
+            let now = watch.has_child()
+            let _ = try ams_sweep.Posix.flock(fd, 8)
+            if held { out = .Some(now) } else if there { break }
+        } else { held = true }
+    }
+    while !watch.has_child() { std.sys.Clock.sleep(std.time.millis(1)) }
+    let _ = watch.stop(15)
+    out
+}
+
+/// What a build of moved rows tells of its failure, or that it left its kernel.
+priv fn TableStand.told(stand: TableStand) -> str needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError } {
+    let watch = RunWatch.new()
+    defer watch.release()
+    let told = failure_of(stand.run("stamp-2", true, watch, 0)?)
+    if watch.has_child() { "the kernel is left" } else { told }
+}
+
+/// Runs a build of moved rows with `script` at `point` of its kernel, and answers what is told. The heads of the build before must stand, with nothing beside them.
+priv fn TableStand.goes_wrong(stand: TableStand, point: str, script: str) -> str needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError } {
+    stand.write("at.$point", script)?
+    let told = stand.told()?
+    std.sys.Fs.remove("${stand.root}/at.$point")?
+    let _ = try std.sys.Fs.remove("${stand.root}/answer.new")
+    stand.serve("stamp-2", STAND_MOVED)?
+    assert stand.stamp("default")? == "stamp-1" && stand.stamp("ss03")? == "stamp-1"
+    for name in stand.names()? { assert !name.ends_with(".head.json.gz") && !name.ends_with(".tmp") && !name.ends_with(".delta") && name != REUSE_FILENAME }
+    told
+}
+
+test "a kernel that goes wrong leaves the previous heads and no head file" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let _ = stand.green("stamp-1")?
+        stand.serve("stamp-2", STAND_MOVED)?
+        for (point, script, said) in [
+            ("start", "echo oops >&2; exit 7\n", "the kernel exited 7 on build-tables: oops"),
+            ("start", "echo no such flag >&2; exit 2\n", "kernel does not support build-tables yet, or rejected the invocation as a usage error: no such flag ("),
+            ("answer", "echo it broke >&2; exit 1\n", "the kernel exited 1 on build-tables: it broke"),
+            // One that is killed in the middle of a payload is told by its own end.
+            ("payloads", "echo out of memory >&2; echo torn >\"$$(sed -n 's/^--windows=default=//p' \"$$here/arguments\")\"; kill -KILL $$$$\n", "the kernel exited -9 on build-tables: out of memory"),
+            ("answer", "echo a stray line >&2\n", "the kernel wrote 1 non-timing lines to stderr on a clean build-tables exit: a stray line"),
+            ("end", "exit 3\n", "the kernel exited 3 on build-tables:"),
+        ] { assert stand.goes_wrong(point, script)?.contains(said) }
+        assert wrote(stand.green("stamp-2")?) == ["segment - segment", "segment - segment"]
+    }
+}
+
+test "an answer that is not for the tables asked for, or not for the payloads that came, fails the build" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let _ = stand.green("stamp-1")?
+        stand.serve("stamp-2", STAND_MOVED)?
+        // An edit of the answer, whose first line is the default's.
+        for (edit, said) in [
+            ("2s/^/x/", "build-tables line 2 is not JSON"), ("1s/bytes\":[0-9]*/bytes\":1/", "bytes where the crate wrote 1"),
+        ] { assert stand.goes_wrong("answer", "sed -e '$edit' \"$$here/answer.new\" >\"$$here/turned\"; mv \"$$here/turned\" \"$$here/answer.new\"\n")?.contains(said) }
+        for (point, script, said) in [
+            ("answer", ": >\"$$here/answer.new\"\n", "build-tables answered for [] where"),
+            ("answer", "sort -r \"$$here/answer.new\" >\"$$here/turned\"; mv \"$$here/turned\" \"$$here/answer.new\"\n", "build-tables answered for [\"ss03\", \"default\"] where [\"default\", \"ss03\"] were asked for"),
+            ("answer", "sed '2s/:[0-9]*}/:7}/' \"$$here/answer.new\" >\"$$here/turned\"; mv \"$$here/turned\" \"$$here/answer.new\"\n", "ss03: the window payload's reader received "),
+        ] { assert stand.goes_wrong(point, script)?.contains(said) }
+    }
+}
+
+test "tables that are not what their payloads say leave the previous heads and no head file" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let _ = stand.green("stamp-1")?
+        stand.serve("stamp-2", STAND_MOVED)?
+        for (point, script, said) in [
+            // Both are refused, and the first in their order is told.
+            ("payloads", "for each in default ss03; do echo x >>\"$$here/$$each.settlement\"; done\n", "settlement-default.tsv: "),
+            ("payloads", "echo x >\"$$here/ss03.segment\"\n", "ss03's payload is not an ams-windows/3 head line"),
+            ("payloads", "tail -n 1 \"$$here/ss03.settlement\" >\"$$here/row\"; cat \"$$here/row\" >>\"$$here/ss03.settlement\"\n", "settlement-ss03.tsv: holds 2 rules where the payload's head line holds 1"),
+            ("payloads", "cp \"$$here/default.settlement\" \"$$here/ss03.settlement\"\n", "settlement-ss03.tsv: not ss03's settlement table"),
+            ("payloads", "cp \"$$here/default.joins\" \"$$here/ss03.joins\"\n", "joins-ss03.tsv: is default's, not ss03's"),
+        ] { assert stand.goes_wrong(point, script)?.contains(said) }
+    }
+}
+
+test "a payload of another table or stamp, and a table file that is gone or is a pipe, fail the build" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let _ = stand.green("stamp-1")?
+        stand.serve("stamp-2", STAND_MOVED)?
+        for (point, script, said) in [
+            ("payloads", "sed -e 's/\"config\":\"ss03\"/\"config\":\"ss04\"/' \"$$here/ss03.segment\" >\"$$here/x\"; mv \"$$here/x\" \"$$here/ss03.segment\"\n", "is ss04's, not ss03's"),
+            ("payloads", "sed -e 's/stamp-2/stamp-9/' \"$$here/ss03.segment\" >\"$$here/x\"; mv \"$$here/x\" \"$$here/ss03.segment\"\n", "is stamped \"stamp-9\" where"),
+            ("answer", "rm \"$$out/joins-ss03.tsv\"\n", "joins-ss03.tsv: No such file"),
+            // Pipes that nobody writes, which are not waited on.
+            ("end", "rm \"$$out/joins-ss03.tsv\"; mkfifo \"$$out/joins-ss03.tsv\"\n", "joins-ss03.tsv: not a regular file"), ("end", "rm \"$$out/settlement-ss03.tsv\"; mkfifo \"$$out/settlement-ss03.tsv\"\n", "settlement-ss03.tsv: not a regular file"),
+        ] { assert stand.goes_wrong(point, script)?.contains(said) }
+    }
+}
+
+test "a stop while the kernel runs kills it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        stand.write("at.payloads", "echo >\"$$here/reached\"\nexec sleep 60\n")?
+        let watch = RunWatch.new()
+        defer watch.release()
+        scope {
+            let stopper = fork {
+                while !stand.has("reached") && std.tasks.scope_cancelled() == false { std.sys.Clock.sleep(std.time.millis(5)) }
+                let _ = watch.stop(1)
+            }
+            defer std.tasks.Task.join_ok(move stopper)
+            assert failure_of(stand.run("stamp-1", false, watch, 0)?) == "stopped 1" && !watch.has_child()
+        }
+        let pid = std.num.parse_i64(std.sys.Fs.read_text("${stand.root}/pid")?.trim())?
+        assert ams_sweep.has_exited(pid.to_i32()) ?? true
+    }
+}
+
+test "a record is settled only over what the build left" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let watch = RunWatch.new()
+        defer watch.release()
+        let built = stand.run("stamp-1", false, watch, 0)?
+        let .Ok(BuiltTables { pending, .. }) = move built else { assert false }
+        let joins = "${stand.tables}/joins-ss03.tsv"
+        let kept = std.sys.Fs.read_text(joins)?
+        put_text(joins, "$kept\n")?
+        assert stand.settled(pending)? == not_the_builds("joins-ss03.tsv holds other bytes") && !stand.has("tables/$REUSE_FILENAME")
+        std.sys.Fs.remove(joins)?
+        assert stand.settled(pending)? == not_the_builds("joins-ss03.tsv is gone")
+        put_text(joins, kept)?
+        put_text("${stand.tables}/windows-ss03.tsv.gz.9.base", "x")?
+        assert stand.settled(pending)? == not_the_builds("windows-ss03.tsv.gz.9.base is new")
+        std.sys.Fs.remove("${stand.tables}/windows-ss03.tsv.gz.9.base")?
+        assert stand.settled(pending)? == "" && stand.has("tables/$REUSE_FILENAME")
+    }
+}
+
+test "a file that is two is refused before anything is written" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        assert owned(stand.tables, [stand.held("spec.json")]) == ""
+        assert owned(stand.tables, [stand.held("Tables/Joins-ss03.tsv")]).ends_with("a name the table build writes in that directory")
+        std.sys.Fs.symlink("nowhere", "${stand.root}/dangling")?
+        assert owned(stand.tables, [stand.held("dangling")]) == "spec names ${stand.root}/dangling, a link to nothing"
+        std.sys.Fs.make_dir_all(stand.tables)?
+        std.sys.Fs.symlink("${stand.root}/spec.json", "${stand.tables}/joins-ss03.tsv")?
+        // A directory's path is told to be there as `realpath` tells it, which on macOS takes a file's path with a slash after it.
+        let spelled = owned("${stand.root}/spec.json/", [])
+        assert spelled == (if std.os.linux() { "" } else { "in the tables: ${stand.root}/spec.json/: Not a directory (os error 20)" }) && owned("${stand.root}/spec.json/x", []) == "" && owned("${stand.root}/gone/", []) == ""
+        assert owned(stand.tables, []) == "in the tables: ${stand.tables}/joins-ss03.tsv is not a regular file, where the table build writes or deletes a file of its own"
+    }
+}
+
+/// A file of the stand-in's directory, as one the run reads.
+priv fn TableStand.held(stand: TableStand, name: str) -> HeldFile needs { std.sys.Fs } { HeldFile { what: "spec", path: "${stand.root}/$name", found: stat_there("${stand.root}/$name"), written: false } }
+
+/// How a run's files are refused, or nothing.
+priv fn owned(directory: str, held: [HeldFile]) -> str needs { std.sys.Fs, KernelPosix } {
+    let checked = try own_files(directory, held)
+    if checked is .Err(refusal) { "${if refusal.in_tables { "in the tables: " } else { "" }}${refusal.message}" } else { "" }
+}
+
+/// How a run whose standard output is the descriptor `stdout` is refused, or nothing.
+priv fn owned_beside(directory: str, held: [HeldFile], stdout: i32) -> str needs { std.sys.Fs, KernelPosix } {
+    let checked = try own_files_beside(directory, held, [(stdout, "stdout")])
+    if checked is .Err(refusal) { "${if refusal.in_tables { "in the tables: " } else { "" }}${refusal.message}" } else { "" }
+}
+
+test "a file that the run holds is no name the build writes and no file twice" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let root = stand.root
+        let written = "a name the table build writes in that directory"
+        // Another directory's file may have any name, whether or not the tables' directory is there.
+        stand.write("joins-ss03.tsv", "")?
+        assert owned(stand.tables, [stand.held("joins-ss03.tsv")]) == ""
+        std.sys.Fs.make_dir_all(stand.tables)?
+        assert owned(stand.tables, [stand.held("joins-ss03.tsv")]) == ""
+        for name in ["joins-ss03.tsv", REUSE_FILENAME, "$REUSE_FILENAME.partial"] { assert owned(stand.tables, [stand.held("tables/$name")]) == "spec names ${stand.tables}/$name, $written" }
+        assert owned(stand.tables, [stand.held("tables/spec.json")]) == "" && owned(".", [HeldFile { what: "spec", path: "joins-ss03.tsv", found: .None, written: false }]) == "spec names joins-ss03.tsv, $written"
+        stand.write("tables/joins-ss03.tsv", "a table")?
+        std.sys.Fs.symlink("tables/joins-ss03.tsv", "$root/link")?
+        assert owned(stand.tables, [stand.held("link")]) == "spec names $root/link, $written"
+        // The same file twice, which only a file that the run writes may not be, and a device any number of times.
+        assert owned(stand.tables, [stand.held("spec.json"), stand.held("spec.json")]) == "" && owned(stand.tables, [stand.held("spec.json"), written_file("$root/joins-ss03.tsv")]) == ""
+        assert owned(stand.tables, [stand.held("spec.json"), written_file("$root/spec.json")]) == "lock ($root/spec.json) and spec ($root/spec.json) are one file"
+        assert owned(stand.tables, [written_file("/dev/null"), written_file("/dev/null")]) == ""
+        // What stands beside the tables under other names, or under a staging name, is no table.
+        for name in ["notes", "joins-ss03.tsv.partial", "windows-ss03.head.json.gz.tmp"] { std.sys.Fs.create_dir("${stand.tables}/$name")? }
+        assert owned(stand.tables, [stand.held("spec.json")]) == ""
+        // The run's own output.
+        let out = create_new_file("$root/out") catch { std.os.Errno { .. } => assert false }
+        defer close_file(out)
+        assert owned_beside(stand.tables, [stand.held("spec.json"), stand.held("joins-ss03.tsv")], out) == "" && owned_beside(stand.tables, [stand.held("spec.json"), written_file("$root/out")], out) == "the run's own stdout and lock ($root/out) are one file"
+        second_name("$root/out", "${stand.tables}/settlement-ss04.tsv")?
+        assert owned_beside(stand.tables, [stand.held("spec.json")], out) == "${stand.tables}/settlement-ss04.tsv and the run's own stdout are one file"
+        // One file as a table and as the spec, and as two tables, which a settle answers over; the first refusal in the order of the names is told.
+        second_name("$root/spec.json", "${stand.tables}/joins-ss05.tsv")?
+        assert owned(stand.tables, [stand.held("spec.json")]) == "${stand.tables}/joins-ss05.tsv and spec ($root/spec.json) are one file" && owned(stand.tables, []) == ""
+        second_name("${stand.tables}/joins-ss03.tsv", "${stand.tables}/settlement-ss03.tsv")?
+        second_name("${stand.tables}/joins-ss03.tsv", "${stand.tables}/windows-ss03.tsv.gz.0.base")?
+        assert owned(stand.tables, []) == "in the tables: ${stand.tables}/settlement-ss03.tsv and the table file joins-ss03.tsv are one file"
+        std.sys.Fs.symlink("nowhere", "${stand.tables}/joins-default.tsv")?
+        assert owned(stand.tables, []) == "in the tables: ${stand.tables}/joins-default.tsv is not a regular file, where the table build writes or deletes a file of its own"
+    }
+}
+
+/// Gives a file a second name.
+priv fn second_name(from: str, to: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    let command = std.sys.command("/bin/ln")
+    command.args = [from.clone(), to.clone()]
+    let made = std.sys.run_bytes(command, 0)?
+    assert made.stderr.is_empty()
+}
+
+/// Makes a pipe that has a name, which nothing writes.
+priv fn made_pipe(path: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    let command = std.sys.command("/usr/bin/mkfifo")
+    command.args = [path.clone()]
+    let made = std.sys.run_bytes(command, 0)?
+    assert made.stderr.is_empty()
+}
+
+/// A file that the run writes.
+priv fn written_file(path: str) -> HeldFile needs { std.sys.Fs } { HeldFile { what: "lock", path: path.clone(), found: stat_there(path), written: true } }
+
+/// What a command line plans, or how it is refused.
+priv fn planned(rest: [str]) -> str {
+    let plan = try plan_tables(rest)
+    match plan {
+        .Ok(made) => "${if made.settles { "settle" } else { "build" }} ${made.request} ${made.timings}",
+        .Err(usage) => (usage.line ?? "usage").clone(),
+    }
+}
+
+test "the commands hold a request to the files it names" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let watch = RunWatch.new()
+        defer watch.release()
+        let path = "${stand.root}/request.json"
+        let text = stand.request_text("stamp-1", false)?
+        // The lock is a name of the tables' own, and then the run's own.
+        put_text(path, text.replace("/relink.lock\"", "/tables/joins-ss03.tsv\""))?
+        assert failure_of(try run_table_build(path, false, watch)) == "relink_lock names ${stand.tables}/joins-ss03.tsv, a name the table build writes in that directory" && !stand.has("tables")
+        put_text(path, text)?
+        assert (try run_table_build(path, false, watch)).is_ok() && stand.stamp("ss03")? == "stamp-1"
+        // A settle answers over what stands among the tables, and fails over a request that is one of them.
+        let settle = "{\"format\":\"ams-table-settle-request/1\",\"directory\":\"${stand.tables}\",\"lines\":${stand.lines()?},\"pending\":{\"format\":\"ams-table-reuse/1\",\"lines\":${stand.lines()?},\"digests\":{\"default\":\"${"0".repeat(64)}\",\"ss03\":\"${"0".repeat(64)}\"},\"files\":{}"
+        settle.push("}")
+        settle.push("}")
+        put_text(path, settle)?
+        std.sys.Fs.symlink("nowhere", "${stand.tables}/joins-ss10.tsv")?
+        assert (try run_settle(path, watch)).is_ok() && !stand.has("tables/$REUSE_FILENAME")
+        put_text("${stand.tables}/joins-ss11.tsv", settle)?
+        assert failure_of(try run_settle("${stand.tables}/joins-ss11.tsv", watch)) == "the request names ${stand.tables}/joins-ss11.tsv, a name the table build writes in that directory"
+    }
+}
+
+test "a command line names one request" {
+    assert planned(["r"]) == "build r false" && planned(["--timings", "r"]) == "build r true" && planned(["--settle", "r"]) == "settle r false"
+    assert planned([]) == "usage" && planned(["r", "s"]) == "usage" && planned(["--settle"]) == "usage" && planned(["--settle", "r", "--timings"]) == "usage"
+    assert planned(["r", "--help"]) == "unknown flag --help"
+}
+
+test "a settle writes no record over tables that are not the build's" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let .Some(record) = stand.green("stamp-1")?.pending else { assert false }
+        // The spec may move while the build runs, and nothing else of the key.
+        for (line, why) in [("spec", ""), ("driver", "the table build's code moved while it ran — table-reuse record not written")] {
+            let current: Vec<NamedText> = []
+            for held in record.lines { current.push(NamedText { name: held.name.clone(), value: if held.name == line { "other" } else { held.value.clone() } }) }
+            assert (settle_refusal(stand.tables, record, current) ?? "") == why
+        }
+        // Records that agree with the bytes on disk, and with no build that wrote them.
+        let digests: Vec<NamedText> = []
+        for held in record.digests { digests.push(NamedText { name: held.name.clone(), value: if held.name == "ss03" { "0".repeat(64) } else { held.value.clone() } }) }
+        assert settle_refusal(stand.tables, PendingRecord { lines: record.lines.clone(), digests, files: record.files.clone() }, record.lines) == .Some(not_the_builds("ss03's windows head records another table digest"))
+        for (name, text, why) in [
+            ("windows-ss03.tsv.gz.0.base", "other rows", not_the_builds("ss03's windows head lists a part the build did not leave")), ("windows-ss03.tsv.gz.head", "torn", "the table files did not read — table-reuse record not written: "),
+            ("joins-ss03.tsv", "", not_the_builds("${stand.tables}/joins-ss03.tsv is missing")),
+        ] {
+            let path = "${stand.tables}/$name"
+            let kept = std.sys.Fs.read(path)?
+            let files: Vec<NamedText> = []
+            for held in record.files { if held.name != name { files.push(held.clone()) } }
+            std.sys.Fs.remove(path)?
+            if text != "" {
+                put_text(path, text)?
+                files.push(NamedText { name: name.clone(), value: ams_kernel.sha256_hex(std.bytes.of_str(text)) })
+            }
+            assert (settle_refusal(stand.tables, PendingRecord { lines: record.lines.clone(), digests: record.digests.clone(), files }, record.lines) ?? "").starts_with(why)
+            std.sys.Fs.write_atomic(path, kept)?
+        }
+        assert settle_refusal(stand.tables, record, record.lines).is_none()
+    }
+}
+
+test "a settle that is stopped as its record is written leaves no record and no file" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let .Some(record) = stand.green("stamp-1")?.pending else { assert false }
+        let target = "${stand.tables}/$REUSE_FILENAME"
+        std.sys.Fs.remove(target)?
+        // A line that takes long to write, so that the stop comes while the staging file is there.
+        let lines: Vec<NamedText> = []
+        for line in record.lines { lines.push(NamedText { name: line.name.clone(), value: if line.name == "modes" { "x".repeat(1 << 25) } else { line.value.clone() } }) }
+        let request = SettleTables { directory: stand.tables.clone(), lines: lines.clone(), pending: PendingRecord { lines, digests: record.digests, files: record.files } }
+        let stopped = false
+        // On a busy machine a stop may come once the record is in place, which is too late.
+        for _ in 0..20 {
+            if stopped { break }
+            let watch = RunWatch.new()
+            defer watch.release()
+            scope {
+                let stopper = fork {
+                    while !stand.has("tables/$REUSE_FILENAME.partial") && !stand.has("tables/$REUSE_FILENAME") {}
+                    let _ = watch.stop(15)
+                }
+                let settled = try settle_tables(request, watch)
+                std.tasks.Task.join_ok(move stopper)
+                match settled {
+                    .Ok(why) => {
+                        assert why.is_none()
+                        std.sys.Fs.remove(target)?
+                    },
+                    .Err(failure) => {
+                        assert failure is .Stopped { signal: 15 }
+                        stopped = true
+                    },
+                }
+                assert !stand.has("tables/$REUSE_FILENAME.partial") && !stand.has("tables/$REUSE_FILENAME")
+            }
+        }
+        assert stopped
+    }
+}
+
+test "a file that moved is told, the ones that were there first, but for the heads" {
+    let before = [named_file("joins-ss03.tsv", "1"), named_file("windows-ss03.tsv.gz.0.base", "2"), named_file("windows-ss03.tsv.gz.head", "3"), named_file("windows-ss03.head.json.gz", "4")]
+    let heads = [named_file("windows-ss03.tsv.gz.head", "5"), named_file("windows-ss03.head.json.gz", "6")]
+    let same: Vec<NamedText> = [before[0].clone(), before[1].clone(), heads[0].clone(), heads[1].clone()]
+    assert moved_file(before, same).is_none()
+    assert moved_file(before, [before[0].clone()]) == .Some("windows-ss03.tsv.gz.0.base") && moved_file(before, [before[0].clone(), named_file("windows-ss03.tsv.gz.0.base", "3")]) == .Some("windows-ss03.tsv.gz.0.base")
+    let more = same.clone()
+    more.push(named_file("windows-ss07.tsv.gz.0.base", "7"))
+    more.push(named_file("windows-ss05.tsv.gz.0.base", "7"))
+    more.push(named_file("windows-ss04.tsv.gz.head", "7"))
+    assert moved_file(before, more) == .Some("windows-ss05.tsv.gz.0.base")
+}
+
+priv fn named_file(name: str, value: str) -> NamedText { NamedText { name: name.clone(), value: value.clone() } }
+
+test "a table file is known by its name" {
+    for name in ["settlement-ss03.tsv", "joins-ss03.tsv", "windows-ss03.tsv.gz.head", "windows-ss03.head.json.gz", "windows-ss03.tsv.gz.12.base", "windows-ss03.tsv.gz.1.2.delta", "joins-ss03.tsv.partial", "windows-ss03.head.json.gz.tmp", "windows-ss03.tsv.gz.head.partial"] { assert table_file_config(name) == .Some("ss03") }
+    assert table_file_config("joins-ss03+ss05.tsv") == .Some("ss03+ss05") && table_file_config("settlement-ss03.tsv.partial") == .Some("ss03") && table_file_config("windows-ss03.tsv.gz.0.12.delta.partial") == .Some("ss03") && table_file_config("joins-every-set.tsv.partial") == .Some(ams_kernel.EVERY_SET)
+    for name in ["settlement-.tsv", "settlement-.tsv.partial", "kern.tsv"] { assert table_file_config(name) == .None }
+    for name in ["joins.tsv", "joins-.tsv", "notes.txt", "windows-ss03.tsv.gz.x.base", REUSE_FILENAME] { assert table_file_config(name) == .None }
+    for name in ["windows-.tsv.gz.head", "windows-.head.json.gz", "windows-ss03.tsv.gz.0.delta", "windows-ss03.tsv.gz.0.1.2.delta", "windows-ss03.tsv.gz", "settlement-ss03.partial", "answers-ss03.tsv.gz.head"] { assert table_file_config(name) == .None }
+}
+
+test "a build deletes the tables of the configurations that it does not keep" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        for name in ["joins-ss03.tsv", "settlement-DEFAULT.tsv", "joins-ss04.tsv", "windows-ss04.tsv.gz.0.base", "windows-ss04.head.json.gz.tmp", "windows-ss05.tsv.gz.1.1.delta.partial", "notes.txt", REUSE_FILENAME] { put_text("$root/$name", "")? }
+        std.sys.Fs.create_dir("$root/windows-ss03.tsv.gz.0.base")?
+        let stale: Vec<str> = []
+        for path in stale_table_files(root, ["default", "ss03"])? { stale.push(ams_sweep.path_name(path) ?? "") }
+        stale.sort()
+        assert stale == ["joins-ss04.tsv", "windows-ss04.head.json.gz.tmp", "windows-ss04.tsv.gz.0.base", "windows-ss05.tsv.gz.1.1.delta.partial"]
+        // A directory is no table file on disk, and a head that cannot be read is no head that is not there.
+        assert reuse_files(root, ["ss03"])? == ["joins-ss03.tsv"]
+        let head = "$root/windows-ss03.tsv.gz.head"
+        put_text(head, "")?
+        assert reuse_files(root, ["ss03"])? == ["joins-ss03.tsv", "windows-ss03.tsv.gz.head"]
+        ams_sweep.set_mode(head, 0) catch { std.os.Errno { .. } => assert false }
+        assert (try reuse_files(root, ["ss03"])) is .Err(error) && error.message.contains("Permission denied")
+    }
+}
+
+test "a stray file of another case costs the live configuration nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let _ = stand.green("stamp-1")?
+        let before = stand.names()?
+        for name in ["windows-Default.tsv.gz.99.base", "joins-ss99.tsv"] { put_text("${stand.tables}/$name", "stray")? }
+        assert stand.green("stamp-2")?.reused && !stand.has("tables/joins-ss99.tsv") && stand.has("tables/windows-Default.tsv.gz.99.base")
+        for name in before { assert stand.has("tables/$name") }
+    }
+}
+
+test "a kernel starts once no build of it holds the lock, and not after a stop" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let lock = "${stand.root}/relink.lock"
+        stand.write("kernel.sh", "#!/bin/sh\n: >\"$${0%/*}/ran\"\n")?
+        let watch = RunWatch.new()
+        defer watch.release()
+        // What a build of the kernel holds while it writes the binary.
+        let held = create_new_file(lock) catch { std.os.Errno { .. } => assert false }
+        ams_sweep.Posix.flock(held, 2)?
+        assert kernel_question(watch, "${stand.root}/kernel.sh", lock) == "a build of the kernel has held $lock for 0.05 seconds" && !stand.has("ran")
+        close_file(held)
+        assert kernel_question(watch, "${stand.root}/kernel.sh", lock) == "" && stand.has("ran")
+        std.sys.Fs.remove("${stand.root}/ran")?
+        assert kernel_question(watch, "${stand.root}/kernel.sh", stand.root) == "${stand.root}: not a regular file" && !stand.has("ran")
+        let gone = "${stand.root}/gone"
+        assert kernel_question(watch, gone, lock).starts_with("no kernel binary at $gone ") && failure_of(try check_kernel_binary(gone, "0")).starts_with("no kernel binary at $gone ")
+        ams_sweep.set_mode("${stand.root}/kernel.sh", 0o644) catch { std.os.Errno { .. } => assert false }
+        assert kernel_question(watch, "${stand.root}/kernel.sh", lock) == "${stand.root}/kernel.sh: Permission denied (os error 13)"
+        ams_sweep.set_mode("${stand.root}/kernel.sh", 0o755) catch { std.os.Errno { .. } => assert false }
+        let _ = watch.stop(15)
+        assert kernel_question(watch, "${stand.root}/kernel.sh", lock) == "stopped" && !stand.has("ran")
+        // A run that is stopped while it waits for the lock waits no longer.
+        let again = create_new_file("$lock.other") catch { std.os.Errno { .. } => assert false }
+        ams_sweep.Posix.flock(again, 2)?
+        assert kernel_question(watch, "${stand.root}/kernel.sh", "$lock.other") == "stopped"
+        close_file(again)
+    }
+}
+
+test "a kernel that leaves its pipes to another process is not waited for past the grace" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let watch = RunWatch.new()
+        defer watch.release()
+        let held = "the kernel exited and something still holds its pipes open after 0.3 seconds"
+        for (script, finds, said) in [
+            ("sleep 4 &", false, "$held"), ("sleep 4 2>/dev/null &", false, "$held"), ("echo no >&2; sleep 4 >/dev/null & exit 3", true, "the kernel exited 3 on replay-strings:  (and $held)"), ("sleep 4 >/dev/null 2>&1 &", false, ""), ("exec >&- 2>&-; exec sleep 4", false, "the kernel closed its output and did not exit within 0.3 seconds on replay-strings (${stand.root}/kernel.sh replay-strings)"), ("exec >&- 2>&-; sleep 0.1", false, ""),
+        ] {
+            stand.write("kernel.sh", "#!/bin/sh\n$script\n")?
+            // On a busy machine the exit after the pipes close may take longer than the short grace.
+            let limits = RunLimits { kernel: 20_000_000_000, relink: 20_000_000_000, grace: if said == "" { 20_000_000_000 } else { 300_000_000 } }
+            let asked = try ask_kernel(KernelQuestion { verb: "replay-strings", kernel: "${stand.root}/kernel.sh", relink_lock: "${stand.root}/relink.lock", limits, allocator: false, timings: false, finds }, [], .None, { _ => [] }, watch)
+            assert (if asked is .Err(.Failed { message }) { message.clone() } else { "" }) == said && !watch.has_child()
+        }
+    }
+}
+
+test "a kernel that is built again after the look for tables is not run" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        std.sys.Fs.make_dir_all(stand.tables)?
+        let request = stand.request("stamp-1", false)?
+        let run = TableRun { spec: std.sys.Fs.read(request.spec)?, request, counts: OutputCounts.none(), cycle: .None, lines: RunLines { timings: false, limit: 10_000_000_000 }, decides: true }
+        let watch = RunWatch.new()
+        defer watch.release()
+        let routes = plan_windows(run, watch)?
+        stand.write("kernel.sh", "#!/bin/sh\n: >\"$${0%/*}/ran\"\n")?
+        let said = failure_of(try run_miss(run, "stamp-1", mut routes, watch))
+        assert said.contains("where the build's key names the binary") && !stand.has("ran")
+    }
+}
+
+/// Asks the kernel for something with 50 ms for the lock. Answers what is told, empty for an answer.
+priv fn kernel_question(watch: RunWatch, kernel: str, relink_lock: str) -> str needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+    let limits = RunLimits { kernel: 20_000_000_000, relink: 50_000_000, grace: 20_000_000_000 }
+    let asked = try ask_kernel(KernelQuestion { verb: "replay-emitted", kernel: kernel.clone(), relink_lock: relink_lock.clone(), limits, allocator: false, timings: false, finds: false }, [], .None, { _ => [] }, watch)
+    match asked {
+        .Ok(_) => "",
+        .Err(.Failed { message }) => message.clone(),
+        .Err(_) => "stopped",
+    }
+}
+
+test "the answer holds what the kernel took, the record and each configuration" {
+    let none = RunPeaks { resident: .None, footprint: .None }
+    let some = RunPeaks { resident: .Some(1_234_567_890), footprint: .Some(7) }
+    assert some.tokens() == "rss_gb=1.23 footprint_gb=0.00" && none.tokens() == ""
+    let first = BuiltConfig { config: "default", digest: "d", route: .Some("base"), reason: .Some("first"), wrote: .Some("base"), windows_bytes: .Some(306) }
+    let second = BuiltConfig { config: "ss03", digest: "e", route: .None, reason: .None, wrote: .None, windows_bytes: .None }
+    let built = BuiltTables { reused: false, why: .Some("a reason"), configs: [first, second], lines: ["[t] a line"], kernel: .Some(some), pending: .Some(PendingRecord { lines: [], digests: [], files: [] }) }
+    let text = built.answer(none)
+    let configs = "[{\"config\":\"default\",\"digest\":\"d\",\"route\":\"base\",\"reason\":\"first\",\"wrote\":\"base\",\"windows_bytes\":306},{\"config\":\"ss03\",\"digest\":\"e\",\"route\":null,\"reason\":null,\"wrote\":null,\"windows_bytes\":null}]"
+    assert text.starts_with("{\"format\":\"ams-table-build/1\",\"reused\":false,\"why\":\"a reason\",\"configs\":$configs,\"lines\":[\"[t] a line\"],\"kernel\":{\"resident\":1234567890,\"footprint\":7},\"driver\":{\"resident\":null,\"footprint\":null},\"pending\":{\"format\":\"ams-table-reuse/1\"")
+    let bare = BuiltTables { reused: true, why: .None, configs: [], lines: [], kernel: .None, pending: .None }
+    assert bare.answer(none).ends_with("\"kernel\":null,\"driver\":{\"resident\":null,\"footprint\":null},\"pending\":null}")
+}
+
+test "an input that a kernel does not read fails the question at once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let watch = RunWatch.new()
+        defer watch.release()
+        let limits = RunLimits { kernel: 20_000_000_000, relink: 20_000_000_000, grace: 20_000_000_000 }
+        let began = std.sys.Clock.now()
+        // More than a pipe holds.
+        let stdin = LabeledInput { label: "the rows", input: .Bytes { bytes: std.bytes.of_str("x".repeat(1 << 20)) } }
+        let asked = try ask_kernel(KernelQuestion { verb: "replay-emitted", kernel: "/usr/bin/true", relink_lock: "${stand.root}/relink.lock", limits, allocator: false, timings: false, finds: false }, [], .Some(move stdin), { _ => [] }, watch)
+        assert asked is .Err(.Failed { message }) && message == "the kernel exited 0 on replay-emitted without reading all of the rows"
+        assert std.sys.Clock.now() - began < 10_000_000_000
+    }
+}
+
+test "a kernel's answer is one that the question can have" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stand = TableStand.new(dir.path())?
+        let watch = RunWatch.new()
+        defer watch.release()
+        let limits = RunLimits { kernel: 20_000_000_000, relink: 20_000_000_000, grace: 20_000_000_000 }
+        for (script, finds, said) in [
+            ("echo a window >&2; exit 3", true, "a finding: a window"), ("echo a window >&2; exit 3", false, "the kernel exited 3 on replay-strings: a window"), ("exit 4", true, "the kernel exited 4 on replay-strings: "), ("kill -9 $$$$", true, "the kernel exited -9 on replay-strings: "),
+            ("echo no such verb >&2; exit 2", true, "kernel does not support replay-strings yet, or rejected the invocation as a usage error: no such verb (${stand.root}/kernel.sh replay-strings "), ("echo here >&2; exec sleep 30", true, "the kernel gave no answer within 1 seconds on replay-strings ("),
+        ] {
+            stand.write("kernel.sh", "#!/bin/sh\n$script\n")?
+            let brief = RunLimits { kernel: if script.contains("sleep") { 1_000_000_000 } else { limits.kernel }, relink: limits.relink, grace: limits.grace }
+            let asked = try ask_kernel(KernelQuestion { verb: "replay-strings", kernel: "${stand.root}/kernel.sh", relink_lock: "${stand.root}/relink.lock", limits: brief, allocator: false, timings: true, finds }, [], .None, { _ => ["a", "b"] }, watch)
+            let told = match asked {
+                .Ok(answer) => "a finding: ${answer.finding ?? "none"}",
+                .Err(failure) => if failure is .Failed { message } { message.clone() } else { "stopped" },
+            }
+            assert told.starts_with(said)
+            assert (!script.contains("sleep") || told.ends_with("(the kernel wrote: here)"))
+        }
+        for (script, timings, said) in [
+            ("echo fine", false, ""), ("echo stray >&2", false, "the kernel wrote to stderr on a clean ligature-outgoing exit: stray"), ("printf '\\377\\n'", false, "the kernel wrote non-UTF-8 ligature-outgoing output: "), ("echo stray >&2", true, "the kernel wrote 1 non-timing lines to stderr"),
+            ("echo '[t] a 0.0s' >&2", true, ""),
+        ] {
+            stand.write("kernel.sh", "#!/bin/sh\n$script\n")?
+            let asked = try ask_kernel(KernelQuestion { verb: "ligature-outgoing", kernel: "${stand.root}/kernel.sh", relink_lock: "${stand.root}/relink.lock", limits, allocator: false, timings, finds: false }, [], .None, { _ => [] }, watch)
+            match asked {
+                .Ok(answer) => { assert said == "" && answer.finding.is_none() },
+                .Err(failure) => {
+                    let told = if failure is .Failed { message } { message.clone() } else { "" }
+                    assert said != "" && told.starts_with(said)
+                },
+            }
+        }
+    }
+}
+
+test "the kernel's answer over the tables is one line for each of them" {
+    let sha = "0".repeat(64)
+    let good = "{\"config\":\"default\",\"digest\":\"$sha\",\"windows_bytes\":7}\n"
+    let read = parse_table_answers(std.bytes.of_str("$good${good.replace("default", "ss03")}"), ["default", "ss03"])?
+    assert read.len() == 2 && read[1].digest == sha && read[1].windows_bytes == 7
+    for (from, to, said) in [
+        ("$sha", "0", "answers default with the digest"), (":7", ":0", "and 0 payload bytes"), (":7", ":-7", "is not a {"), (":7", ":7,\"more\":1", "is not a {"), ("windows_bytes", "windows", "is not a {"), ("\"default\"", "7", "is not a {"), ("\"$sha\"", "7", "is not a {"),
+        ("default", "ss03", "answered for [\"ss03\"] where [\"default\"]"), ("$good", "$good$good", "answered for [\"default\", \"default\"] where"), ("$good", "", "answered for [] where"), ("$good", "[1,2,3]\n", "is not a {"), ("$good", "x\n", "is not JSON"),
+        (":7", ":1e2", "is not a {"), (":7", ":7,\"config\":\"default\"", "line 1 is not JSON: an object holds \"config\" twice"),
+    ] {
+        let refused = try parse_table_answers(std.bytes.of_str(good.replace(from, to)), ["default"])
+        assert refused is .Err(error) && error.message.contains(said)
+    }
+}
+
+test "an answer's lines hold the fields that were asked for" {
+    assert json_lines("a verb", "{\"a\":1,\"b\":2}\n{\"b\":1,\"a\":2}\n", ["a", "b"])?.len() == 2 && json_lines("a verb", "", ["a"])?.is_empty()
+    for (text, said) in [
+        ("{\"a\":1,\"b\":2}", "a verb's last line has no end"), ("{\"a\":1,\"b\":2}\n[1,2]\n", "a verb line 2 is not a {a, b} answer"), ("{\"a\":1,\"c\":2}\n", "a verb line 1 is not a {a, b} answer"), ("{\"c\":1,\"b\":2}\n", "a verb line 1 is not a {a, b} answer"),
+        ("{\"a\":1}\n", "a verb line 1 is not a {a, b} answer"), ("{\"a\":1,\"b\":2,\"c\":3}\n", "a verb line 1 is not a {a, b} answer"), ("{\"a\":1,\"a\":2}\n", "a verb line 1 is not JSON: "),
+    ] {
+        let read = try json_lines("a verb", text, ["a", "b"])
+        assert read is .Err(error) && error.message.starts_with(said)
+    }
+}
+
+test "small inputs share one worker, and large ones get more" {
+    provide { std.sys.Host } {
+        assert shared_sizes([10, 20, 30]) == [3]
+        assert shared_sizes([2 * FEED_SHARE, 10, 20]) == [1, 1, 1]
+        assert shared_sizes([FEED_SHARE, 10, 20]) == [1, 2]
+    }
+}
+
+/// How many inputs each worker gets of inputs of these sizes.
+priv fn shared_sizes(sizes: [u64]) -> Vec<u64> needs { std.sys.Fs } {
+    let feeds: Vec<KernelFeed> = []
+    for size in sizes { feeds.push(KernelFeed { label: "bytes", input: .Bytes { bytes: Vec.zeroed_u8(size) }, sink: -1 }) }
+    let out: Vec<u64> = []
+    for share in share_feeds(move feeds) { out.push(share.len()) }
+    out
+}

@@ -1,0 +1,60 @@
+# settlement table, config emitted
+input	backtrack	lookahead1	lookahead2	lookahead3	lookahead4	outcome	joint	provenance
+qsDay	qsDay.sole.en-y0.ex-y0 qsDay.sole.ex-y0 qsDay.sole.ex-y0.locked qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	uni200C space periodcentered	-	-	-	qsDay.sole.en-y0	-	default#0
+qsDay	qsDay.sole.en-y0.ex-y0 qsDay.sole.ex-y0 qsDay.sole.ex-y0.locked qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	qsDay	-	-	-	qsDay.sole.en-y0.ex-y0	-	default#1
+qsDay	qsDay.sole.en-y0.ex-y0 qsDay.sole.ex-y0 qsDay.sole.ex-y0.locked qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	qsIt qsNo qsTea	-	-	-	qsDay.sole.en-y0.ex-y0	-	default#2
+qsDay	qsDay.sole.en-y0.ex-y0 qsDay.sole.ex-y0 qsDay.sole.ex-y0.locked qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	-	-	-	-	qsDay.sole.en-y0	-	default#3
+qsDay	-	uni200C space periodcentered	-	-	-	qsDay.sole	-	default#4
+qsDay	-	qsDay	-	-	-	qsDay.sole.ex-y0	-	default#5
+qsDay	-	qsIt qsNo qsTea	-	-	-	qsDay.sole.ex-y0	-	default#6
+qsDay	-	-	-	-	-	qsDay.sole	-	default#7
+qsDay.noentry	-	uni200C space periodcentered	-	-	-	qsDay.sole.locked	-	default#8
+qsDay.noentry	-	qsDay	-	-	-	qsDay.sole.ex-y0.locked	-	default#9
+qsDay.noentry	-	qsIt qsNo qsTea	-	-	-	qsDay.sole.ex-y0.locked	-	default#10
+qsDay.noentry	-	-	-	-	-	qsDay.sole.locked	-	default#11
+qsDay_qsUtter	-	uni200C space periodcentered	-	-	-	qsDay_qsUtter.full	-	default#12
+qsDay_qsUtter	-	-	-	-	-	qsDay_qsUtter.full	-	default#13
+qsDay_qsUtter.noentry	-	uni200C space periodcentered	-	-	-	qsDay_qsUtter.full	-	default#14
+qsDay_qsUtter.noentry	-	-	-	-	-	qsDay_qsUtter.full	-	default#15
+qsIt	qsDay.sole.en-y0.ex-y0 qsDay.sole.ex-y0 qsDay.sole.ex-y0.locked qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	uni200C space periodcentered	-	-	-	qsIt.sole.en-y0	-	default#16
+qsIt	qsDay.sole.en-y0.ex-y0 qsDay.sole.ex-y0 qsDay.sole.ex-y0.locked qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	qsDay	-	-	-	qsIt.sole.en-y0.ex-y0	-	default#17
+qsIt	qsDay.sole.en-y0.ex-y0 qsDay.sole.ex-y0 qsDay.sole.ex-y0.locked qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	qsIt qsNo qsTea qsUtter	-	-	-	qsIt.sole.en-y0.ex-y0	-	default#18
+qsIt	qsDay.sole.en-y0.ex-y0 qsDay.sole.ex-y0 qsDay.sole.ex-y0.locked qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	-	-	-	-	qsIt.sole.en-y0	-	default#19
+qsIt	-	uni200C space periodcentered	-	-	-	qsIt.sole	-	default#20
+qsIt	-	qsDay	-	-	-	qsIt.sole.ex-y0	-	default#21
+qsIt	-	qsIt qsNo qsTea qsUtter	-	-	-	qsIt.sole.ex-y0	-	default#22
+qsIt	-	-	-	-	-	qsIt.sole	-	default#23
+qsIt.noentry	-	uni200C space periodcentered	-	-	-	qsIt.sole.locked	-	default#24
+qsIt.noentry	-	qsDay	-	-	-	qsIt.sole.ex-y0.locked	-	default#25
+qsIt.noentry	-	qsIt qsNo qsTea qsUtter	-	-	-	qsIt.sole.ex-y0.locked	-	default#26
+qsIt.noentry	-	-	-	-	-	qsIt.sole.locked	-	default#27
+qsNo	qsDay.sole.en-y0.ex-y0 qsDay.sole.ex-y0 qsDay.sole.ex-y0.locked qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	uni200C space periodcentered	-	-	-	qsNo.loop.en-y0	-	default#28
+qsNo	qsDay.sole.en-y0.ex-y0 qsDay.sole.ex-y0 qsDay.sole.ex-y0.locked qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	qsDay	-	-	-	qsNo.loop.en-y0.ex-y0	-	default#29
+qsNo	qsDay.sole.en-y0.ex-y0 qsDay.sole.ex-y0 qsDay.sole.ex-y0.locked qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	qsIt qsNo qsTea qsUtter	-	-	-	qsNo.loop.en-y0.ex-y0	-	default#30
+qsNo	qsDay.sole.en-y0.ex-y0 qsDay.sole.ex-y0 qsDay.sole.ex-y0.locked qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	-	-	-	-	qsNo.loop.en-y0	-	default#31
+qsNo	-	uni200C space periodcentered	-	-	-	qsNo.loop	-	default#32
+qsNo	-	qsDay	-	-	-	qsNo.loop.ex-y0	-	default#33
+qsNo	-	qsIt qsNo qsTea qsUtter	-	-	-	qsNo.loop.ex-y0	-	default#34
+qsNo	-	-	-	-	-	qsNo.loop	-	default#35
+qsNo.noentry	-	uni200C space periodcentered	-	-	-	qsNo.loop.locked	-	default#36
+qsNo.noentry	-	qsDay	-	-	-	qsNo.loop.ex-y0.locked	-	default#37
+qsNo.noentry	-	qsIt qsNo qsTea qsUtter	-	-	-	qsNo.loop.ex-y0.locked	-	default#38
+qsNo.noentry	-	-	-	-	-	qsNo.loop.locked	-	default#39
+qsTea	qsDay.sole.en-y0.ex-y0 qsDay.sole.ex-y0 qsDay.sole.ex-y0.locked qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	uni200C space periodcentered	-	-	-	qsTea.full.en-y0	-	default#40
+qsTea	qsDay.sole.en-y0.ex-y0 qsDay.sole.ex-y0 qsDay.sole.ex-y0.locked qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	qsDay	-	-	-	qsTea.full.en-y0.ex-y0	-	default#41
+qsTea	qsDay.sole.en-y0.ex-y0 qsDay.sole.ex-y0 qsDay.sole.ex-y0.locked qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	qsIt qsNo qsTea qsUtter	-	-	-	qsTea.full.en-y0.ex-y0	-	default#42
+qsTea	qsDay.sole.en-y0.ex-y0 qsDay.sole.ex-y0 qsDay.sole.ex-y0.locked qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	-	-	-	-	qsTea.full.en-y0	-	default#43
+qsTea	-	uni200C space periodcentered	-	-	-	qsTea.full	-	default#44
+qsTea	-	qsDay	-	-	-	qsTea.full.ex-y0	-	default#45
+qsTea	-	qsIt qsNo qsTea qsUtter	-	-	-	qsTea.full.ex-y0	-	default#46
+qsTea	-	-	-	-	-	qsTea.full	-	default#47
+qsTea.noentry	-	uni200C space periodcentered	-	-	-	qsTea.full.locked	-	default#48
+qsTea.noentry	-	qsDay	-	-	-	qsTea.full.ex-y0.locked	-	default#49
+qsTea.noentry	-	qsIt qsNo qsTea qsUtter	-	-	-	qsTea.full.ex-y0.locked	-	default#50
+qsTea.noentry	-	-	-	-	-	qsTea.full.locked	-	default#51
+qsUtter	qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	uni200C space periodcentered	-	-	-	qsUtter.sole.en-y0	-	default#52
+qsUtter	qsIt.sole.en-y0.ex-y0 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsNo.loop.en-y0.ex-y0 qsNo.loop.ex-y0 qsNo.loop.ex-y0.locked qsTea.full.en-y0.ex-y0 qsTea.full.ex-y0 qsTea.full.ex-y0.locked	-	-	-	-	qsUtter.sole.en-y0	-	default#53
+qsUtter	-	uni200C space periodcentered	-	-	-	qsUtter.sole	-	default#54
+qsUtter	-	-	-	-	-	qsUtter.sole	-	default#55
+qsUtter.noentry	-	uni200C space periodcentered	-	-	-	qsUtter.sole.locked	-	default#56
+qsUtter.noentry	-	-	-	-	-	qsUtter.sole.locked	-	default#57

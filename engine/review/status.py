@@ -1,4 +1,4 @@
-"""The review corpus's readiness: whether the table-diff corpus may be adjudicated and accepted. `make verdict-ready` prints it with the review server's row added (`engine/tools/verdict_ready.py`), the review server's /status answers it, the accept refuses while its blocking rows fail, and a green artifact-cycle pass ends with its checklist. The sweep binary computes every row (`ams-sweep review-status`, whose module doc in `engine/sweep-rs/src/review_status.rs` specifies each row, the request and the answer); `compute_status` writes the request (`status_request`), runs the binary and returns the status dict it answers, whose shape the server's /status, the checklist and the accept's refusals read.
+"""The review corpus's readiness: whether the table-diff corpus may be adjudicated and accepted. `make verdict-ready` prints it with the review server's row added (`engine/tools/verdict_ready.py`), the review server's /status answers it, the accept refuses while its blocking rows fail, and a green artifact-cycle pass ends with its checklist. The sweep binary computes every row (`ams-sweep review-status`, whose source, `engine/sweep-blood/review_status.blood`, says at its head what it reads and answers); `compute_status` writes the request (`status_request`), runs the binary and returns the status dict it answers, whose shape the server's /status, the checklist and the accept's refusals read.
 
 The request carries the two inputs that are Python's or git's: the table-diff components the sources and the current snapshot give now (`table_diff_inputs`, which hashes the pipeline's Python through `engine/pipeline/fingerprint.py`), computed only when the manifest records a fingerprint to compare them with and null when the recompute raises, and what git says of the tracked pointer (`snapshot.git_facts`), asked only when the manifest's baseline names a digest.
 
@@ -23,7 +23,7 @@ from engine.tools import sweep_binary
 SNAPSHOT_HOME = Path("var") / "keep" / "review-snapshot"
 POINTER = Path("engine") / "review-snapshot.json"
 
-# The `format` values of `review_status.rs`'s request and answer.
+# The `format` values of `review_status.blood`'s request and answer.
 STATUS_REQUEST_FORMAT = "ams-review-status-request/1"
 STATUS_ANSWER_FORMAT = "ams-review-status/1"
 

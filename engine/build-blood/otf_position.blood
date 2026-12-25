@@ -1,0 +1,252 @@
+// The positioning subtables of GPOS that are not contextual, as `otf.blood` reads the others: single and pair adjustments, cursive attachments and mark attachments.
+namespace ams_build
+
+/// How many bytes a ValueRecord of a format takes. Bits the specification does not define take none.
+priv fn otf_value_size(format: u64) -> u64 {
+    let size: u64 = 0
+    for bit in 0..8 { size += ((format >> bit) & 1) * 2 }
+    size
+}
+
+/// Refuses a ValueRecord format with a device or variation-index field.
+priv fn otf_value_format(format: u64) -> u16 fails { BuildError } {
+    let bits = format & 0xFF
+    if (bits & 0xF0) != 0 {
+        let digits: str = ""
+        digits.push_hex_u64(bits, 4)
+        fail build_failure("a ValueRecord format 0x${std.text.ascii_upper_str(digits)}, which holds a device or variation-index field or a bit past the eight fields, none of which the font compile writes")
+    }
+    bits.to_u16()
+}
+
+/// The next field of a ValueRecord whose format has the field's bit, and 0 for one it leaves out.
+@inline
+priv fn otf_field(data: [u8], mut at: u64, format: u16, bit: u16) -> i16 {
+    if (format & bit) == 0 { return 0 }
+    at += 2
+    std.bytes.load_i16_be(data, at - 2)
+}
+
+/// The ValueRecord at a place that is known to hold it.
+priv fn otf_value(data: [u8], at: u64, format: u16) -> OtfValue {
+    if format == 0 { return OTF_NO_VALUE }
+    let place = at
+    let x_placement = otf_field(data, mut place, format, 1)
+    let y_placement = otf_field(data, mut place, format, 2)
+    let x_advance = otf_field(data, mut place, format, 4)
+    let y_advance = otf_field(data, mut place, format, 8)
+    OtfValue { held: true, x_placement, y_placement, x_advance, y_advance }
+}
+
+/// The anchor at an offset, or none for a NULL one.
+priv fn otf_anchor(data: [u8], span: ams_sweep.TableSpan, offset: u64) -> OtfAnchor fails { BuildError } {
+    if offset == 0 { return OTF_NO_ANCHOR }
+    let what = "an anchor"
+    let found = otf_split(span, offset, what)?
+    let format = otf_checked_format(data, found, 3, what)?
+    otf_fixed(found, 4 + 2 * format, what)?
+    if format == 3 && ams_sweep.be32(data, found.start + 6) != 0 { fail build_failure("an anchor of format 3 with a device or variation-index table, which the font compile does not write") }
+    OtfAnchor { held: true, x: std.bytes.load_i16_be(data, found.start + 2), y: std.bytes.load_i16_be(data, found.start + 4) }
+}
+
+/// Adds an anchor for each of `count` offsets, any of them NULL.
+priv fn OtfLayout.push_anchors(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, at: u64, count: u64) fails { BuildError } {
+    for item in 0..count { t.anchors.push(otf_anchor(data, span, ams_sweep.be16(data, at + 2 * item))?) }
+}
+
+/// Adds the marks of a mark array, one for each covered mark.
+priv fn OtfLayout.push_marks(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, offset: u64, covered: u64, classes: u64) -> OtfRun fails { BuildError } {
+    let what = "a mark array"
+    let array = otf_follow(span, offset, 2, what)?
+    let count = ams_sweep.be16(data, array.start)
+    otf_through(array, array.start + 2 + 4 * count, what)?
+    otf_paired(count, covered, "a mark array's records")?
+    let from = list_place(t.marks.len())
+    for item in 0..count {
+        let place = array.start + 2 + 4 * item
+        let class = ams_sweep.be16(data, place)
+        if class >= classes { fail build_failure("a mark record gives the class $class, past its attachment's $classes classes") }
+        let anchor = otf_anchor(data, array, ams_sweep.be16(data, place + 2))?
+        if !anchor.held { fail build_failure("a mark record has a NULL anchor offset") }
+        t.marks.push(OtfMark { class: class.to_u16(), anchor })
+    }
+    OtfRun { from, to: list_place(t.marks.len()) }
+}
+
+priv fn OtfLayout.read_marks(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, order: u64, kind: OtfKind) -> OtfSubtable fails { BuildError } {
+    let name = if kind == .MarkBasePos { "mark-to-base attachment" } else if kind == .MarkLigPos { "mark-to-ligature attachment" } else { "mark-to-mark attachment" }
+    let _ = otf_format(data, span, 1, name)?
+    otf_fixed(span, 12, "a $name")?
+    let start = span.start
+    let classes = ams_sweep.be16(data, start + 6)
+    let covered = otf_coverage(data, span, ams_sweep.be16(data, start + 2), order, mut t.pool)?
+    let out = otf_subtable(kind, 1, covered)
+    out.bases = otf_coverage(data, span, ams_sweep.be16(data, start + 4), order, mut t.pool)?
+    out.items = t.push_marks(data, span, ams_sweep.be16(data, start + 8), covered.len(), classes)?
+    out.classes = classes.to_u16()
+    let bases = ams_sweep.be16(data, start + 10)
+    if kind == .MarkLigPos {
+        let array = otf_follow(span, bases, 2, "a ligature array")?
+        let count = ams_sweep.be16(data, array.start)
+        otf_through(array, array.start + 2 + 2 * count, "a ligature array")?
+        otf_paired(count, out.bases.len(), "a ligature array's attachments")?
+        let kept = t.anchors.len()
+        for item in 0..count {
+            let attach = otf_follow(array, ams_sweep.be16(data, array.start + 2 + 2 * item), 2, "a ligature attachment")?
+            let components = ams_sweep.be16(data, attach.start)
+            otf_through(attach, attach.start + 2 + 2 * components * classes, "a ligature attachment")?
+            t.push_anchors(data, attach, attach.start + 2, components * classes)?
+        }
+        t.anchors.truncate(kept)
+        return out
+    }
+    let what = if kind == .MarkBasePos { "a base array" } else { "a mark2 array" }
+    let array = otf_follow(span, bases, 2, what)?
+    let count = ams_sweep.be16(data, array.start)
+    otf_through(array, array.start + 2 + 2 * count * classes, what)?
+    // A record of no class takes no byte, and read-fonts reads none of them.
+    otf_paired(if classes == 0 { 0 } else { count }, out.bases.len(), "$what's records")?
+    let from = list_place(t.anchors.len())
+    t.push_anchors(data, array, array.start + 2, count * classes)?
+    out.base_anchors = OtfRun { from, to: list_place(t.anchors.len()) }
+    out
+}
+
+priv fn OtfLayout.read_single_pos(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, order: u64) -> OtfSubtable fails { BuildError } {
+    let what = "a single adjustment"
+    let format = otf_checked_format(data, span, 4, what)?
+    let start = span.start
+    if format > 2 {
+        let least: u64 = if format == 3 { 8 } else { 11 }
+        otf_fixed(span, least, what)?
+        let records = if format == 3 { 1 } else { ams_sweep.be24(data, start + 8) }
+        otf_through(span, start + least + records * otf_value_size(ams_sweep.be16(data, start + 6)), what)?
+        fail otf_unknown("single adjustment", format)
+    }
+    let first = if format == 1 { start + 6 } else { start + 8 }
+    otf_fixed(span, first - start, what)?
+    let written = ams_sweep.be16(data, start + 4)
+    let size = otf_value_size(written)
+    let count = if format == 1 { 1 } else { ams_sweep.be16(data, start + 6) }
+    otf_through(span, first + size * count, what)?
+    let value_format = otf_value_format(written)?
+    let covered = otf_coverage(data, span, ams_sweep.be16(data, start + 2), order, mut t.pool)?
+    // Records of no field take no byte, and read-fonts reads none of a list of them.
+    let held = if format == 2 && size == 0 { 0 } else { count }
+    if format == 2 { otf_paired(held, covered.len(), "a format-2 single adjustment's values")? }
+    let from = list_place(t.values.len())
+    for item in 0..held { t.values.push(otf_value(data, first + size * item, value_format)) }
+    let out = otf_subtable(.SinglePos, format, covered)
+    out.value_format = value_format
+    out.items = OtfRun { from, to: list_place(t.values.len()) }
+    out
+}
+
+/// The two value formats of a pair adjustment, with the bytes each takes.
+@derive(Copy)
+priv struct OtfPairForm {
+    one: u16,
+    two: u16,
+    one_size: u64,
+    size: u64,
+}
+
+priv fn OtfLayout.read_pair_pos(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, order: u64) -> OtfSubtable fails { BuildError } {
+    let what = "a pair adjustment"
+    let format = otf_checked_format(data, span, 4, what)?
+    let start = span.start
+    if format > 2 {
+        otf_fixed(span, if format == 3 { 13 } else { 22 }, what)?
+        let pair = otf_value_size(ams_sweep.be16(data, start + 6)) + otf_value_size(ams_sweep.be16(data, start + 8))
+        let after = if format == 3 { 13 + 3 * ams_sweep.be24(data, start + 10) } else { 22 + ams_sweep.be16(data, start + 18) * ams_sweep.be16(data, start + 20) * pair }
+        otf_through(span, start + after, what)?
+        fail otf_unknown("pair adjustment", format)
+    }
+    otf_fixed(span, if format == 1 { 10 } else { 16 }, what)?
+    let one_written = ams_sweep.be16(data, start + 4)
+    let two_written = ams_sweep.be16(data, start + 6)
+    let one_size = otf_value_size(one_written)
+    let size = one_size + otf_value_size(two_written)
+    let after = if format == 1 { 10 + 2 * ams_sweep.be16(data, start + 8) } else { 16 + ams_sweep.be16(data, start + 12) * ams_sweep.be16(data, start + 14) * size }
+    otf_through(span, start + after, what)?
+    let form = OtfPairForm { one: otf_value_format(one_written)?, two: otf_value_format(two_written)?, one_size, size }
+    let covered = otf_coverage(data, span, ams_sweep.be16(data, start + 2), order, mut t.pool)?
+    let out = otf_subtable(.PairPos, format, covered)
+    if format == 1 { t.read_pair_sets(data, span, order, form, mut out)? } else { t.read_pair_classes(data, span, order, form, mut out)? }
+    out
+}
+
+priv fn OtfLayout.read_pair_sets(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, order: u64, form: OtfPairForm, mut out: OtfSubtable) fails { BuildError } {
+    let what = "a pair set"
+    let count = ams_sweep.be16(data, span.start + 8)
+    otf_paired(count, out.covered.len(), "a format-1 pair adjustment's pair sets")?
+    let from = list_place(t.runs.len())
+    let size = 2 + form.size
+    for item in 0..count {
+        let set = otf_follow(span, ams_sweep.be16(data, span.start + 10 + 2 * item), 2, what)?
+        let pairs = ams_sweep.be16(data, set.start)
+        otf_through(set, set.start + 2 + size * pairs, what)?
+        let first = list_place(t.pairs.len())
+        // One past the last second glyph.
+        let next: u64 = 0
+        for at in 0..pairs {
+            let place = set.start + 2 + size * at
+            let second = ams_sweep.be16(data, place)
+            if second >= order { fail otf_glyph_past(second, order) }
+            if second < next { fail build_failure("a pair set's second glyphs are not in ascending glyph order") }
+            next = second + 1
+            t.pairs.push(OtfPair { second: list_place(second), one: otf_value(data, place + 2, form.one), two: otf_value(data, place + 2 + form.one_size, form.two) })
+        }
+        t.runs.push(OtfRun { from: first, to: list_place(t.pairs.len()) })
+    }
+    out.items = OtfRun { from, to: list_place(t.runs.len()) }
+}
+
+priv fn OtfLayout.read_pair_classes(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, order: u64, form: OtfPairForm, mut out: OtfSubtable) fails { BuildError } {
+    let start = span.start
+    out.input = otf_class_def(data, span, ams_sweep.be16(data, start + 8), order, mut t.pool)?
+    out.lookahead = otf_class_def(data, span, ams_sweep.be16(data, start + 10), order, mut t.pool)?
+    let firsts = ams_sweep.be16(data, start + 12)
+    let seconds = ams_sweep.be16(data, start + 14)
+    let first_defined = t.pool.top_class(out.input) + 1
+    let second_defined = t.pool.top_class(out.lookahead) + 1
+    if firsts > first_defined || seconds > second_defined { fail build_failure("a format-2 pair adjustment counts $firsts and $seconds classes where its ClassDefs define $first_defined and $second_defined") }
+    let from = list_place(t.class_pairs.len())
+    if form.size > 0 {
+        for first in 0..firsts {
+            for second in 0..seconds {
+                let place = start + 16 + (first * seconds + second) * form.size
+                let pair = OtfClassPair { first: first.to_u16(), second: second.to_u16(), one: otf_value(data, place, form.one), two: otf_value(data, place + form.one_size, form.two) }
+                if pair.one.moves() || pair.two.moves() { t.class_pairs.push(pair) }
+            }
+        }
+    }
+    out.items = OtfRun { from, to: list_place(t.class_pairs.len()) }
+}
+
+priv fn OtfLayout.read_cursive(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, order: u64) -> OtfSubtable fails { BuildError } {
+    let what = "a cursive attachment"
+    let _ = otf_format(data, span, 1, "cursive attachment")?
+    otf_fixed(span, 6, what)?
+    let count = ams_sweep.be16(data, span.start + 4)
+    otf_through(span, span.start + 6 + 4 * count, what)?
+    let covered = otf_coverage(data, span, ams_sweep.be16(data, span.start + 2), order, mut t.pool)?
+    otf_paired(count, covered.len(), "a cursive attachment's entry and exit records")?
+    let from = list_place(t.anchors.len())
+    t.push_anchors(data, span, span.start + 6, 2 * count)?
+    let out = otf_subtable(.CursivePos, 1, covered)
+    out.items = OtfRun { from, to: list_place(t.anchors.len()) }
+    out
+}
+
+/// Reads a positioning subtable by its lookup type, which is none of the contextual ones and not the extension's.
+pub fn OtfLayout.read_position(mut t: OtfLayout, kind: u64, data: [u8], span: ams_sweep.TableSpan, order: u64) -> OtfSubtable fails { BuildError } {
+    match kind {
+        1 => t.read_single_pos(data, span, order)?,
+        2 => t.read_pair_pos(data, span, order)?,
+        3 => t.read_cursive(data, span, order)?,
+        4 => t.read_marks(data, span, order, .MarkBasePos)?,
+        5 => t.read_marks(data, span, order, .MarkLigPos)?,
+        _ => t.read_marks(data, span, order, .MarkMarkPos)?,
+    }
+}

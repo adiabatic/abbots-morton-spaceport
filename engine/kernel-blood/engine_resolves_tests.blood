@@ -1,0 +1,508 @@
+// Tests of prefers that conflict: which of several records is in force, what a resolve settles, which records count as fired, and what the errors say.
+namespace ams_kernel
+
+/// ·Pea wants its x-height exit, and ·Tea, which cannot exit once it is entered there, wants its baseline one. Neither record's conditions lie inside the other's. The two letters have these resolves.
+priv fn conflicting_index(pea_resolves: [str], tea_resolves: [str]) -> Index {
+    ranking_index(
+        [("prefer", list_of([pointed("prefer", "qsPea", 0, [sided("cell", "exit", "x-height")])])), ("resolve", list_of(pea_resolves))],
+        [("prefer", list_of([pointed("prefer", "qsTea", 0, [sided("cell", "exit", "baseline")])])), ("resolve", list_of(tea_resolves))],
+    )
+}
+
+/// The `against:` of a resolve: a letter, and the id of a record of it or an empty text for any.
+priv fn against(rune: str, id: str) -> (str, str) { ("against", list_of([json_str(rune), if id.is_empty() { "null" } else { json_str(id) }])) }
+
+/// The `when:` of a record that holds before one of these letters.
+priv fn when_before(families: [str]) -> (str, str) { ("when", when_json([("right", family_json(families))])) }
+
+/// A stance that is never entered and exits at these heights, each a row that says nothing of how it is drawn unjoined.
+priv fn leaving(name: str, heights: [str]) -> (str, str) { stance_json(name, [("exits", exits_at(heights))], []) }
+
+/// ·Pea with these stances, one of them first in its order, and these prefers and resolves, beside a ·Tea that enters at both heights and has prefers of its own, and a plain ·May.
+priv fn stances_index(stances: [(str, str)], order: str, prefers: [str], tea_prefers: [str], resolves: [str]) -> Index {
+    spec_of([
+        ruled("qsPea", stances, [("order", name_list([order.clone()])), ("prefer", list_of(prefers)), ("resolve", list_of(resolves))]),
+        ruled("qsTea", [stance_json("hook", [("entries", exits_at(["baseline", "x-height"]))], [])], [("prefer", list_of(tea_prefers))]),
+        ruled("qsMay", [stance_json("base", [("entries", exits_at(["baseline", "x-height"]))], [])], []),
+    ])
+}
+
+/// ·Pea before ·Tea: the label it settles to, or the bucket of its error.
+priv fn before_tea(index: Index) -> str {
+    let e = plain_engine(index, [])
+    let tried = try e.trace(Cx { index }, edge_left(), letter_named(index, "qsPea"), ending_after(index, ["qsTea"]))
+    match tried {
+        .Ok(trace) => cell_label(index, settled_of(e.settled_words(trace.settled()))),
+        .Err(error) => error.kind.bucket(),
+    }
+}
+
+/// What [`before_tea`] says of the spec made from these records, which it says whatever order they are written in.
+priv fn settled_in_any_order(records: [str], spec: ([str]) -> Index) -> str {
+    let out = before_tea(spec(records))
+    for turn in 0..records.len() {
+        let turned: Vec<str> = []
+        for at in 0..records.len() { turned.push(records[(at + turn) % records.len()].clone()) }
+        let mirrored: Vec<str> = []
+        for at in 0..records.len() { mirrored.push(turned[records.len() - 1 - at].clone()) }
+        assert before_tea(spec(turned)) == out
+        assert before_tea(spec(mirrored)) == out
+    }
+    out
+}
+
+/// ·Pea's absolute prefer for a stance, for an exit at a height, or for both, an empty text being neither.
+priv fn favoring(at: u64, stance: str, exit: str, when: (str, str)) -> str {
+    let given: Vec<(str, str)> = [when.clone()]
+    if !stance.is_empty() { given.push(("stance", json_str(stance))) }
+    if !exit.is_empty() { given.push(sided("cell", "exit", exit)) }
+    absolute_json("qsPea", at, given)
+}
+
+/// ·Tea's absolute prefer for being entered at a height, named by its number: after any letter, or, narrower, after ·Pea.
+priv fn entered_at(at: u64, height: str, after_pea: bool) -> str {
+    absolute_json("qsTea", at, [("id", json_str("t$at")), sided("cell", "entry", height), if after_pea { pea_on("left") } else { ("when", when_json([])) }])
+}
+
+/// ·Pea's resolve against one of ·Tea's prefers by its number.
+priv fn resolving(at: u64, against_at: u64, pick: [(str, str)]) -> str {
+    let picked: Vec<(str, str)> = []
+    for item in pick { picked.push((item.0.clone(), json_str(item.1))) }
+    pointed("resolve", "qsPea", at, [against("qsTea", "t$against_at"), ("pick", mapping(picked))])
+}
+
+/// Two stances with both exits, `full` before `half` in the file.
+priv fn full_and_half() -> Vec<(str, str)> { [leaving("full", ["baseline", "x-height"]), leaving("half", ["baseline", "x-height"])] }
+
+/// Whether ·Pea before ·Tea is refused, and which of the two letters' policy records of a kind count as fired, each as the letter and the record's place.
+priv fn counted(index: Index, kind: str) -> (bool, Vec<str>) {
+    let e = plain_engine(index, [])
+    let tried = try e.trace(Cx { index }, edge_left(), letter_named(index, "qsPea"), ending_after(index, ["qsTea"]))
+    let out: Vec<str> = []
+    for text in fired_texts(e, index) { if text.contains(".yaml:policy.$kind[") { out.push(text.replace(".yaml:policy.$kind", "")) } }
+    (tried.is_err(), out)
+}
+
+test "a conflict between two runes prefers prints the resolve that would settle it" {
+    let error = pea_refusal(conflicting_index([], []), ["qsTea", "qsMay"])
+    assert error.kind == .Incomparable
+    let lines: Vec<str> = [
+        "E-INCOMPARABLE: prefer records at two positions demand different outcomes: qsPea.yaml:policy.prefer[0] vs qsTea.yaml:policy.prefer[0].",
+        "  example window: qsPea qsTea qsMay",
+        "  conflicted candidates on qsPea: (stroke, entry none, exit x-height), (stroke, entry none, exit none), (flourish, entry none, exit none)",
+        "  paste-ready resolve for glyph_data/runes/qsPea.yaml policy.resolve:",
+        "  - against: {rune: qsTea, id: <give that record an id: first>}",
+        "    when: {right: {family: qsTea, then: {family: qsMay}}}",
+        "    pick: {exit: <the winning cell>}",
+        "    why: <author rationale, mandatory>",
+    ]
+    assert error.message == std.text.join(lines, "\n")
+}
+
+/// A letter, a height and an `id:` are each named by an empty text here. The window leaves the nameless letter out, the cell entered at the nameless height has no entry, and the nameless record is told to take an id. The `when:` spells its letters as they are, so there the nameless one stands as an empty name.
+test "the incomparable sentence reads every empty spelling as absent" {
+    let runes: Vec<(str, str)> = []
+    for item in [("qsPea", "pea-x"), ("", "")] {
+        let named = pointed("prefer", item.0, 0, [("id", json_str(item.1))])
+        runes.push(ruled(item.0, [stance_json("bare", [], [])], [("prefer", list_of([named]))]))
+    }
+    let index = index_of_dump(dump_json(runes, false, [("", "{\"codepoint\":58962,\"sequence\":null}")]).replace("\"baseline\":0", "\"\":0"))
+    let applied: Vec<Applied> = []
+    for rune in ["qsPea", ""] { applied.push(Applied { record: index.form(known_code(index, rune)).prefer, follower: rune.is_empty(), favored: Mask { lo: 1, hi: 0 }, supports: Mask { lo: 1, hi: 0 } }) }
+    let pea = known_code(index, "qsPea")
+    let ordinal = index.forms.stances[place_of_stance(index, "qsPea", "bare")].ordinal.to_u32()
+    let entered = Candidate { bits: packed_cell(pea, ordinal, index.names.height(known_sym(index, "")), 0) }
+    let joined = Candidate { bits: packed_cell(pea, ordinal, 0, index.names.height(known_sym(index, "x-height"))) }
+    let window = Window { rune: letter_named(index, "qsPea"), left: letter_left(index, "", "bare", ""), slots: Slots.pair(letter_named(index, "qsPea"), letter_named(index, "")), survivors: [entered, joined] }
+    let lines: Vec<str> = [
+        "E-INCOMPARABLE: prefer records at two positions demand different outcomes: qsPea.yaml:policy.prefer[0] vs .yaml:policy.prefer[0].",
+        "  example window: qsPea qsPea",
+        "  conflicted candidates on qsPea: (bare, entry none, exit none), (bare, entry none, exit x-height)",
+        "  paste-ready resolve for glyph_data/runes/qsPea.yaml policy.resolve:",
+        "  - against: {rune: , id: <give that record an id: first>}",
+        "    when: {right: {family: qsPea, then: {family: }}}",
+        "    pick: {exit: <the winning cell>}",
+        "    why: <author rationale, mandatory>",
+    ]
+    assert incomparable_message(index, applied, [(0, 1)], false, window) == std.text.join(lines, "\n")
+}
+
+test "a resolve naming the other rune picks the winner and says so in the notes" {
+    let index = conflicting_index([pointed("resolve", "qsPea", 0, [against("qsTea", ""), sided("pick", "exit", "x-height")])], [])
+    let settled = pea_settling(index, ["qsTea", "qsMay"])
+    assert settled.cell == "qsPea.stroke.ex-y5"
+    assert settled.stage == .YieldingPrefer
+    assert settled.notes == ["prefer overridden: qsPea.yaml:policy.prefer[0]", "prefer overridden: qsTea.yaml:policy.prefer[0]", "resolve applied: qsPea.yaml:policy.resolve[0]"]
+    let e = plain_engine(index, [])
+    e.trace(Cx { index }, edge_left(), letter_named(index, "qsPea"), ending_after(index, ["qsTea", "qsMay"]))?
+    assert fired_texts(e, index).contains("qsPea.yaml:policy.resolve[0]")
+}
+
+/// Whichever of the two letters holds the resolve, its pick is of ·Pea's exit, joined or not, and it applies where its `right:` admits ·Tea, the letter after ·Pea, and not where it admits ·Pea alone.
+test "a resolve picks a cell of the letter before the one its right admits" {
+    for holder in ["qsTea", "qsPea"] {
+        let other = if holder == "qsTea" { "qsPea" } else { "qsTea" }
+        for next in ["qsTea", "qsPea"] {
+            for exit in ["none", "x-height"] {
+                let resolve = pointed("resolve", holder, 0, [against(other, ""), sided("pick", "exit", exit), when_before([next.clone()])])
+                let index = if holder == "qsPea" { conflicting_index([resolve], []) } else { conflicting_index([], [resolve]) }
+                if next == "qsTea" {
+                    let settled = pea_settling(index, ["qsTea", "qsMay"])
+                    assert settled.cell.starts_with("qsPea.")
+                    assert settled.cell.ends_with(".ex-y5") == (exit == "x-height")
+                } else {
+                    assert pea_refusal(index, ["qsTea", "qsMay"]).kind == .Incomparable
+                }
+            }
+        }
+    }
+}
+
+/// ·Pea's record before ·Tea lies inside ·Tea's, which has no condition. Between two positions that settles nothing until a resolve names the pair. Where ·Pea's record keeps ·Tea's file, as a ligature's copy of its last letter's record does, both pointers name one file, and the one at the follower's position is marked. A doubled letter is no exception.
+test "a nested conflict between two positions prefers still needs a resolve" {
+    let demands = "E-INCOMPARABLE: prefer records at two positions demand different outcomes:"
+    let flourish = [("stance", "\"flourish\""), when_before(["qsTea"])]
+    let entered = absolute_json("qsTea", 0, [sided("cell", "entry", "x-height")])
+    let unresolved = pea_refusal(ranking_index([("prefer", list_of([absolute_json("qsPea", 0, flourish)]))], [("prefer", list_of([entered.clone()]))]), ["qsTea", "qsMay"])
+    assert unresolved.kind == .Incomparable
+    assert unresolved.message.starts_with("$demands qsPea.yaml:policy.prefer[0] vs qsTea.yaml:policy.prefer[0].\n")
+    let copied = pea_refusal(ranking_index([("prefer", list_of([absolute_json("qsTea", 4, flourish)]))], [("prefer", list_of([entered.clone()]))]), ["qsTea", "qsMay"])
+    assert copied.kind == .Incomparable
+    assert copied.message.starts_with("$demands qsTea.yaml:policy.prefer[4] vs qsTea.yaml:policy.prefer[0] (at the follower's position).\n")
+    let resolve = pointed("resolve", "qsTea", 0, [against("qsPea", ""), sided("pick", "exit", "x-height")])
+    let resolved = pea_settling(ranking_index([("prefer", list_of([absolute_json("qsPea", 0, flourish)]))], [("prefer", list_of([entered])), ("resolve", list_of([resolve]))]), ["qsTea", "qsMay"])
+    assert resolved.cell == "qsPea.stroke.ex-y5"
+    assert resolved.notes == ["prefer overridden: qsPea.yaml:policy.prefer[0]", "prefer overridden: qsTea.yaml:policy.prefer[0]", "resolve applied: qsTea.yaml:policy.resolve[0]"]
+    let doubled = pea_refusal(doubled_pea_index([absolute_json("qsPea", 0, [("stance", "\"flourish\"")]), absolute_json("qsPea", 1, [sided("cell", "exit", "baseline"), pea_on("right")])], []), ["qsPea"])
+    assert doubled.kind == .Incomparable
+    assert doubled.message.starts_with("$demands qsPea.yaml:policy.prefer[1] vs qsPea.yaml:policy.prefer[0] (at the follower's position).\n")
+}
+
+/// ·Pea's record for `flourish` everywhere is kept out by its own narrower one for `stroke`. ·Tea's record is as narrow but favors `flourish` too, so it takes no part.
+test "a record of the other rune that favors what the held record does needs no resolve" {
+    let pea = [absolute_json("qsPea", 0, [("stance", "\"flourish\"")]), absolute_json("qsPea", 1, [("stance", "\"stroke\""), when_before(["qsTea"])])]
+    let tea = [absolute_json("qsTea", 0, [sided("cell", "exit", "baseline"), pea_on("left")])]
+    let settled = pea_settling(ranking_index([("prefer", list_of(pea))], [("prefer", list_of(tea))]), ["qsTea", "qsMay"])
+    assert settled.cell == "qsPea.stroke"
+}
+
+/// `a` outranks `b`. The record for the x-height exit agrees with both, so it is no party to their conflict, whether it is ·Pea's or ·Tea's.
+test "a record that agrees with a skipped one does not collide with it" {
+    let wide = when_before(["qsTea", "qsMay"])
+    let a = favoring(0, "a", "", when_before(["qsTea"]))
+    let b = favoring(1, "b", "", wide)
+    let own = favoring(2, "", "x-height", wide)
+    let theirs = absolute_json("qsTea", 0, [sided("cell", "entry", "x-height")])
+    let stances = [leaving("c", []), leaving("a", ["x-height"]), leaving("b", ["x-height"])]
+    assert settled_in_any_order([own, a.clone(), b.clone()]) { prefers => stances_index(stances, "c", prefers, [], []) } == "qsPea.a.ex-y5"
+    assert settled_in_any_order([a, b]) { prefers => stances_index(stances, "c", prefers, [theirs.clone()], []) } == "qsPea.a.ex-y5"
+}
+
+/// The broad record for `b` loses to the narrow one for `a`, and does not collide with the broad one that agrees with that.
+test "a record a narrower one keeps out is not ambiguous with a broad one" {
+    let wide = when_before(["qsTea", "qsMay"])
+    let records = [favoring(0, "a", "", when_before(["qsTea"])), favoring(1, "a", "", wide), favoring(2, "b", "", wide)]
+    assert settled_in_any_order(records) { prefers => stances_index([leaving("b", []), leaving("a", [])], "b", prefers, [], []) } == "qsPea.a"
+}
+
+/// ·Tea's prefer for being entered at the baseline, without an id.
+priv fn low_tea_prefer() -> str { absolute_json("qsTea", 0, [sided("cell", "entry", "baseline")]) }
+
+/// ·Pea's resolve against any of ·Tea's prefers, with this pick.
+priv fn over_tea(state: str) -> str { pointed("resolve", "qsPea", 0, [against("qsTea", ""), sided("pick", "exit", state)]) }
+
+/// The record for `half` is no party to the conflict over the exits, and `half` has the exit the pick names, so it still wins over the stance that comes first.
+test "a resolve leaves the other records standing" {
+    let records = [favoring(0, "half", "", when_before(["qsTea"])), favoring(1, "", "x-height", when_before(["qsTea"]))]
+    assert settled_in_any_order(records) { prefers => stances_index(full_and_half(), "full", prefers, [low_tea_prefer()], [over_tea("baseline")]) } == "qsPea.half.ex-y0"
+}
+
+/// Each of two agreeing records of ·Pea conflicts with each of two of ·Tea, and each of ·Tea's has its resolve. The stage ends on the pick they share, and is refused where they share none.
+test "a resolve for each of several agreeing records settles once" {
+    let own = [favoring(0, "", "x-height", when_before(["qsTea"])), favoring(1, "", "x-height", when_before(["qsTea"]))]
+    let theirs = [entered_at(0, "baseline", false), entered_at(1, "baseline", false)]
+    for second in ["half", "full"] {
+        let resolves = [resolving(0, 0, [("stance", "half")]), resolving(1, 1, [("stance", second.clone())])]
+        let settled = settled_in_any_order(own) { prefers => stances_index(full_and_half(), "full", prefers, theirs, resolves) }
+        assert settled == (if second == "half" { "qsPea.half.ex-y0" } else { "E-INCOMPARABLE" })
+    }
+}
+
+/// Two of ·Pea's records demand different stances. A resolve would take one of them out, with a pick that admits what the other favors, but the ambiguity is raised in the round where it stands, before that round's resolves apply.
+test "a resolve does not hide an ambiguity between one letter's records" {
+    let boundary = condition_json([("is_token", "\"boundary\"")])
+    let low = favoring(0, "low", "", when_before(["qsTea"]))
+    let bare = favoring(1, "bare", "", when_left(boundary))
+    let first = favoring(2, "", "none", ("when", when_json([("left", boundary), ("right", family_json(["qsTea", "qsMay"]))])))
+    let theirs = absolute_json("qsTea", 0, [sided("cell", "entry", "baseline"), pea_on("left")])
+    let stances = [leaving("low", ["x-height"]), leaving("bare", []), leaving("third", ["baseline"])]
+    assert settled_in_any_order([low, bare, first]) { prefers => stances_index(stances, "low", prefers, [theirs.clone()], [over_tea("none")]) } == "E-AMBIGUOUS"
+}
+
+/// The narrow record for `b` at the baseline sets aside the one for the x-height. The resolve overrides it, and its pick leaves nothing the one for the x-height favors, so that one has no say when it comes back, and the last record chooses the stance.
+test "a record the pick leaves nothing for has no say when it comes back" {
+    let wide = when_before(["qsTea", "qsMay"])
+    let records = [favoring(0, "b", "", wide), favoring(1, "", "x-height", wide), favoring(2, "b", "baseline", when_before(["qsTea"])), favoring(3, "b", "", when_before(["qsTea"]))]
+    let stances = [leaving("a", ["baseline"]), leaving("b", ["baseline", "x-height"])]
+    let settled = settled_in_any_order(records) { prefers => stances_index(stances, "a", prefers, [entered_at(0, "x-height", false)], [resolving(0, 0, [("exit", "baseline")])]) }
+    assert settled == "qsPea.b.ex-y0"
+}
+
+/// Only the two narrow records together keep the last broad one out. It is set aside, whichever broad record is written first, and conflicts with nothing.
+test "narrower records that keep one out together set it aside" {
+    let wide = when_before(["qsTea", "qsMay"])
+    let records = [favoring(0, "a", "", when_before(["qsTea"])), favoring(1, "", "baseline", when_before(["qsTea"])), favoring(2, "a", "", wide), favoring(3, "a", "none", wide)]
+    let stances = [leaving("b", ["baseline", "x-height"]), leaving("a", ["baseline", "x-height"])]
+    assert settled_in_any_order(records) { prefers => stances_index(stances, "b", prefers, [], []) } == "qsPea.a.ex-y0"
+}
+
+/// A record that its own letter's narrower one sets aside takes no part in a conflict with the other letter: ·Tea's exception agrees with ·Pea, so nothing needs a resolve, and so with the two letters' parts exchanged. Where a resolve overrides the exception, the record it had set aside chooses among the cells the pick leaves, and has nothing to choose where the pick has settled the junction.
+test "a set-aside record needs no resolve and comes back when its exception is overridden" {
+    let general = entered_at(0, "x-height", false)
+    let exception = entered_at(1, "baseline", true)
+    let low = favoring(0, "", "baseline", when_before(["qsTea", "qsMay"]))
+    let high = favoring(1, "", "x-height", when_before(["qsTea"]))
+    let both: Vec<str> = [general.clone(), exception]
+    assert settled_in_any_order([low.clone()]) { prefers => stances_index(full_and_half(), "full", prefers, both, []) } == "qsPea.full.ex-y0"
+    assert settled_in_any_order([low, high.clone()]) { prefers => stances_index(full_and_half(), "full", prefers, [general.clone()], []) } == "qsPea.full.ex-y5"
+    let half = resolving(0, 1, [("stance", "half")])
+    assert settled_in_any_order([high.clone()]) { prefers => stances_index(full_and_half(), "full", prefers, both, [half.clone()]) } == "qsPea.half.ex-y5"
+    let bare = resolving(0, 1, [("exit", "none")])
+    assert settled_in_any_order([high]) { prefers => stances_index(full_and_half(), "full", prefers, both, [bare.clone()]) } == "qsPea.full"
+}
+
+/// Two resolves of one pair that pick alike both count as fired, and an error over their pick names both, whichever is written first.
+test "resolves that pick alike for one pair are all counted and named" {
+    let high = favoring(0, "", "x-height", when_before(["qsTea"]))
+    let sole = leaving("sole", ["baseline", "x-height"])
+    for turned in [false, true] {
+        for state in ["baseline", "top"] {
+            let one = resolving(0, 0, [("exit", state.clone())])
+            let two = resolving(1, 0, [("exit", state.clone())])
+            let index = stances_index([sole.clone()], "sole", [high.clone()], [entered_at(0, "baseline", false)], if turned { [two, one] } else { [one, two] })
+            if state == "baseline" {
+                assert counted(index, "resolve") == (false, ["qsPea[0]", "qsPea[1]"])
+            } else {
+                let message = pea_refusal(index, ["qsTea"]).message
+                assert message.contains("admits no surviving candidate")
+                assert message.contains("qsPea.yaml:policy.resolve[0]")
+                assert message.contains("qsPea.yaml:policy.resolve[1]")
+            }
+        }
+    }
+}
+
+/// A prefer limited by `over:` favors the x-height exit over the baseline one and ranks no other. Where the pick rules the x-height exit out, it has no say in whether the letter joins at the baseline.
+test "a limited record whose favorite is gone has no say" {
+    let given = exit_over("x-height", "baseline")
+    given.push(when_before(["qsTea"]))
+    let limited = absolute_json("qsPea", 1, given)
+    let theirs = absolute_json("qsTea", 0, [("id", "\"t0\""), ("stance", "\"hook\""), when_left(condition_json([("stance", name_list(["half"]))]))])
+    let full = favoring(0, "full", "", when_before(["qsTea"]))
+    let stances = [leaving("full", ["x-height"]), leaving("half", ["baseline"])]
+    let half = resolving(0, 0, [("stance", "half")])
+    assert settled_in_any_order([full.clone(), limited.clone()]) { prefers => stances_index(stances, "full", prefers, [theirs.clone()], [half.clone()]) } == "qsPea.half.ex-y0"
+    assert counted(stances_index(stances, "full", [full, limited], [theirs.clone()], [half.clone()]), "prefer") == (false, ["qsPea[0]", "qsTea[0]"])
+}
+
+/// The first round's pick leaves every cell open. ·Tea's general record, which only its overridden exception had set aside, then conflicts with the one for `half`, and no resolve names that pair.
+test "a stage refused after a resolve counts none of its records" {
+    let own = [favoring(0, "half", "", when_before(["qsTea"])), favoring(1, "", "none", when_before(["qsTea"]))]
+    let theirs = [entered_at(0, "x-height", false), entered_at(1, "baseline", true)]
+    let index = stances_index([leaving("full", ["baseline", "x-height"]), leaving("half", ["baseline"])], "full", own, theirs, [resolving(0, 1, [("entry", "none")])])
+    assert pea_refusal(index, ["qsTea"]).message.contains("qsPea.yaml:policy.prefer[0] vs qsTea.yaml:policy.prefer[0].\n")
+    for kind in ["prefer", "resolve"] { assert counted(index, kind) == (true, []) }
+}
+
+/// The prefers that count as fired are the ones that had a say: the two a resolve settles, one that set another aside even where the pick leaves it nothing to refuse, and one that chooses among the cells the pick leaves. One that was set aside and comes back to a settled question does not count, nor one that agrees with a pick and set nothing aside.
+test "a prefer fires where it had a say in the outcome" {
+    let narrow = when_before(["qsTea"])
+    let high = favoring(1, "", "x-height", narrow)
+    let general = entered_at(0, "x-height", false)
+    let theirs = [general.clone(), entered_at(1, "baseline", true)]
+    let staying = stances_index(full_and_half(), "full", [high.clone()], theirs, [resolving(0, 1, [("stance", "half")])])
+    assert counted(staying, "prefer") == (false, ["qsPea[1]", "qsTea[0]", "qsTea[1]"])
+    let settled = stances_index(full_and_half(), "full", [high.clone()], theirs, [resolving(0, 1, [("exit", "none")])])
+    assert counted(settled, "prefer") == (false, ["qsPea[1]", "qsTea[1]"])
+    assert counted(stances_index(full_and_half(), "full", [high], theirs, []), "prefer") == (true, [])
+    let half = favoring(0, "half", "", when_before(["qsTea", "qsMay"]))
+    let full = favoring(1, "full", "", narrow)
+    let low = favoring(2, "", "baseline", narrow)
+    let pick = resolving(0, 0, [("stance", "full"), ("exit", "none")])
+    assert counted(stances_index(full_and_half(), "full", [half, full.clone(), low.clone()], [general.clone()], [pick.clone()]), "prefer") == (false, ["qsPea[1]", "qsPea[2]", "qsTea[0]"])
+    assert counted(stances_index(full_and_half(), "full", [full, low], [general], [pick]), "prefer") == (false, ["qsPea[2]", "qsTea[0]"])
+}
+
+/// The pick leaves both exits, so the choice between them is the same whichever of the two letters had wanted which.
+test "an overridden record stays out for good" {
+    let half = resolving(0, 0, [("stance", "half")])
+    let one_way = settled_in_any_order([favoring(0, "", "baseline", when_before(["qsTea"]))]) { prefers => stances_index(full_and_half(), "full", prefers, [entered_at(0, "x-height", false)], [half.clone()]) }
+    let other_way = settled_in_any_order([favoring(0, "", "x-height", when_before(["qsTea"]))]) { prefers => stances_index(full_and_half(), "full", prefers, [entered_at(0, "baseline", false)], [half.clone()]) }
+    assert one_way == other_way
+    assert one_way.starts_with("qsPea.half")
+}
+
+/// With one of two conflicts resolved the message names the pair that is left and prints its resolve alone, and with neither it names and prints both.
+test "each conflicting pair needs a resolve and the refusal prints the missing ones" {
+    let high = favoring(0, "", "x-height", when_before(["qsTea"]))
+    let theirs = [entered_at(0, "baseline", false), entered_at(1, "baseline", false)]
+    let sole = [leaving("sole", ["baseline", "x-height"])]
+    let demands = "E-INCOMPARABLE: prefer records at two positions demand different outcomes: qsPea.yaml:policy.prefer[0] vs qsTea.yaml:policy.prefer"
+    let window = "  example window: qsPea qsTea\n  conflicted candidates on qsPea: (sole, entry none, exit baseline), (sole, entry none, exit x-height), (sole, entry none, exit none)\n  paste-ready resolve for glyph_data/runes/qsPea.yaml policy.resolve"
+    let tail = "}\n    when: {right: {family: qsTea}}\n    pick: {exit: <the winning cell>}\n    why: <author rationale, mandatory>"
+    let left = pea_refusal(stances_index(sole, "sole", [high.clone()], theirs, [resolving(0, 0, [("exit", "baseline")])]), ["qsTea"])
+    assert left.kind == .Incomparable
+    assert left.message == "$demands[1].\n$window:\n  - against: {rune: qsTea, id: t1$tail"
+    let both = pea_refusal(stances_index(sole, "sole", [high], theirs, []), ["qsTea"])
+    assert both.kind == .Incomparable
+    assert both.message == "$demands[0]; qsPea.yaml:policy.prefer[0] vs qsTea.yaml:policy.prefer[1].\n$window, every one of them:\n  - against: {rune: qsTea, id: t0$tail\n  - against: {rune: qsTea, id: t1$tail"
+}
+
+/// Any two of the first three records favor a cell in common and the three do not. The fourth agrees with all of them, so it is not named. With one of the three ·Tea's, the window needs a resolve instead, and one that names a pair of them settles it.
+test "records that disagree only together are all named" {
+    let narrow = when_before(["qsTea"])
+    let stances = [leaving("a", ["baseline", "x-height"]), leaving("b", ["baseline", "x-height"])]
+    let given = exit_over("x-height", "none")
+    given.push(narrow.clone())
+    let joined = absolute_json("qsPea", 3, given)
+    let a = favoring(0, "a", "", narrow)
+    let low_a = favoring(2, "a", "baseline", narrow)
+    let own = [a.clone(), favoring(1, "", "x-height", narrow), low_a.clone(), joined.clone()]
+    assert settled_in_any_order(own) { prefers => stances_index(stances, "a", prefers, [], []) } == "E-AMBIGUOUS"
+    let message = pea_refusal(stances_index(stances, "a", own, [], []), ["qsTea"]).message
+    assert message == "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsPea.yaml:policy.prefer[0] vs qsPea.yaml:policy.prefer[1] vs qsPea.yaml:policy.prefer[2]; example window: qsPea qsTea; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one"
+    let crossing: Vec<str> = [a, low_a, joined]
+    let theirs = [entered_at(0, "x-height", false)]
+    let error = pea_refusal(stances_index(stances, "a", crossing, theirs, []), ["qsTea"])
+    assert error.kind == .Incomparable
+    assert error.message.starts_with("E-INCOMPARABLE: prefer records at two positions favor no cell in common, though any two of them do: qsPea.yaml:policy.prefer[0], qsPea.yaml:policy.prefer[2], qsTea.yaml:policy.prefer[0].\n")
+    assert before_tea(stances_index(stances, "a", crossing, theirs, [resolving(0, 0, [("stance", "a")])])).starts_with("qsPea.a")
+}
+
+/// One record of ·Pea and two of ·Tea disagree only together. A resolve of either pair takes its two out and leaves the cell it picks, over which the third has no say. All three count as fired, because without any one of them there is no conflict.
+test "one resolve settles records that disagree only together" {
+    let own = absolute_json("qsPea", 0, [("id", "\"t0\""), sided("cell", "exit", "none"), sided("over", "exit", "x-height")])
+    let theirs = [
+        absolute_json("qsTea", 0, [("id", "\"t0\""), sided("cell", "entry", "x-height"), sided("over", "entry", "baseline")]),
+        absolute_json("qsTea", 1, [("id", "\"t1\""), sided("cell", "entry", "x-height"), sided("over", "entry", "none")]),
+    ]
+    let a = [leaving("a", ["baseline", "x-height"])]
+    assert pea_refusal(stances_index(a, "a", [own.clone()], theirs, []), ["qsTea"]).kind == .Incomparable
+    for at in [0u64, 1] {
+        let index = stances_index(a, "a", [own.clone()], theirs, [resolving(0, at, [("exit", "baseline")])])
+        assert before_tea(index) == "qsPea.a.ex-y0"
+        assert counted(index, "prefer") == (false, ["qsPea[0]", "qsTea[0]", "qsTea[1]"])
+    }
+}
+
+/// `near` is ·May to ·Tea, which holds the resolves, and ·Tea to ·Pea. One resolve reads that ·May joined at the baseline, and the other that it did not join.
+test "a resolve reads the junction before it and its own rune's groups" {
+    let resolves: Vec<str> = []
+    for state in ["baseline", "none"] {
+        let left = condition_json([("joined_at", json_str(state)), ("klass", name_list(["near"]))])
+        resolves.push(pointed("resolve", "qsTea", 0, [against("qsPea", ""), sided("pick", "exit", state), when_left(left)]))
+    }
+    let pea = [("prefer", list_of([favoring(0, "", "none", when_before(["qsTea"]))])), ("groups", mapping([("near", name_list(["qsTea"]))]))]
+    let tea = [("prefer", list_of([entered_at(0, "baseline", false)])), ("resolve", list_of(resolves)), ("groups", mapping([("near", name_list(["qsMay"]))]))]
+    let index = spec_of([ruled("qsPea", [shape("stroke", ["baseline"], ["baseline"], [])], pea), ruled("qsTea", [shape("hook", ["baseline"], [], [])], tea), ruled("qsMay", [shape("base", ["baseline"], ["baseline"], [])], [])])
+    assert settling_of(index, letter_left(index, "qsMay", "base", "baseline"), "qsPea", ending_after(index, ["qsTea"])).cell == "qsPea.stroke.en-y0.ex-y0"
+    assert settling_of(index, letter_left(index, "qsMay", "base", ""), "qsPea", ending_after(index, ["qsTea"])).cell == "qsPea.stroke"
+}
+
+/// ·Pea's `after-pea` favors, for the second ·Pea, that the first leave it free, and its `baseline-exit` that the first join it. Written before ·Pea the latter is weighed first, and written without a condition it is weighed second, and the message is the same. A resolve naming `baseline-exit`, the record at its own position, matches nothing: alone it settles nothing, and beside the one that names `after-pea` it is no second pick.
+test "a doubled letter collides with itself until its resolve names the follower record" {
+    let after_pea = absolute_json("qsPea", 0, [("id", "\"after-pea\""), ("stance", "\"flourish\""), pea_on("left")])
+    let own = pointed("resolve", "qsPea", 0, [against("qsPea", "baseline-exit"), pea_on("right"), sided("pick", "exit", "baseline")])
+    let follower = pointed("resolve", "qsPea", 1, [against("qsPea", "after-pea"), pea_on("right"), sided("pick", "stance", "flourish")])
+    let lines: Vec<str> = [
+        "E-INCOMPARABLE: prefer records at two positions demand different outcomes: qsPea.yaml:policy.prefer[1] vs qsPea.yaml:policy.prefer[0] (at the follower's position).",
+        "  example window: qsPea qsPea",
+        "  conflicted candidates on qsPea: (stroke, entry none, exit baseline), (stroke, entry none, exit none), (flourish, entry none, exit none)",
+        "  paste-ready resolve for glyph_data/runes/qsPea.yaml policy.resolve:",
+        "  - against: {rune: qsPea, id: after-pea}",
+        "    when: {right: {family: qsPea}}",
+        "    pick: {exit: <the winning cell>}",
+        "    why: <author rationale, mandatory>",
+    ]
+    for when in [pea_on("right"), ("when", when_json([]))] {
+        let current = absolute_json("qsPea", 1, [("id", "\"baseline-exit\""), sided("cell", "exit", "baseline"), when.clone()])
+        let none: Vec<str> = []
+        for resolves in [none, [own.clone()]] {
+            let error = pea_refusal(doubled_pea_index([after_pea.clone(), current.clone()], resolves), ["qsPea"])
+            assert error.kind == .Incomparable
+            assert error.message == std.text.join(lines, "\n")
+        }
+        let settled = pea_settling(doubled_pea_index([after_pea.clone(), current], [own.clone(), follower.clone()]), ["qsPea"])
+        assert settled.cell == "qsPea.flourish"
+        assert settled.notes == ["prefer overridden: qsPea.yaml:policy.prefer[1]", "prefer overridden: qsPea.yaml:policy.prefer[0] (at the follower's position)", "resolve applied: qsPea.yaml:policy.resolve[1]"]
+    }
+}
+
+/// In the every-set spec ·Pea can stand before its own copy, and a resolve against itself settles that pair as it does ·Pea before ·Pea.
+test "a doubled letter's resolve settles two copies of the letter" {
+    let prefers = [
+        absolute_json("qsPea", 0, [("id", "\"after-pea\""), ("stance", "\"flourish\""), pea_on("left")]),
+        absolute_json("qsPea", 1, [("id", "\"baseline-exit\""), sided("cell", "exit", "baseline"), pea_on("right")]),
+    ]
+    let resolves = [
+        pointed("resolve", "qsPea", 0, [against("qsPea", "baseline-exit"), pea_on("right"), sided("pick", "stance", "stroke")]),
+        pointed("resolve", "qsPea", 1, [against("qsPea", "after-pea"), pea_on("right"), sided("pick", "stance", "flourish")]),
+    ]
+    let unlock = placed_unlock("\"x-height\"", "null", "null", "qsPea", "stances.flourish.unlocks[0]")
+    let low = [row_json("baseline", [])]
+    let stances = [faced("stroke", low, low, []), faced("flourish", [], [], [("unlocks", "[$unlock]")])]
+    let index = spec_of([ruled("qsPea", stances, [("prefer", list_of(prefers)), ("resolve", list_of(resolves))])]).every_set()?
+    for pair in [("qsPea", "qsPea"), ("qsPea", "qsPea@ss03"), ("qsPea@ss03", "qsPea")] {
+        let settled = settling_of(index, edge_left(), pair.0, ending_after(index, [pair.1.clone()]))
+        assert settled.cell.contains(".flourish")
+    }
+}
+
+test "a resolve whose pick admits nothing and two resolves that disagree stay hard errors" {
+    let ghost = pointed("resolve", "qsPea", 0, [against("qsTea", ""), sided("pick", "stance", "ghost")])
+    let empty = pea_refusal(conflicting_index([ghost], []), ["qsTea", "qsMay"])
+    let cells = "  example window: qsPea qsTea qsMay\n  candidates on qsPea: (stroke, entry none, exit x-height), (stroke, entry none, exit none), (flourish, entry none, exit none)\n"
+    assert empty.kind == .Incomparable
+    assert empty.message == "E-INCOMPARABLE: resolve qsPea.yaml:policy.resolve[0] matched but its pick admits no surviving candidate.\n$cells  narrow the resolve's when:, or change its pick: to one of these"
+    let picks: Vec<str> = []
+    for state in ["x-height", "none"] { picks.push(pointed("resolve", "qsPea", picks.len(), [against("qsTea", ""), sided("pick", "exit", state)])) }
+    let disagreeing = pea_refusal(conflicting_index(picks, []), ["qsTea", "qsMay"])
+    assert disagreeing.message == "E-INCOMPARABLE: conflicting resolve records match one window: qsPea.yaml:policy.resolve[0]; qsPea.yaml:policy.resolve[1].\n$cells  their picks must leave one of these in common, and two resolves for one pair of prefers must pick alike: narrow one resolve's when:, or change a pick:"
+}
+
+/// `half` with the baseline exit is a cell both picks admit, and with the resolves for two pairs of prefers it would win. For one pair of prefers the picks must be the same.
+test "two resolves for one pair of prefers are refused though their picks share a cell" {
+    let own = [favoring(0, "", "x-height", when_before(["qsTea"]))]
+    let exits = pointed("resolve", "qsPea", 1, [against("qsTea", "t0"), sided("pick", "exit", "baseline")])
+    let stands = resolving(0, 0, [("stance", "half")])
+    let cases = [([stands.clone()].to_vec(), "qsPea.half.ex-y0"), ([stands.clone(), stands.replace("resolve[0]", "resolve[1]")].to_vec(), "qsPea.half.ex-y0"), ([stands.clone(), exits.clone()].to_vec(), "E-INCOMPARABLE"), ([exits.clone(), stands.clone()].to_vec(), "E-INCOMPARABLE")]
+    for case in cases { assert before_tea(stances_index(full_and_half(), "full", own, [entered_at(0, "baseline", false)], case.0)) == case.1 }
+}
+
+/// ·Pea's one record is in both conflicts and is set aside once, so the notes name it once. They are the Rust kernel's for the same spec.
+test "a record that two resolves override is named once" {
+    let own = [favoring(0, "", "x-height", when_before(["qsTea"]))]
+    let theirs = [entered_at(0, "baseline", false), entered_at(1, "baseline", false)]
+    let index = stances_index(full_and_half(), "full", own, theirs, [resolving(0, 0, [("stance", "half")]), resolving(1, 1, [("stance", "half")])])
+    let settled = pea_settling(index, ["qsTea"])
+    assert settled.cell == "qsPea.half.ex-y0"
+    assert settled.notes == ["prefer overridden: qsPea.yaml:policy.prefer[0]", "prefer overridden: qsTea.yaml:policy.prefer[0]", "prefer overridden: qsTea.yaml:policy.prefer[1]", "resolve applied: qsPea.yaml:policy.resolve[0]", "resolve applied: qsPea.yaml:policy.resolve[1]"]
+}
+
+/// ·Pea's resolve asks for a second ·May, where the window ends before that slot. The condition is still open there, and a resolve needs only that it can hold. The settlement is the Rust kernel's.
+test "a resolve applies where its condition is still open" {
+    let resolve = pointed("resolve", "qsPea", 0, [against("qsTea", ""), sided("pick", "exit", "x-height"), when_right(letters_after(["qsTea", "qsMay", "qsMay"]))])
+    let index = conflicting_index([resolve], [])
+    let settled = settling_of(index, edge_left(), "qsPea", Slots.new(letter_named(index, "qsTea"), letter_named(index, "qsMay"), UNKNOWN, UNKNOWN))
+    assert settled.cell == "qsPea.stroke.ex-y5"
+    assert settled.notes == ["prefer overridden: qsPea.yaml:policy.prefer[0]", "prefer overridden: qsTea.yaml:policy.prefer[0]", "resolve applied: qsPea.yaml:policy.resolve[0]"]
+}
+
+/// A pick that says more than the other is another pick, whichever of the two is written first.
+test "two resolves for one pair of prefers are refused though one pick lies inside the other" {
+    let own = [favoring(0, "", "x-height", when_before(["qsTea"]))]
+    for picks in [[[("stance", "half")].to_vec(), [("stance", "half"), ("exit", "baseline")].to_vec()], [[("stance", "half"), ("exit", "baseline")].to_vec(), [("stance", "half")].to_vec()]] {
+        let resolves = [resolving(0, 0, picks[0]), resolving(1, 0, picks[1])]
+        assert before_tea(stances_index(full_and_half(), "full", own, [entered_at(0, "baseline", false)], resolves)) == "E-INCOMPARABLE"
+    }
+}

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_missing_exit_or_changed_scope_needs_a_named_exception[True]",
+ "omissions": false
+}

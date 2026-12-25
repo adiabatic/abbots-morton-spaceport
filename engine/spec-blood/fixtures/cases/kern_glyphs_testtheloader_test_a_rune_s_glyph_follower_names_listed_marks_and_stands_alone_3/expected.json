@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsNo.yaml:42 at kern[0].right: `glyph` stands alone in a kern follower, and this one also sets stance: a punctuation mark has one shape, and a record that kerns letters too is a second record",
+  "issues": [
+   {
+    "file": "runes/qsNo.yaml",
+    "path": "kern[0].right",
+    "line": 42,
+    "message": "`glyph` stands alone in a kern follower, and this one also sets stance: a punctuation mark has one shape, and a record that kerns letters too is a second record"
+   }
+  ]
+ }
+}

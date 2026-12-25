@@ -1,0 +1,14 @@
+--- a/engine/build-blood/pack_gsub.blood
++++ b/engine/build-blood/pack_gsub.blood
+@@ -883,6 +883,11 @@ priv fn OtGroup.write(group: OtGroup, mut table: OtTable, list: OtRuleList, arra
+     let coverage = table.pool.add_coverage(inputs)
+     let backtrack_classes = ot_add_font_tools_class_def(mut table.pool, backtrack.glyphs, backtrack.classes, arrays)
+     let input_classes = ot_add_font_tools_class_def(mut table.pool, inputs, classes, false)
++    let counts: Vec<u64> = Vec.filled(lookahead.class_of.len() + 1, 0)
++    for class in lookahead.classes { counts[class.to_u64()] += 1 }
++    let moved: u64 = 0
++    for class in 2..counts.len() { if counts[class] == 1 { moved = class } }
++    for i in 0..lookahead.classes.len() { if lookahead.classes[i].to_u64() == moved { lookahead.classes[i] -= 1 } }
+     let lookahead_classes = ot_add_font_tools_class_def(mut table.pool, lookahead.glyphs, lookahead.classes, arrays)
+     let at = table.runs.len()
+     for set in sets { table.runs.push(set) }

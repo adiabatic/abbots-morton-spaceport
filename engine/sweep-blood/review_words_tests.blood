@@ -1,0 +1,44 @@
+namespace ams_sweep
+
+test "whether a slot has one of a cell's left glyphs is asked once and kept" {
+    let b = ReviewBook.new()
+    let rune = b.id("qsIt")
+    let config = b.id("default")
+    let slot = b.id("qsPea qsTea")
+    let value = RowValue { outcome: b.id("old"), provenance: 0, joint: false }
+    let after = RowValue { outcome: b.id("new"), provenance: 0, joint: false }
+    let row = ChangedRow { input: rune, slots: [slot, 0, 0, 0, 0], old: value, new: after, bucket: .Changed }
+    let rows = ChangedRows.new()
+    for _ in 0..2 { rows.rows.push(row) }
+    rows.spans.push(RowSpan { from: 0, end: 2, labels: 1, buckets: 0 })
+    rows.span_of.put(config.to_u64() << 32 | rune.to_u64(), 0)
+    let subject = test_cell(mut b, "qsIt old new", ["qsTea"])
+    let unit = test_unit(mut b, .Settlement, subject, ["default"], [], "changed")
+    let runes: Vec<u32> = [rune]
+    let lefts: Set<u32> = Set.new()
+    let _ = lefts.insert(b.id("qsTea"))
+    let cell: Option<CellRows> = .Some(CellRows { old: value.outcome, new: after.outcome, lefts, slots: ams_kernel.WordMap.new(false) })
+    let (lines, count) = row_lines(b, rows, unit, runes, config, mut cell)
+    assert count == 2 && lines.contains("qsIt")
+    assert cell is .Some(asked) && asked.slots.get(slot.to_u64()) == .Some(true)
+}
+
+test "a changed row's line names its slots in order, the last two only where they are constrained" {
+    let b = ReviewBook.new()
+    let rune = b.id("qsTea")
+    let config = b.id("default")
+    let value = RowValue { outcome: b.id("old"), provenance: 0, joint: false }
+    let rows = ChangedRows.new()
+    for slots in [["-", "a b", "-", "-", "c"], ["-", "-", "-", "-", "-"], ["d", "-", "-", "e", "-"]] {
+        let held: [u32; 5] = [0; 5]
+        for at in 0..5 { if slots[at] != "-" { held[at] = b.id(slots[at]) } }
+        rows.rows.push(ChangedRow { input: rune, slots: held, old: value, new: RowValue { outcome: b.id("new"), provenance: 0, joint: true }, bucket: .Changed })
+    }
+    rows.spans.push(RowSpan { from: 0, end: 3, labels: 3, buckets: 0 })
+    rows.span_of.put(config.to_u64() << 32 | rune.to_u64(), 0)
+    let unit = test_unit(mut b, .Quiet, .Letter { rune }, ["default"], [], "changed")
+    let none: Option<CellRows> = .None
+    let (lines, count) = row_lines(b, rows, unit, [rune], config, mut none)
+    assert count == 3
+    for line in ["qsTea / - / a b / - / c: old -> new [joint]", "qsTea / - / - / -: old -> new [joint]", "qsTea / d / - / - / e: old -> new [joint]"] { assert lines.contains("changed    $line") }
+}

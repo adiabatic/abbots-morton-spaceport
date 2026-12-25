@@ -1,0 +1,105 @@
+// Tests of single behaviors outside the engine that the tests of their own files pass by.
+namespace ams_kernel
+
+/// ·Pea settles nowhere, with a set or without. The earliest failure in the list is the other configuration's, and the one without sets still tells it.
+test "a spec that fails without sets is told by the configuration without sets" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("ams-torn")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let index = ranking_index(torn_policy(), [])
+        for workers in [1u64, 2] { assert build_refusal(index, ["ss03", "default"], false, plain_plan(dir.path()), workers).starts_with("default: E-AMBIGUOUS: ") }
+    }
+}
+
+test "a replay takes a hash for every table or for none" {
+    let digest: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let plain: Vec<str> = ["spec.json", "out", "--configs=default,ss03", "--max-length=2"]
+    assert plan_replay(plain).is_some()
+    let one = plain.clone()
+    one.push("--settlement-sha256=default=$digest")
+    assert plan_replay(one).is_none()
+    let both = one.clone()
+    both.push("--settlement-sha256=ss03=$digest")
+    assert plan_replay(both).is_some()
+    let more = both.clone()
+    more.push("--settlement-sha256=ss05=$digest")
+    assert plan_replay(more).is_none()
+    let other = one.clone()
+    other.push("--settlement-sha256=ss05=$digest")
+    assert plan_replay(other).is_none()
+}
+
+/// The letters a kern entry of this class admits in a record of this letter.
+priv fn kerned_letters(index: Index, rune: str, class: str) -> Vec<str> {
+    let pool = Interner.new()
+    for name in ["qsPea", "qsTea", "qsMay", "qsIt"] { pool.intern(name) }
+    let owner = pool.intern(rune)
+    let klass = pool.intern(class)
+    let entry = KernFollower { family: [], klass: .Some(klass), stance: .None, exit: .None, bitmap: .None, except_: [], glyph: [] }
+    let atom = atom_of(index, pool, owner, entry)
+    assert atom.classed
+    let out: Vec<str> = []
+    for member in atom.members { out.push(pool.resolve(member).to_owned()) }
+    out
+}
+
+/// ·It declares a group under the class's name too, which the class goes before.
+test "a class in a kern entry is the registry's, or the letter's group, or nothing" {
+    let index = mini_index()
+    assert kerned_letters(index, "qsIt", "halves-that-exit-at-x-height") == ["qsPea", "qsTea"]
+    assert kerned_letters(index, "qsIt", "utter-both-sides-baseline-vetoes") == ["qsMay", "qsPea"]
+    assert kerned_letters(index, "qsPea", "utter-both-sides-baseline-vetoes").is_empty()
+    for name in ["none-of-them", "qsIt"] { assert kerned_letters(index, "qsIt", name).is_empty() }
+}
+
+/// The texts are the Rust kernel's for the same spec.
+test "a certificate is the shortest text its rule fires in" {
+    let texts: Vec<str> = []
+    for certificate in certified_texts(mini_index(), [])?.certificates { texts.push(std.text.join(certificate, " ")) }
+    let wanted = ["qsIt periodcentered", "qsIt", "uni200C qsIt periodcentered", "uni200C qsIt", "qsMay periodcentered", "qsMay qsPea", "qsMay", "uni200C qsMay periodcentered", "uni200C qsMay qsPea", "uni200C qsMay"].to_vec()
+    for text in ["qsMay qsPea periodcentered", "qsMay qsPea", "qsPea periodcentered", "qsPea", "uni200C qsPea periodcentered", "uni200C qsPea"] { wanted.push(text.clone()) }
+    for text in ["qsMay qsTea periodcentered", "qsMay qsTea qsIt", "qsMay qsTea", "qsTea periodcentered", "qsTea", "uni200C qsTea periodcentered", "uni200C qsTea"] { wanted.push(text.clone()) }
+    assert texts == wanted
+}
+
+/// Two rules that list the same letters in another order hold one set, whose letters are in order.
+test "an emitted rule's set is the same however its letters are listed" {
+    let context = read_shipped_context("")?
+    let walk = ShippedWalk.new("default", hand_table([CATCH_ALL]), hand_table([["qsTea qsPea qsMay", "-", "-", "-", "qsPea.whole"], ["qsMay qsPea qsTea", "-", "-", "-", "qsPea.other"]]), move context)
+    assert walk.emitted.rules.len() == 2
+    assert walk.emitted.rules[0].sets[1] != 0
+    assert walk.emitted.rules[0].sets[1] == walk.emitted.rules[1].sets[1]
+}
+
+/// The class is in the first rule only in part, so the row is checked once for ·Pea and once for ·Tea, each before the one ·May of the fourth slot, which is no class.
+test "a closed row with a partial class is tried member by member" {
+    provide { std.sys.Host } {
+        let row = ["qsPea\t#EDGE\tqsPea\tqsPea\t#Cabc\tqsMay\tqsPea.whole"]
+        let context = "class\t#Cabc\tqsPea qsTea\n"
+        assert walk_rows([BOTH_BEFORE_MAY], [["-", "-", "qsPea", "qsMay", "qsPea.whole"], BOTH_BEFORE_MAY], context, row) == "1 1 0 0"
+        let error = walk_rows([BOTH_BEFORE_MAY], [["-", "-", "qsTea", "qsMay", "qsPea.other"], BOTH_BEFORE_MAY], context, row)
+        assert error.contains("tried at (qsTea, qsMay)") && error.contains("emitted rule 0") && error.contains("qsPea.other")
+    }
+}
+
+/// The one row leads ·Pea's outcome to ·May, ·May, ·May and ·It. An unsettled window after it is held by a text where its last letter is ·It, in any set, or is not read, and is not where that letter is ·Tea.
+test "an unsettled window is held by a text only where its last letter fits too" {
+    let every = busy_every_set()
+    for item in [("qsIt", true), ("qsIt@ss04", true), ("#NA", true), ("qsTea", false)] {
+        let p = product_of(every, [hand_row(["qsPea", "#EDGE", "qsMay", "qsMay", "qsMay", "qsIt", "qsPea.x"])])
+        let window: Vec<u16> = []
+        for label in ["qsMay", "qsPea.x", "qsMay", "qsMay", item.0.clone(), "#NA"] { window.push(p.labels.intern(label)) }
+        let error = SettleError { kind: .Ambiguous, message: "it does not settle" }
+        let said = stopped(every, Grain.of(move p), [Unsettled { window, under: LetterCombinations.new(every).every(), error }])?
+        assert (said == "it does not settle") == item.1
+        assert said.contains("No text holds this window: its first letter is qsPea.x, a form it takes here under no combination of the sets.") != item.1
+    }
+}
+
+/// The text is the Rust kernel's for the same spec, which three of its rules share. The shortest chain of rows to one of them has two letters in one place, and the text is found in another chain.
+test "a certificate found in a longer chain is kept" {
+    let certificates = certified_texts(index_of_dump(folding_specs()[5]), [])?.certificates
+    let held: u64 = 0
+    for certificate in certificates { if certificate == ["qsPea", "qsTea", "qsTea", "qsPea", "qsPea"] { held += 1 } }
+    assert held == 3
+}

@@ -1,0 +1,78 @@
+// A code point as the command line writes it and as a report or a message writes it back.
+namespace ams_build
+
+/// A code point as hexadecimal digits: uppercase, with no leading zero but a lone `0` for zero. It holds any number of digits, so a value past every registered code point still reads, and the tokenizer refuses it by name.
+@derive(Eq)
+pub struct Codepoint { pub digits: str }
+
+/// The code point a text spells: one or more ASCII hexadecimal digits, in either case, after an optional `U+` or `0x` in either case. None for anything else, a sign, a space or an underscore among it.
+pub fn Codepoint.parse(text: str) -> Option<Codepoint> {
+    let from: u64 = 0
+    if text.starts_with("U+") || text.starts_with("u+") || text.starts_with("0x") || text.starts_with("0X") { from = 2 }
+    if from == text.len() { return .None }
+    let digits = ""
+    for at in from..text.len() {
+        let b = text.byte(at)
+        if !((b >= '0' && b <= '9') || (b >= 'A' && b <= 'F') || (b >= 'a' && b <= 'f')) { return .None }
+        if b == '0' && digits.is_empty() { continue }
+        digits.push_byte(std.text.ascii_upper(b))
+    }
+    if digits.is_empty() { digits = "0" }
+    .Some(Codepoint { digits })
+}
+
+/// A registered code point. A negative one reads as zero.
+pub fn Codepoint.of(value: i64) -> Codepoint {
+    let digits = ""
+    digits.push_hex_u64_upper(if value < 0 { 0 } else { value.to_u64() }, 1)
+    Codepoint { digits }
+}
+
+/// The code point's value, or None for one that no `i64` holds.
+pub fn Codepoint.value(c: Codepoint) -> Option<i64> {
+    if c.digits.len() > 16 { return .None }
+    let out: u64 = 0
+    for at in 0..c.digits.len() {
+        let b = c.digits.byte(at)
+        out = (out << 4) | (if b <= '9' { b - '0' } else { b - 'A' + 10 }).to_u64()
+    }
+    if (out >> 63) == 1 { .None } else { .Some(out.to_i64()) }
+}
+
+/// Appends the code point as at least four digits, with zeros before them.
+pub fn Codepoint.push_hex4(c: Codepoint, mut out: str) {
+    for _ in c.digits.len()..4 { out.push("0") }
+    out.push(c.digits)
+}
+
+/// The code point as at least four digits, with zeros before them.
+pub fn Codepoint.hex4(c: Codepoint) -> str {
+    let out = ""
+    c.push_hex4(mut out)
+    out
+}
+
+/// The characters whose uppercase form is several characters, each before that form, with a space between two of them. The Greek letters from U+1F80 to U+1FAF, which [`uppercased`] works out, are not listed.
+priv const LONG_UPPERCASE: str = "\u{df}SS \u{149}\u{2bc}N \u{1f0}J\u{30c} \u{390}\u{399}\u{308}\u{301} \u{3b0}\u{3a5}\u{308}\u{301} \u{587}\u{535}\u{552} \u{1e96}H\u{331} \u{1e97}T\u{308} \u{1e98}W\u{30a} \u{1e99}Y\u{30a} \u{1e9a}A\u{2be} \u{1f50}\u{3a5}\u{313} \u{1f52}\u{3a5}\u{313}\u{300} \u{1f54}\u{3a5}\u{313}\u{301} \u{1f56}\u{3a5}\u{313}\u{342} \u{1fb2}\u{1fba}\u{399} \u{1fb3}\u{391}\u{399} \u{1fb4}\u{386}\u{399} \u{1fb6}\u{391}\u{342} \u{1fb7}\u{391}\u{342}\u{399} \u{1fbc}\u{391}\u{399} \u{1fc2}\u{1fca}\u{399} \u{1fc3}\u{397}\u{399} \u{1fc4}\u{389}\u{399} \u{1fc6}\u{397}\u{342} \u{1fc7}\u{397}\u{342}\u{399} \u{1fcc}\u{397}\u{399} \u{1fd2}\u{399}\u{308}\u{300} \u{1fd3}\u{399}\u{308}\u{301} \u{1fd6}\u{399}\u{342} \u{1fd7}\u{399}\u{308}\u{342} \u{1fe2}\u{3a5}\u{308}\u{300} \u{1fe3}\u{3a5}\u{308}\u{301} \u{1fe4}\u{3a1}\u{313} \u{1fe6}\u{3a5}\u{342} \u{1fe7}\u{3a5}\u{308}\u{342} \u{1ff2}\u{1ffa}\u{399} \u{1ff3}\u{3a9}\u{399} \u{1ff4}\u{38f}\u{399} \u{1ff6}\u{3a9}\u{342} \u{1ff7}\u{3a9}\u{342}\u{399} \u{1ffc}\u{3a9}\u{399} \u{fb00}FF \u{fb01}FI \u{fb02}FL \u{fb03}FFI \u{fb04}FFL \u{fb05}ST \u{fb06}ST \u{fb13}\u{544}\u{546} \u{fb14}\u{544}\u{535} \u{fb15}\u{544}\u{53b} \u{fb16}\u{54e}\u{546} \u{fb17}\u{544}\u{53d} \u{1df95}SS"
+
+/// A text in uppercase, as Unicode's full mapping has it: `ß` is `SS`.
+pub fn uppercased(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if c < 128 {
+            out.push_byte(std.text.ascii_upper(c.to_u8()))
+            continue
+        }
+        if c >= 0x1F80 && c < 0x1FB0 {
+            let capital: u32 = if c < 0x1F90 { 0x1F08 } else if c < 0x1FA0 { 0x1F28 } else { 0x1F68 }
+            out.push_scalar(capital + (c & 7))
+            out.push_scalar(0x399)
+            continue
+        }
+        let one = std.text.from_scalar(c)
+        let long: Option<str> = .None
+        for group in LONG_UPPERCASE.split(" ") { if group.starts_with(one) { long = .Some(group[one.len()..].clone()) } }
+        out.push(if long is .Some(form) { form } else { std.text.upper(one) })
+    }
+    out
+}

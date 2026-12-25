@@ -1,0 +1,133 @@
+// The spec the tests of the glyph chain's modules read: two letters drawn three pixels wide and six tall, over a registry with the baseline at y=0 and the x-height at y=5, as `glyph_data/script.yaml` places them.
+//
+// - ·May (`qsMay`, the default stance `loop`) draws a box, `###` over four rows of `# #` over `###`. It enters at the baseline (x=0) and at the x-height (x=0, drawn as its `open` sibling with the anchor at x=1), and exits at the x-height (x=3, whose ink the base drawing carries, and which the `cut` sibling draws where the exit is declined) and at the baseline (x=3, `unjoined: safe`). Its pairings refuse entering and exiting at one height, and `ss04` grants the x-height pair back. Its `flat` stance draws `## ` over four blank rows over `###`, enters at the baseline (x=0), and exits there (x=4) through a stub at column 3 that is inked when the exit joins. Its `ss04` unlock adds an entry and an exit at the x-height, whose anchors the drawing's ink there places (x=0 and x=2).
+// - ·No (`qsNo`) has one stance, `bare`, which draws five blank rows over `###`. Its `ss04` unlock adds an exit at the x-height, where its drawing has no ink, and its baseline entry, at x=1, is coverage-only (`selectable: false`).
+//
+// The registry holds `ss04`, a capability set, and `ss06` and `ss09`, two cosmetic sets.
+namespace ams_build
+
+priv fn drawing_json(rows: [str]) -> str { "{\"rows\":${ams_kernel.name_list(rows)},\"y_offset\":0}" }
+
+priv fn chain_unlock_json(entry: str, exit: str, pairing: str) -> str {
+    ams_kernel.mapping([
+        ("feature", "\"ss04\""), ("entry", entry.clone()), ("exit", exit.clone()), ("pairing", pairing.clone()), ("when", "null"), ("why", "null"),
+        ("provenance", "[\"unit-fixture.yaml\",\"unlocks[0]\"]"),
+    ])
+}
+
+/// One stance with its drawing and its sibling drawings, as the entry of a mapping.
+priv fn drawn_stance_json(name: str, rows: [str], siblings: [(str, str)], surface: [(str, str)]) -> (str, str) {
+    let plain = ams_kernel.stance_json(name, surface, []).1
+    let empty = "\"bitmap\":{\"rows\":[],\"y_offset\":0},\"bitmaps\":{}"
+    assert plain.contains(empty)
+    (name.clone(), plain.replace(empty, "\"bitmap\":${drawing_json(rows)},\"bitmaps\":${ams_kernel.mapping(siblings)}"))
+}
+
+/// The fixture's dump with these extend records on ·May, and ·No's coverage-only entry at this height.
+priv fn chain_dump(extend: str, coverage: str) -> str {
+    let at_x = "{\"entry\":\"x-height\",\"exit\":\"x-height\"}"
+    let looped = drawn_stance_json(
+        "loop",
+        ["###", "# #", "# #", "# #", "# #", "###"],
+        [("open", drawing_json([" ##", "# #", "# #", "# #", "# #", "###"])), ("cut", drawing_json(["## ", "# #", "# #", "# #", "# #", "###"]))],
+        [
+            ("entries", ams_kernel.mapping([ams_kernel.row_json("baseline", []), ams_kernel.row_json("x-height", [("joined", "\"open\""), ("joined_x", "1")])])),
+            ("exits", ams_kernel.mapping([ams_kernel.row_json("x-height", [("x", "3"), ("unjoined", "\"cut\"")]), ams_kernel.row_json("baseline", [("x", "3"), ("unjoined", "\"safe\"")])])),
+            ("pairings", "{\"never\":[$at_x,{\"entry\":\"baseline\",\"exit\":\"baseline\"}],\"only\":null}"),
+            ("unlocks", "[${chain_unlock_json("null", "null", at_x)}]"),
+        ],
+    )
+    let flat = drawn_stance_json(
+        "flat",
+        ["## ", "   ", "   ", "   ", "   ", "###"],
+        [],
+        [
+            ("entries", ams_kernel.mapping([ams_kernel.row_json("baseline", [])])),
+            ("unlocks", "[${chain_unlock_json("\"x-height\"", "\"x-height\"", "null")}]"),
+            ("exits", ams_kernel.mapping([ams_kernel.row_json("baseline", [("x", "4"), ("stub", "{\"cols\":[3],\"inks_when\":\"joined\"}")])])),
+        ],
+    )
+    let bare = drawn_stance_json(
+        "bare",
+        ["   ", "   ", "   ", "   ", "   ", "###"],
+        [],
+        [
+            ("entries", ams_kernel.mapping([ams_kernel.row_json(coverage, [("x", "1"), ("selectable", "false")])])),
+            ("unlocks", "[${chain_unlock_json("null", "\"x-height\"", "null")}]"),
+        ],
+    )
+    let policy = ams_kernel.policy_json([("order", "[\"loop\",\"flat\"]"), ("extend", extend.clone())])
+    let cosmetic = "{\"kind\":\"taste\",\"description\":\"\",\"overlay\":\"cosmetic\"}"
+    let registry = ams_kernel.mapping([
+        ("heights", "{\"baseline\":0,\"x-height\":5}"), ("boundary_tokens", "{}"),
+        ("features", ams_kernel.mapping([("ss04", "{\"kind\":\"capability\",\"description\":\"\",\"overlay\":null}"), ("ss06", cosmetic.clone()), ("ss09", cosmetic.clone())])),
+        ("interactions", "[]"), ("predicate_classes", "{}"),
+        ("families", "{\"qsMay\":{\"codepoint\":58981,\"sequence\":null},\"qsNo\":{\"codepoint\":58982,\"sequence\":null}}"),
+    ])
+    let runes = ams_kernel.mapping([
+        ams_kernel.rune_json("qsMay", [looped, flat], [("codepoint", "58981"), ("policy", policy)]),
+        ams_kernel.rune_json("qsNo", [bare], [("codepoint", "58982")]),
+    ])
+    ams_kernel.mapping([("format", "\"ams-spec/1\""), ("runes", runes), ("registry", registry)])
+}
+
+/// The fixture's index.
+priv fn chain_index() -> ams_kernel.Index { ams_kernel.index_of_dump(chain_dump("[]", "baseline")) }
+
+priv fn band_json(entry: str, exit: str, low: u64, high: u64, at: u64) -> str {
+    ams_kernel.record_json([("entry", entry.clone()), ("exit", exit.clone()), ("ok", "[$low,$high]"), ("provenance", "[\"unit-fixture.yaml\",\"policy.extend[$at]\"]")])
+}
+
+/// ·May's loop's two extend records that give a band: its x-height exit in `[2, 3]` and its x-height entry in `[3, 4]`.
+priv fn chain_bands() -> str { "[${band_json("null", "\"x-height\"", 2, 3, 0)},${band_json("\"x-height\"", "null", 3, 4, 1)}]" }
+
+/// Three letters and the ligature of ·Tea and ·Oy where `ligature` asks for it, over a registry that also has the space, the ZWNJ, the namer dot, a boundary token that names no kind, a family the spec does not model, the capability set `ss03` and two isolated overlays, `ss12` and `ss10`.
+priv fn overlay_index(ligature: bool) -> ams_kernel.Index {
+    let boundaries = ams_kernel.mapping([
+        ("space", "{\"codepoint\":32,\"splits_runs\":true}"), ("zwnj", "{\"codepoint\":8204,\"splits_runs\":true}"), ("namer-dot", "{\"codepoint\":183,\"splits_runs\":false}"),
+        ("joiner", "{\"codepoint\":8205,\"splits_runs\":false}"),
+    ])
+    let isolated = "{\"kind\":\"taste\",\"description\":\"\",\"overlay\":\"isolated\"}"
+    let registry = ams_kernel.mapping([
+        ("heights", "{\"baseline\":0,\"x-height\":5}"), ("boundary_tokens", boundaries),
+        ("features", ams_kernel.mapping([("ss03", "{\"kind\":\"capability\",\"description\":\"\",\"overlay\":null}"), ("ss12", isolated.clone()), ("ss10", isolated.clone())])),
+        ("interactions", "[]"), ("predicate_classes", "{}"),
+        ("families", "{\"qsIt\":{\"codepoint\":58992,\"sequence\":null},\"qsOy\":{\"codepoint\":58996,\"sequence\":null},\"qsTea\":{\"codepoint\":58962,\"sequence\":null},\"qsPea\":{\"codepoint\":58960,\"sequence\":null}}"),
+    ])
+    let entry = ("entries", ams_kernel.mapping([ams_kernel.row_json("baseline", [])]))
+    let runes: Vec<(str, str)> = [
+        ams_kernel.rune_json("qsIt", [ams_kernel.stance_json("sole", [entry], [])], [("codepoint", "58992")]),
+        ams_kernel.rune_json("qsOy", [ams_kernel.stance_json("sole", [("exits", ams_kernel.mapping([ams_kernel.row_json("baseline", [])]))], [])], [("codepoint", "58996")]),
+        ams_kernel.rune_json("qsTea", [ams_kernel.stance_json("half", [], []), ams_kernel.stance_json("full", [], [])], [("codepoint", "58962"), ("policy", ams_kernel.policy_json([("order", "[\"full\"]")]))]),
+    ]
+    if ligature { runes.push(ams_kernel.rune_json("qsTea_qsOy", [ams_kernel.stance_json("sole", [("exits", ams_kernel.mapping([ams_kernel.row_json("baseline", [])]))], [])], [("sequence", "[\"qsTea\",\"qsOy\"]")])) }
+    ams_kernel.index_of_dump(ams_kernel.mapping([("format", "\"ams-spec/1\""), ("runes", ams_kernel.mapping(runes)), ("registry", registry)]))
+}
+
+/// The fixture as the glyph chain holds it: an index and the pool of its names.
+pub struct Chain {
+    pub index: ams_kernel.Index,
+    pub pool: ams_kernel.Interner,
+}
+
+priv fn chain_of(move index: ams_kernel.Index) -> Chain {
+    let pool = glyph_pool(index)
+    Chain { index, pool }
+}
+
+priv fn chain() -> Chain { chain_of(move chain_index()) }
+
+/// A side as the tests write it: `b` for the baseline, `x` for the x-height, `-` for none, and any other name for itself.
+priv fn side_name(side: str) -> Option<str> {
+    match side {
+        "b" => .Some("baseline"),
+        "x" => .Some("x-height"),
+        "-" => .None,
+        _ => .Some(side.clone()),
+    }
+}
+
+/// A cell with its sides as [`side_name`] reads them.
+pub fn Chain.cell(mut c: Chain, rune: str, stance: str, entry: str, exit: str, adjustments: [str]) -> ams_kernel.KernCell {
+    cell_named(mut c.pool, rune, stance, side_name(entry), side_name(exit), adjustments)
+}

@@ -1,0 +1,91 @@
+{
+  "pass": false,
+  "font": "target/test-scratch/readback/full-intent-gdef-mark-attachment/font.otf",
+  "checked": {
+    "gsub_budget": {
+      "gsub_bytes": 27798,
+      "lookups": 41,
+      "subtables": 124,
+      "lookuplist_offset_headroom": 64985,
+      "subtable_offset_headroom": 63705,
+      "tightest_lookup_index": 27,
+      "floor": 16384,
+      "largest_group_rule_bytes": 1224,
+      "largest_group_lookup_index": 32,
+      "largest_group_subtable_index": 10,
+      "group_rule_bytes_ceiling": 49151
+    },
+    "gsub_features": 7,
+    "gsub_lookups_flag_checked": 41,
+    "boundary_glyphs": {
+      "substituted_positions": 1410,
+      "uni200C": {
+        "advance": 0,
+        "inked": false
+      },
+      "space": {
+        "advance": 350,
+        "inked": false
+      }
+    },
+    "ss10_substitutions": 9,
+    "isolation": {
+      "cmap_letters": 9,
+      "copies": 9,
+      "positions_checked": 1411
+    },
+    "marker_substitutions": 8,
+    "guarded_rows": 8,
+    "plain_ligatures": 1,
+    "zwnj_lock_members": 19,
+    "settle_rules": 576,
+    "settle_input_glyphs": 24,
+    "settle_font_rules": 1060,
+    "settle_bucketed_rules": 925,
+    "settle_nested_lookups": 11,
+    "settle_dispatched": true,
+    "settle_subtable_formats": {
+      "format2": 92,
+      "format3": 0
+    },
+    "namer_rows": 4,
+    "gpos_features": 3,
+    "gpos_lookups_flag_checked": 16,
+    "cursive_anchors": {
+      "y0": 92,
+      "y5": 85,
+      "y6": 13,
+      "y8": 19
+    },
+    "kern": {
+      "rules": 4,
+      "adjacent_rules": 2,
+      "one_zwnj_rules": 2,
+      "value_lookups": 1,
+      "pairs": 156,
+      "values": [
+        "qs_kern_value_m50"
+      ]
+    },
+    "anchorless_copies": 9,
+    "foreign_lookups": {
+      "gsub_lookups": 4,
+      "ccmp": 2,
+      "gpos_lookups": 10,
+      "kern": 2,
+      "mark": 8
+    },
+    "variation_sequences": {
+      "sequences": 1,
+      "glyphs": 1
+    },
+    "advances": 561,
+    "cmap": 401,
+    "glyph_classes": 35,
+    "intent_divergences": 1
+  },
+  "divergences": [
+    "GDEF: uni0301 has mark attachment class 1, where the build declares no mark attachment class"
+  ],
+  "divergence_count": 1
+}

@@ -1,0 +1,567 @@
+// Glyph assembly: a font's glyph order, cmap, outlines and metrics, from the runes' glyph records and the font's non-Quikscript data.
+//
+// # The glyph data
+//
+// A Senior compile keys each record of a `qs` glyph as `<name>.prop`, so the proportional font draws it, and any other under its name, and adds `space` and `uni200C` where no record names them. The glyph files' records go first, less those whose name in the proportional font a rune's record takes, then the runes'. A Junior or Mono compile takes the runes' records as they are keyed, after the glyph files'. Senior and Junior then take each `.prop` record under its base name in place of the plain record of that name; Mono takes the records as keyed, and then Departure Mono's glyphs, each in place of a record of its name or after the others.
+//
+// # The glyph order and the cmap
+//
+// `.notdef` and `space` come first, then every other glyph by the code point its name stands for, or failing that the code point of its name's start, up to the first `.` and then the first `_`, or failing that after every glyph that has one, and then by name. The cmap maps U+0020 to `space` and each code point a whole name stands for to its glyph. In Mono a glyph of Departure Mono stands for the code point that Departure Mono's cmap gives it, in place of its name's, and no `.prop` record is a glyph of the font. Two glyphs at one code point are refused, since no text would reach one of them.
+//
+// # Outlines and metrics
+//
+// A glyph draws its bitmap's filled pixels. A composite, which has a `base` and no bitmap, draws its base's bitmap with its `top` and then its `bottom` accent laid over it at the base's anchors, each accent moved as the `mark` feature moves the combining mark whose bitmap is the accent's. An advance is the record's, or the bitmap's width and two pixels (seven pixels in Mono), less one in Senior for a Quikscript glyph, whose ink keeps its place. The ink is centered in the advance before that pixel is taken, and on the origin when the advance is 0. Bold widens every pixel to the right by half a pixel before the union, and changes no advance, bearing or anchor.
+//
+// # What it refuses
+//
+// Beside a bitmap that cannot be drawn and a composite whose parts do not fit together: an adjustment for a base that the font has no glyph of, since it would move nothing, and a combining mark whose advance is not 0 in Senior and Junior, since it would move the text after it and set its ink off the anchor that the `mark` feature gives it. In Mono a mark fills a cell, as Departure Mono's marks do.
+namespace ams_build
+
+/// The font a compile makes: one of the two proportional fonts, or Mono, which bundles Departure Mono's glyphs.
+@derive(Copy, Eq)
+pub enum Variant { Senior, Junior, Mono }
+
+/// What the family name has after the metadata's `font_name`.
+pub fn Variant.suffix(variant: Variant) -> str {
+    match variant {
+        .Senior => " Sans Senior",
+        .Junior => " Sans Junior",
+        .Mono => " Mono",
+    }
+}
+
+/// The variant's name in a request.
+pub fn Variant.label(variant: Variant) -> str {
+    match variant {
+        .Senior => "senior",
+        .Junior => "junior",
+        .Mono => "mono",
+    }
+}
+
+/// One glyph record a request carries: for Senior a minted glyph under its own name, and for Junior and Mono a record under its key in the glyph data. Rows are top first, and an empty bitmap draws nothing.
+pub struct RuneGlyph {
+    pub name: str,
+    pub bitmap: Vec<str>,
+    pub y_offset: i64,
+    pub advance_width: Option<i64>,
+}
+
+/// One assembled glyph: its name, its advance and left side bearing in font units, and its outline.
+pub struct Glyph {
+    pub name: str,
+    pub advance: u16,
+    pub lsb: i16,
+    pub outline: Outline,
+}
+
+/// The box that holds an outline.
+@derive(Copy, Eq)
+pub struct Bounds { pub x_min: i64, pub y_min: i64, pub x_max: i64, pub y_max: i64 }
+
+/// The box that holds two others.
+pub fn Bounds.around(a: Bounds, b: Bounds) -> Bounds { Bounds { x_min: std.num.min(a.x_min, b.x_min), y_min: std.num.min(a.y_min, b.y_min), x_max: std.num.max(a.x_max, b.x_max), y_max: std.num.max(a.y_max, b.y_max) } }
+
+/// The outline's bounds, or None for a glyph that draws nothing.
+pub fn Glyph.bounds(glyph: Glyph) -> Option<Bounds> {
+    if glyph.outline.points.is_empty() { return .None }
+    let first = glyph.outline.points[0]
+    let found = Bounds { x_min: first.x, y_min: first.y, x_max: first.x, y_max: first.y }
+    for p in glyph.outline.points { found = found.around(Bounds { x_min: p.x, y_min: p.y, x_max: p.x, y_max: p.y }) }
+    .Some(found)
+}
+
+/// A code point and the glyph index the cmap maps it to.
+@derive(Copy, Eq)
+pub struct CmapEntry { pub codepoint: u32, pub glyph: u16 }
+
+/// A font's glyphs in glyph order, with its cmap, sorted by code point, and the metadata it is named by.
+pub struct Assembled { pub metadata: Metadata, pub glyphs: Vec<Glyph>, pub cmap: Vec<CmapEntry> }
+
+/// The glyph index of each glyph name.
+pub fn Assembled.glyph_ids(font: Assembled) -> Map<str, u16> {
+    let ids: Map<str, u16> = Map.with_capacity(font.glyphs.len())
+    for i in 0..font.glyphs.len() { ids.insert(font.glyphs[i].name.clone(), i.to_u16()) }
+    ids
+}
+
+/// A font's records by glyph name, and the metadata it is named by.
+pub struct FontRecords { pub metadata: Metadata, pub glyphs: Map<str, GlyphDef> }
+
+/// The record of a glyph that draws nothing and is this many pixels wide.
+priv fn assembly_blank(width: i64) -> GlyphDef { GlyphDef { advance_width: .Some(width) } }
+
+/// The runes' records under their keys in the glyph data.
+priv fn assembly_rune_records(variant: Variant, runes: [RuneGlyph]) -> Map<str, GlyphDef> {
+    let records: Map<str, GlyphDef> = Map.with_capacity(runes.len() + 2)
+    for index in 0..runes.len() {
+        let name: view str = runes[index].name
+        let key = if variant == .Senior && name.starts_with("qs") { "$name.prop" } else { name.to_owned() }
+        let bitmap: Option<Bitmap> = if runes[index].bitmap.is_empty() { .None } else { .Some(Bitmap { id: BitmapId { origin: .Request, file: 0, at: index.to_u32() }, rows: runes[index].bitmap.clone() }) }
+        let y_offset: Option<i64> = if runes[index].y_offset == 0 { .None } else { .Some(runes[index].y_offset) }
+        records.insert(key, GlyphDef { bitmap, y_offset, advance_width: runes[index].advance_width })
+    }
+    if variant == .Senior {
+        if !records.contains_str("space") { records.insert("space", assembly_blank(7)) }
+        if !records.contains_str("uni200C") { records.insert("uni200C", assembly_blank(0)) }
+    }
+    records
+}
+
+/// The glyph data a compile draws from: the records keyed as the glyph files key them, before the proportional records take their base names, and the metadata.
+pub fn glyph_data(variant: Variant, runes: [RuneGlyph], sources: Option<FontSources>) -> FontRecords {
+    let records = assembly_rune_records(variant, runes)
+    let .Some(files) = sources else { return FontRecords { metadata: Metadata.senior_default(), glyphs: records } }
+    let merged: Map<str, GlyphDef> = Map.with_capacity(files.glyphs.len() + records.len())
+    let keys = files.glyphs.keys_view()
+    let held = files.glyphs.values_view()
+    if variant == .Senior {
+        let supplied: Set<str> = Set.new()
+        for key in records.keys_view() { supplied.insert(if key.ends_with(".prop") { key[0..key.len() - 5].clone() } else { key.clone() }) }
+        for named in compiled_names(files.glyphs) {
+            if !supplied.contains(named.name) { merged.insert(keys[named.record].clone(), held[named.record].clone()) }
+        }
+    } else {
+        for i in 0..keys.len() { merged.insert(keys[i].clone(), held[i].clone()) }
+    }
+    for (key, glyph) in move records.into_entries() { merged.insert(key, glyph) }
+    FontRecords { metadata: files.metadata.clone(), glyphs: merged }
+}
+
+/// A record by its place among the records, and the name its glyph has in the proportional font.
+pub struct CompiledName { pub record: u64, pub name: str }
+
+/// Each record's glyph name in the proportional font, in the records' order: a `.prop` record takes its base name, and a plain record whose name a `.prop` record also takes is left out.
+pub fn compiled_names(glyphs: Map<str, GlyphDef>) -> Vec<CompiledName> {
+    let keys = glyphs.keys_view()
+    let taken: Set<str> = Set.new()
+    for key in keys {
+        if is_proportional_glyph(key) { taken.insert(base_glyph_name(key)) }
+    }
+    let out: Vec<CompiledName> = Vec.with_capacity(keys.len())
+    for i in 0..keys.len() {
+        if is_proportional_glyph(keys[i]) { out.push(CompiledName { record: i, name: base_glyph_name(keys[i]) }) } else if !taken.contains(keys[i]) { out.push(CompiledName { record: i, name: keys[i].clone() }) }
+    }
+    out
+}
+
+/// The proportional fonts' records: each `.prop` record under its base name, every other record whose name no `.prop` record takes, and each composite's `base` renamed to the name its base's record has.
+pub fn proportional_records(move glyphs: Map<str, GlyphDef>) -> Map<str, GlyphDef> {
+    let renamed: Set<str> = Set.new()
+    let taken: Set<str> = Set.new()
+    for key in glyphs.keys_view() {
+        if is_proportional_glyph(key) {
+            renamed.insert(key.clone())
+            taken.insert(base_glyph_name(key))
+        }
+    }
+    let prepared: Map<str, GlyphDef> = Map.with_capacity(glyphs.len())
+    for (key, held) in move glyphs.into_entries() {
+        let glyph = held
+        let name = if renamed.contains(key) { base_glyph_name(key) } else if taken.contains(key) { continue } else { key }
+        if glyph.base is .Some(base) && renamed.contains(base) { glyph.base = .Some(base_glyph_name(base)) }
+        prepared.insert(name, glyph)
+    }
+    prepared
+}
+
+/// A glyph's place in the order: the code point it sorts by, past every code point when it has none, and its record's place among the records.
+@derive(Copy)
+priv struct AssemblyPlace { codepoint: u32, record: u32 }
+
+priv const ASSEMBLY_NO_CODEPOINT: u32 = 0xFFFFFFFF
+
+/// The glyph order by the places of the records, and each code point with the place of its record.
+priv struct Inventory { order: Vec<u32>, cmap: Map<u32, u32> }
+
+/// The refusal of two glyphs at one code point. A glyph `bundled` holds is Departure Mono's, which no glyph file holds.
+priv fn assembly_clash(other: str, name: str, codepoint: u32, bundled: Set<str>) -> BuildError {
+    let clash = "the glyphs '$other' and '$name' both stand for ${font_data_codepoint(codepoint)}, and the cmap maps a code point to one glyph"
+    if bundled.contains(other) == bundled.contains(name) { return build_failure("$clash: leave one out, or correct the code point postscript_glyph_names.yaml gives its name") }
+    let theirs = if bundled.contains(other) { other } else { name }
+    let ours = if bundled.contains(other) { name } else { other }
+    build_failure("$clash: '$theirs' is Departure Mono's, which Mono takes whole and no glyph file holds, so key the record of '$ours' as '$ours.prop', which Junior and Senior draw and Mono does not, or leave it out")
+}
+
+/// The glyph order and the cmap. `mono` leaves the `.prop` records out of the order.
+priv fn assembly_inventory(glyphs: Map<str, GlyphDef>, names: Map<str, u32>, departure: Option<Departure>, mono: bool) -> Inventory fails { BuildError } {
+    let keys = glyphs.keys_view()
+    let codepoints: Map<str, u32> = Map.with_capacity(keys.len())
+    for name in keys {
+        if resolve_codepoint(name, names) is .Some(codepoint) { codepoints.insert(name.clone(), codepoint) }
+    }
+    let bundled: Set<str> = Set.new()
+    if departure is .Some(bundle) {
+        for held in bundle.codepoints { codepoints.insert(held.name.clone(), held.codepoint) }
+        for glyph in bundle.glyphs { bundled.insert(glyph.name.clone()) }
+    }
+    let places: Vec<AssemblyPlace> = Vec.with_capacity(keys.len())
+    for i in 0..keys.len() {
+        let name: view str = keys[i]
+        if name == ".notdef" || name == "space" || (mono && is_proportional_glyph(name)) { continue }
+        let codepoint = ASSEMBLY_NO_CODEPOINT
+        if codepoints.get_cloned_str(name) is .Some(whole) { codepoint = whole } else {
+            let stem: view str = name[0..name.find(".") ?? name.len()]
+            let start: view str = stem[0..stem.find("_") ?? stem.len()]
+            if codepoints.get_cloned_str(start) is .Some(part) { codepoint = part }
+        }
+        places.push(AssemblyPlace { codepoint, record: i.to_u32() })
+    }
+    places.sort_by() { a, b => if a.codepoint != b.codepoint { a.codepoint.cmp(b.codepoint) } else { keys[a.record.to_u64()].cmp(keys[b.record.to_u64()]) } }
+    let cmap: Map<u32, u32> = Map.new()
+    for i in 0..keys.len() {
+        let name: view str = keys[i]
+        if is_proportional_glyph(name) { continue }
+        let .Some(codepoint) = codepoints.get_cloned_str(name) else { continue }
+        if codepoint == 0x20 && name != "space" { fail assembly_clash("space", name, codepoint, bundled) }
+        if cmap.replace(codepoint, i.to_u32()) is .Some(other) { fail assembly_clash(keys[other.to_u64()], name, codepoint, bundled) }
+    }
+    let order: Vec<u32> = Vec.with_capacity(places.len())
+    for place in places { order.push(place.record) }
+    Inventory { order, cmap }
+}
+
+/// The base of an adjustment that the font has no glyph of, if any.
+priv fn assembly_unknown_base(glyphs: Map<str, GlyphDef>, bases: [str], mono: bool) -> Option<str> {
+    for base in bases {
+        if !glyphs.contains(base) || (mono && is_proportional_glyph(base)) { return .Some(base.clone()) }
+    }
+    .None
+}
+
+priv fn assembly_bases(adjustments: Option<Vec<Adjustment>>) -> Vec<str> {
+    let out: Vec<str> = []
+    if adjustments is .Some(held) {
+        for adjustment in held { out.push(adjustment.base.clone()) }
+    }
+    out
+}
+
+priv fn assembly_fine_bases(adjustments: Option<Vec<FineAdjustment>>) -> Vec<str> {
+    let out: Vec<str> = []
+    if adjustments is .Some(held) {
+        for adjustment in held { out.push(adjustment.base.clone()) }
+    }
+    out
+}
+
+/// Refuses an adjustment keyed by a name the font has no glyph of, which would move nothing.
+priv fn assembly_check_adjustments(glyphs: Map<str, GlyphDef>, mono: bool) fails { BuildError } {
+    let keys = glyphs.keys_view()
+    let held = glyphs.values_view()
+    for i in 0..keys.len() {
+        if mono && is_proportional_glyph(keys[i]) { continue }
+        let fields: [(str, Vec<str>); 4] = [("base_x_adjust", assembly_bases(held[i].base_x_adjust)), ("base_y_adjust", assembly_bases(held[i].base_y_adjust)), ("mark_base_x_adjust", assembly_fine_bases(held[i].mark_base_x_adjust)), ("mark_base_y_adjust", assembly_fine_bases(held[i].mark_base_y_adjust))]
+        for field in fields {
+            if assembly_unknown_base(glyphs, field.1, mono) is .Some(base) { fail build_failure("Glyph '${keys[i]}' adjusts for the base '$base' in its `${field.0}`, and the font has no glyph of that name") }
+        }
+    }
+}
+
+/// A glyph's pixels and how many pixels above the baseline their bottom row is.
+priv struct Drawn { grid: Grid, y_offset: i64 }
+
+/// Half of a number, rounded down.
+@overflow(wrap)
+priv fn assembly_half(value: i64) -> i64 { (value - (value & 1)) / 2 }
+
+/// A canvas a composite is laid out on: its rows top first, the pixels above the baseline its top edge is at, and its width.
+priv struct Canvas { ink: Vec<bool>, top: i64, width: i64 }
+
+/// Lays a grid's filled pixels on a canvas, its bottom row at `bottom` and centered, then moved right by `adjust`. The column of a pixel that falls outside the canvas stops it and is answered.
+@overflow(wrap)
+priv fn assembly_blit(mut canvas: Canvas, grid: Grid, bottom: i64, adjust: i64) -> Option<i64> {
+    let x_offset = assembly_half(canvas.width - grid.width()) + adjust
+    let height = grid.height()
+    for index in 0..height.to_u64() {
+        let row = canvas.top - bottom - height + index.to_i64()
+        let pixels = grid.row(index)
+        for column in 0..pixels.len() {
+            if !pixels[column] { continue }
+            let x = x_offset + column.to_i64()
+            if x < 0 || x >= canvas.width { return .Some(x) }
+            canvas.ink[(row * canvas.width + x).to_u64()] = true
+        }
+    }
+    .None
+}
+
+/// Where an accent goes: the pixels above the baseline of the edge that meets the base, whether that is the accent's bottom edge, and how far right the accent moves.
+@derive(Copy)
+priv struct AccentPlace { mark_y: i64, is_top: bool, x_adjust: i64 }
+
+/// The accent laid over the base, both centered on the wider of the two. A pixel outside the canvas is refused.
+@overflow(wrap)
+priv fn assembly_overlay(base: Drawn, accent: Grid, place: AccentPlace, name: str) -> Drawn fails { BuildError } {
+    let accent_bottom = if place.is_top { place.mark_y } else { place.mark_y - accent.height() }
+    let bottom = std.num.min(base.y_offset, accent_bottom)
+    let top = std.num.max(base.y_offset + base.grid.height(), accent_bottom + accent.height())
+    let width = std.num.max(base.grid.width(), accent.width())
+    let height = std.num.max(top - bottom, 0)
+    let canvas = Canvas { ink: Vec.filled((height * width).to_u64(), false), top, width }
+    let out = assembly_blit(mut canvas, base.grid, base.y_offset, 0)
+    if out.is_none() { out = assembly_blit(mut canvas, accent, accent_bottom, place.x_adjust) }
+    if out is .Some(x) { fail build_failure("Composite glyph '$name' lays a pixel at column $x, outside its $width-pixel canvas") }
+    let starts: Vec<u32> = Vec.with_capacity(height.to_u64() + 1)
+    for row in 0..=height { starts.push(ot_index((row * width).to_u64())) }
+    Drawn { grid: Grid { starts, ink: canvas.ink }, y_offset: bottom }
+}
+
+/// The combining marks' records, by the identity of the mark's bitmap, so an accent whose bitmap aliases a mark's finds that mark's adjustments: one map for `base_x_adjust` and one for `base_y_adjust`.
+priv struct MarkAdjustments { x: Map<BitmapId, u32>, y: Map<BitmapId, u32> }
+
+priv fn assembly_mark_adjustments(glyphs: Map<str, GlyphDef>) -> MarkAdjustments {
+    let found = MarkAdjustments { x: Map.new(), y: Map.new() }
+    let held = glyphs.values_view()
+    for i in 0..held.len() {
+        if !held[i].is_mark { continue }
+        let .Some(bitmap) = held[i].bitmap else { continue }
+        if held[i].base_x_adjust.is_some() { found.x.insert(bitmap.id, i.to_u32()) }
+        if held[i].base_y_adjust.is_some() { found.y.insert(bitmap.id, i.to_u32()) }
+    }
+    found
+}
+
+/// What adjustments give a base, 0 where they do not name it.
+priv fn assembly_adjusted(adjustments: Option<Vec<Adjustment>>, base: str) -> i64 {
+    let .Some(held) = adjustments else { return 0 }
+    for adjustment in held {
+        if adjustment.base == base { return adjustment.by }
+    }
+    0
+}
+
+/// Whether a record is a composite: it has a `base` and no bitmap of its own.
+priv fn assembly_is_composite(glyph: GlyphDef) -> bool { glyph.base.is_some() && glyph.rows().is_empty() }
+
+/// How a font draws: which font it is, a pixel's size in font units, and how much wider Bold draws a pixel, 0 in Regular.
+@derive(Copy)
+priv struct AssemblyPen { variant: Variant, pixel: i64, overstrike: i64 }
+
+/// The message of an accent that reaches past its composite's canvas: what moved it, and that a composite has no room for it.
+priv fn assembly_overhang(told: str, name: str, position: str, accent: str, moves: [(i64, str)]) -> BuildError {
+    let list: str = ""
+    for moved in moves {
+        if moved.0 == 0 { continue }
+        if !list.is_empty() { list.push(" and ") }
+        let by = if moved.0 < 0 { -moved.0 } else { moved.0 }
+        list.push("$by pixel${if by == 1 { "" } else { "s" }} ${if moved.0 > 0 { "right" } else { "left" }} by ${moved.1}")
+    }
+    build_failure("$told: its $position accent '$accent', moved $list, overhangs the wider of the letter and the accent, and a composite is no wider than that: give '$name' a bitmap of its own")
+}
+
+/// The place of a composite's part among the records: its `.prop` record in the proportional fonts, when there is one, or the record of its own name.
+priv fn assembly_part(glyphs: Map<str, GlyphDef>, name: str, proportional: bool) -> Option<u64> {
+    if proportional {
+        let found = glyphs.index_of_str_opt("$name.prop")
+        if found.is_some() { return found }
+    }
+    glyphs.index_of_str_opt(name)
+}
+
+/// Refuses a composite as the part of another, which has no bitmap to lay.
+priv fn assembly_check_part(part: GlyphDef, part_name: str, role: str, name: str) fails { BuildError } {
+    if assembly_is_composite(part) { fail build_failure("Composite glyph '$name' has the composite '$part_name' as its $role, and a composite is laid out from glyphs with bitmaps of their own: give '$part_name' a bitmap, or name another $role") }
+}
+
+/// Lays one accent of a composite over what is drawn of it. `base_name` is the base as the composite names it, and `base` its record's place.
+priv fn assembly_accent(drawn: Drawn, glyphs: Map<str, GlyphDef>, marks: MarkAdjustments, name: str, base_name: str, base: u64, accent_name: str, is_top: bool, proportional: bool) -> Drawn fails { BuildError } {
+    let position = if is_top { "top" } else { "bottom" }
+    let keys = glyphs.keys_view()
+    let held = glyphs.values_view()
+    let .Some(accent) = assembly_part(glyphs, accent_name, proportional) else { fail build_failure("Composite glyph '$name' references $position accent '$accent_name' which doesn't exist") }
+    assembly_check_part(held[accent], keys[accent], "$position accent", name)?
+    let anchor = if is_top { held[base].top_mark_y } else { held[base].bottom_mark_y }
+    let .Some(mark_y) = anchor else { fail build_failure("Composite glyph '$name' needs ${position}_mark_y on base '${keys[base]}'") }
+    let mark_x = if is_top { held[base].top_mark_x ?? 0 } else { held[base].bottom_mark_x ?? 0 }
+    let x_adjust: i64 = 0
+    let y_adjust: i64 = 0
+    if held[accent].bitmap is .Some(bitmap) {
+        if marks.x.get_cloned(bitmap.id) is .Some(mark) { x_adjust = assembly_adjusted(held[mark.to_u64()].base_x_adjust, base_name) }
+        if marks.y.get_cloned(bitmap.id) is .Some(mark) { y_adjust = assembly_adjusted(held[mark.to_u64()].base_y_adjust, base_name) }
+    }
+    let place = assembly_place(mark_y, y_adjust, is_top, mark_x, x_adjust)
+    assembly_overlay(drawn, parse_grid(held[accent].rows()), place, name) catch {
+        BuildError { message } => fail assembly_overhang(message, name, position, keys[accent], [(mark_x, "the `${position}_mark_x` of its base '${keys[base]}'"), (x_adjust, "the `base_x_adjust` for '$base_name' of the combining mark it is drawn as")]),
+    }
+}
+
+@overflow(wrap)
+priv fn assembly_place(mark_y: i64, y_adjust: i64, is_top: bool, mark_x: i64, x_adjust: i64) -> AccentPlace { AccentPlace { mark_y: mark_y + y_adjust, is_top, x_adjust: mark_x + x_adjust } }
+
+/// A composite's pixels.
+priv fn assembly_composite(name: str, glyph: GlyphDef, base_name: str, glyphs: Map<str, GlyphDef>, marks: MarkAdjustments, proportional: bool) -> Drawn fails { BuildError } {
+    let held = glyphs.values_view()
+    let .Some(base) = assembly_part(glyphs, base_name, proportional) else { fail build_failure("Composite glyph '$name' references base '$base_name' which doesn't exist") }
+    assembly_check_part(held[base], glyphs.keys_view()[base], "base", name)?
+    let drawn = Drawn { grid: parse_grid(held[base].rows()), y_offset: held[base].y_offset ?? 0 }
+    if glyph.top is .Some(accent) { drawn = assembly_accent(drawn, glyphs, marks, name, base_name, base, accent, true, proportional)? }
+    if glyph.bottom is .Some(accent) { drawn = assembly_accent(drawn, glyphs, marks, name, base_name, base, accent, false, proportional)? }
+    drawn
+}
+
+/// Whether a glyph is a Quikscript glyph, by its name.
+priv fn assembly_is_quikscript(name: str) -> bool { name.starts_with("uniE6") || name.starts_with("qs") }
+
+priv fn assembly_misfit(value: i64, what: str, name: str) -> BuildError { build_failure("glyph '$name': its $what $value does not fit its table field") }
+
+/// A number of font units as an unsigned field holds it.
+priv fn assembly_unsigned(value: i64, what: str, name: str) -> u16 fails { BuildError } {
+    if value < 0 || value > 0xFFFF { fail assembly_misfit(value, what, name) }
+    value.to_u16()
+}
+
+/// A number of font units as a signed field holds it.
+priv fn assembly_signed(value: i64, what: str, name: str) -> i16 fails { BuildError } {
+    if value < -0x8000 || value > 0x7FFF { fail assembly_misfit(value, what, name) }
+    value.to_i16()
+}
+
+/// The glyphs whose bitmaps have twelve rows, the angle parentheses.
+priv const ASSEMBLY_ANGLED: [str; 4] = ["uniE66E", "uniE66F", "qsAngleParenLeft", "qsAngleParenRight"]
+
+/// Refuses a grid whose rows a glyph of this name cannot have.
+priv fn assembly_check_rows(name: str, drawn: Drawn, mono: bool) fails { BuildError } {
+    let rows = drawn.grid.height()
+    let quikscript = assembly_is_quikscript(name)
+    let first = drawn.grid.row(0).len()
+    for i in 0..rows.to_u64() {
+        let width = drawn.grid.row(i).len()
+        if mono && quikscript {
+            if width != 5 { fail build_failure("Glyph '$name' row $i has width $width, expected 5") }
+        } else if width != first {
+            let list: str = ""
+            for k in 0..rows.to_u64() { list.push("${if k == 0 { "" } else { ", " }}${drawn.grid.row(k).len()}") }
+            fail build_failure("Glyph '$name' has inconsistent row widths: [$list]")
+        }
+    }
+    if !quikscript { return }
+    for angled in ASSEMBLY_ANGLED {
+        if name != angled { continue }
+        if rows != 12 { fail build_failure("Glyph '$name' has $rows rows, expected 12 (angled parenthesis)") }
+        return
+    }
+    if drawn.y_offset == -3 {
+        if rows != 9 && rows != 12 { fail build_failure("Glyph '$name' has y_offset=-3 but bitmap has $rows rows, expected 9 or 12") }
+    } else if rows != 6 && rows != 9 { fail build_failure("Glyph '$name' has $rows rows, expected 6 or 9") }
+}
+
+/// One glyph of the order but `.notdef` and `space`, drawn and measured.
+@overflow(wrap)
+priv fn assembly_draw(name: str, glyph: GlyphDef, glyphs: Map<str, GlyphDef>, marks: MarkAdjustments, pen: AssemblyPen) -> Glyph fails { BuildError } {
+    let mono = pen.variant == .Mono
+    let drawn = if assembly_is_composite(glyph) && glyph.base is .Some(base) { assembly_composite(name, glyph, base, glyphs, marks, !mono)? } else { Drawn { grid: parse_grid(glyph.rows()), y_offset: glyph.y_offset ?? 0 } }
+    if drawn.grid.height() == 0 {
+        let width = (glyph.advance_width ?? 7) * pen.pixel
+        return Glyph { name: name.clone(), advance: assembly_unsigned(width, "advance", name)?, lsb: 0, outline: Outline.empty() }
+    }
+    assembly_check_rows(name, drawn, mono)?
+    let pixels = rectangles(drawn.grid, pen.pixel, pen.pixel, drawn.y_offset)
+    let ink = drawn.grid.width() * pen.pixel
+    let advance = if glyph.advance_width is .Some(width) { width * pen.pixel } else if mono { 7 * pen.pixel } else { ink + 2 * pen.pixel }
+    let x_offset = if advance == 0 { 0 - assembly_half(ink) } else { assembly_half(advance - ink) }
+    // The pixel comes off the right side bearing after the centering, so the ink keeps its place on the pixel grid and only the advance shrinks.
+    if pen.variant == .Senior && glyph.advance_width.is_none() && assembly_is_quikscript(name) { advance -= pen.pixel }
+    let lsb: i64 = 0
+    if advance != 0 {
+        if !pixels.is_empty() { lsb = pixels[0].x }
+        for pixel in pixels { lsb = std.num.min(lsb, pixel.x) }
+        lsb += x_offset
+    }
+    for i in 0..pixels.len() { pixels[i].width += pen.overstrike }
+    let outline = union_contours(pixels)
+    for i in 0..outline.points.len() { outline.points[i].x += x_offset }
+    for p in outline.points {
+        let _ = assembly_signed(p.x, "outline's x", name)?
+        let _ = assembly_signed(p.y, "outline's y", name)?
+    }
+    Glyph { name: name.clone(), advance: assembly_unsigned(advance, "advance", name)?, lsb: assembly_signed(lsb, "left side bearing", name)?, outline }
+}
+
+/// Mono's records: the glyph data's as keyed, then Departure Mono's glyphs.
+priv fn assembly_mono_records(move data: Map<str, GlyphDef>, departure: Departure) -> Map<str, GlyphDef> {
+    let records = data
+    for i in 0..departure.glyphs.len() {
+        let glyph: view DepartureGlyph = departure.glyphs[i]
+        let bitmap: Option<Bitmap> = if glyph.rows.is_empty() { .None } else { .Some(Bitmap { id: BitmapId { origin: .Departure, file: 0, at: i.to_u32() }, rows: glyph.rows.clone() }) }
+        records.insert(glyph.name.clone(), GlyphDef { bitmap, y_offset: .Some(glyph.y_offset), advance_width: .Some(DEPARTURE_CELLS), is_mark: glyph.is_mark })
+    }
+    records
+}
+
+/// The records a font draws its glyphs from: the glyph data under the names its glyphs have, with Departure Mono's glyphs in Mono, which takes `departure` and no other variant does. A rune's bitmap that holds a character other than `#` and a space is refused.
+pub fn font_records(variant: Variant, runes: [RuneGlyph], sources: Option<FontSources>, departure: Option<Departure>) -> FontRecords fails { BuildError } {
+    for rune in runes {
+        if stray_pixel(rune.bitmap) is .Some(stray) { fail build_failure("Glyph '${rune.name}' ${stray.problem}") }
+    }
+    let FontRecords { metadata, glyphs } = glyph_data(variant, runes, sources)
+    if departure is .Some(bundle) {
+        if variant != .Mono { fail build_failure("a ${variant.label()} compile reads no Departure Mono") }
+        return FontRecords { metadata, glyphs: assembly_mono_records(move glyphs, bundle) }
+    }
+    if variant == .Mono { fail build_failure("a Mono compile reads Departure Mono") }
+    FontRecords { metadata, glyphs: proportional_records(move glyphs) }
+}
+
+/// The `space` glyph.
+@overflow(wrap)
+priv fn assembly_space(glyphs: Map<str, GlyphDef>, pixel: i64) -> Glyph fails { BuildError } {
+    let .Some(record) = glyphs.get_view_str("space") else { fail build_failure("the font has no `space` glyph") }
+    let .Some(width) = record.advance_width else { fail build_failure("the `space` glyph has no `advance_width`") }
+    Glyph { name: "space", advance: assembly_unsigned(width * pixel, "advance", "space")?, lsb: 0, outline: Outline.empty() }
+}
+
+/// The `.notdef` glyph: a box four pixels wide and five high, one pixel in.
+@overflow(wrap)
+priv fn assembly_notdef(pen: AssemblyPen) -> Glyph fails { BuildError } {
+    let box: [Rectangle; 1] = [Rectangle { x: pen.pixel, y: 0, width: 4 * pen.pixel + pen.overstrike, height: 5 * pen.pixel }]
+    Glyph { name: ".notdef", advance: assembly_unsigned(7 * pen.pixel, "advance", ".notdef")?, lsb: assembly_signed(pen.pixel, "left side bearing", ".notdef")?, outline: union_contours(box) }
+}
+
+/// Refuses a combining mark whose advance would move the text after it, or in Mono would not fill a cell.
+@overflow(wrap)
+priv fn assembly_check_mark(name: str, advance: i64, pen: AssemblyPen) fails { BuildError } {
+    let cell = 7 * pen.pixel
+    if pen.variant == .Mono {
+        if advance != cell { fail build_failure("the combining mark '$name' has an advance of $advance units in Mono, where a mark fills a cell of $cell: leave `advance_width` out of its plain record, and put the `advance_width: 0` that Junior and Senior take on a record of its own, '$name.prop'") }
+    } else if advance != 0 { fail build_failure("the combining mark '$name' has an advance of $advance units, where a mark takes none in Junior and Senior: key its record '$name.prop' and give that `advance_width: 0`; a mark Mono is to have as well takes a plain record too, '$name', with no `advance_width`") }
+}
+
+/// Draws a font's glyphs from its records, in Bold when `bold`.
+pub fn assemble_records(variant: Variant, records: FontRecords, names: Map<str, u32>, bold: bool, departure: Option<Departure>) -> Assembled fails { BuildError } {
+    let mono = variant == .Mono
+    let inventory = assembly_inventory(records.glyphs, names, departure, mono)?
+    assembly_check_adjustments(records.glyphs, mono)?
+    let pixel = records.metadata.pixel_size
+    let pen = AssemblyPen { variant, pixel, overstrike: if bold { assembly_half(pixel) } else { 0 } }
+    let marks = assembly_mark_adjustments(records.glyphs)
+    let keys = records.glyphs.keys_view()
+    let held = records.glyphs.values_view()
+    let glyphs: Vec<Glyph> = Vec.with_capacity(inventory.order.len() + 2)
+    glyphs.push(assembly_notdef(pen)?)
+    glyphs.push(assembly_space(records.glyphs, pixel)?)
+    // Each record's glyph index. `.notdef` and `space` are glyphs whether or not a record names them.
+    let ids: Vec<u32> = Vec.filled(keys.len(), 0)
+    if records.glyphs.index_of_str_opt("space") is .Some(space) { ids[space] = 1 }
+    for place in inventory.order {
+        let record = place.to_u64()
+        let glyph = assembly_draw(keys[record], held[record], records.glyphs, marks, pen)?
+        if held[record].is_mark { assembly_check_mark(keys[record], glyph.advance.to_i64(), pen)? }
+        ids[record] = glyphs.len().to_u32()
+        glyphs.push(glyph)
+    }
+    if glyphs.len() > 0x10000 { fail build_failure("the font has ${glyphs.len()} glyphs, past 65,535") }
+    let cmap: Vec<CmapEntry> = Vec.with_capacity(inventory.cmap.len() + 1)
+    if !inventory.cmap.contains(0x20) { cmap.push(CmapEntry { codepoint: 0x20, glyph: 1 }) }
+    let codepoints = inventory.cmap.keys_view()
+    let mapped = inventory.cmap.values_view()
+    for i in 0..codepoints.len() { cmap.push(CmapEntry { codepoint: codepoints[i], glyph: ids[mapped[i].to_u64()].to_u16() }) }
+    cmap.sort_by() { a, b => a.codepoint.cmp(b.codepoint) }
+    Assembled { metadata: records.metadata.clone(), glyphs, cmap }
+}
+
+/// Assembles one font: the glyph data of a variant over the runes' records and the glyph files, with Departure Mono's glyphs in Mono, drawn in Bold when `bold`.
+pub fn assemble(variant: Variant, runes: [RuneGlyph], sources: Option<FontSources>, names: Map<str, u32>, bold: bool, departure: Option<Departure>) -> Assembled fails { BuildError } {
+    let records = font_records(variant, runes, sources, departure)?
+    assemble_records(variant, records, names, bold, departure)?
+}

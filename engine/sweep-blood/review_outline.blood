@@ -1,0 +1,116 @@
+// The outlines the review corpus hashes: every command a CFF font's charstrings draw, with its points, as fontTools' `DecomposingRecordingPen` records them, with nothing merged or dropped and no font matrix applied.
+//
+// fontTools gives a point an integer operand reaches as an `int` and one a fixed-point operand reaches as a `float`, and the corpus hashes their `repr`. The charstring reader keeps one kind of number, so [`CharstringCheck`] first walks each charstring, with the subroutines it calls, and refuses a fixed-point operand. It also refuses every operator the font compile does not write and fontTools might draw differently: flexes, arithmetic, `seac` and those of CFF2. A point off the whole numbers is refused after the drawing.
+//
+// The pin checker draws through [`clean_drawing`] instead.
+namespace ams_sweep
+
+/// The outlines of a font's glyphs, one after another. A command is a `DRAW_` number, whose order is that of the names `closePath`, `curveTo`, `lineTo` and `moveTo`.
+pub struct FontOutlines {
+    pub ops: Vec<u8>,
+    /// The X and Y of each command's points in turn, in font units.
+    pub points: Vec<i32>,
+    /// By glyph id, where its commands start in `ops`, with the end of the last.
+    pub op_starts: Vec<u32>,
+    /// The same for `points`.
+    pub point_starts: Vec<u32>,
+}
+
+/// One glyph's commands.
+pub fn FontOutlines.glyph_ops(o: FontOutlines, glyph: u64) -> [u8] { o.ops[o.op_starts[glyph].to_u64()..o.op_starts[glyph + 1].to_u64()] }
+
+/// The numbers of one glyph's points.
+pub fn FontOutlines.glyph_points(o: FontOutlines, glyph: u64) -> [i32] { o.points[o.point_starts[glyph].to_u64()..o.point_starts[glyph + 1].to_u64()] }
+
+/// How deep subroutine calls may nest.
+priv const CHECKED_DEPTH: u64 = 10
+
+priv fn unread_charstring(what: str) -> SweepError { sweep_failure("its charstring holds $what, which the font compile does not write and the review corpus does not read") }
+
+priv fn cut_charstring() -> SweepError { sweep_failure("its charstring ends inside an operand or a hint mask") }
+
+/// A walk through a charstring that looks for what the corpus does not read.
+priv struct CharstringCheck {
+    stack: Vec<i32>,
+    stems: u64,
+}
+
+/// Walks one charstring or subroutine, and says whether it ended the glyph.
+priv fn CharstringCheck.walk(mut c: CharstringCheck, data: [u8], o: CffOutlines, code: TableSpan, depth: u64) -> bool fails { SweepError } {
+    if depth > CHECKED_DEPTH { fail unread_charstring("subroutine calls nested too deep") }
+    let at = code.start
+    while at < code.end {
+        let b0 = data[at]
+        at += 1
+        if b0 >= 32 && b0 < 255 || b0 == 28 {
+            c.stack.push(cff_integer(data, mut at, code.end, b0) catch { FontFault { .. } => fail cut_charstring() })
+            continue
+        }
+        match b0 {
+            1 | 3 | 18 | 23 => { c.count_stems() },
+            19 | 20 => {
+                c.count_stems()
+                at += (c.stems + 7) / 8
+                if at > code.end { fail cut_charstring() }
+            },
+            4 | 5 | 6 | 7 | 8 | 21 | 22 | 24 | 25 | 26 | 27 | 30 | 31 => { c.stack.clear() },
+            10 | 29 => {
+                let index = c.stack.pop() catch { std.NotFound {} => fail unread_charstring("a subroutine call with no index") }
+                let subrs = if b0 == 10 { o.local_subrs } else { o.table.global_subrs }
+                let .Some(called) = subrs.subroutine(data, index) else { fail unread_charstring("a call of a subroutine the font lacks") }
+                if c.walk(data, o, called, depth + 1)? { return true }
+            },
+            11 => { return false },
+            14 => {
+                if c.stack.len() >= 4 { fail unread_charstring("an accented character (`seac`)") }
+                return true
+            },
+            12 => {
+                if at == code.end { fail cut_charstring() }
+                let b1 = data[at]
+                at += 1
+                if b1 != 0 { fail unread_charstring("the operator 12 $b1") }
+                c.stack.clear()
+            },
+            255 => { fail unread_charstring("a fixed-point operand") },
+            _ => { fail unread_charstring("the operator $b0") },
+        }
+    }
+    false
+}
+
+@inline
+priv fn CharstringCheck.count_stems(mut c: CharstringCheck) {
+    c.stems += c.stack.len() / 2
+    c.stack.clear()
+}
+
+/// Every glyph's outline in a font. `names` is the font's glyph order, whose length the font's own count of charstrings must match.
+pub fn read_outlines(f: FontFile, names: [str]) -> FontOutlines fails { SweepError } {
+    if f.find_table("CFF ").is_none() { fail sweep_failure("the font has no CFF table, the only outlines the review corpus reads") }
+    let font = f.lenient_outlines() catch { FontFault { message } => fail sweep_failure(message) }
+    if font.charstrings.count != names.len() { fail sweep_failure("the CFF table holds ${font.charstrings.count} charstrings where the glyph order names ${names.len()}") }
+    let out = FontOutlines { ops: [], points: [], op_starts: [0], point_starts: [0] }
+    let check = CharstringCheck { stack: [], stems: 0 }
+    let reader = CharstringReader.new()
+    let drawing = GlyphDrawing.new()
+    for glyph in 0..names.len() {
+        draw_reviewed(f, font, glyph, mut check, mut reader, mut drawing) catch { SweepError { message } => fail sweep_failure("glyph ${names[glyph]}: $message") }
+        for op in drawing.ops { out.ops.push(op) }
+        for bits in drawing.points { out.points.push(bits >> 16) }
+        out.op_starts.push(out.ops.len().to_u32())
+        out.point_starts.push(out.points.len().to_u32())
+    }
+    out
+}
+
+/// Draws one glyph into `drawing` after its check. Every point it leaves there is whole.
+priv fn draw_reviewed(f: FontFile, font: CffOutlines, glyph: u64, mut check: CharstringCheck, mut reader: CharstringReader, mut drawing: GlyphDrawing) fails { SweepError } {
+    if !f.is_in_first_font(font, glyph) { fail sweep_failure("it lies in another font of a CID-keyed CFF table, which the review corpus does not read") }
+    let .Some(code) = font.charstrings.object(f.data, glyph) else { fail sweep_failure("the font has no charstring for it") }
+    check.stack.clear()
+    check.stems = 0
+    let _ = check.walk(f.data, font, code, 0)?
+    reader.draw(f, font, glyph, mut drawing) catch { FontFault { message } => fail sweep_failure("it does not draw: $message") }
+    for bits in drawing.points { if bits & 0xFFFF != 0 { fail sweep_failure("it draws the coordinate ${std.text.show(bits.to_f64() / 65536.0)}, which is not a whole number") } }
+}

@@ -1,0 +1,16 @@
+// The tests of how read-back's messages about positioning write anchors and kinds.
+namespace ams_build
+
+test "a registration is written as Python writes a pair of pairs" {
+    let none = PlanAnchor { held: false, x: 0, y: 0 }
+    assert repr_registration(PlanRegistration { glyph: 0, entry: PlanAnchor { held: true, x: 50, y: 0 }, exit: none }) == "((50, 0), None)"
+    assert repr_registration(PlanRegistration { glyph: 0, entry: none, exit: PlanAnchor { held: true, x: -1, y: 300 } }) == "(None, (-1, 300))"
+}
+
+test "a subtable's kind has fontTools' name and only a contextual or positioning one a format" {
+    assert otf_subtable(.MarkMarkPos, 1, OTF_EMPTY).kind_name() == "MarkMarkPos" && otf_subtable(.ChainSubst, 3, OTF_EMPTY).format_name() == "3" && otf_subtable(.LigatureSubst, 1, OTF_EMPTY).format_name() == "None"
+}
+
+test "a value lookup is named by its value's sign and size" {
+    assert kern_value_lookup(-150) == "qs_kern_value_m150" && kern_value_lookup(50) == "qs_kern_value_p50" && kern_value_lookup(0) == "qs_kern_value_p0"
+}

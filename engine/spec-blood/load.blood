@@ -1,0 +1,733 @@
+// `load_spec`: the rune files and the script registry into a `ResolvedSpec`, stage by stage, with its issues and its warnings.
+//
+// Each stage collects its issues, and a stage that found any stops the load with all of them, which `spec_load` raises as one `SpecError`; a file the YAML reader refuses is one of those issues. An unreadable file stops the load at once with the operating system's error. Warnings, which `spec_load` raises as `SpecWarning`s, are collected in the order the stages give them.
+namespace ams_spec
+
+pub const RUNES_ENV: str = "AMS_RUNES"
+
+/// What `load_spec` reads: each path as the issues quote it.
+pub struct Inputs {
+    pub runes_dir: str
+    pub registry: str
+    pub schema_dir: str
+    /// The glyph file the registry's kern glyphs are drawn in.
+    pub glyphs: str
+    /// The ligature-omission ledger the store is held to, or None for no ledger check.
+    pub omissions: Option<str>
+    /// Whether the store has to hold a rune file for every family the registry lists, as the checkout's own does. A store of a few runes against a registry of more does not.
+    pub whole: bool
+    /// The checkout's root, which file labels are relative to.
+    pub root: str
+}
+
+/// A load's outcome and the warnings it raised.
+pub struct Loaded {
+    pub result: Result<ResolvedSpec, LoadError>
+    pub warnings: Vec<str>
+}
+
+/// `load_spec(runes_dir, registry_path, schema_dir, glyphs_path, omissions_path)`.
+pub fn load_spec(inputs: Inputs) -> Loaded needs { std.sys.Fs } {
+    let report = Report {}
+    try {
+        let spec = load_stages(inputs, mut report)?
+        Loaded { result: .Ok(spec), warnings: std.mem.take(mut report.warnings) }
+    } catch {
+        SpecError { issues } => Loaded { result: .Err(.Spec(issues)), warnings: std.mem.take(mut report.warnings) },
+        PyErr { kind, message } => Loaded { result: .Err(.Py(PyErr { kind, message })), warnings: std.mem.take(mut report.warnings) },
+    }
+}
+
+/// The names of the rune files of a directory, in order, and none for one that cannot be listed.
+priv fn rune_file_names(directory: str) -> Vec<str> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    let listed = std.sys.Fs.list(directory) catch { std.sys.IoError { .. } => [] }
+    for entry in listed {
+        if entry.name.ends_with(".yaml") { names.push(entry.name.clone()) }
+    }
+    names.sort()
+    names
+}
+
+/// A file's schema errors, reported.
+priv fn check_file(t: Tree, c: FileContext, schema: Schema, mut report: Report) -> Vec<PathError> {
+    let errors = schema.check(schema.whole(), t, c.data)
+    for error in errors { c.error(mut report, error.path.clone(), error.message.clone()) }
+    errors
+}
+
+priv fn load_stages(inputs: Inputs, mut report: Report) -> ResolvedSpec needs { std.sys.Fs } fails { SpecError, PyErr } {
+    let t = Tree.new()
+    let rune_schema = Schema.load(join_path(inputs.schema_dir, "rune.schema.json"), "rune.schema.json")?
+    let script_schema = Schema.load(join_path(inputs.schema_dir, "script.schema.json"), "script.schema.json")?
+    let script = FileContext.open(inputs.registry, inputs.root, mut t, mut report)?
+    let raw = script.data
+    if !t.is_dict(raw) {
+        if !script.unreadable { script.error(mut report, "", "the registry must be a YAML mapping") }
+        report.stop()?
+    }
+    check_file(t, script, script_schema, mut report)
+    let registry_clean = report.issues.is_empty()
+
+    let files = rune_file_names(inputs.runes_dir)
+    if files.is_empty() { fail SpecError.single(inputs.runes_dir, "no rune files found under ${inputs.runes_dir}") }
+    let contexts: Vec<FileContext> = []
+    let schema_clean: Vec<bool> = []
+    let shallow_safe: Vec<bool> = []
+    for file in files {
+        let c = FileContext.open(join_path(inputs.runes_dir, file), inputs.root, mut t, mut report)?
+        if !t.is_dict(c.data) {
+            if !c.unreadable { c.error(mut report, "", "a rune file must be a YAML mapping") }
+            continue
+        }
+        let errors = check_file(t, c, rune_schema, mut report)
+        schema_clean.push(errors.is_empty())
+        shallow_safe.push(errors.find_index({ error => error.message.starts_with(KEY_TYPE_ERROR) }).is_none())
+        contexts.push(c)
+    }
+    if !registry_clean { report.stop()? }
+
+    let registry = Registry.new(t, raw)
+    check_registry(t, script, registry, mut report)
+    check_variation_sequences(t, script, contexts, mut report)
+    for i in 0..contexts.len() {
+        if shallow_safe[i] { lint_shallow(t, contexts[i], mut report) }
+        if schema_clean[i] { lint_deep(t, contexts[i], registry, mut report) }
+    }
+    report.stop()?
+
+    let rune_names: Vec<str> = []
+    for c in contexts { rune_names.push(t.text(t.get(c.data, "rune")).to_owned()) }
+    let distinct = NameSet.of(rune_names)
+    if distinct.len() != rune_names.len() {
+        let seen = NameSet.new()
+        let duplicates = NameSet.new()
+        for name in rune_names {
+            if seen.contains(name) { duplicates.insert(name.clone()) }
+            seen.insert(name.clone())
+        }
+        fail SpecError.single(inputs.runes_dir, "duplicate rune files for ${str_list_repr(duplicates.all())}")
+    }
+    if inputs.whole {
+        for family in t.key_names(registry.families) {
+            if distinct.contains(family) { continue }
+            let directory = relative_label(inputs.runes_dir, inputs.root)
+            script.error(mut report, "families.$family", "$family has no rune file: $directory holds no ${family}.yaml. Add the file, or take $family out of the registry")
+        }
+        report.stop()?
+    }
+
+    resolve_left_bitmaps(mut t, contexts, rune_names, mut report)
+    report.stop()?
+    let names = Names.gather(t, raw, contexts, rune_names)
+    let runes: Map<str, Rune> = []
+    for i in 0..contexts.len() { runes.insert(rune_names[i].clone(), build_rune(t, contexts[i], names, mut report)) }
+    report.stop()?
+    check_left_stances(t, contexts, runes, names, mut report)
+    report.stop()?
+    if inputs.omissions is .Some(ledger) {
+        check_ligature_omissions(mut t, contexts, names.classes, runes, ledger, inputs.root, mut report)?
+        report.stop()?
+    }
+    let kern_glyph_names = t.as_tuple(t.get(raw, "kern_glyphs"))
+    let store = KernStore { runes, classes: names.classes.clone(), glyphs: NameSet.of(kern_glyph_names) }
+    check_kern(contexts, store, mut report)
+    report.stop()?
+    store.runes = inherit_ligature_outgoing(t, std.mem.take(mut store.runes), contexts, names, mut report)
+    report.stop()?
+    expand_ligature_lefts(mut store.runes, names)
+    check_resolve_targets(contexts, store.runes, names, mut report)
+    report.stop()?
+    flag_duplicate_groups(store.runes, mut report)
+    let kern = load_kern_glyphs(mut t, kern_glyph_names, inputs.glyphs, inputs.root, script, rune_schema, store, mut report)?
+    report.stop()?
+    ResolvedSpec {
+        runes: std.mem.take(mut store.runes),
+        registry: build_registry(t, raw, names),
+        kern_glyphs: std.mem.take(mut kern.glyphs),
+        kern_groups: std.mem.take(mut kern.groups),
+        narrowed: false,
+    }
+}
+
+/// Checks what the registry's own entries name, and refuses a code point two of them hold: a text's character is one letter or one boundary, and the later entry would take every one of the earlier's.
+priv fn check_registry(t: Tree, script: FileContext, registry: Registry, mut report: Report) {
+    for group in t.items(t.get2(script.data, "features", "interactions")) {
+        for tag in t.items(group) {
+            if !t.is_str(tag) || !registry.features.contains(t.text(tag)) {
+                script.error(mut report, "features.interactions", "interaction names unregistered feature ${t.repr(tag)}")
+            }
+        }
+    }
+    for family in t.fields(registry.families) {
+        let sequence = t.items(t.get(family.value, "sequence"))
+        for i in 0..sequence.len() {
+            if !t.is_str(sequence[i]) || !t.has(registry.families, t.text(sequence[i])) {
+                script.error(mut report, "families.${t.text(family.key)}.sequence[$i]", "unknown family ${t.repr(sequence[i])} in ligature sequence")
+            }
+        }
+    }
+    let holders: Map<i64, str> = []
+    for table in ["boundary_tokens", "families"] {
+        for entry in t.fields(t.get(script.data, table)) {
+            let codepoint = t.get(entry.value, "codepoint")
+            if t.kind(codepoint) != .Int { continue }
+            let name = t.text(entry.key).to_owned()
+            if holders.lookup(t.as_int(codepoint)) is .Some(earlier) {
+                script.error(mut report, "${table}.${name}.codepoint", "code point 0x${hex4(t.as_int(codepoint))} is already $earlier's; give $name its own")
+            } else {
+                holders.insert(t.as_int(codepoint), name)
+            }
+        }
+    }
+}
+
+/// Checks the registry's variation sequences: each selector a variation selector with one record, each letter registered with a code point and each stance one its rune declares.
+priv fn check_variation_sequences(t: Tree, script: FileContext, contexts: Vec<FileContext>, mut report: Report) {
+    let stances: Map<str, Ref> = []
+    for c in contexts {
+        let rune = t.get(c.data, "rune")
+        if t.is_str(rune) { stances.insert(t.text(rune).to_owned(), t.get(c.data, "stances")) }
+    }
+    let seen: Set<i64> = []
+    let entries = t.items(t.get(script.data, "variation_sequences"))
+    for i in 0..entries.len() {
+        let selector = t.int_or_zero(t.get(entries[i], "selector"))
+        let in_block = selector >= 0xFE00 && selector <= 0xFE0F || selector >= 0xE0100 && selector <= 0xE01EF
+        if !in_block {
+            script.error(mut report, "variation_sequences[$i].selector", "U+${hex4(selector)} is not a variation selector")
+        }
+        if !seen.insert(selector) {
+            script.error(mut report, "variation_sequences[$i].selector", "U+${hex4(selector)} has another record")
+        }
+        let fonts = t.as_tuple(t.get(entries[i], "fonts"))
+        if NameSet.of(fonts).len() != fonts.len() {
+            script.error(mut report, "variation_sequences[$i].fonts", "names a font twice: ${str_list_repr(fonts)}")
+        }
+        for entry in t.fields(t.get(entries[i], "runes")) {
+            let name: view str = t.text(entry.key)
+            let path = "variation_sequences[$i].runes.$name"
+            if !t.is_some(t.get(t.get2(script.data, "families", name), "codepoint")) {
+                script.error(mut report, path, "${str_repr(name)} is not a registered letter with a code point to start a sequence")
+                continue
+            }
+            if stances.lookup_str(name) is .Some(declared) {
+                let known = if t.is_list(declared) { t.as_tuple(declared) } else { t.key_names(declared) }
+                if !t.is_str(entry.value) || !known.contains(t.text(entry.value)) {
+                    script.error(mut report, path, "$name declares no stance ${t.repr(entry.value)}")
+                }
+            }
+        }
+    }
+}
+
+/// A list of names, or None for a missing or empty one.
+priv fn Tree.opt_names(t: Tree, v: Ref) -> Option<Vec<str>> { if t.truthy(v) { .Some(t.as_tuple(v)) } else { .None } }
+
+/// The registry's model, with the evaluated predicate classes.
+priv fn build_registry(t: Tree, raw: Ref, names: Names) -> ScriptRegistry {
+    let heights: Map<str, i64> = []
+    for entry in t.fields(t.get(raw, "heights")) { heights.insert(t.text(entry.key).to_owned(), t.int_or_zero(entry.value)) }
+    let boundary_tokens: Map<str, BoundaryToken> = []
+    for entry in t.fields(t.get(raw, "boundary_tokens")) {
+        boundary_tokens.insert(t.text(entry.key).to_owned(), BoundaryToken {
+            codepoint: t.int_or_zero(t.get(entry.value, "codepoint")),
+            splits_runs: t.flag_or(t.get(entry.value, "splits_runs"), false),
+        })
+    }
+    let features: Map<str, FeatureInfo> = []
+    for entry in t.fields(t.get(raw, "features")) {
+        if t.text(entry.key) == "interactions" { continue }
+        features.insert(t.text(entry.key).to_owned(), FeatureInfo {
+            kind: t.text(t.get(entry.value, "kind")).to_owned(),
+            description: t.text(t.get(entry.value, "description")).to_owned(),
+            overlay: t.opt_text(t.get(entry.value, "overlay")),
+        })
+    }
+    let interactions: Vec<Vec<str>> = []
+    for group in t.items(t.get2(raw, "features", "interactions")) { interactions.push(t.as_tuple(group)) }
+    let families: Map<str, FamilyInfo> = []
+    for entry in t.fields(t.get(raw, "families")) {
+        families.insert(t.text(entry.key).to_owned(), FamilyInfo {
+            codepoint: t.opt_int(t.get(entry.value, "codepoint")),
+            sequence: t.opt_names(t.get(entry.value, "sequence")),
+        })
+    }
+    let variation_sequences: Vec<VariationSelector> = []
+    for entry in t.items(t.get(raw, "variation_sequences")) {
+        variation_sequences.push(VariationSelector {
+            selector: t.int_or_zero(t.get(entry, "selector")),
+            fonts: t.as_tuple(t.get(entry, "fonts")),
+            runes: t.text_map(t.get(entry, "runes")),
+        })
+    }
+    ScriptRegistry {
+        heights,
+        boundary_tokens,
+        features,
+        interactions,
+        predicate_classes: names.classes.clone(),
+        families,
+        variation_sequences,
+        kern_glyphs: t.as_tuple(t.get(raw, "kern_glyphs")),
+    }
+}
+
+/// A mapping's string-keyed entries, each value's text.
+priv fn Tree.text_map(t: Tree, v: Ref) -> Map<str, str> {
+    let map: Map<str, str> = []
+    for entry in t.fields(v) { map.insert(t.text(entry.key).to_owned(), t.text(entry.value).to_owned()) }
+    map
+}
+
+priv fn Tree.opt_text_map(t: Tree, v: Ref) -> Option<Map<str, str>> { if t.is_dict(v) { .Some(t.text_map(v)) } else { .None } }
+
+priv fn Tree.flag_or(t: Tree, v: Ref, fallback: bool) -> bool { if t.kind(v) == .Bool { t.as_int(v) != 0 } else { fallback } }
+
+priv fn Tree.conditions(t: Tree, v: Ref) -> Vec<Condition> {
+    let conditions: Vec<Condition> = []
+    for item in t.items(v) { conditions.push(t.condition(item)) }
+    conditions
+}
+
+/// A condition's model.
+priv fn Tree.condition(t: Tree, raw: Ref) -> Condition {
+    let then: Option<Box<Condition>> = .None
+    if t.is_some(t.get(raw, "then")) { then = .Some(Box.new(t.condition(t.get(raw, "then")))) }
+    Condition {
+        family: t.as_tuple(t.get(raw, "family")),
+        klass: t.as_tuple(t.get(raw, "class")),
+        stance: t.as_tuple(t.get(raw, "stance")),
+        joined_at: t.opt_text(t.get(raw, "joined_at")),
+        stroke: t.opt_text(t.get(raw, "stroke")),
+        is_token: t.opt_text(t.get(raw, "is")),
+        except: t.conditions(t.get(raw, "except")),
+        then,
+    }
+}
+
+priv fn Tree.opt_condition(t: Tree, raw: Ref) -> Option<Condition> { if raw == ABSENT { .None } else { .Some(t.condition(raw)) } }
+
+/// A `when:` block's model; none reads as an empty one.
+priv fn Tree.when(t: Tree, raw: Ref) -> When {
+    if !t.truthy(raw) { return When {} }
+    When {
+        left: t.opt_condition(t.get(raw, "left")),
+        right: t.opt_condition(t.get(raw, "right")),
+        self_entry: t.opt_text(t.get2(raw, "self", "entry")),
+        self_exit: t.opt_text(t.get2(raw, "self", "exit")),
+        word: t.opt_text(t.get(raw, "word")),
+        feature: t.opt_text(t.get(raw, "feature")),
+    }
+}
+
+/// A drawing's model.
+priv fn Tree.bitmap(t: Tree, raw: Ref) -> Bitmap {
+    Bitmap { rows: t.as_tuple(t.get(raw, "bitmap")), y_offset: t.int_or_zero(t.get(raw, "y_offset")) }
+}
+
+priv fn Tree.pairing(t: Tree, raw: Ref) -> Pairing {
+    Pairing { entry: t.text(t.get(raw, "entry")).to_owned(), exit: t.text(t.get(raw, "exit")).to_owned() }
+}
+
+priv fn Tree.pairings(t: Tree, raw: Ref) -> Vec<Pairing> {
+    let pairings: Vec<Pairing> = []
+    for item in t.items(raw) { pairings.push(t.pairing(item)) }
+    pairings
+}
+
+priv fn Tree.stub(t: Tree, raw: Ref) -> Option<Stub> {
+    if raw == ABSENT { return .None }
+    let cols: Vec<i64> = []
+    for col in t.items(t.get(raw, "cols")) { cols.push(t.int_or_zero(col)) }
+    .Some(Stub { cols, inks_when: t.text(t.get(raw, "inks_when")).to_owned() })
+}
+
+/// A side's rows: an entry row reads `from:` and what its drawing joins, an exit row `toward:` and what it leaves unjoined.
+priv fn Tree.surface_rows(t: Tree, c: FileContext, raw: Ref, base: str, entries: bool) -> Map<str, SurfaceRow> {
+    let rows: Map<str, SurfaceRow> = []
+    for entry in t.fields(raw) {
+        let height = t.text(entry.key).to_owned()
+        let row = entry.value
+        let made = SurfaceRow {
+            height: height.clone(),
+            x: t.int_or_zero(t.get(row, "x")),
+            stroke: t.opt_text(t.get(row, "stroke")),
+            stub: t.stub(t.get(row, "stub")),
+            scope: t.conditions(t.get(row, if entries { "from" } else { "toward" })),
+            x_off_convention: t.flag_or(t.get(row, "x_off_convention"), false),
+            provenance: c.provenance("${base}.$height"),
+        }
+        if entries {
+            made.joined = t.opt_text(t.get(row, "joined"))
+            made.joined_x = t.opt_int(t.get(row, "joined_x"))
+            made.selectable = t.flag_or(t.get(row, "selectable"), true)
+        } else {
+            made.unjoined = t.opt_text(t.get(row, "unjoined"))
+            made.ink_y = t.opt_int(t.get(row, "ink_y"))
+        }
+        rows.insert(height, made)
+    }
+    rows
+}
+
+priv fn Tree.surface(t: Tree, c: FileContext, raw: Ref, base: str) -> Surface {
+    let cells: Vec<CellBinding> = []
+    let listed = t.items(t.get(raw, "cells"))
+    for i in 0..listed.len() {
+        cells.push(CellBinding {
+            entry: t.text(t.get(listed[i], "entry")).to_owned(),
+            exit: t.text(t.get(listed[i], "exit")).to_owned(),
+            bitmap: t.text(t.get(listed[i], "bitmap")).to_owned(),
+            entry_x: t.opt_int(t.get(listed[i], "entry_x")),
+            exit_x: t.opt_int(t.get(listed[i], "exit_x")),
+            provenance: c.provenance("${base}.cells[$i]"),
+        })
+    }
+    let unlocks: Vec<Unlock> = []
+    let written = t.items(t.get(raw, "unlocks"))
+    for i in 0..written.len() {
+        let pairing: Option<Pairing> = .None
+        if t.has(written[i], "pairing") { pairing = .Some(t.pairing(t.get(written[i], "pairing"))) }
+        let when: Option<When> = .None
+        if t.truthy(t.get(written[i], "when")) { when = .Some(t.when(t.get(written[i], "when"))) }
+        unlocks.push(Unlock {
+            feature: t.text(t.get(written[i], "feature")).to_owned(),
+            entry: t.opt_text(t.get(written[i], "entry")),
+            exit: t.opt_text(t.get(written[i], "exit")),
+            pairing,
+            when,
+            why: t.opt_text(t.get(written[i], "why")),
+            provenance: c.provenance("${base}.unlocks[$i]"),
+        })
+    }
+    let only: Option<Vec<Pairing>> = .None
+    if t.has(t.get(raw, "pairings"), "only") { only = .Some(t.pairings(t.get2(raw, "pairings", "only"))) }
+    Surface {
+        entries: t.surface_rows(c, t.get(raw, "entries"), "${base}.entries", true),
+        exits: t.surface_rows(c, t.get(raw, "exits"), "${base}.exits", false),
+        pairings: Pairings { never: t.pairings(t.get2(raw, "pairings", "never")), only },
+        cells,
+        unlocks,
+        require: t.as_tuple(t.get(raw, "require")),
+    }
+}
+
+/// One policy record's model, of `kind`.
+priv fn Tree.policy_record(t: Tree, kind: RecordKind, raw: Ref, move provenance: Provenance) -> PolicyRecord {
+    let ok: Option<(i64, i64)> = .None
+    let range = t.items(t.get(raw, "ok"))
+    if range.len() > 0 { ok = .Some((t.int_or_zero(range[0]), if range.len() > 1 { t.int_or_zero(range[1]) } else { 0 })) }
+    PolicyRecord {
+        kind,
+        when: t.when(t.get(raw, "when")),
+        id: t.opt_text(t.get(raw, "id")),
+        stance: t.opt_text(t.get(raw, "stance")),
+        entry: t.opt_text(t.get(raw, "entry")),
+        exit: t.opt_text(t.get(raw, "exit")),
+        cell: t.opt_text_map(t.get(raw, "cell")),
+        over: t.opt_text_map(t.get(raw, "over")),
+        mode: t.opt_text(t.get(raw, "mode")),
+        by: t.opt_int(t.get(raw, "by")),
+        ok,
+        bind: t.opt_text(t.get(raw, "bind")),
+        trim: t.opt_int(t.get(raw, "trim")),
+        why: t.opt_text(t.get(raw, "why")),
+        provenance,
+    }
+}
+
+priv fn resolve_record(t: Tree, c: FileContext, raw: Ref, path: str, mut report: Report) -> PolicyRecord {
+    let named = t.get(raw, "against")
+    if t.has(raw, "at") || !t.is_some(named) {
+        c.error(mut report, path.clone(), "resolve tiebreak form (at:) and grouped resolves are not yet implemented; only against-a-named-record resolves ({against: {rune, id}, when, pick, why}) are supported")
+    }
+    if t.has(t.get(raw, "when"), "self") {
+        c.error(mut report, path.clone(), "self: conditions on a resolve are not yet implemented (a resolve is consulted before any cell at its position is chosen)")
+    }
+    let against: Option<Against> = .None
+    if t.truthy(named) {
+        against = .Some(Against { rune: t.text(t.get(named, "rune")).to_owned(), id: t.opt_text(t.get(named, "id")) })
+    }
+    let pick: Option<Vec<Pick>> = .None
+    if t.is_dict(t.get(raw, "pick")) {
+        let picks: Vec<Pick> = []
+        for entry in t.fields(t.get(raw, "pick")) {
+            picks.push(Pick { key: t.text(entry.key).to_owned(), text: t.opt_text(entry.value), kind: t.kind(entry.value) })
+        }
+        pick = .Some(picks)
+    }
+    PolicyRecord {
+        kind: .Resolve,
+        when: t.when(t.get(raw, "when")),
+        id: t.opt_text(t.get(raw, "id")),
+        against,
+        pick,
+        why: t.opt_text(t.get(raw, "why")),
+        provenance: c.provenance(path.clone()),
+    }
+}
+
+/// A `pad_left` record's stance, its one exit, and the name and drawing of its padded copy.
+priv struct Pad {
+    stance: str
+    exit: str
+    name: str
+    drawing: Bitmap
+}
+
+priv fn pad_left_targets(t: Tree, raw: Ref) -> Vec<Pad> {
+    let pads: Vec<Pad> = []
+    let records = t.items(t.get2(raw, "policy", "pad_left"))
+    if records.is_empty() { return pads }
+    let rows = stance_rows(t, raw)
+    for record in records {
+        let stance = t.text(t.get(record, "stance")).to_owned()
+        if stance.is_empty() && rows.len() > 0 { stance = rows.keys_view()[0].clone() }
+        let exit: str = ""
+        if rows.get_view(stance) is .Some(held) && !held.exits.is_empty() { exit = held.exits.all()[0].clone() }
+        let by = t.int_or_zero(t.get(record, "by"))
+        let drawing = t.bitmap(t.get2(raw, "stances", stance))
+        for row in mut drawing.rows {
+            let padded: str = ""
+            for _ in 0..std.num.min(by, MAX_PAD_LEFT) { padded.push(" ") }
+            padded.push(row)
+            row = padded
+        }
+        pads.push(Pad { stance, exit, name: "padded-left-$by", drawing })
+    }
+    pads
+}
+
+/// One rune's model from its file, with its groups resolved.
+priv fn build_rune(t: Tree, c: FileContext, names: Names, mut report: Report) -> Rune {
+    let raw = c.data
+    let pads = pad_left_targets(t, raw)
+    let stances: Map<str, Stance> = []
+    for entry in t.fields(t.get(raw, "stances")) {
+        let name = t.text(entry.key).to_owned()
+        let bitmaps: Map<str, Bitmap> = []
+        for drawing in t.fields(t.get(entry.value, "bitmaps")) {
+            bitmaps.insert(t.text(drawing.key).to_owned(), t.bitmap(drawing.value))
+        }
+        for pad in pads {
+            if pad.stance == name { bitmaps.insert(pad.name.clone(), pad.drawing.clone()) }
+        }
+        let made = Stance {
+            name: name.clone(),
+            motion: t.text(t.get(entry.value, "motion")).to_owned(),
+            traits: t.as_tuple(t.get(entry.value, "traits")),
+            bitmap: t.bitmap(entry.value),
+            bitmaps,
+            surface: t.surface(c, t.get(entry.value, "surface"), "stances.${name}.surface"),
+        }
+        stances.insert(name, made)
+    }
+    let policy = Policy { order: t.as_tuple(t.get2(raw, "policy", "order")) }
+    for kind in [RecordKind.Refuse, .Prefer, .Extend, .Contract] {
+        let records = t.items(t.get2(raw, "policy", kind.name()))
+        for i in 0..records.len() {
+            policy.add(t.policy_record(kind, records[i], c.provenance("policy.${kind.name()}[$i]")))
+        }
+    }
+    let padded = t.items(t.get2(raw, "policy", "pad_left"))
+    for i in 0..padded.len() {
+        policy.add(PolicyRecord {
+            by: .None,
+            stance: .Some(pads[i].stance.clone()),
+            exit: .Some(pads[i].exit.clone()),
+            bind: .Some(pads[i].name.clone()),
+            ..t.policy_record(.Contract, padded[i], c.provenance("policy.pad_left[$i]"))
+        })
+    }
+    let resolves = t.items(t.get2(raw, "policy", "resolve"))
+    for i in 0..resolves.len() { policy.add(resolve_record(t, c, resolves[i], "policy.resolve[$i]", mut report)) }
+    policy.groups = resolve_groups(t, c, names, mut report)
+    check_record_ids(c, policy, mut report)
+
+    let name = t.text(t.get(raw, "rune")).to_owned()
+    let mono: Option<Bitmap> = .None
+    if t.truthy(t.get(raw, "mono")) { mono = .Some(t.bitmap(t.get(raw, "mono"))) }
+    let cosmetic: Vec<CosmeticRecord> = []
+    let redrawn = t.items(t.get(raw, "cosmetic"))
+    for i in 0..redrawn.len() {
+        cosmetic.push(CosmeticRecord {
+            rune: name.clone(),
+            feature: t.text(t.get(redrawn[i], "feature")).to_owned(),
+            stance: t.text(t.get(redrawn[i], "stance")).to_owned(),
+            bitmap: t.bitmap(redrawn[i]),
+            provenance: c.provenance("cosmetic[$i]"),
+        })
+    }
+    let kern: Vec<KernRecord> = []
+    let kerned = t.items(t.get(raw, "kern"))
+    for i in 0..kerned.len() {
+        kern.push(KernRecord {
+            rune: name.clone(),
+            right: kern_follower(t, t.get(kerned[i], "right")),
+            by: t.int_or_zero(t.get(kerned[i], "by")),
+            stance: t.opt_text(t.get(kerned[i], "stance")),
+            entry: t.opt_text(t.get(kerned[i], "entry")),
+            bitmap: t.opt_text(t.get(kerned[i], "bitmap")),
+            why: t.opt_text(t.get(kerned[i], "why")),
+            provenance: c.provenance("kern[$i]"),
+        })
+    }
+    Rune {
+        name,
+        codepoint: t.opt_int(t.get(raw, "codepoint")),
+        sequence: t.opt_names(t.get(raw, "sequence")),
+        ductus: t.text_map(t.get(raw, "ductus")),
+        notes: t.opt_text(t.get(raw, "notes")),
+        mono,
+        stances,
+        policy,
+        cosmetic,
+        kern: KernBlock { records: kern },
+    }
+}
+
+/// Refuses an id two of a rune's records hold.
+priv fn check_record_ids(c: FileContext, policy: Policy, mut report: Report) {
+    let seen: Map<str, str> = []
+    for kind in RECORD_KINDS {
+        for record in policy.records(kind) {
+            let .Some(id) = record.id else { continue }
+            if seen.lookup(id) is .Some(earlier) {
+                c.error(mut report, record.provenance.path.clone(), "record id ${str_repr(id)} is already used by $earlier — ids are unique within a rune")
+            } else {
+                seen.insert(id.clone(), record.provenance.path.clone())
+            }
+        }
+    }
+}
+
+/// The resolves' checks that read the `against:` rune: it exists, it holds a prefer with the named id, and `pick:` names a stance of the letter it picks a cell of (`picked_letters`).
+priv fn check_resolve_targets(contexts: Vec<FileContext>, runes: Map<str, Rune>, names: Names, mut report: Report) {
+    for at in 0..runes.len() {
+        let rune: view Rune = runes.values_view()[at]
+        let c: view FileContext = contexts[at]
+        for record in rune.policy.records(.Resolve) {
+            let .Some(against) = record.against else { continue }
+            let path: view str = record.provenance.path
+            let .Some(target_at) = runes.index_of_opt(against.rune) else {
+                c.error(mut report, path.to_owned(), "resolve names unknown rune ${str_repr(against.rune)} in against:")
+                continue
+            }
+            let target: view Rune = runes.values_view()[target_at]
+            if picked(record, "stance") is .Some(stance) {
+                let known: Vec<str> = []
+                let found: bool = false
+                for letter in picked_letters(at, target_at, runes, record, names) {
+                    let held: view Rune = runes.values_view()[letter]
+                    if held.stances.contains(stance) { found = true }
+                    known.push("${held.name}, whose stances are ${str_list_repr(held.stances.keys_view())}")
+                }
+                if !found {
+                    c.error(mut report, "${path}.pick.stance", "stance ${str_repr(stance)} is no stance of ${std.text.join(known, "; nor of ")}: a pick: is the cell of the first of the two letters")
+                }
+            }
+            let .Some(id) = against.id else { continue }
+            let holder: Option<RecordKind> = .None
+            for kind in [RecordKind.Prefer, .Refuse, .Extend, .Contract, .Resolve] {
+                for other in target.policy.records(kind) {
+                    if holder.is_none() && is_text(other.id, id) { holder = .Some(kind) }
+                }
+            }
+            match holder {
+                .Some(.Prefer) => (),
+                .Some(kind) => c.error(mut report, "${path}.against.id", "resolve's against: names ${target.name}'s ${kind.name()} record ${str_repr(id)}, and a resolve settles only a conflict between two prefers: name the prefer that conflicts"),
+                .None => c.error(mut report, path.to_owned(), "resolve's against: names no record — ${target.name} has no record with id ${str_repr(id)}"),
+            }
+        }
+    }
+}
+
+/// The runes whose cell the resolve's `pick:` may be, by their places. The kernel (`Engine.resolution` and `Engine.weigh` in `engine/kernel-blood/engine.blood`) reads a resolve's `when:` and its `pick:` from the first of the two letters, whichever letter's file holds it: this rune is the first where the `right:` condition can be the `against:` rune, and the `against:` rune is the first where it can be this one. A condition that can be both, or neither, leaves both.
+priv fn picked_letters(at: u64, target_at: u64, runes: Map<str, Rune>, record: PolicyRecord, names: Names) -> Vec<u64> {
+    if at == target_at { return [at] }
+    let rune: view Rune = runes.values_view()[at]
+    let target_follows: bool = true
+    let rune_follows: bool = true
+    if record.when.right is .Some(right) {
+        target_follows = may_be(right, runes.keys_view()[target_at], rune, names)
+        rune_follows = may_be(right, rune.name, rune, names)
+    }
+    if target_follows == rune_follows { return [at, target_at] }
+    if target_follows { [at] } else { [target_at] }
+}
+
+/// Whether a condition's families and classes hold a letter, an unknown class holding every one.
+priv fn names_letter(condition: Condition, name: str, owner: Rune, names: Names) -> bool {
+    if condition.family.len() > 0 && !condition.family.contains(name) { return false }
+    for klass in condition.klass {
+        if !(class_holds(names, owner, klass, name) ?? true) { return false }
+    }
+    true
+}
+
+/// Whether a right condition of `owner`'s may match the letter `name`, by its families, its classes and the `except:` entries that name nothing but letters.
+priv fn may_be(condition: Condition, name: str, owner: Rune, names: Names) -> bool {
+    if condition.is_token.is_some() || !names_letter(condition, name, owner, names) { return false }
+    for atom in condition.except {
+        let only_letters = atom.stroke.is_none() && atom.is_token.is_none() && atom.except.is_empty() && atom.then.is_none()
+        if only_letters && names_letter(atom, name, owner, names) { return false }
+    }
+    true
+}
+
+/// A warning for each membership two rune-local groups share.
+priv fn flag_duplicate_groups(runes: Map<str, Rune>, mut report: Report) {
+    let owners: Map<str, Vec<str>> = []
+    for rune in runes.values_view() {
+        for i in 0..rune.policy.groups.len() {
+            let members = std.text.join(rune.policy.groups.values_view()[i].names, "\n")
+            owners.push_entry(members, "${rune.name}.${rune.policy.groups.keys_view()[i]}")
+        }
+    }
+    for names in owners.values_view() {
+        if names.len() > 1 {
+            report.warnings.push("rune-local groups with identical membership across files: ${std.text.join(names, ", ")}; candidates for one predicate class in glyph_data/script.yaml, which holds the only sets shared across runes")
+        }
+    }
+}
+
+/// `switch_runes()` over the switch's value: the names it lists, sorted, without repeats or blanks.
+pub fn switch_runes(value: str) -> NameSet {
+    let names = NameSet.new()
+    for name in value.split(",") {
+        let stripped = strip(name)
+        if !stripped.is_empty() { names.insert(stripped) }
+    }
+    names
+}
+
+/// `narrowed(spec, names)`.
+pub fn narrowed(move spec: ResolvedSpec, wanted: NameSet) -> ResolvedSpec fails { SpecError } {
+    if wanted.is_empty() { fail SpecError.single(RUNES_ENV, "names no runes") }
+    let unknown: Vec<str> = []
+    let stranded: Vec<str> = []
+    for name in wanted.all() {
+        let .Some(rune) = spec.runes.get_view(name) else {
+            unknown.push(name.clone())
+            continue
+        }
+        if rune.sequence is .Some(sequence) {
+            for member in sequence {
+                if !wanted.contains(member) {
+                    stranded.push(name.clone())
+                    break
+                }
+            }
+        }
+    }
+    if unknown.len() > 0 {
+        fail SpecError.single(RUNES_ENV, "names runes the store does not hold: ${std.text.join(unknown, ", ")}")
+    }
+    if stranded.len() > 0 {
+        fail SpecError.single(RUNES_ENV, "names ligatures without every component they name: ${std.text.join(stranded, ", ")}")
+    }
+    if wanted.len() < spec.runes.len() { spec.narrowed = true }
+    spec.runes.retain { name, _ => wanted.contains(name) }
+    spec
+}

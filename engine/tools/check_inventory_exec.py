@@ -1,4 +1,4 @@
-"""Run the kern inventory's position check in the sweep binary, `ams-sweep check-inventory` (`engine/sweep-rs/src/check_inventory.rs`, whose module doc specifies what it reads and answers): every text of an inventory shaped with HarfBuzz over the compiled font with `kern` off, and each glyph's name and pen position held to the inventory's. A build's gates and a `--gates-only` pass run it over what the build wrote (`run_build_gates.kern_inventory_check_failure`), so a disagreement is a red check line naming the first three texts that differ (`disagreement`).
+"""Run the kern inventory's position check in the sweep binary, `ams-sweep check-inventory` (`engine/sweep-blood/check_inventory.blood`, whose head says what it reads and answers): every text of an inventory shaped with HarfBuzz over the compiled font with `kern` off, and each glyph's name and pen position held to the inventory's. A build's gates and a `--gates-only` pass run it over what the build wrote (`run_build_gates.kern_inventory_check_failure`), so a disagreement is a red check line naming the first three texts that differ (`disagreement`).
 
 It is gate-side code, as the pin checker's runner (`pins_exec`) is: `fingerprint.GATE_SIDE_CODE_MODULES` names this module and `fingerprint.PIN_CHECKER_FILES` the crate's `check_inventory.rs`, so an edit to either is outside the tables' stamp and in the run_build key, and plans a gates-only rerun that runs the check again.
 """
@@ -17,7 +17,7 @@ CHECK_FORMAT = "ams-inventory-check/1"
 
 
 class CheckRunError(sweep_binary.SweepRunError):
-    """The binary answered something other than what check_inventory.rs specifies."""
+    """The binary answered something other than what check_inventory.blood specifies."""
 
 
 def letter_copies(spec: ResolvedSpec) -> dict[str, str]:

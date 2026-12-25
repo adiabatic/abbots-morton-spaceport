@@ -1,0 +1,363 @@
+// Read-back: the compiled fonts read from their files and held to the emission's plan and to what the build intends, as the check that catches a font that is not the one the plan describes. A font that differs from the plan gives a report that lists its divergences; a font, a plan or a request that read-back cannot read at all is refused with an error.
+//
+// **Why it compares structure and shapes nothing.** Between the emission's plan and the written font lie the feature compiler's choice of lookups and formats, the settlement lookup's dispatch and the serializer. The conformance sweep shapes texts through HarfBuzz, but only those it reaches, and it cannot see a rule that never fires, a feature under the wrong tag, or a lookup flag that skips a class no text probes. Rules are compared for each input glyph, or for each first glyph of a ligature, because first-match-wins orders only the rules that share one, and the feature compiler may regroup the others. The sweep relies on read-back in turn: it does not look at the ZWNJ's advance or outline in the texts it shapes.
+//
+// **The order of the checks:** GSUB (`readback_gsub.blood`, `readback_settle.blood`, `readback_budget.blood`); GPOS, the lookups the plan does not own and the variation sequences (`readback_gpos.blood`); the build's intent (`readback_intent.blood` and the files it names); Bold against Regular (`readback_bold.blood`), which carries each check above over to Bold; and the glyph-facts sidecar against the font's glyphs.
+//
+// **What it does not check.** Senior Regular and Bold are read back, and Senior Mono and Junior are not: the tests in `test/` that shape the shipped fonts hold those. A glyph that is drawn wrongly where the intent is computed from reaches the intent and the font alike, and is for the kern stage, the defect gates and the sweep to catch. An outline may be cut into contours in any way that fills its pixels. The fields that only the compile states, `OS/2`'s Unicode ranges and the font's checksums are not held to anything.
+//
+// **The request** of `ams-build readback <request>` is one JSON object, no object in it holding a key twice, with exactly these fields. `readback_exec.request_document` writes it.
+// - `format`: `ams-readback/2`.
+// - `font`: the path of the compiled Regular, which the report names as it is given.
+// - `bold`: the path of the Bold beside it, or null.
+// - `plan`: the path of the emission's plan, `ams-emit-plan/1` (`emit.blood`).
+// - `variation_sequences`: `[[selector, [[code point, glyph], …]], …]`, as the glyph chain answers them.
+// - `coverage`: null, or `{"facts", "runes"}`: the text of the glyph-facts sidecar and the names of the spec's runes.
+// - One of `intent_sources` and `intent`. `intent_sources` is what the intent is computed from: `glyphs`, the glyph chain's records as a compile request carries them, `{"name", "bitmap", "y_offset", "advance_width"}`; `rune_codepoints`, each modeled rune's code point, or null for a rune of none; `glyph_files`, the paths of the glyph files in the order they merge, or null for a font of runes alone; `glyph_names`, the path of the glyph-name map; and `root`, the checkout, which a refusal names a glyph file relative to. `intent` is null, which checks no intent, or the intent itself, `{"advances", "cmap", "glyph_classes"}`: every glyph's advance in font units, from 0 to 65,535; `[code point, glyph]` for each character in ascending order, each once; and the GDEF class, from 1 to 4, of each glyph that has one. With an `intent` the ink, the Latin features and the other tables are not checked.
+//
+// **The answer** is one line of JSON, `{"format": "ams-readback/2", "summary", "coverage"}`. `summary` is the text of `readback_summary.json`: whether the font passes, what was checked, the count of divergences and the first of them. `coverage` is what is wrong with the sidecar, or null. The answer to a request with `intent_sources` also holds `intent`, the one computed, in the form a request gives it. A font that diverges is thus an answer, with exit 0. A refusal exits 1 with its message on standard error and no answer. A glyph name past U+00FF is refused, since no rune file spells one and the messages' form of a name, Python's `repr`, is not written for it.
+namespace ams_build
+
+/// The `format` of the request and of the answer.
+pub const READBACK_FORMAT: str = "ams-readback/2"
+
+/// How many divergences the report lists before the line that counts the rest.
+priv const LISTED_DIVERGENCES: u64 = 50
+
+/// A compiled font as read-back reads it. GSUB, GPOS and GDEF hold nothing where the font has no such table.
+pub struct ReadFont {
+    pub file: ams_sweep.FontFile,
+    /// The glyph order.
+    pub names: Vec<str>,
+    pub cff: OtfCff,
+    pub advances: Vec<u16>,
+    pub has_gsub: bool,
+    pub gsub_span: ams_sweep.TableSpan,
+    pub gsub: OtfLayout,
+    pub has_gpos: bool,
+    pub gpos: OtfLayout,
+    pub cmap: OtfCmap,
+    pub max_context: u64,
+    pub has_gdef: bool,
+    pub gdef: OtfGdef,
+}
+
+/// The bytes of a table.
+pub fn ReadFont.table_bytes(f: ReadFont, span: ams_sweep.TableSpan) -> [u8] from { f } { f.file.data[span.start..span.end] }
+
+/// Reads a font's bytes: all of it, or for a font that is only compared with another its outlines and metrics alone.
+priv fn read_back_font(move data: Vec<u8>, whole: bool) -> ReadFont fails { BuildError } {
+    let file = open_font(move data)?
+    let read = read_cff(file.data, required_table(file, "CFF ")?)?
+    let none = ams_sweep.TableSpan { start: 0, end: 0 }
+    let font = ReadFont { file, names: read.1, cff: read.0, advances: [], has_gsub: false, gsub_span: none, gsub: OtfLayout.new(), has_gpos: false, gpos: OtfLayout.new(), cmap: OtfCmap.new(), max_context: 0, has_gdef: false, gdef: OtfGdef.new() }
+    let glyphs = if whole { OtfGlyphs.new(font.names)? } else { OtfGlyphs.none() }
+    font.advances = otf_advances(font.file)?
+    if font.advances.len() != font.names.len() { fail build_failure("its maxp counts ${font.advances.len()} glyphs where its CFF table holds ${font.names.len()}") }
+    if whole {
+        if font.file.find_table("GSUB") is .Some(span) {
+            font.has_gsub = true
+            font.gsub_span = span
+            font.gsub = otf_layout(.Gsub, font.file.data, span, glyphs)?
+        }
+        if font.file.find_table("GPOS") is .Some(span) {
+            font.has_gpos = true
+            font.gpos = otf_layout(.Gpos, font.file.data, span, glyphs)?
+        }
+        font.cmap = otf_cmap(font.file, glyphs.order)?
+    }
+    font.max_context = otf_max_context(font.file)?
+    if whole {
+        if font.file.find_table("GDEF") is .Some(span) {
+            font.has_gdef = true
+            font.gdef = otf_gdef(font.file.data, span, glyphs.order)?
+        }
+    }
+    font
+}
+
+priv fn read_font_at(path: str, whole: bool) -> ReadFont needs { std.sys.Fs } fails { BuildError } {
+    check_read_path(path)?
+    let data = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail build_failure("$path: ${ams_kernel.io_text(kind)}") }
+    read_back_font(move data, whole) catch { BuildError { message } => fail build_failure("$path: $message") }
+}
+
+/// Where a read-back takes the plan from: a file, read once the font is, or the text the emission wrote, with the name an error of the plan carries.
+pub enum PlanSource {
+    File(str),
+    Text { text: str, name: str },
+}
+
+/// A variation selector with the name of the glyph it gives each base character.
+pub struct NamedVariation {
+    pub selector: i64,
+    pub bases: Vec<(i64, str)>,
+}
+
+/// What one read-back reads.
+pub struct Subject {
+    /// The compiled Regular's path, which the report gives as it is here, and Bold's.
+    pub font: str,
+    pub bold: Option<str>,
+    pub plan: PlanSource,
+    /// The variation sequences in the glyph chain's order.
+    pub variations: Vec<NamedVariation>,
+    /// For the check that the sidecar covers the font: the glyphs it names ([`sidecar_glyphs`]) and the spec's runes.
+    pub coverage: Option<ReadCoverage>,
+}
+
+pub struct ReadCoverage {
+    pub named: Vec<str>,
+    pub runes: Vec<str>,
+}
+
+/// What one read-back answers.
+pub struct Verdict {
+    /// The text of `readback_summary.json`, its last newline included.
+    pub summary: str,
+    pub pass: bool,
+    pub divergence_count: u64,
+    /// Whether a divergence holds the font to what the build intends, not to the plan.
+    pub intent_diverged: bool,
+    /// The settlement lookup's figures the report gives, by the names of the `[t] readback` line and in its order.
+    pub figures: Vec<(str, i64)>,
+    /// What is wrong with a sidecar that does not cover the font.
+    pub coverage: Option<str>,
+}
+
+/// The figures of the `[t] readback` line that the report has.
+priv fn verdict_figures(has_gsub: bool, figures: SettleFigures) -> Vec<(str, i64)> {
+    let out: Vec<(str, i64)> = []
+    if figures.settled {
+        out.push(("settle_format2", figures.format2.to_i64()))
+        out.push(("settle_format3", figures.format3.to_i64()))
+    }
+    if has_gsub {
+        out.push(("subtable_offset_headroom", figures.headroom))
+        out.push(("gsub_lookups", figures.lookups.to_i64()))
+    }
+    if figures.settled {
+        out.push(("settle_rules", figures.rules.to_i64()))
+        out.push(("largest_group_rule_bytes", figures.largest_bytes.to_i64()))
+    }
+    out
+}
+
+/// Reads a subject's fonts from their files and holds Regular to the plan, to the intent and to Bold, and the sidecar to its glyph order.
+pub fn verify(subject: Subject, intent: Option<ReadIntent>, details: Option<IntentDetails>) -> Verdict needs { std.sys.Fs } fails { BuildError } {
+    let font = read_font_at(subject.font, true)?
+    let glyphs = OtfGlyphs.new(font.names)?
+    let sets: ReadSets = ReadSets.new()
+    let plan = match subject.plan {
+        .File(path) => {
+            let text = read_text_at(path)?
+            read_plan(text, mut glyphs, mut sets) catch { BuildError { message } => fail build_failure("$path: $message") }
+        },
+        .Text { text, name } => read_plan(text, mut glyphs, mut sets) catch { BuildError { message } => fail build_failure("$name: $message") },
+    }
+    let variations: Vec<ReadVariation> = []
+    for held in subject.variations {
+        let bases: Vec<(i64, u32)> = []
+        for base in held.bases { bases.push((base.0, named_glyph(base.1, "a variation glyph", mut glyphs)?)) }
+        variations.push(ReadVariation { selector: held.selector, bases })
+    }
+    let meant: Option<PlacedIntent> = if intent is .Some(held) { .Some(held.placed(mut glyphs)?) } else { .None }
+    let bold: Option<ReadFont> = if subject.bold is .Some(path) { .Some(read_font_at(path, false)?) } else { .None }
+    let ctx = ReadCtx.new(move glyphs, move sets)
+    verify_fonts(mut ctx, subject, font, plan, variations, meant, details, bold) catch { BuildError { message } => fail build_failure("${subject.font}: $message") }
+}
+
+/// Every check in the report's order, and the report.
+priv fn verify_fonts(mut ctx: ReadCtx, subject: Subject, font: ReadFont, plan: ReadPlan, variations: [ReadVariation], intent: Option<PlacedIntent>, details: Option<IntentDetails>, bold: Option<ReadFont>) -> Verdict fails { BuildError } {
+    let checked = ReadChecked { names: [], values: [] }
+    let figures = SettleFigures.new()
+    if font.has_gsub { figures = verify_gsub(mut ctx, font, plan, mut checked)? } else { ctx.diverge("feature list: the font carries no GSUB table") }
+    if font.has_gpos {
+        let gpos = font.gpos
+        check_script_list(mut ctx, gpos, "GPOS")
+        checked.count("gpos_features", gpos.features.len())
+        checked.count("gpos_lookups_flag_checked", check_lookup_flags(mut ctx, gpos, "GPOS"))
+        check_cursive(mut ctx, gpos, plan, mut checked)
+        check_kern(mut ctx, gpos, plan, mut checked)
+        if !plan.ss10_input.is_empty() { checked.count("anchorless_copies", check_anchorless_copies(mut ctx, gpos, plan.ss10_input)) }
+        if !plan.cosmetic_lines.is_empty() { checked.count("cosmetic_registrations", check_cosmetic_registrations(mut ctx, gpos, plan)) }
+    } else {
+        ctx.diverge("feature list: the font carries no GPOS table")
+    }
+    check_foreign(mut ctx, font, plan, mut checked)?
+    check_variation_glyphs(mut ctx, font, plan, variations, mut checked)
+    let intent_diverged = false
+    if intent is .Some(meant) {
+        let before = ctx.divergences.len()
+        check_intent(mut ctx, font, meant, mut checked)
+        if details is .Some(held) {
+            let sequences = false
+            for variation in variations { sequences = sequences || !variation.bases.is_empty() }
+            check_details(mut ctx, font, bold, plan, held, sequences, mut checked)?
+        }
+        checked.count("intent_divergences", ctx.divergences.len() - before)
+        intent_diverged = ctx.divergences.len() > before
+    }
+    if bold is .Some(other) { verify_bold(mut ctx, font, other, mut checked)? }
+    let count = ctx.divergences.len()
+    let coverage: Option<str> = if subject.coverage is .Some(held) { check_coverage(font.names, held.named, held.runes) } else { .None }
+    Verdict { summary: report_text(ctx, subject.font, checked), pass: count == 0, divergence_count: count, intent_diverged, figures: verdict_figures(font.has_gsub, figures), coverage }
+}
+
+/// The report over a font, as `json.dumps(…, indent=2)` writes it, and a newline.
+priv fn report_text(ctx: ReadCtx, font: str, checked: ReadChecked) -> str {
+    let count = ctx.divergences.len()
+    let pen = report_pen(0)
+    pen.begin_map()
+    pen.key("pass")
+    pen.bool(count == 0)
+    pen.key("font")
+    pen.text(font)
+    pen.key("checked")
+    pen.begin_map()
+    for at in 0..checked.names.len() {
+        pen.key(checked.names[at])
+        pen.raw(checked.values[at])
+    }
+    pen.end_map()
+    pen.key("divergences")
+    pen.begin_list()
+    for at in 0..std.num.min(count, LISTED_DIVERGENCES) { pen.text(ctx.divergences[at]) }
+    if count > LISTED_DIVERGENCES { pen.text("\u{2026} and ${count - LISTED_DIVERGENCES} more") }
+    pen.end_list()
+    pen.key("divergence_count")
+    pen.count(count)
+    pen.end_map()
+    let text = pen.take()
+    text.push("\n")
+    text
+}
+
+/// A request.
+priv struct ReadRequest {
+    subject: Subject,
+    intent: Option<ReadIntent>,
+    sources: Option<IntentSources>,
+}
+
+/// The glyphs a glyph-facts sidecar's text names: the keys of its `glyphs`, or their items where they are a list.
+pub fn sidecar_glyphs(facts: str) -> Vec<str> fails { BuildError } {
+    let doc = ams_kernel.parse_json(facts) catch { ams_kernel.JsonError { message } => fail build_failure("the glyph-facts sidecar is not JSON: $message") }
+    let named: Vec<str> = []
+    let held: Option<u32> = if doc.kind(doc.root) == .Object { doc.field(doc.root, "glyphs") } else { .None }
+    let node = held ?? doc.root
+    if held.is_some() && doc.kind(node) == .Object {
+        for at in 0..doc.len(node) { named.push(doc.key(node, at).to_owned()) }
+    } else if held.is_some() && doc.kind(node) == .Array {
+        for at in 0..doc.len(node) { named.push(request_text(doc, doc.item(node, at), "a glyph-facts sidecar's glyph")?) }
+    } else {
+        fail build_failure("the glyph-facts sidecar's glyphs are neither a mapping nor a list of names")
+    }
+    for name in named { if is_past_latin(name) { fail build_failure("the glyph-facts sidecar names ${ams_kernel.debug_str(name)}, which holds a character past U+00FF, which no rune file spells and whose repr read-back does not write") } }
+    named
+}
+
+priv fn read_variations(doc: ams_kernel.Json, node: u32) -> Vec<NamedVariation> fails { BuildError } {
+    check_items(doc, node, "variation_sequences")?
+    let out: Vec<NamedVariation> = []
+    for at in 0..doc.len(node) {
+        let what = "variation_sequences[$at]"
+        let selector = doc.item(node, at)
+        check_row(doc, selector, what, 2, "[selector, sequences]")?
+        let sequences = doc.item(selector, 1)
+        check_items(doc, sequences, what)?
+        let bases: Vec<(i64, str)> = []
+        for place in 0..doc.len(sequences) {
+            let sequence = doc.item(sequences, place)
+            check_items(doc, sequence, what)?
+            if doc.len(sequence) != 2 { fail build_failure("$what holds a sequence other than [code point, glyph]") }
+            let base = held_integer(doc, doc.item(sequence, 0), what)?
+            bases.push((base, request_text(doc, doc.item(sequence, 1), what)?))
+        }
+        out.push(NamedVariation { selector: held_integer(doc, doc.item(selector, 0), what)?, bases })
+    }
+    out
+}
+
+/// Reads a request.
+priv fn read_request(text: str) -> ReadRequest fails { BuildError } {
+    let doc = parse_request_json(text, READBACK_FORMAT)?
+    let top = doc.root
+    let is_map = doc.kind(top) == .Object
+    let given = is_map && doc.field(top, "intent").is_some()
+    let sourced = is_map && doc.field(top, "intent_sources").is_some()
+    if given && sourced { fail build_failure("the request holds both `intent` and `intent_sources`, where it holds one of them") }
+    if is_map && !given && !sourced { fail build_failure("the request holds neither `intent` nor `intent_sources`, where it holds one of them") }
+    let carried = if sourced { "intent_sources" } else { "intent" }
+    check_fields(doc, top, "the request", ["bold", "coverage", "font", "format", carried.clone(), "plan", "variation_sequences"])?
+    let format = request_field(doc, top, "format")
+    if doc.kind(format) != .String || doc.text(format) != READBACK_FORMAT { fail build_failure("not an $READBACK_FORMAT request: its format is ${ams_sweep.json_value_text_of_build(doc, format)}") }
+    let variations = read_variations(doc, request_field(doc, top, "variation_sequences"))?
+    let checked = request_field(doc, top, "coverage")
+    let coverage: Option<ReadCoverage> = .None
+    if doc.kind(checked) != .Null {
+        check_fields(doc, checked, "coverage", ["facts", "runes"])?
+        let named = sidecar_glyphs(request_text(doc, request_field(doc, checked, "facts"), "coverage.facts")?)?
+        let listed = request_field(doc, checked, "runes")
+        check_items(doc, listed, "coverage.runes")?
+        let runes: Vec<str> = []
+        for at in 0..doc.len(listed) { runes.push(request_text(doc, doc.item(listed, at), "coverage.runes")?) }
+        coverage = .Some(ReadCoverage { named, runes })
+    }
+    let font = request_text(doc, request_field(doc, top, "font"), "font")?
+    let other = request_field(doc, top, "bold")
+    let bold: Option<str> = if doc.kind(other) == .Null { .None } else { .Some(request_text(doc, other, "bold")?) }
+    let plan = request_text(doc, request_field(doc, top, "plan"), "plan")?
+    let meant = request_field(doc, top, carried)
+    let intent: Option<ReadIntent> = if sourced || doc.kind(meant) == .Null { .None } else { .Some(read_intent(doc, meant)?) }
+    let sources: Option<IntentSources> = if sourced { .Some(read_intent_sources(doc, meant)?) } else { .None }
+    ReadRequest { subject: Subject { font, bold, plan: .File(plan), variations, coverage }, intent, sources }
+}
+
+/// What a request's text asks for.
+priv struct ReadAnswer {
+    verdict: Verdict,
+    /// The intent computed from the request's sources, which the answer gives.
+    computed: Option<ReadIntent>,
+}
+
+/// Reads back the fonts a request's text names.
+priv fn answered_request(text: str) -> ReadAnswer needs { std.sys.Fs } fails { BuildError } {
+    let ReadRequest { subject, intent, sources } = read_request(text)?
+    if sources is .Some(given) {
+        let ComputedIntent { intent: own, details } = given.computed()?
+        let computed: Option<ReadIntent> = .Some(own)
+        return ReadAnswer { verdict: verify(subject, computed, .Some(details))?, computed }
+    }
+    ReadAnswer { verdict: verify(subject, intent, .None)?, computed: .None }
+}
+
+/// The text that answers a request.
+priv fn answer_text(a: ReadAnswer) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(READBACK_FORMAT)
+    pen.key("summary")
+    pen.text(a.verdict.summary)
+    pen.key("coverage")
+    pen.opt_text(a.verdict.coverage)
+    if a.computed is .Some(own) {
+        pen.key("intent")
+        own.write(mut pen)
+    }
+    pen.end_map()
+    let answer = pen.take()
+    answer.push("\n")
+    answer
+}
+
+/// `ams-build readback <request>`.
+pub fn readback_command(rest: [str]) -> u8 needs { std.sys.Host } fails { BuildError, BadUsage } {
+    for argument in rest { if argument.starts_with("-") { fail unknown_flag(argument) } }
+    if rest.len() != 1 { fail bad_usage() }
+    let text = read_text_at(rest[0])?
+    let answer = answer_text(answered_request(text)?)
+    write_answer(answer)?
+    0
+}

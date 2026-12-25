@@ -1,4 +1,4 @@
-"""The any-of `data-expect` regression checks: each test gives a text and the expect strings any one of which its shaping must match, checked against the Senior under site/ by the checker the pin items use (`pins_exec.TextChecker.assert_expect_any`, which runs `engine/sweep-rs/src/check_texts.rs`).
+"""The any-of `data-expect` regression checks: each test gives a text and the expect strings any one of which its shaping must match, checked against the Senior under site/ by the checker the pin items use (`pins_exec.TextChecker.assert_expect_any`, which runs `engine/sweep-blood/check_texts.blood`).
 
 The root conftest publishes the fonts into site/ at the start of the session (`senior_checker`).
 """

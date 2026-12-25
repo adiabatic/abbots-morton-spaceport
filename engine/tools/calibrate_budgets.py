@@ -1,8 +1,8 @@
 """Check the checked-in per-unit memory peaks against what this machine measured (`make job-costs`).
 
-Several fan-out widths are the machine's memory divided by a measured per-unit peak, such as what one pytest worker or one kernel configuration holds. Each peak is a checked-in constant, and `UNITS` lists the ones this module checks, beside the constants no width divides by whose argument a width rests on (`CORPUS_BUILD_BYTES`, `LAND_BYTES`, `TABLE_BUILD_PEAK_BYTES`). Some width terms have no row of their own. The kernel's (`DELTA_SLOT_BYTES`, `SCRATCH_PEAK_BYTES`, `DEFAULT_MEMO_BYTES`, `PARKED_FOLD_BYTES`, `FOLD_PREPARATION_BYTES`, `RENDEZVOUS_FOLD_BYTES` and `EVERY_SET_BYTES`) are watched only together, through the kernel-build row (below). The deep sweep's `DEEP_SWEEP_WINDOW_BYTES` and `DEEP_SWEEP_UNIT_BYTES` have none: `make conform-deep`'s own check line records each configuration's highest unit peak beside the estimate they give, and nothing checks one against the other. The ligature outgoing check's `LIGATURE_OUTGOING_WORKER_BYTES` has none either: its one crate process reports its peak as the `rss_gb=` on `[t] ligature_outgoing`, and nothing compares that with the constant. Nor does the candidate scan's `REVIEW_SCAN_WORKER_BYTES`: the corpus build's summary line prints the peak and the scan's width of its one crate process, which diffs the tables, scans the candidates in its own threads and writes the corpus, and the accept's sweep prints its `accept-sweep` process's, and nothing records them in the journal. A memory saving or a heavier fixture can move a real peak away from its constant without failing any test. A constant that is too low shows up as a machine in swap, and one that is too high holds a pool to a fraction of the width it has room for. The measurements that catch this are already recorded on every run: each xdist controller's per-worker peaks, the pools run_build records, and the peak RSS the cycle records for every step it spawns. This module compares those measurements with the constants. It builds nothing and imports none of the code whose constants it checks.
+Several fan-out widths are the machine's memory divided by a measured per-unit peak, such as what one pytest worker or one kernel configuration holds. Each peak is a checked-in constant, and `UNITS` lists the ones this module checks, beside the constants no width divides by whose argument a width rests on (`CORPUS_BUILD_BYTES`, `LAND_BYTES`, `TABLE_BUILD_PEAK_BYTES`). Some width terms have no row of their own. The kernel's (`DELTA_SLOT_BYTES`, `SCRATCH_PEAK_BYTES`, `DEFAULT_MEMO_BYTES`, `PARKED_FOLD_BYTES`, `FOLD_PREPARATION_BYTES`, `RENDEZVOUS_FOLD_BYTES` and `EVERY_SET_BYTES`) are watched only together, through the kernel-build row (below). The deep sweep's `DEEP_SWEEP_WINDOW_BYTES` and `DEEP_SWEEP_UNIT_BYTES` have none: `make conform-deep`'s own check line records each configuration's highest unit peak beside the estimate they give, and nothing checks one against the other. The ligature outgoing check's `LIGATURE_OUTGOING_WORKER_BYTES` has none either: its one kernel process reports its peak as the `rss_gb=` on `[t] ligature_outgoing`, and nothing compares that with the constant. Nor does the candidate scan's `REVIEW_SCAN_WORKER_BYTES`: the corpus build's summary line prints the peak and the scan's width of its one sweep-binary process, which diffs the tables, scans the candidates in its own threads and writes the corpus, and the accept's sweep prints its `accept-sweep` process's, and nothing records them in the journal. A memory saving or a heavier fixture can move a real peak away from its constant without failing any test. A constant that is too low shows up as a machine in swap, and one that is too high holds a pool to a fraction of the width it has room for. The measurements that catch this are already recorded on every run: each xdist controller's per-worker peaks, the pools run_build records, and the peak RSS the cycle records for every step it spawns. This module compares those measurements with the constants. It builds nothing and imports none of the code whose constants it checks.
 
-It reads measurements only from the cycle-timings journal. A `kind:"pool"` record gives one observation per worker, because the unit is one worker. Its readings sit under the record's `worker_peak_rss_bytes` field whichever line the writer reads, and its `worker_reading` names that line (`cycle_timings.record_pool`). The notes of the rows whose readings are peak footprints say so, and every other row's pool readings are resident peaks. The string replay's records give one observation each, the crate process's peak divided by the walks it ran at once, because the walks are threads of that one process. The deep replay's records give one observation per walk (`deep_replay.walks`), the highest peak among its units' crate processes, because each unit is one walk in a process of its own. A named `kind:"step"` record gives its `peak_rss_bytes`, which is the largest single process in the step's tree, because `peak_rss.reap_peak_rss_bytes` takes the max over the tree instead of the sum. That reading measures one unit only for some steps. For `run_build` the widest process is the table-build child, which the kernel-build row checks, and for `corpus-build` and `land` it is the step's own one process. The kernel-build row also reads the table build's peak footprint off the same record's `[t] kernel_build_tables` phase, and its observation is the higher of the two lines, because the resident line leaves out what the memory compressor holds of the build; a record without a footprint gives its `peak_rss_bytes` alone. It does not measure one unit for `gate:make-test`, whose tree also holds the font publish (`engine.tools.build_fonts`) and `uv run pyright` beside the pool. Each `UNITS` entry states which sources count for it and why.
+It reads measurements only from the cycle-timings journal. A `kind:"pool"` record gives one observation per worker, because the unit is one worker. Its readings sit under the record's `worker_peak_rss_bytes` field whichever line the writer reads, and its `worker_reading` names that line (`cycle_timings.record_pool`). The notes of the rows whose readings are peak footprints say so, and every other row's pool readings are resident peaks. The string replay's records give one observation each, the kernel process's peak divided by the walks it ran at once, because the walks are threads of that one process. The deep replay's records give one observation per walk (`deep_replay.walks`), the highest peak among its units' kernel processes, because each unit is one walk in a process of its own. A named `kind:"step"` record gives its `peak_rss_bytes`, which is the largest single process in the step's tree, because `peak_rss.reap_peak_rss_bytes` takes the max over the tree instead of the sum. That reading measures one unit only for some steps. For `run_build` the widest process is the table-build child, which the kernel-build row checks, and for `corpus-build` and `land` it is the step's own one process. The kernel-build row also reads the table build's peak footprint off the same record's `[t] kernel_build_tables` phase, and its observation is the higher of the two lines, because the resident line leaves out what the memory compressor holds of the build; a record without a footprint gives its `peak_rss_bytes` alone. It does not measure one unit for `gate:make-test`, whose tree also holds the font publish (`engine.tools.build_fonts`) and `uv run pyright` beside the pool. Each `UNITS` entry states which sources count for it and why.
 
 Constants are read from their source files with `ast`, never imported. pytest loads every conftest under the module name `conftest`, so from under `engine/` a plain `import conftest` gets the wrong file, and `import engine.conftest` would execute a second copy of a file pytest has already loaded and installed its lane-audit hook from. `ast` executes nothing, and it keeps this tool from importing pytest or inheriting that file's `sys.path` edits. The width clauses read their other inputs the same way, so each prints the width its pool actually takes: the conform-sweep row computes the corpus build's width beside it at the build lane's share less the build's main thread (`memory_budget.split_cores`), and reads the floor of its cap beside a corpus build, the acceptance-configuration count, from the lengths of the configuration tuples in `engine/pipeline/conform.py` (`_acceptance_config_count`), along with the corpus constants its second width needs. The kernel row's width is narrowed by the configuration count and the cores in `table_build_exec.table_build_threads`, which this module does not compute, so that clause prints the memory arithmetic and names the narrowing in words.
 
@@ -29,8 +29,8 @@ from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
 
-from engine.tools import memory_budget
-from engine.tools.cycle_timings import JOURNAL, load_journal, load_pool_records
+from engine.tools import memory_budget, programs
+from engine.tools.cycle_timings import JOURNAL, load_journal, load_pool_records, of_these_programs
 from engine.tools.peak_rss import format_gb
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -74,6 +74,8 @@ KERNEL_MEMO_NAME = "DEFAULT_MEMO_BYTES"
 KERNEL_PARKED_NAME = "PARKED_FOLD_BYTES"
 KERNEL_RENDEZVOUS_NAME = "RENDEZVOUS_FOLD_BYTES"
 KERNEL_EVERY_SET_NAME = "EVERY_SET_BYTES"
+# What the Blood kernel books beyond the others, read only where the Blood programs run (`engine/tools/programs.py`).
+KERNEL_BLOOD_NAME = "BLOOD_EXTRA_BYTES"
 # The switch in CONFORM_SOURCE that has a build make the table `every-set`, which EVERY_SET_BYTES books.
 EVERY_SET_SWITCH = "COMBINED_CONFIGS_SWEPT"
 
@@ -309,7 +311,7 @@ def read_constant_commit_times(root: Path = ROOT) -> dict[str, str]:
 
 
 def watched_constants() -> tuple[tuple[str, str], ...]:
-    """Return the `(source, name)` of every constant this module checks: each `UNITS` constant, then the kernel constants the kernel-build row's width and bound read (`DELTA_SLOT_BYTES`, `DEFAULT_MEMO_BYTES`, `PARKED_FOLD_BYTES`, `FOLD_PREPARATION_BYTES`, `SCRATCH_PEAK_BYTES`, `UNCAPPED_SCRATCH_PEAK_BYTES`, `RENDEZVOUS_FOLD_BYTES` and `EVERY_SET_BYTES`)."""
+    """Return the `(source, name)` of every constant this module checks: each `UNITS` constant, then the kernel constants the kernel-build row's width and bound read (`DELTA_SLOT_BYTES`, `DEFAULT_MEMO_BYTES`, `PARKED_FOLD_BYTES`, `FOLD_PREPARATION_BYTES`, `SCRATCH_PEAK_BYTES`, `UNCAPPED_SCRATCH_PEAK_BYTES`, `RENDEZVOUS_FOLD_BYTES`, `EVERY_SET_BYTES` and `BLOOD_EXTRA_BYTES`)."""
     pairs = [
         (unit.source, unit.constant)
         for unit in UNITS
@@ -325,6 +327,7 @@ def watched_constants() -> tuple[tuple[str, str], ...]:
         (KERNEL_SOURCE, KERNEL_UNCAPPED_NAME),
         (KERNEL_SOURCE, KERNEL_RENDEZVOUS_NAME),
         (KERNEL_SOURCE, KERNEL_EVERY_SET_NAME),
+        (KERNEL_SOURCE, KERNEL_BLOOD_NAME),
     )
 
 
@@ -658,6 +661,15 @@ def _width_clause(unit: Unit, constant_bytes: int, *, total_bytes: int, cores: i
             if _every_set_asked(root / CONFORM_SOURCE)
             else 0
         )
+        extra = _int_constant(root / KERNEL_SOURCE, KERNEL_BLOOD_NAME) if programs.blood() else 0
+        table = (
+            f"; {KERNEL_EVERY_SET_NAME}, {format_gb(beside)} GB for the table every-set, is in each figure"
+            if beside
+            else ""
+        )
+        if extra:
+            table += f"; {KERNEL_BLOOD_NAME}, {format_gb(extra)} GB for the Blood kernel, is in each figure"
+        beside += extra
         memo += beside
         rendezvous = configs * held + beside
         wave = memo + configs * parked + (configs - 1) * delta + preparation
@@ -689,11 +701,6 @@ def _width_clause(unit: Unit, constant_bytes: int, *, total_bytes: int, cores: i
             f"it starts at most {count} of the heaviest deltas from scratch beside default, in whole tiers, booked at {format_gb(started(count))} GB"
             if count
             else "it starts no delta from scratch beside default"
-        )
-        table = (
-            f"; {KERNEL_EVERY_SET_NAME}, {format_gb(beside)} GB for the table every-set, is in each figure"
-            if beside
-            else ""
         )
         return f"the whole table build is watched here and divides nothing; its delta wave runs {runs}, which table_build_exec.table_build_threads then caps at the cores this process may run on; every width is booked at no less than default's own start, {format_gb(lone)} GB ({KERNEL_UNCAPPED_NAME}), and the rendezvous, {format_gb(rendezvous)} GB ({KERNEL_RENDEZVOUS_NAME} for each configuration, its parked product read in place through the exchange and its finish); with {KERNEL_SCRATCH_NAME} less a parked product in place of a delta's slot for each delta started from scratch beside default, and at least one {KERNEL_SCRATCH_NAME} for each of them together with {KERNEL_UNCAPPED_NAME} for default while a delta is left to read its memo, or one more {KERNEL_SCRATCH_NAME} once none is, {start}{table}"
     if unit.name == "replay-walk":
@@ -849,8 +856,11 @@ def render_rows(
 def _report(args: argparse.Namespace, constant_commit_times: Mapping[str, str] | None) -> int:
     """Read the journal, build the rows, print them, and return the exit code. It is separate from `main` so that `main` can catch any exception raised here, such as a renamed constant or a source file that does not parse, and exit 2: an uncaught exception exits 1, which callers read as an overrun."""
     host = None if args.host == "all" else args.host
-    pool_records = load_pool_records(args.journal)
+    pool_records = [record for record in load_pool_records(args.journal) if of_these_programs(record)]
     runs, steps_by_run, _ = load_journal(args.journal)
+    steps_by_run = {
+        run: [step for step in steps if of_these_programs(step)] for run, steps in steps_by_run.items()
+    }
     rows = build_rows(
         pool_records,
         steps_by_run,

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_mapping_inherits_only_the_selected_stances_policy",
+ "omissions": false
+}

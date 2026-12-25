@@ -1,0 +1,249 @@
+namespace ams_sweep
+
+/// One configuration of a request.
+pub fn config_text(name: str, roster: str, features: str, settled: str) -> str {
+    "{\"name\": \"$name\", \"roster\": \"$roster\", \"features\": [$features], \"settle_features\": [$settled], \"cosmetic\": ${roster == "cosmetic"}, \"overlay\": ${roster == "overlay"}}"
+}
+
+/// The acceptance configurations, with `more` after them.
+pub fn configs_text(more: str) -> str {
+    let rows: Vec<str> = [
+        config_text("default", "settlement", "", ""),
+        config_text("ss03", "settlement", "\"ss03\"", "\"ss03\""),
+        config_text("ss04", "settlement", "\"ss04\"", "\"ss04\""),
+        config_text("ss05", "settlement", "\"ss05\"", "\"ss05\""),
+        config_text("ss03+ss05", "settlement", "\"ss03\", \"ss05\"", "\"ss03\", \"ss05\""),
+        config_text("ss07", "settlement", "\"ss07\"", "\"ss07\""),
+        config_text("ss10", "overlay", "\"ss10\"", "\"ss10\""),
+        config_text("ss06", "cosmetic", "\"ss06\"", ""),
+        config_text("ss06+ss07", "cosmetic", "\"ss06\", \"ss07\"", "\"ss07\""),
+    ]
+    "[${std.text.join(rows, ", ")}$more]"
+}
+
+/// A deep request over all of these.
+priv fn deep_text(texts: str, more: str) -> str {
+    let configs = configs_text(more)
+    "{\"format\": \"ams-sweep-run-request/2\", \"driver\": \"deep\", \"spec\": \"spec.json\", \"facts\": \"facts.json\", \"font\": \"/b/Senior-Regular.otf\", \"summary\": \"/b/summary.json\", \"jobs\": 4, \"memo_windows\": 7, \"settlement_flags\": [\"--candidacy-prospect\"], \"report_seconds\": 1200.0, \"relink_lock\": \"/r/relink.lock\", \"unit_program\": null, \"configs\": $configs, \"overlay_max_length\": 2, \"cosmetic_max_length\": 3, \"combined_max_length\": 5, \"texts\": $texts}"
+}
+
+/// An exhaustive mode. `triggers` are the entries of its object.
+pub fn exhaustive_text(max_length: u64, triggers: str) -> str {
+    let groups = if triggers == "" { "{}" } else { "{$triggers}" }
+    "{\"kind\": \"exhaustive\", \"max_length\": $max_length, \"triggers\": $groups}"
+}
+
+priv fn deep_request(max_length: u64, triggers: str) -> RunRequest fails { SweepError } { parse_run_request(deep_text(exhaustive_text(max_length, triggers), ""))? }
+
+/// The deep request with two combined configurations after the acceptance ones.
+priv fn combined_text(max_length: u64, triggers: str) -> str {
+    let pair = config_text("ss03+ss04", "combined", "\"ss03\", \"ss04\"", "\"ss03\", \"ss04\"")
+    let three = config_text("ss03+ss04+ss07", "combined", "\"ss03\", \"ss04\", \"ss07\"", "\"ss03\", \"ss04\", \"ss07\"")
+    deep_text(exhaustive_text(max_length, triggers), ", $pair, $three")
+}
+
+/// Each unit as its configuration, its last symbol and its count of texts.
+priv fn units_text(request: RunRequest, units: [SweepUnit]) -> Vec<str> {
+    let out: Vec<str> = []
+    for unit in units { out.push("${request.configs[unit.config].name} ${if unit.last is .Some(last) { point_text(last) } else { "whole" }} ${unit.texts}") }
+    out
+}
+
+/// What a request is refused with.
+priv fn refusal(source: str) -> str {
+    let read = try parse_run_request(source)
+    if read is .Err(error) { error.message } else { "taken" }
+}
+
+test "the overlay and the cosmetic configurations come whole and then each settlement configuration by last symbol" {
+    let request = deep_request(4, "")?
+    let expected: Vec<str> = ["ss10 whole 12", "ss06 whole 39", "ss06+ss07 whole 39"]
+    for config in ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07"] { for last in ["U+0061", "U+0062", "U+0063"] { expected.push("$config $last 40") } }
+    assert units_text(request, sweep_units(request, [97, 98, 99], 4)?) == expected
+    assert config_texts(request, [97, 98, 99], 4)? == [120, 120, 120, 120, 120, 120, 12, 39, 39]
+}
+
+test "a configuration with trigger letters counts the texts that hold one, and the largest units go first" {
+    let request = deep_request(4, "\"ss03\": [[97]], \"ss04\": [[99, 98]]")?
+    assert request.groups_of(1) == [[97]] && request.groups_of(2) == [[98, 99]] && request.groups_of(0).is_empty()
+    let units = sweep_units(request, [97, 98, 99], 4)?
+    let told = units_text(request, units)
+    assert told[0..3] == ["ss10 whole 12", "ss06 whole 39", "ss06+ss07 whole 39"]
+    assert told[18..21] == ["ss04 U+0061 36", "ss03 U+0062 25", "ss03 U+0063 25"]
+    for at in 3..18 { assert units[at].texts == 40 }
+    assert config_texts(request, [97, 98, 99], 4)? == [120, 90, 116, 120, 120, 120, 12, 39, 39]
+}
+
+test "a unit's arguments say what it sweeps, and leave out what its kind of configuration does not take" {
+    let request = deep_request(4, "\"ss03\": [[97]]")?
+    let units = sweep_units(request, [97, 98, 99], 4)?
+    assert unit_arguments(request, units[19])? == ["sweep-font", "spec.json", "facts.json", "/b/Senior-Regular.otf", "--max-length=4", "--config=ss03", "--last=U+0062", "--features=ss03", "--settle-features=ss03", "--triggers=U+0061", "--memo-windows=7", "--candidacy-prospect", "--progress"]
+    assert unit_arguments(request, units[0])? == ["sweep-font", "spec.json", "facts.json", "/b/Senior-Regular.otf", "--max-length=2", "--config=ss10", "--features=ss10", "--candidacy-prospect", "--progress"]
+    assert unit_arguments(request, units[2])? == ["sweep-font", "spec.json", "facts.json", "/b/Senior-Regular.otf", "--max-length=3", "--config=ss06+ss07", "--features=ss06,ss07", "--settle-features=ss07", "--memo-windows=7", "--candidacy-prospect", "--progress"]
+    let listed = SweepUnit { config: 0, last: .None, texts: 5, listed: .Some(TargetedSlice { config: 0, start: 0, end: 1, texts: 5 }) }
+    assert unit_arguments(request, listed)? == ["sweep-font", "spec.json", "facts.json", "/b/Senior-Regular.otf", "--texts=-", "--config=default", "--memo-windows=7", "--candidacy-prospect", "--progress"]
+    assert describe_unit(request, [listed], 0) == "unit 1 of 1 (default, a list of 5 texts)"
+    assert describe_unit(request, units, 19) == "unit 20 of 21 (ss03, the texts that end in U+0062)" && describe_unit(request, units, 0) == "unit 1 of 21 (ss10, swept whole)"
+}
+
+/// How many texts of 1 to `most` symbols of an alphabet hold a letter of each group and end in `last`, by spelling every one.
+priv fn spelled_count(alphabet: [u32], groups: [Vec<u32>], last: Option<u32>, most: u64) -> u64 {
+    let texts: Vec<Vec<u32>> = [[]]
+    let count: u64 = 0
+    for _ in 0..most {
+        let longer: Vec<Vec<u32>> = []
+        for text in texts {
+            for symbol in alphabet {
+                let grown = text.clone()
+                grown.push(symbol)
+                let held = last.is_none() || last == .Some(symbol)
+                for group in groups {
+                    let some = false
+                    for point in grown { some = some || group.contains(point) }
+                    held = held && some
+                }
+                if held { count += 1 }
+                longer.push(move grown)
+            }
+        }
+        texts = move longer
+    }
+    count
+}
+
+test "a configuration with several groups counts what spelling every text gives" {
+    let request = parse_run_request(combined_text(4, "\"ss05\": [[97], [98]], \"ss03+ss04\": [[98], [97]], \"ss03+ss04+ss07\": [[97], [98], [99, 97]]"))?
+    let alphabet: Vec<u32> = [97, 98, 99]
+    let units = sweep_units(request, alphabet, 4)?
+    let counts = config_texts(request, alphabet, 4)?
+    assert units.len() == 23
+    for config in [3u64, 9, 10] {
+        let groups = request.groups_of(config)
+        assert groups.len() == (if config == 10 { 3 } else { 2 }) && counts[config] == spelled_count(alphabet, groups, .None, 4)
+        let sum: u64 = 0
+        for unit in units {
+            if unit.config != config { continue }
+            assert unit.texts == spelled_count(alphabet, groups, unit.last, 4)
+            sum += unit.texts
+        }
+        assert sum == counts[config]
+    }
+    let slot: u64 = 0
+    while units[slot].config != 10 { slot += 1 }
+    let arguments = unit_arguments(request, units[slot])?
+    assert arguments[8..11] == ["--triggers=U+0061", "--triggers=U+0062", "--triggers=U+0061,U+0063"]
+    assert describe_unit(request, units, slot) == "unit ${slot + 1} of 23 (ss03+ss04+ss07, the texts that hold a letter of each of its trigger groups)"
+}
+
+test "a combined unit stands among the settlement units by its count" {
+    let request = parse_run_request(combined_text(3, "\"ss05\": [[97], [98]], \"ss03+ss04\": [[97], [98]], \"ss03+ss04+ss07\": [[97], [98]]"))?
+    let units = sweep_units(request, [97, 98, 99, 100], 3)?
+    let own = spelled_count([97, 98, 99, 100], [[97], [98]], .None, 3)
+    for at in 3..23 { assert units[at].texts > own && units[at].config != 3 && units[at].config < 9 }
+    assert units[23].config == 9 && units[23].texts == own && units[24].config == 10 && units[24].texts == own && units.len() == 29
+    for at in 25..29 { assert units[at].config == 3 && units[at].texts < own }
+}
+
+test "a combined configuration goes no deeper than its own maximum length" {
+    for (own, longest) in [(3u64, 3u64), (4, 4), (5, 4)] {
+        let request = parse_run_request(combined_text(4, "\"ss03+ss04\": [[97], [98]]").replace("\"combined_max_length\": 5", "\"combined_max_length\": $own"))?
+        let count = spelled_count([97, 98, 99], [[97], [98]], .None, longest)
+        let counts = config_texts(request, [97, 98, 99], 4)?
+        assert counts[0] == 120 && counts[9] == count
+        for unit in sweep_units(request, [97, 98, 99], 4)? { if unit.config == 9 { assert unit.texts == count && unit_arguments(request, unit)?.contains("--max-length=$longest") } }
+    }
+}
+
+/// The same as [`texts_holding`] over every length, in a number of steps that grows with the sets of groups met and not with their square.
+@budget(max_steps: 60000000)
+priv fn texts_holding_soon(alphabet: [u32], groups: [Vec<u32>], most: u64) -> Option<u64> { texts_holding(alphabet, groups, .None, 0, most) }
+
+test "a count over many trigger groups takes no longer for the sets of groups it has met" {
+    let alphabet: Vec<u32> = []
+    let groups: Vec<Vec<u32>> = []
+    for at in 0..10 {
+        alphabet.push(97 + at.to_u32())
+        groups.push([97 + at.to_u32()])
+    }
+    // Every text of 10 symbols that holds each of the 10 is an order of them.
+    assert texts_holding_soon(alphabet, groups, 10) == .Some(3_628_800)
+}
+
+test "texts past what a count holds are refused" {
+    let request = deep_request(42, "")?
+    let cut = try sweep_units(request, [97, 98, 99], 42)
+    assert cut is .Err(error) && error.message == "the sweep's texts are more than a count holds"
+    assert texts_holding([97, 98], [], .None, 1, 62) == .Some((1u64 << 63) - 2) && texts_holding([97, 98], [], .None, 0, 64) == .None
+}
+
+test "a request out of shape is refused with what is wrong" {
+    let good = deep_text(exhaustive_text(3, ""), "")
+    assert refusal(good) == "taken"
+    let cases: Vec<(str, str, str)> = [
+        ("ams-sweep-run-request/2", "ams-sweep-run-request/1", "the request is not an ams-sweep-run-request/2 request"),
+        ("\"jobs\": 4", "\"jobs\": 0", "jobs is not a count of at least one"),
+        ("\"jobs\": 4", "\"jobs\": 4, \"extra\": 1", "the request holds the field \"extra\", which it does not take"),
+        ("\"jobs\": 4, ", "", "the request has no \"jobs\""),
+        ("\"memo_windows\": 7", "\"memo_windows\": 0", "memo_windows is not a count of at least one"),
+        ("[\"--candidacy-prospect\"]", "[\"--no-kern\"]", "settlement_flags holds \"--no-kern\", which is no settlement flag"),
+        ("[\"--candidacy-prospect\"]", "[\"--candidacy-prospect\", \"--candidacy-prospect\"]", "settlement_flags holds a flag twice"),
+        ("\"report_seconds\": 1200.0", "\"report_seconds\": -1", "report_seconds is not a positive number of seconds"),
+        ("\"features\": [\"ss03\", \"ss05\"], \"settle", "\"features\": [\"ss05\", \"ss03\"], \"settle", "configs[4].features is not sorted and distinct"),
+        ("{\"name\": \"ss07\", \"roster\": \"settlement\"", "{\"name\": \"ss07\", \"roster\": \"cosmetic\"", "configs lists ss10 after a configuration of a later roster"),
+        ("{\"name\": \"ss04\",", "{\"name\": \"ss03\",", "configs lists ss03 twice"),
+        ("\"triggers\": {}", "\"triggers\": {\"ss10\": [[97]]}", "texts.triggers names ss10, which is no settlement or combined configuration"),
+        ("\"triggers\": {}", "\"triggers\": {\"ss03\": [[55296]]}", "texts.triggers.ss03 holds 55296, which is no code point"),
+        ("\"triggers\": {}", "\"triggers\": {\"ss03\": [97]}", "texts.triggers.ss03 holds 97, which is no list of letters"),
+        ("\"triggers\": {}", "\"triggers\": {\"ss03\": [[97], []]}", "texts.triggers.ss03 holds [], which is no list of letters"),
+        ("\"triggers\": {}", "\"triggers\": {\"ss03\": []}", "texts.triggers.ss03 holds 0 groups, not 1 to 64"),
+        ("\"kind\": \"exhaustive\"", "\"kind\": \"every\"", "texts is neither an exhaustive nor a targeted mode"),
+        ("\"driver\": \"deep\"", "\"driver\": \"conform\"", "the conform driver sweeps every text of a settlement configuration, with no triggers, window ceiling or report"),
+    ]
+    for (from, to, message) in cases {
+        assert good.contains(from)
+        assert refusal(good.replace(from, to)) == message
+    }
+    assert refusal("{") == "the request is not JSON: EOF while parsing an object at line 1 column 1"
+}
+
+test "a conform request triggers combined configurations alone" {
+    let conform = combined_text(4, "\"ss03+ss04\": [[98], [97]]").replace("\"deep\"", "\"conform\"").replace("\"memo_windows\": 7", "\"memo_windows\": null").replace("\"report_seconds\": 1200.0", "\"report_seconds\": null")
+    let counts = config_texts(parse_run_request(conform)?, [97, 98, 99], 4)?
+    assert counts[9] == spelled_count([97, 98, 99], [[97], [98]], .None, 4) && counts[10] == 120
+    assert refusal(conform.replace("\"ss03+ss04\": [[98]", "\"ss05\": [[98]")) == "the conform driver sweeps every text of a settlement configuration, with no triggers, window ceiling or report"
+}
+
+test "a targeted request reads every set only where it says true" {
+    let targeted = deep_text("{\"kind\": \"targeted\", \"build\": \"/b\", \"unit_texts\": 65536}", "")
+    assert parse_run_request(targeted)?.texts is .Targeted { every_set: false, unit_texts: 65536, .. }
+    assert parse_run_request(targeted.replace("65536}", "65536, \"every_set\": true}"))?.texts is .Targeted { every_set: true, .. }
+    assert refusal(targeted.replace("65536}", "65536, \"every_set\": false}")) == "texts.every_set is there and is not true"
+}
+
+test "a cosmetic or an overlay configuration refuses what its sweep does not take" {
+    let request = deep_request(3, "\"ss03\": [[97]]")?
+    let unit = SweepUnit { config: 1, last: .Some(97), texts: 13, listed: .None }
+    request.configs[1].cosmetic = true
+    let cosmetic = try unit_arguments(request, unit)
+    assert cosmetic is .Err(error) && error.message == "ss03 is a cosmetic configuration, swept whole to its own maximum length: give it no texts, last or triggers"
+    request.configs[1].cosmetic = false
+    request.configs[1].overlay = true
+    let overlay = try unit_arguments(request, unit)
+    assert overlay is .Err(error) && error.message == "ss03 is an overlay configuration, which sweeps every text to its own maximum length: give it no texts or triggers"
+}
+
+priv fn alphabet_text(source: str) -> str {
+    let read = try alphabet_of(source)
+    match read { .Ok(points) => std.text.join(points.map { p => "$p" }, " "), .Err(error) => error.message }
+}
+
+test "the alphabet is read past everything else the facts hold" {
+    assert alphabet_text("{\"glyphs\": {\"a\": [1, {\"b\": null}]}, \"format\": \"ams-sweep-facts/2\", \"alphabet\": [97, 32]}") == "97 32"
+    assert alphabet_text("{\"format\": \"ams-sweep-facts/1\", \"alphabet\": [97]}") == "the facts are not \"ams-sweep-facts/2\""
+    assert alphabet_text("{\"format\": \"ams-sweep-facts/2\"}") == "the facts have no alphabet"
+    assert alphabet_text("{\"format\": \"ams-sweep-facts/2\", \"alphabet\": [97, 97]}") == "the facts' alphabet is empty or names a symbol twice"
+    assert alphabet_text("{\"alphabet\": [55296]}") == "the facts do not read: the alphabet holds no code point at line 1 column 21"
+    assert alphabet_text("{\"alphabet\": [4294967296]}") == "the facts do not read: invalid value: integer `4294967296`, expected u32 at line 1 column 24"
+    assert alphabet_text("{\"alphabet\": [1.5e-7]}") == "the facts do not read: invalid type: floating point `1.5e-7`, expected u32 at line 1 column 20"
+    assert alphabet_text("{\"alphabet\": [97") == "the facts do not read: EOF while parsing a list at line 1 column 16"
+}

@@ -1,0 +1,284 @@
+// Fixed-point arithmetic and the font matrix of a CFF font, with the scaling factors FreeType reads it with and skrifa after it.
+//
+// A fixed-point number is the 32 bits of a 16.16 one, and its arithmetic wraps.
+namespace ams_sweep
+
+pub const FIXED_ONE: i32 = 0x10000
+
+@inline @overflow(wrap)
+pub fn fixed_mul(a: i32, b: i32) -> i32 {
+    let product = a.to_i64() * b.to_i64()
+    low_bits((product + 0x8000 - (if product < 0 { 1 } else { 0 })) >> 16)
+}
+
+@overflow(wrap)
+pub fn fixed_div(a: i32, b: i32) -> i32 {
+    let dividend = magnitude(a)
+    let divisor = magnitude(b)
+    let quotient: u64 = if divisor == 0 { 0x7FFF_FFFF } else { ((dividend << 16) + (divisor >> 1)) / divisor }
+    let bits = low_bits(quotient.to_i64())
+    if (a < 0) != (b < 0) { -bits } else { bits }
+}
+
+/// `a` times `b` over `c`, rounded once.
+@overflow(wrap)
+pub fn fixed_mul_div(a: i32, b: i32, c: i32) -> i32 {
+    let divisor = magnitude(c)
+    let quotient: u64 = if divisor == 0 { 0x7FFF_FFFF } else { (magnitude(a) * magnitude(b) + (divisor >> 1)) / divisor }
+    let bits = low_bits(quotient.to_i64())
+    if ((a < 0) != (b < 0)) != (c < 0) { -bits } else { bits }
+}
+
+@inline
+priv fn magnitude(a: i32) -> u64 { if a < 0 { (0 - a.to_i64()).to_u64() } else { a.to_u64() } }
+
+/// The low 32 bits of a number, as a signed one.
+@inline
+pub fn low_bits(a: i64) -> i32 {
+    let bits = a & 0xFFFF_FFFF
+    if bits >= 0x8000_0000 { (bits - 0x1_0000_0000).to_i32() } else { bits.to_i32() }
+}
+
+/// A font matrix, and the number of its units in an em.
+@derive(Copy, Eq)
+pub struct CffMatrix {
+    pub xx: i32,
+    pub yx: i32,
+    pub xy: i32,
+    pub yy: i32,
+    pub dx: i32,
+    pub dy: i32,
+    pub upem: i32,
+}
+
+pub const IDENTITY_MATRIX: CffMatrix = CffMatrix { xx: 0x10000, yx: 0, xy: 0, yy: 0x10000, dx: 0, dy: 0, upem: 0 }
+
+/// The matrix with a Y scale of 1, its units per em changed to match, and its translation in whole units.
+@overflow(wrap)
+pub fn CffMatrix.normalized(m: CffMatrix) -> CffMatrix {
+    let scale = if m.yy != 0 { m.yy } else { m.yx }
+    let factor = if scale < 0 { -scale } else { scale }
+    let out = m
+    if factor != FIXED_ONE { out = CffMatrix { xx: fixed_div(m.xx, factor), yx: fixed_div(m.yx, factor), xy: fixed_div(m.xy, factor), yy: fixed_div(m.yy, factor), dx: fixed_div(m.dx, factor), dy: fixed_div(m.dy, factor), upem: fixed_div(m.upem, factor) } }
+    out.dx = out.dx >> 16
+    out.dy = out.dy >> 16
+    out
+}
+
+/// The normalized matrix that places a glyph by `sub`, the matrix of its font dictionary, and then by `top`, the font's own.
+@overflow(wrap)
+pub fn CffMatrix.combined(top: CffMatrix, sub: CffMatrix) -> CffMatrix {
+    let units: i32 = if top.upem > 1 && sub.upem > 1 { std.num.min(top.upem, sub.upem) } else { 1 }
+    let whole = units << 16
+    let out = CffMatrix {
+        xx: fixed_mul_div(top.xx, sub.xx, whole) + fixed_mul_div(top.xy, sub.yx, whole),
+        yx: fixed_mul_div(top.yx, sub.xx, whole) + fixed_mul_div(top.yy, sub.yx, whole),
+        xy: fixed_mul_div(top.xx, sub.xy, whole) + fixed_mul_div(top.xy, sub.yy, whole),
+        yy: fixed_mul_div(top.yx, sub.xy, whole) + fixed_mul_div(top.yy, sub.yy, whole),
+        dx: fixed_mul_div(sub.dx, top.xx, whole) + fixed_mul_div(sub.dy, top.xy, whole),
+        dy: fixed_mul_div(sub.dx, top.yx, whole) + fixed_mul_div(sub.dy, top.yy, whole),
+        upem: fixed_mul_div(sub.upem, top.upem, units),
+    }
+    out.normalized()
+}
+
+/// Whether the matrix leaves places where they are, its units per em apart.
+pub fn CffMatrix.is_identity(m: CffMatrix) -> bool { m.xx == FIXED_ONE && m.yx == 0 && m.xy == 0 && m.yy == FIXED_ONE && m.dx == 0 && m.dy == 0 }
+
+/// Where the matrix puts a point.
+@overflow(wrap)
+pub fn CffMatrix.apply(m: CffMatrix, x: i32, y: i32) -> (i32, i32) { (fixed_mul(m.xx, x) + fixed_mul(m.xy, y) + m.dx, fixed_mul(m.yx, x) + fixed_mul(m.yy, y) + m.dy) }
+
+/// Whether the matrix flattens a glyph, or comes near enough to it that FreeType drops the matrix.
+priv fn CffMatrix.is_degenerate(m: CffMatrix) -> bool {
+    let all = magnitude(m.xx) | magnitude(m.yx) | magnitude(m.xy) | magnitude(m.yy)
+    if all == 0 || all > 0x7FFF_FFFF { return true }
+    let bits: i64 = 0
+    while (all.to_i64() >> bits) > 1 { bits += 1 }
+    let shift: i64 = if bits > 12 { bits - 12 } else { 0 }
+    let xx = m.xx.to_i64() >> shift
+    let yx = m.yx.to_i64() >> shift
+    let xy = m.xy.to_i64() >> shift
+    let yy = m.yy.to_i64() >> shift
+    let area = xx * yy - xy * yx
+    32 * (if area < 0 { 0 - area } else { area }) <= xx * xx + xy * xy + yx * yx + yy * yy
+}
+
+/// The largest whole part a fixed-point number has.
+priv const REAL_WHOLE_LIMIT: i32 = 0x7FFF
+
+/// The number past which a real number's further digits are dropped.
+priv const REAL_DIGIT_LIMIT: i32 = 0xCCCCCCC
+
+priv const POWERS_OF_TEN: [i32; 10] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000]
+
+/// A real number's parts as its nibbles spell it.
+@derive(Copy)
+pub struct RealParts {
+    /// The value of a number whose exponent is past reading.
+    settled: Option<i32>,
+    number: i32,
+    sign: i32,
+    exponent: i32,
+    whole_digits: i32,
+    fraction_digits: i32,
+}
+
+/// Reads the nibbles of a real number, `at` being the place after its first byte, and moves `at` past them.
+priv fn read_real(data: [u8], mut at: u64, end: u64) -> RealParts fails { FontFault } {
+    let parts = RealParts { settled: .None, number: 0, sign: 1, exponent: 0, whole_digits: 0, fraction_digits: 0 }
+    // 0 in the whole part, 1 in the fraction and 2 in the exponent.
+    let phase: u64 = 0
+    let written: i32 = 0
+    let exponent_sign: i32 = 1
+    let overflow = false
+    let more = true
+    while more {
+        if at >= end { fail cff_malformed() }
+        let pair = data[at]
+        at += 1
+        for half in 0..2 {
+            if !more { continue }
+            let nibble = (if half == 0 { pair >> 4 } else { pair & 15 }).to_i32()
+            if nibble <= 9 {
+                if phase == 2 {
+                    if written > 1000 { overflow = true } else { written = written * 10 + nibble }
+                } else if phase == 0 {
+                    if parts.number >= REAL_DIGIT_LIMIT {
+                        parts.exponent += 1
+                    } else if nibble != 0 || parts.number != 0 {
+                        parts.number = parts.number * 10 + nibble
+                        parts.whole_digits += 1
+                    }
+                } else if nibble == 0 && parts.number == 0 {
+                    parts.exponent -= 1
+                } else if parts.number < REAL_DIGIT_LIMIT && parts.fraction_digits < 9 {
+                    parts.number = parts.number * 10 + nibble
+                    parts.fraction_digits += 1
+                }
+            } else if phase == 0 && nibble == 14 {
+                parts.sign = -1
+            } else if phase == 0 && nibble == 10 {
+                phase = 1
+            } else if phase < 2 && (nibble == 11 || nibble == 12) {
+                phase = 2
+                if nibble == 12 { exponent_sign = -1 }
+            } else {
+                more = false
+            }
+        }
+    }
+    if overflow && parts.number != 0 { parts.settled = .Some(if exponent_sign == -1 { 0 } else { if parts.sign < 0 { -0x7FFF_FFFF } else { 0x7FFF_FFFF } }) }
+    parts.exponent += written * exponent_sign
+    parts
+}
+
+/// The number as a dictionary's operand: a 16.16 one, the largest there is for a number past it and 0 for one under it. `thousandth` reads a thousand times the number and divides the result, as FreeType reads the blue scale.
+@overflow(wrap)
+pub fn RealParts.fixed(p: RealParts, thousandth: bool) -> i32 {
+    if p.settled is .Some(value) { return value }
+    if p.number == 0 { return 0 }
+    let number = p.number
+    let exponent = p.exponent + (if thousandth { 3 } else { 0 })
+    let whole = p.whole_digits + exponent
+    let fraction = p.fraction_digits - exponent
+    if whole > 5 { return 0x7FFF_FFFF }
+    if whole < -5 { return 0 }
+    if whole < 0 {
+        number = number / POWERS_OF_TEN[(0 - whole).to_u64()]
+        fraction += whole
+    }
+    if fraction == 10 {
+        number = number / 10
+        fraction -= 1
+    }
+    let held: i32 = 0
+    if fraction > 0 {
+        let power = POWERS_OF_TEN[fraction.to_u64()]
+        if number / power <= REAL_WHOLE_LIMIT { held = fixed_div(number, power) }
+    } else {
+        number *= POWERS_OF_TEN[(0 - fraction).to_u64()]
+        if number > REAL_WHOLE_LIMIT { return 0x7FFF_FFFF }
+        held = number << 16
+    }
+    if thousandth { held = fixed_div(held, 1000 << 16) }
+    held * p.sign
+}
+
+/// A number and the power of ten that scales it.
+@derive(Copy)
+priv struct ScaledNumber {
+    value: i32,
+    power: i32,
+}
+
+@overflow(wrap)
+priv fn RealParts.scaled(p: RealParts) -> ScaledNumber {
+    if p.settled is .Some(value) { return ScaledNumber { value, power: 0 } }
+    if p.number == 0 { return ScaledNumber { value: 0, power: 0 } }
+    let digits = p.fraction_digits + p.whole_digits
+    let exponent = p.exponent + p.whole_digits
+    let number = p.number
+    if digits > 5 {
+        let drop = if number / POWERS_OF_TEN[(digits - 5).to_u64()] > REAL_WHOLE_LIMIT { digits - 4 } else { digits - 5 }
+        return ScaledNumber { value: fixed_div(number, POWERS_OF_TEN[drop.to_u64()]) * p.sign, power: exponent - digits + drop }
+    }
+    if number > REAL_WHOLE_LIMIT { return ScaledNumber { value: fixed_div(number, 10) * p.sign, power: exponent - digits + 1 } }
+    let wider = std.num.min(exponent, 5)
+    if exponent > 0 && wider > digits {
+        exponent -= wider
+        number *= POWERS_OF_TEN[(wider - digits).to_u64()]
+        if number > REAL_WHOLE_LIMIT {
+            number = number / 10
+            exponent += 1
+        }
+    } else {
+        exponent -= digits
+    }
+    ScaledNumber { value: (number << 16) * p.sign, power: exponent }
+}
+
+/// Reads one operand of a font matrix.
+@overflow(wrap)
+priv fn read_scaled(data: [u8], mut at: u64, end: u64) -> ScaledNumber fails { FontFault } {
+    if at >= end { fail cff_malformed() }
+    let b0 = data[at]
+    at += 1
+    if b0 == 30 { return read_real(data, mut at, end)?.scaled() }
+    if b0 != 28 && b0 != 29 && (b0 < 32 || b0 == 255) { fail cff_malformed() }
+    let number = cff_integer(data, mut at, end, b0)?
+    if number <= REAL_WHOLE_LIMIT { return ScaledNumber { value: number << 16, power: 0 } }
+    let digits: u64 = 10
+    for size in 5..10 { if digits == 10 && number < POWERS_OF_TEN[size] { digits = size } }
+    let power = if number - POWERS_OF_TEN[digits - 5] > REAL_WHOLE_LIMIT { digits - 4 } else { digits - 5 }
+    ScaledNumber { value: fixed_div(number, POWERS_OF_TEN[power]), power: power.to_i32() }
+}
+
+/// Reads the six operands of a font matrix, or gives None for operands FreeType drops the matrix for.
+priv fn read_matrix(data: [u8], start: u64, end: u64) -> Option<CffMatrix> {
+    let at = start
+    let values: Vec<i32> = []
+    let powers: Vec<i32> = []
+    let most: i32 = -1000000
+    let least: i32 = 1000000
+    for _i in 0..6 {
+        let .Some(read) = (try read_scaled(data, mut at, end)).ok() else { return .None }
+        if read.value != 0 {
+            most = std.num.max(most, read.power)
+            least = std.num.min(least, read.power)
+        }
+        values.push(read.value)
+        powers.push(read.power)
+    }
+    if most < -9 || most > 0 || most - least > 9 { return .None }
+    for item in 0..6 {
+        if values[item] == 0 { continue }
+        let divisor = POWERS_OF_TEN[(most - powers[item]).to_u64()].to_i64()
+        let half = divisor >> 1
+        let value = values[item].to_i64()
+        // Rounded away from 0, or cut short where the rounding would pass the number's range.
+        values[item] = (if value < 0 { if value > half - 0x8000_0000 { (value - half) / divisor } else { (0 - 0x8000_0000) / divisor } } else if value < 0x7FFF_FFFF - half { (value + half) / divisor } else { 0x7FFF_FFFF / divisor }).to_i32()
+    }
+    let matrix = CffMatrix { xx: values[0], yx: values[1], xy: values[2], yy: values[3], dx: values[4], dy: values[5], upem: POWERS_OF_TEN[(0 - most).to_u64()] }
+    if matrix.is_degenerate() { .None } else { .Some(matrix) }
+}

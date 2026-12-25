@@ -1,0 +1,704 @@
+// The review app's verdict store as its files hold it: `verdicts-autosave.json` at the root of the checkout, and the orphan documents under `var/verdict-orphans/` beside it. The land, the readiness check and the accept read and write them here, under the lock that every writer of the store takes (`store_lock.blood`), as the review server does (`engine/review/verdict_store.py`).
+//
+// The store is one JSON object: its `format`, the stamp of the corpus it is on, when it was written, one record a unit, and the tombstones of cleared units. A record on each line in unit order is the form its writers write. What the review server takes for no store, or reads although no writer writes it so, is refused here, and nothing here writes over a store that it refuses.
+//
+// An orphan document keeps the verdicts whose units a new corpus does not have, one document for each stamp they were made on. It is written again only once it was read whole.
+//
+// A store that is read stays the document its file holds, and a record is the places of its four texts in it.
+namespace ams_sweep
+
+/// The `format` of the store and of the orphan documents.
+pub const EXPORT_FORMAT: str = "ams-review-verdicts/1"
+
+/// How many `[recorded_at, count]` pairs [`summarize_orphans`] keeps for a reason.
+priv const ORPHAN_RECENT_CAP: u64 = 200
+
+/// The keys of an orphan record, in the order their writers write them. `shown` stands before the last, where a record has it.
+priv const ORPHAN_KEYS: [str; 6] = ["unit", "verdict", "note", "at", "reason", "recorded_at"]
+
+/// The keys of what an orphan's unit showed, in order. Each holds a string or null, but `configs`, a list of strings.
+priv const SHOWN_KEYS: [str; 5] = ["notation", "row_key", "codepoints", "configs", "summary"]
+
+/// The place of a text that is empty, whether or not the document says so.
+priv const NO_TEXT: u32 = std.u32.MAX
+
+/// A verdict: where the store's document holds each of its texts.
+@derive(Copy)
+pub struct StoreRecord {
+    pub unit: u32,
+    pub verdict: u32,
+    pub note: u32,
+    pub at: u32,
+}
+
+/// A unit whose verdict was cleared, and when.
+@derive(Copy)
+pub struct Tombstone {
+    pub unit: u32,
+    pub at: u32,
+}
+
+/// A verdict store: the stamp of its corpus, each unit's latest record, and each unit's latest tombstone, both in unit order.
+pub struct VerdictStore {
+    priv doc: JsonDoc,
+    pub stamp: str,
+    pub records: Vec<StoreRecord>,
+    pub cleared: Vec<Tombstone>,
+}
+
+/// The store that holds nothing.
+pub fn VerdictStore.empty(stamp: str) -> VerdictStore { VerdictStore { doc: JsonDoc.new(), stamp: stamp.clone(), records: [], cleared: [] } }
+
+/// The text at a place of the store.
+pub fn VerdictStore.text(store: VerdictStore, place: u32) -> view str from { store } { if place == NO_TEXT { "" } else { store.doc.text(place) } }
+
+/// The record of a unit.
+pub fn VerdictStore.record_of(store: VerdictStore, unit: str) -> Option<StoreRecord> {
+    let low: u64 = 0
+    let high = store.records.len()
+    while low < high {
+        let middle = (low + high) / 2
+        match store.text(store.records[middle].unit).cmp(unit) {
+            .Equal => { return .Some(store.records[middle]) },
+            .Less => { low = middle + 1 },
+            .Greater => { high = middle },
+        }
+    }
+    .None
+}
+
+/// Whether a record's verdict is a skip, which leaves the unit without one.
+pub fn VerdictStore.is_skip(store: VerdictStore, record: StoreRecord) -> bool { store.text(record.verdict) == "skip" }
+
+/// Why the store's content is refused. `malformed` tells a store with a record that the review server refuses too, in the server's words, from one that does not read here.
+pub struct StoreRefusal {
+    pub malformed: bool,
+    pub message: str,
+}
+
+/// Whether a value is an object with a string `unit`, `verdict` and `at`, and a `note`, if any, that is a string or that Python reads as false.
+pub fn is_well_formed(doc: JsonDoc, node: u32) -> bool {
+    for key in ["unit", "verdict", "at"] {
+        let .Some(found) = doc.get(node, key) else { return false }
+        if !doc.is_text(found) { return false }
+    }
+    let .Some(note) = doc.get(node, "note") else { return true }
+    doc.is_text(note) || doc.falsy(note)
+}
+
+/// The clause that refuses the document called `name` for the first of its records that is not well formed: by its unit, or by its index where it names none.
+priv fn malformed_record(doc: JsonDoc, verdicts: u32, name: str) -> Option<str> {
+    let index: u64 = 0
+    let end = doc.after(verdicts)
+    let at = doc.first(verdicts)
+    while at < end {
+        if !is_well_formed(doc, at) {
+            let place = "at index $index of its `verdicts` list"
+            if doc.get(at, "unit") is .Some(unit) && doc.is_text(unit) { place = "on ${doc.text(unit)}" }
+            return .Some("$name holds a verdict record $place that is not an object with a string `unit`, `verdict` and `at` and a `note`, if any, that is a string or false-valued")
+        }
+        index += 1
+        at = doc.after(at)
+    }
+    .None
+}
+
+/// Where a document of verdicts holds its stamp and its records.
+@derive(Copy)
+priv struct VerdictsHead {
+    stamp: u32,
+    verdicts: u32,
+}
+
+/// The head of a document of verdicts, or why the document is none.
+priv fn verdicts_head(doc: JsonDoc) -> Result<VerdictsHead, str> {
+    if !doc.is_map(0) { return .Err("it is not a JSON object") }
+    let format = doc.get(0, "format")
+    if !(format is .Some(node) && doc.is(node, EXPORT_FORMAT)) { return .Err("its `format` is not ams-review-verdicts/1") }
+    let stamp = doc.get(0, "manifest_generated_at") ?? 0
+    if !doc.is_text(stamp) { return .Err("its `manifest_generated_at` is not a string") }
+    let verdicts = doc.get(0, "verdicts") ?? 0
+    if !doc.is_list(verdicts) { return .Err("its `verdicts` is not a list") }
+    .Ok(VerdictsHead { stamp, verdicts })
+}
+
+priv fn unread_store(name: str, why: str) -> StoreRefusal { StoreRefusal { malformed: false, message: "$name does not read as an $EXPORT_FORMAT store: $why" } }
+
+/// The tombstones of a store's document. A unit cleared twice keeps its last.
+priv fn read_cleared(doc: JsonDoc, name: str) -> Vec<Tombstone> fails { StoreRefusal } {
+    let found: Vec<Tombstone> = []
+    let .Some(list) = doc.get(0, "cleared") else { return found }
+    if !doc.is_list(list) { fail unread_store(name, "its `cleared` is not a list") }
+    let end = doc.after(list)
+    let at = doc.first(list)
+    while at < end {
+        // An entry is a mapping of two keys, each followed by its value.
+        let shaped = doc.is_map(at) && doc.len(at) == 2 && doc.is(at + 1, "unit") && doc.is_text(at + 2) && doc.is(at + 3, "at") && doc.is_text(at + 4)
+        if !shaped { fail unread_store(name, "its `cleared` holds an entry that is not an object of a string `unit` and a string `at`") }
+        found.push(Tombstone { unit: at + 2, at: at + 4 })
+        at = doc.after(at)
+    }
+    found.sort_by() { a, b => doc.text(a.unit).cmp(doc.text(b.unit)) }
+    let kept: Vec<Tombstone> = []
+    for i in 0..found.len() {
+        if i + 1 == found.len() || doc.text(found[i].unit) != doc.text(found[i + 1].unit) { kept.push(found[i]) }
+    }
+    kept
+}
+
+/// The records of a store's document, all well formed. A unit with several keeps the one with the greatest `at`, and the first of those.
+priv fn read_records(doc: JsonDoc, verdicts: u32) -> Vec<StoreRecord> {
+    let found: Vec<StoreRecord> = Vec.with_capacity(doc.len(verdicts))
+    let end = doc.after(verdicts)
+    let at = doc.first(verdicts)
+    let ordered = true
+    while at < end {
+        let note = doc.get(at, "note") ?? NO_TEXT
+        if note != NO_TEXT && !doc.is_text(note) { note = NO_TEXT }
+        let record = StoreRecord { unit: doc.get(at, "unit") ?? NO_TEXT, verdict: doc.get(at, "verdict") ?? NO_TEXT, note, at: doc.get(at, "at") ?? NO_TEXT }
+        ordered = ordered && (found.is_empty() || doc.text(found[found.len() - 1].unit) < doc.text(record.unit))
+        found.push(record)
+        at = doc.after(at)
+    }
+    if ordered { return found }
+    found.sort_by() { a, b =>
+        let by_unit = doc.text(a.unit).cmp(doc.text(b.unit))
+        if by_unit == .Equal { doc.text(b.at).cmp(doc.text(a.at)) } else { by_unit }
+    }
+    let kept: Vec<StoreRecord> = []
+    for record in found {
+        if kept.is_empty() || doc.text(kept[kept.len() - 1].unit) != doc.text(record.unit) { kept.push(record) }
+    }
+    kept
+}
+
+/// Reads a store's bytes. `name` is what a refusal calls the store.
+pub fn parse_store(move raw: Vec<u8>, name: str) -> VerdictStore fails { StoreRefusal } {
+    let doc = parse_py(move raw, .Refuse) catch { SweepError { message } => fail unread_store(name, message) }
+    let head = match verdicts_head(doc) {
+        .Ok(head) => head,
+        .Err(why) => fail unread_store(name, why),
+    }
+    if malformed_record(doc, head.verdicts, name) is .Some(message) { fail StoreRefusal { malformed: true, message: message.clone() } }
+    let cleared = read_cleared(doc, name)?
+    let records = read_records(doc, head.verdicts)
+    let stamp = doc.text(head.stamp).to_owned()
+    VerdictStore { doc, stamp, records, cleared }
+}
+
+/// How much more room a read makes at a time for a file that does not say its length.
+priv const READ_ROOM: u64 = 65_536
+
+/// A file's bytes, read to the end. An error keeps its number.
+pub fn read_file_whole(path: str) -> Vec<u8> needs { Posix, std.sys.Fs } fails { std.os.Errno } {
+    let fd = open_file(path, std.os.O_RDONLY, 0)?
+    defer { let _ = Posix.close(fd) }
+    let told = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    let bytes: Vec<u8> = []
+    // One byte past the length, so that the read that finds the end needs no more room.
+    bytes.resize_u8(if told is .Ok(found) && found.len > 0 { found.len + 1 } else { READ_ROOM }, 0)
+    let filled: u64 = 0
+    loop {
+        if filled == bytes.len() { bytes.resize_u8(bytes.len() * 2, 0) }
+        let to = std.num.min(filled + (1 << 30), bytes.len())
+        let got = try Posix.read(fd, mut bytes.items.slice_mut(filled, to))
+        match got {
+            .Ok(count) => {
+                if count == 0 { break }
+                filled += count.to_u64()
+            },
+            .Err(error) => { if error.code != std.os.EINTR { fail error } },
+        }
+    }
+    bytes.truncate(filled)
+    bytes
+}
+
+/// Reads the store at a path, or answers None when there is no file. A file that cannot be read fails with the line that names it.
+pub fn read_store(path: str, name: str) -> Option<VerdictStore> needs { Posix, std.sys.Fs } fails { StoreRefusal, SweepError } {
+    let read = try read_file_whole(path)
+    match move read {
+        .Ok(raw) => .Some(parse_store(move raw, name)?),
+        .Err(error) => {
+            if error.code != std.os.ENOENT { fail sweep_failure("$path: ${errno_text(error)}") }
+            .None
+        },
+    }
+}
+
+/// What the review server makes of a store that is refused here, as far as a read of it can tell. No remedy moves aside or replaces a file that holds verdicts without saying that it holds them.
+pub enum ServerView {
+    /// It holds a record that the server refuses, which `record` says: the server serves no verdict from it and refuses every save.
+    Refuses { record: str },
+    /// Its head is no verdict store's, so the server's next save writes over it.
+    NoStore,
+    /// The server reads it and may serve its verdicts, though no writer writes it so. A save that changes a verdict puts it in shape.
+    OutOfShape,
+    /// It does not parse here, however a key held twice is read. The server reads some such files.
+    Unknown,
+}
+
+/// What the server makes of the store whose bytes are `raw` and which is refused here.
+pub fn StoreRefusal.server_view(refusal: StoreRefusal, raw: Vec<u8>, name: str) -> ServerView {
+    if refusal.malformed { return .Refuses(refusal.message.clone()) }
+    let doc = parse_py(raw.clone(), .LastWins) catch { SweepError { .. } => { return .Unknown } }
+    match verdicts_head(doc) {
+        .Err(_) => .NoStore,
+        .Ok(head) => if malformed_record(doc, head.verdicts, name) is .Some(record) { .Refuses(record.clone()) } else { .OutOfShape },
+    }
+}
+
+/// What the server makes of the store, a clause.
+pub fn ServerView.clause(view: ServerView) -> str {
+    match view {
+        .Refuses(_) => "the review server serves no verdict from it and refuses every save",
+        .NoStore => "the review server takes it for no store and writes over it at its next save",
+        .OutOfShape => "the review server reads it as a verdict store and may be serving its verdicts",
+        .Unknown => "the review server may read it as a verdict store and serve its verdicts, or take it for no store and write over it at its next save",
+    }
+}
+
+/// What mends the store, a sentence without its period.
+pub fn ServerView.mend(view: ServerView) -> str {
+    match view {
+        .Refuses(_) => "Mend the record it names, which keeps the store's other verdicts, or replace the store with a readable one; a store moved aside keeps its verdicts in the moved file, and the review server starts an empty one",
+        .NoStore => "Replace the store with a readable one, or move it aside so the review server starts an empty one",
+        .OutOfShape => "Change any verdict in the review app, which rewrites the store in the writers' shape and keeps its verdicts; if that save fails, rewrite the file in that shape by hand, keeping its verdicts",
+        .Unknown => "If the review app shows verdicts from it, change any verdict there, which rewrites the store in the writers' shape and keeps them, or rewrite the file in that shape by hand if that save fails; otherwise replace it with a readable store, or move it aside, which keeps any verdicts it holds in the moved file, so the review server starts an empty one",
+    }
+}
+
+/// How the refusal of a command that would write the store ends: what the server makes of the store, and what mends it.
+pub fn StoreRefusal.tail(refusal: StoreRefusal, raw: Vec<u8>, name: str) -> str {
+    let view = refusal.server_view(raw, name)
+    let server = view.clause()
+    if view is .Refuses(record) && !refusal.malformed { server = "read as the review server reads it, ${uncapitalized(record)}, so it serves no verdict from it and refuses every save" }
+    "$server. ${view.mend()}"
+}
+
+/// A sentence begun with a capital letter, and one begun without. The letter is ASCII.
+pub fn capitalized(text: str) -> str { if text.is_empty() { "" } else { "${std.text.upper(text[0..1])}${text[1..text.len()]}" } }
+
+pub fn uncapitalized(text: str) -> str { if text.is_empty() { "" } else { "${std.text.lower(text[0..1])}${text[1..text.len()]}" } }
+
+/// Appends the key of a mapping that is written on one line, and its text, as `json.dumps(ensure_ascii=False)` writes them.
+priv fn push_entry(mut out: str, before: str, text: str) {
+    out.push(before)
+    push_json_text(mut out, text, false)
+}
+
+/// The store as its file holds it, stamped `stamp` and written at `exported_at`. A tombstone of a unit that holds a record is left out.
+pub fn VerdictStore.file_text(store: VerdictStore, stamp: str, exported_at: str) -> str {
+    // The keys and marks of a record take some seventy bytes, and an escape seldom comes.
+    let room = store.records.len() * 80 + store.cleared.len() * 80 + 256
+    for record in store.records { room += store.text(record.unit).len() + store.text(record.verdict).len() + store.text(record.note).len() + store.text(record.at).len() }
+    let out: str = ""
+    out.reserve(room)
+    push_entry(mut out, "{\"format\": ", EXPORT_FORMAT)
+    push_entry(mut out, ", \"manifest_generated_at\": ", stamp)
+    push_entry(mut out, ", \"exported_at\": ", exported_at)
+    out.push(", \"verdicts\": [\n")
+    for at in 0..store.records.len() {
+        let record = store.records[at]
+        if at > 0 { out.push(",\n") }
+        push_entry(mut out, "{\"unit\": ", store.text(record.unit))
+        push_entry(mut out, ", \"verdict\": ", store.text(record.verdict))
+        push_entry(mut out, ", \"note\": ", store.text(record.note))
+        push_entry(mut out, ", \"at\": ", store.text(record.at))
+        out.push("}")
+    }
+    out.push("\n]")
+    let first = true
+    for tombstone in store.cleared {
+        if store.record_of(store.text(tombstone.unit)).is_some() { continue }
+        out.push(if first { ", \"cleared\": [" } else { ", " })
+        first = false
+        push_entry(mut out, "{\"unit\": ", store.text(tombstone.unit))
+        push_entry(mut out, ", \"at\": ", store.text(tombstone.at))
+        out.push("}")
+    }
+    if !first { out.push("]") }
+    out.push("}\n")
+    out
+}
+
+/// Writes the store whole to a path, forced to disk before it takes the old one's name. The caller holds the store's lock.
+pub fn VerdictStore.write(store: VerdictStore, path: str, stamp: str, now: str) needs { Posix, std.sys.Fs } fails { SweepError } {
+    let text = store.file_text(stamp, now)
+    replace_bytes(path, staging_path(path, "", ".tmp"), true, text)?
+}
+
+/// A verdict that a carry takes out of the store and keeps with the orphans: one whose unit is gone, or a skip that has a note. `shown` is where [`Carried.shown`] says what its unit showed, or [`NO_TEXT`].
+@derive(Copy)
+priv struct Orphan {
+    record: StoreRecord,
+    skip: bool,
+    shown: u32,
+}
+
+/// What a carry took out of a store.
+pub struct Carried {
+    /// In unit order.
+    priv orphans: Vec<Orphan>,
+    priv shown: JsonDoc,
+    /// How many skips it dropped.
+    pub dropped: u64,
+}
+
+/// Whether the sorted list holds a unit.
+pub fn holds_unit(units: [str], unit: str) -> bool {
+    let low: u64 = 0
+    let high = units.len()
+    while low < high {
+        let middle = (low + high) / 2
+        match units[middle].cmp(unit) {
+            .Equal => { return true },
+            .Less => { low = middle + 1 },
+            .Greater => { high = middle },
+        }
+    }
+    false
+}
+
+/// The time a write stamps: a command's `--now`, or the time of the write.
+pub fn stamp_now(fixed: Option<str>) -> str needs { std.sys.Clock } { if fixed is .Some(stamp) { stamp.clone() } else { utc_now() } }
+
+/// Carries a store onto a corpus whose human units are `human`, in order. A verdict on one of them stays, and a skip there leaves a tombstone, stamped with the time of the carry when the skip has none. A verdict on any other unit goes to the orphans, and so does the note of a skip that is dropped, which nothing else keeps. A tombstone stays on those units alone.
+pub fn VerdictStore.carry(mut store: VerdictStore, human: [str], fixed: Option<str>) -> Carried needs { std.sys.Clock } {
+    let carried = Carried { orphans: [], shown: JsonDoc.new(), dropped: 0 }
+    let kept: Vec<StoreRecord> = []
+    let left: Vec<Tombstone> = []
+    for tombstone in store.cleared {
+        let unit = store.text(tombstone.unit)
+        if holds_unit(human, unit) && store.record_of(unit).is_none() { left.push(tombstone) }
+    }
+    for record in std.mem.take(mut store.records) {
+        let skip = store.is_skip(record)
+        let stays = holds_unit(human, store.text(record.unit))
+        if if skip { !store.text(record.note).is_empty() } else { !stays } { carried.orphans.push(Orphan { record, skip, shown: NO_TEXT }) }
+        if skip { carried.dropped += 1 }
+        if stays && !skip { kept.push(record) }
+        if stays && skip {
+            let at = if store.text(record.at).is_empty() { store.doc.add_text(stamp_now(fixed)) } else { record.at }
+            left.push(Tombstone { unit: record.unit, at })
+        }
+    }
+    left.sort_by() { a, b => store.text(a.unit).cmp(store.text(b.unit)) }
+    store.records = move kept
+    store.cleared = move left
+    carried
+}
+
+/// How many verdicts went to the orphans because their units are gone.
+pub fn Carried.gone(carried: Carried) -> u64 {
+    let count: u64 = 0
+    for orphan in carried.orphans { if !orphan.skip { count += 1 } }
+    count
+}
+
+/// Whether the carry sends nothing to the orphans.
+pub fn Carried.keeps_none(carried: Carried) -> bool { carried.orphans.is_empty() }
+
+/// Whether a value has the fields of what a unit showed, each of its kind.
+priv fn is_shown(doc: JsonDoc, node: u32) -> bool {
+    for key in SHOWN_KEYS {
+        let .Some(value) = doc.get(node, key) else { return false }
+        if key != "configs" {
+            if doc.is_text(value) || doc.kind(value) == .Null { continue }
+            return false
+        }
+        if !doc.is_list(value) { return false }
+        for item in value + 1..doc.after(value) { if !doc.is_text(item) { return false } }
+    }
+    true
+}
+
+/// Reads one JSON file of a corpus.
+priv fn read_corpus_file(path: str) -> JsonDoc needs { Posix, std.sys.Fs } fails { SweepError } {
+    let raw = read_file_whole(path) catch { std.os.Errno { code } => fail sweep_failure("$path: ${errno_text(std.os.Errno { code })}") }
+    parse_py(move raw, .LastWins) catch { SweepError { message } => fail sweep_failure("$path: $message") }
+}
+
+/// The place among the orphans of the one on a unit.
+priv fn Carried.find(carried: Carried, store: VerdictStore, unit: str) -> Option<u64> {
+    let low: u64 = 0
+    let high = carried.orphans.len()
+    while low < high {
+        let middle = (low + high) / 2
+        match store.text(carried.orphans[middle].record.unit).cmp(unit) {
+            .Equal => { return .Some(middle) },
+            .Less => { low = middle + 1 },
+            .Greater => { high = middle },
+        }
+    }
+    .None
+}
+
+/// Gives each orphan what the corpus in a directory shows for its unit, where that corpus holds the unit. The corpus is read one shard at a time. One that does not read gives none of them anything.
+pub fn Carried.say_what_they_showed(mut carried: Carried, store: VerdictStore, corpus: str) needs { Posix, std.sys.Fs } fails { SweepError } {
+    let manifest = read_corpus_file(path_in(corpus, "manifest.json"))?
+    let shown = JsonDoc.new()
+    let places: Vec<u32> = []
+    for _ in carried.orphans { places.push(NO_TEXT) }
+    for shard in shards_of(manifest) {
+        let fragments = read_corpus_file(path_in(corpus, shard))?
+        if !fragments.is_list(0) { continue }
+        let end = fragments.after(0)
+        let at = fragments.first(0)
+        while at < end {
+            let fragment = at
+            at = fragments.after(at)
+            let id = fragments.get(fragment, "id") ?? 0
+            if !fragments.is_text(id) { continue }
+            let .Some(orphan) = carried.find(store, fragments.text(id)) else { continue }
+            if !is_shown(fragments, fragment) { continue }
+            places[orphan] = shown.begin_map()
+            for key in SHOWN_KEYS {
+                shown.key(key)
+                let _ = shown.add_value(fragments, fragments.get(fragment, key) ?? 0)
+            }
+            shown.end_map()
+        }
+    }
+    for at in 0..places.len() { carried.orphans[at].shown = places[at] }
+    carried.shown = move shown
+}
+
+/// The names of the shards that a manifest's classes list, in order, passing over what is no name.
+priv fn shards_of(manifest: JsonDoc) -> Vec<str> {
+    let names: Vec<str> = []
+    let .Some(classes) = manifest.list_under(0, "classes") else { return names }
+    let end = manifest.after(classes)
+    let class = manifest.first(classes)
+    while class < end {
+        if manifest.get(class, "shards") is .Some(shards) && manifest.is_list(shards) {
+            let at = manifest.first(shards)
+            while at < manifest.after(shards) {
+                if manifest.is_text(at) { names.push(manifest.text(at).to_owned()) }
+                at = manifest.after(at)
+            }
+        }
+        class = manifest.after(class)
+    }
+    names
+}
+
+/// Where the orphan documents of a store are.
+pub fn orphans_dir_for(store: str) -> str { path_in(parent_path(store) ?? "", "var/verdict-orphans") }
+
+/// The orphan document of a stamp, named by the stamp with a period for every character but an ASCII letter or digit, a period and a hyphen. A stamp outside ASCII, which no corpus has, names none.
+pub fn orphan_path(orphans_dir: str, stamp: str) -> str fails { SweepError } {
+    let name: str = ""
+    let bytes: [u8] = stamp
+    for b in bytes {
+        if b >= 0x80 { fail sweep_failure("the corpus stamp ${ams_kernel.debug_str(stamp)} holds a character outside ASCII, which names no orphan document") }
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-'
+        name.push_scalar(if plain { b.to_u32() } else { '.' })
+    }
+    path_in(orphans_dir, "$name.json")
+}
+
+/// An orphan document, read whole before it is added to.
+pub struct OrphanDoc {
+    pub path: str,
+    priv stamp: str,
+    priv doc: JsonDoc,
+    /// Its records, in order.
+    priv records: Vec<u32>,
+}
+
+/// Whether a value is an orphan record as its writers write one: the keys in their order, and each value of its kind.
+priv fn is_orphan_record(doc: JsonDoc, node: u32) -> bool {
+    if !doc.is_map(node) { return false }
+    let end = doc.after(node)
+    let at = doc.first(node)
+    let place: u64 = 0
+    while at < end {
+        let value = at + 1
+        if place == 5 && doc.is(at, "shown") && doc.len(node) == 7 {
+            if !is_shown(doc, value) || doc.len(value) != 5 { return false }
+            let inner = doc.first(value)
+            for key in SHOWN_KEYS {
+                if !doc.is(inner, key) { return false }
+                inner = doc.after(inner + 1)
+            }
+        } else {
+            if place == 6 || !doc.is(at, ORPHAN_KEYS[place]) { return false }
+            if !doc.is_text(value) && !(place == 1 && doc.kind(value) == .Null) { return false }
+            place += 1
+        }
+        at = doc.after(value)
+    }
+    place == 6
+}
+
+/// Reads the orphan document of a stamp. One that is not there reads as empty, and one that is not as its writers write it is refused, since writing it again would drop what does not read.
+pub fn read_orphans(orphans_dir: str, stamp: str) -> OrphanDoc needs { Posix, std.sys.Fs } fails { SweepError } {
+    let path = orphan_path(orphans_dir, stamp)?
+    let read = try read_file_whole(path)
+    let raw = match move read {
+        .Ok(raw) => raw,
+        .Err(error) => {
+            if error.code != std.os.ENOENT { fail sweep_failure("$path: ${errno_text(error)}") }
+            return OrphanDoc { path, stamp: stamp.clone(), doc: JsonDoc.new(), records: [] }
+        },
+    }
+    let doc = parse_py(move raw, .Refuse) catch { SweepError { message } => fail orphans_failure(path, message) }
+    let head = match verdicts_head(doc) {
+        .Ok(head) => head,
+        .Err(why) => fail orphans_failure(path, why),
+    }
+    let records: Vec<u32> = []
+    let end = doc.after(head.verdicts)
+    let at = doc.first(head.verdicts)
+    while at < end {
+        if !is_orphan_record(doc, at) {
+            fail orphans_failure(path, "the record at index ${records.len()} of its `verdicts` list is not an object of a string `unit`, a string or null `verdict`, and a string `note`, `at`, `reason` and `recorded_at`, in that order, with what the unit showed as `shown` before the last or not at all")
+        }
+        records.push(at)
+        at = doc.after(at)
+    }
+    OrphanDoc { path, stamp: stamp.clone(), doc, records }
+}
+
+priv fn orphans_failure(path: str, why: str) -> SweepError { sweep_failure("the orphan document $path does not read as its writers write one: $why; move it aside so the next write starts it afresh") }
+
+priv fn Orphan.reason(orphan: Orphan) -> str { if orphan.skip { "skip" } else { "orphan" } }
+
+/// Whether a held record says what an orphan says, whatever their units showed and whenever each was recorded.
+priv fn OrphanDoc.is_same(held: OrphanDoc, node: u32, store: VerdictStore, orphan: Orphan) -> bool {
+    let doc = held.doc
+    let said = [store.text(orphan.record.unit).to_owned(), store.text(orphan.record.verdict).to_owned(), store.text(orphan.record.note).to_owned(), store.text(orphan.record.at).to_owned(), orphan.reason()]
+    for at in 0..5 {
+        let .Some(value) = doc.get(node, ORPHAN_KEYS[at]) else { return false }
+        if !doc.is(value, said[at]) { return false }
+    }
+    true
+}
+
+/// The document's text with the orphans of a carry that it does not hold yet, recorded at `now`, or None when it holds them all. An orphan that does not say what its unit showed takes that from a record of the unit that does.
+pub fn OrphanDoc.append(held: OrphanDoc, store: VerdictStore, carried: Carried, now: str) -> Option<str> {
+    let doc = held.doc
+    let by_unit = held.records.clone()
+    by_unit.sort_by() { a, b => doc.text(a + 2).cmp(doc.text(b + 2)) }
+    let pen = JsonPen.new(dumps_form(false, .Some(1)))
+    pen.begin_map()
+    pen.key("format")
+    pen.text(EXPORT_FORMAT)
+    pen.key("manifest_generated_at")
+    pen.text(held.stamp)
+    pen.key("exported_at")
+    pen.text(now)
+    pen.key("verdicts")
+    pen.begin_list()
+    for record in held.records { pen.value(doc, record) }
+    let added = false
+    let from: u64 = 0
+    for orphan in carried.orphans {
+        let unit = store.text(orphan.record.unit)
+        // Both are in unit order.
+        while from < by_unit.len() && doc.text(by_unit[from] + 2) < unit { from += 1 }
+        let known = false
+        let shown: Option<u32> = .None
+        for at in from..by_unit.len() {
+            if doc.text(by_unit[at] + 2) != unit { break }
+            known = known || held.is_same(by_unit[at], store, orphan)
+            if shown.is_none() { shown = doc.get(by_unit[at], "shown") }
+        }
+        if known { continue }
+        added = true
+        pen.begin_map()
+        pen.key("unit")
+        pen.text(unit)
+        pen.key("verdict")
+        pen.text(store.text(orphan.record.verdict))
+        pen.key("note")
+        pen.text(store.text(orphan.record.note))
+        pen.key("at")
+        pen.text(store.text(orphan.record.at))
+        pen.key("reason")
+        pen.text(orphan.reason())
+        if orphan.shown != NO_TEXT {
+            pen.key("shown")
+            pen.value(carried.shown, orphan.shown)
+        } else if shown is .Some(node) {
+            pen.key("shown")
+            pen.value(doc, node)
+        }
+        pen.key("recorded_at")
+        pen.text(now)
+        pen.end_map()
+    }
+    if !added { return .None }
+    pen.end_list()
+    pen.end_map()
+    pen.out.push("\n")
+    .Some(pen.take())
+}
+
+/// Writes the text that [`OrphanDoc.append`] gave, its directory made first.
+pub fn OrphanDoc.write(held: OrphanDoc, text: str) needs { Posix, std.sys.Fs } fails { SweepError } { replace_bytes(held.path, staging_path(held.path, "", ".tmp"), true, text)? }
+
+/// What the orphan documents hold with one reason.
+pub struct KeptOrphans {
+    pub count: u64,
+    pub newest_at: Option<str>,
+    /// The document with the first of the newest records.
+    pub file: Option<str>,
+    /// Each time of recording and how many records have it, newest first.
+    pub recent: Vec<(str, u64)>,
+}
+
+/// The reasons that the readiness check counts orphan records by. A dropped skip's note has another, `skip`.
+pub const ORPHAN_REASONS: [str; 2] = ["orphan", "conflict"]
+
+/// Counts the records of each of [`ORPHAN_REASONS`] in every document `*.json` of a directory, in name order. What does not read is passed over, since this only reports.
+pub fn summarize_orphans(orphans_dir: str) -> Vec<KeptOrphans> needs { Posix, std.sys.Fs } {
+    let kept: Vec<KeptOrphans> = []
+    // Every time a record of a reason was recorded.
+    let times: Vec<Vec<str>> = []
+    for _ in ORPHAN_REASONS {
+        kept.push(KeptOrphans { count: 0, newest_at: .None, file: .None, recent: [] })
+        times.push([])
+    }
+    let entries = std.sys.Fs.list(orphans_dir) catch { std.sys.IoError { .. } => { return kept } }
+    let names: Vec<str> = []
+    for entry in entries { if entry.name.ends_with(".json") { names.push(entry.name.clone()) } }
+    names.sort()
+    for name in names {
+        let path = path_in(orphans_dir, name)
+        let read = try read_corpus_file(path)
+        let .Ok(doc) = read else { continue }
+        let .Ok(head) = verdicts_head(doc) else { continue }
+        let end = doc.after(head.verdicts)
+        let next = doc.first(head.verdicts)
+        while next < end {
+            let record = next
+            next = doc.after(record)
+            let .Some(told) = doc.get(record, "reason") else { continue }
+            for reason in 0..ORPHAN_REASONS.len() {
+                if !doc.is(told, ORPHAN_REASONS[reason]) { continue }
+                kept[reason].count += 1
+                let .Some(at) = doc.get(record, "recorded_at") else { continue }
+                if !doc.is_text(at) { continue }
+                let recorded = doc.text(at).to_owned()
+                if kept[reason].newest_at.is_none() || recorded > (kept[reason].newest_at ?? "") {
+                    kept[reason].newest_at = .Some(recorded.clone())
+                    kept[reason].file = .Some(path.clone())
+                }
+                times[reason].push(move recorded)
+            }
+        }
+    }
+    for reason in 0..ORPHAN_REASONS.len() {
+        times[reason].sort()
+        let at = times[reason].len()
+        while at > 0 && kept[reason].recent.len() < ORPHAN_RECENT_CAP {
+            let from = at - 1
+            while from > 0 && times[reason][from - 1] == times[reason][at - 1] { from -= 1 }
+            kept[reason].recent.push((times[reason][from].clone(), at - from))
+            at = from
+        }
+    }
+    kept
+}

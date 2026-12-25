@@ -1,0 +1,26 @@
+// A run's `--timings` lines, `[t] <label> <seconds>s` at one decimal. They are held until the run ends and written to standard error at once, after the answer, so their order is the command's and not the schedule's. A run without the flag holds none of its own, and writes only what its parts were asked for, such as the caches' sizes.
+namespace ams_kernel
+
+pub struct Timings {
+    priv wanted: bool,
+    priv started: u64,
+    priv lines: str,
+}
+
+pub fn Timings.new(wanted: bool) -> Timings needs { std.sys.Clock } { Timings { wanted, started: std.sys.Clock.now(), lines: "" } }
+
+/// Holds the line of a phase that began at `since` and ends now.
+pub fn Timings.record(mut t: Timings, label: str, since: u64) needs { std.sys.Clock } {
+    if !t.wanted { return }
+    t.lines.push("${timing_line(label, std.sys.Clock.now() - since)}\n")
+}
+
+/// Holds lines a part of the run made for itself, whether or not the run is timed.
+pub fn Timings.hold(mut t: Timings, lines: [str]) { for line in lines { t.lines.push("$line\n") } }
+
+/// Writes the lines, ending with the run's total. A failed write is ignored, since the answer is already out.
+pub fn Timings.finish(mut t: Timings, label: str) needs { std.sys.Clock, std.sys.Stdio } {
+    t.record(label, t.started)
+    if t.lines.is_empty() { return }
+    let _ = try std.sys.Stdio.write_err_bytes(t.lines)
+}

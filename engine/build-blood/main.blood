@@ -1,0 +1,92 @@
+// The font builder's command line. An answer goes to standard output and nothing else does; a usage mistake exits 2 with the usage on standard error, and a run that fails exits 1 with its message there.
+//
+// **The commands**, each with the file whose opening comment gives its request and its answer:
+// - `explain` (`explain.blood`) and `probe` (`probe.blood`): how sequences and windows settle. Both read a spec dump (`ams-spec/1`) and settle in this process, with no table.
+// - `check-sets` (`check_sets.blood`), `ligature-outgoing` (`outgoing.blood`): checks of the spec before any table is built. Given a directory, `check-sets` checks the `every-set` table in it too.
+// - `build-tables` and `build-tables --settle` (`table_build.blood`), `table-gates` and `table-gates --plan` (`table_gates.blood`): the settlement tables and the checks of them.
+// - `glyph-chain` (`glyph_chain.blood`), `compile` (`compile.blood`, and `kern_compile.blood` for a kern request), `readback` (`readback.blood`), `kern-inventory` (`kern_inventory.blood`): one phase each of what follows the tables.
+// - `after-tables` (`after_tables.blood`): those phases in one process. `run` (`run_build.blood`): a whole build.
+// - `sweep-facts` (`sweep_facts.blood`): the facts the conformance sweep reads. The usage does not list it, since it is code of the gates.
+//
+// **Texts on the command line.** A sequence of `explain` is positions between colons, each a family's name, a boundary token's name or a code point in hexadecimal, with or without `U+` or `0x`. A window of `probe` is code points between colons. Every text settles before anything is written, so an answer is whole or there is none.
+//
+// **Flags.** Every argument that starts with `-` is a flag, and no command has one for help. `--candidacy-prospect` and `--follower-prefer-slots-off` each turn off a way of settling that a build uses by default.
+namespace ams_build
+
+priv const USAGE: str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build probe <spec> <window>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build glyph-chain <spec> <request> [--timings]\n       ams-build readback <request>\n       ams-build compile <request> [--timings]\n       ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]\n       ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n       ams-build build-tables <request> [--timings]\n       ams-build build-tables --settle <request>\n       ams-build table-gates <request> [--timings]\n       ams-build table-gates --plan <request>\n       ams-build ligature-outgoing <request> [--settle-answers=<path>] [--timings]\n       ams-build run <request>\n       ams-build check-sets <spec> <derived spec> [<table directory>]"
+
+/// A run that cannot go on, with the message it ends with.
+pub struct BuildError { pub message: str }
+
+/// A command line that is none the program takes, with the line that says why, where there is one.
+pub struct BadUsage { pub line: Option<str> }
+
+pub fn build_failure(message: str) -> BuildError { BuildError { message: message.clone() } }
+
+pub fn bad_usage() -> BadUsage { BadUsage { line: .None } }
+
+/// The usage mistake of a flag the command does not take.
+pub fn unknown_flag(argument: str) -> BadUsage { BadUsage { line: .Some("unknown flag $argument") } }
+
+/// Writes an answer to standard output.
+pub fn write_answer(text: str) needs { std.sys.Stdio } fails { BuildError } {
+    ams_kernel.write_out(text) catch { ams_kernel.RunError { message, .. } => fail build_failure(message) }
+}
+
+/// Runs a command, and answers its exit status.
+priv fn dispatch(command: str, rest: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { BuildError, BadUsage } {
+    match command {
+        "build-tables" => build_tables_command(rest)?,
+        "check-sets" => check_sets_command(rest)?,
+        "table-gates" => table_gates_command(rest)?,
+        "ligature-outgoing" => outgoing_command(rest)?,
+        "compile" => {
+            run_compile(rest)?
+            0
+        }
+        "explain" => explain_command(rest)?,
+        "probe" => probe_command(rest)?,
+        "glyph-chain" => glyph_chain_command(rest)?,
+        "readback" => readback_command(rest)?,
+        "sweep-facts" => sweep_facts_command(rest)?,
+        "kern-inventory" => kern_inventory_command(rest)?,
+        "after-tables" => after_tables_command(rest)?,
+        "run" => run_command(rest)?,
+        _ => fail bad_usage(),
+    }
+}
+
+priv fn run(arguments: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+    if arguments.is_empty() {
+        ams_sweep.write_err("$USAGE\n")
+        return 2
+    }
+    dispatch(arguments[0], arguments[1..]) catch {
+        BuildError { message } => {
+            ams_sweep.write_err("ams-build: $message\n")
+            1
+        },
+        BadUsage { line } => {
+            if line is .Some(told) { ams_sweep.write_err("ams-build: $told\n") }
+            ams_sweep.write_err("$USAGE\n")
+            2
+        },
+    }
+}
+
+/// The program's arguments, or None when one is not Unicode.
+priv fn read_arguments() -> Option<Vec<str>> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for argument in std.os.args_bytes() { out.push(argument.to_str() catch { std.Malformed { .. } => { return .None } }) }
+    .Some(out)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        // A write to a pipe that nothing reads fails with a message of its own, in place of ending the process.
+        std.sys.Process.ignore_sigpipe()
+        ams_sweep.open_missing_streams()
+        // An argument that is not Unicode is a usage mistake whatever the others are.
+        run(read_arguments() ?? [])
+    }
+}

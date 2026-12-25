@@ -1,4 +1,4 @@
-"""Tests of the sweeps over the combinations of stylistic sets no settlement configuration holds (`conform.combined_configs`), with `conform.COMBINED_CONFIGS_SWEPT` on: whole gate:conform sweeps in the binaries over fonts of the mini alphabet, and the counts of the texts each combination needs against every text spelled. The roster itself is engine/test_conform.py's, the driver's units and counts are also held by the unit tests of engine/sweep-rs/src/sweep_run.rs, and the deep sweep's plan by engine/test_deep_sweep.py."""
+"""Tests of the sweeps over the combinations of stylistic sets no settlement configuration holds (`conform.combined_configs`), with `conform.COMBINED_CONFIGS_SWEPT` on: whole gate:conform sweeps in the binaries over fonts of the mini alphabet, and the counts of the texts each combination needs against every text spelled. The roster itself is engine/test_conform.py's, the driver's units and counts are also held by the sweep package's own tests (engine/sweep-blood/sweep_request_tests.blood), and the deep sweep's plan by engine/test_deep_sweep.py."""
 
 import itertools
 from pathlib import Path
@@ -27,7 +27,7 @@ MAX_LENGTH = 3
 
 
 def tables_together(spec, configs, directory: Path) -> dict[str, tuple]:
-    """`configs`' decision and join tables, left under `directory` as a build leaves them for the glyph chain and built in one crate process so that each table takes in the windows the others would answer wrongly in one shipped lookup (`engine/kernel-rs/src/crossconfig.rs`), as a build's are."""
+    """`configs`' decision and join tables, left under `directory` as a build leaves them for the glyph chain and built in one kernel process so that each table takes in the windows the others would answer wrongly in one shipped lookup (`engine/kernel-blood/crossconfig.blood`), as a build's are."""
     kernel_exec.ensure_built()
     kernel_exec.build_table_files(
         kernel_io.spec_bytes(spec),

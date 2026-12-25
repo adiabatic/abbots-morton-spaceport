@@ -1,0 +1,44 @@
+// The tests of read-back's glyph sets and of how its messages write numbers and names.
+namespace ams_build
+
+/// The context of a font of these glyphs.
+priv fn context_of(names: [str]) -> ReadCtx { ReadCtx.new(otf_order(names), ReadSets.new()) }
+
+/// The set of some glyphs of a context.
+priv fn set_of(mut ctx: ReadCtx, glyphs: [u32]) -> u32 { ctx.sets.set_of(glyphs) }
+
+test "an integer takes a comma between thousands after any sign" {
+    assert thousands(0) == "0" && thousands(999) == "999" && thousands(16384) == "16,384" && thousands(1234567) == "1,234,567" && thousands(-49151) == "-49,151" && thousands(-100) == "-100"
+}
+
+test "a set is held once, in order and without repeats" {
+    let ctx = context_of(["n", "a", "b", "c"])
+    let one = set_of(mut ctx, [3, 1, 3])
+    let other = set_of(mut ctx, [1, 2, 3])
+    let apart = set_of(mut ctx, [2])
+    assert ctx.sets.get(one) == [1, 3] && set_of(mut ctx, [1, 3]) == one && set_of(mut ctx, []) == 0
+    assert ctx.set_within(one, other) && !ctx.set_within(other, one)
+    assert ctx.sets_meet(one, other) && ctx.sets_meet(other, one) && !ctx.sets_meet(one, apart) && !ctx.sets_meet(0, one)
+    assert ctx.set_holds(one, 3) && !ctx.set_holds(one, 2)
+    assert run_without([1, 2, 3], [2]) == [1, 3] && run_shared([1, 2, 3], [0, 2, 3, 9]) == [2, 3]
+}
+
+test "glyphs are named in the order of their names" {
+    let ctx = context_of([".notdef", "b", "a"])
+    assert ctx.name(ctx.zwnj) == "uni200C" && !ctx.holds(ctx.zwnj) && ctx.holds(2)
+    assert ctx.sorted_names([1, 2, 1], EVERY_NAME) == "['a', 'b']" && ctx.sorted_names([1, 2], 1) == "['a']"
+}
+
+test "a path with a NUL byte is refused" {
+    let told = ""
+    check_read_path("a\0b") catch { BuildError { message } => { told = message.clone() } }
+    assert told.ends_with(": file name contained an unexpected NUL byte")
+}
+
+test "a set of glyphs that a font lists out of order is the set of them in order" {
+    let sets = ReadSets.new()
+    let turned = sets.set_of([5, 3, 1])
+    assert sets.set_of([1, 3, 5]) == turned && sets.set_of([3, 5, 1, 5, 3]) == turned && sets.get(turned) == [1, 3, 5] && sets.len() == 2
+    // Only neighbors in order leave a list as it is.
+    assert sets.get(sets.set_of([1, 1, 2])) == [1, 2] && sets.get(sets.set_of([1, 2, 0])) == [0, 1, 2] && sets.get(sets.set_of([2, 1])) == [1, 2]
+}

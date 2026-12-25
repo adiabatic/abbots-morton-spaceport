@@ -1,0 +1,11 @@
+// Where the tests of this package find its `fixtures/`, and how they write files of their own.
+namespace ams_build
+
+/// Where a file of this package is, by its path from the package's folder. A test runs in the folder of whichever package of the workspace asked for it, or in the workspace's own.
+priv fn package_file(path: str) -> str needs { std.sys.Fs } {
+    for place in [path.clone(), "../build-blood/$path", "build-blood/$path"] { if (std.sys.Fs.exists(place) catch { std.sys.IoError { .. } => false }) { return place.clone() } }
+    path.clone()
+}
+
+/// Writes a test's own file whole under its name, as `std.sys.write_text` does, but without the wait for the disk, which would take longer than most of what the tests do between two files. A stand-in for the kernel is written over by `std.sys.write_text` itself, which keeps it a program that can be run.
+pub fn put_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { if path.ends_with("/kernel.sh") { std.sys.write_text(path, text)? } else { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } }

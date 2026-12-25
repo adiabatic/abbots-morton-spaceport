@@ -1,0 +1,59 @@
+{
+  "configs": [
+    "default"
+  ],
+  "rules_per_config": {
+    "default": 58
+  },
+  "settled_cell_glyphs": 28,
+  "total_glyphs": 47,
+  "kern_facing_pairs": 126,
+  "defect_errors": [
+    "E-ANCHOR anchor:qsDay.sole.en-y0.ex-y0:exit:off-1: CellId(rune='qsDay', stance='sole', entry='baseline', exit='baseline', adjustments=()): exit anchor x=1 but rightmost ink + 1 at y=0 is 2",
+    "E-CONTACT contact:qsDay.sole.en-y0.ex-y0:qsDay.sole.en-y0.ex-y0:overlap:px1: qsDay.sole.en-y0.ex-y0 + qsDay.sole.en-y0.ex-y0: ink overlap at [(1, 0)]",
+    "E-CONTACT contact:qsDay.sole.en-y0.ex-y0:qsDay.sole.en-y0.ex-y0:y1: qsDay.sole.en-y0.ex-y0 + qsDay.sole.en-y0.ex-y0: off-anchor ink contact at y=1 (junction is y=0)",
+    "E-CONTACT contact:qsDay.sole.en-y0.ex-y0:qsDay.sole.en-y0.ex-y0:y2: qsDay.sole.en-y0.ex-y0 + qsDay.sole.en-y0.ex-y0: off-anchor ink contact at y=2 (junction is y=0)",
+    "E-CONTACT contact:qsDay.sole.en-y0.ex-y0:qsDay.sole.en-y0.ex-y0:y3: qsDay.sole.en-y0.ex-y0 + qsDay.sole.en-y0.ex-y0: off-anchor ink contact at y=3 (junction is y=0)",
+    "E-CONTACT contact:qsDay_qsUtter.full:qsIt.sole:touch:edges6:kern-1: qsDay_qsUtter.full + qsIt.sole: a kern of -1 makes the ink touch at rows [0, 1, 2, 3, 4, 5], pixel edges shared: 6",
+    "E-CONTACT contact:qsDay_qsUtter.full:qsIt.sole.ex-y0:touch:edges6:kern-1: qsDay_qsUtter.full + qsIt.sole.ex-y0: a kern of -1 makes the ink touch at rows [0, 1, 2, 3, 4, 5], pixel edges shared: 6",
+    "E-CONTACT contact:qsUtter.sole:qsIt.sole:touch:edges2:kern-1: qsUtter.sole + qsIt.sole: a kern of -1 makes the ink touch at rows [0, 5], pixel edges shared: 2",
+    "E-CONTACT contact:qsUtter.sole:qsIt.sole.ex-y0:touch:edges2:kern-1: qsUtter.sole + qsIt.sole.ex-y0: a kern of -1 makes the ink touch at rows [0, 5], pixel edges shared: 2",
+    "E-CONTACT contact:qsUtter.sole.en-y0:qsIt.sole:touch:edges2:kern-1: qsUtter.sole.en-y0 + qsIt.sole: a kern of -1 makes the ink touch at rows [0, 5], pixel edges shared: 2",
+    "E-CONTACT contact:qsUtter.sole.en-y0:qsIt.sole.ex-y0:touch:edges2:kern-1: qsUtter.sole.en-y0 + qsIt.sole.ex-y0: a kern of -1 makes the ink touch at rows [0, 5], pixel edges shared: 2",
+    "E-CONTACT contact:qsUtter.sole.locked:qsIt.sole:touch:edges2:kern-1: qsUtter.sole.locked + qsIt.sole: a kern of -1 makes the ink touch at rows [0, 5], pixel edges shared: 2",
+    "E-CONTACT contact:qsUtter.sole.locked:qsIt.sole.ex-y0:touch:edges2:kern-1: qsUtter.sole.locked + qsIt.sole.ex-y0: a kern of -1 makes the ink touch at rows [0, 5], pixel edges shared: 2",
+    "E-CONTACT contact:period:qsTea.full.ex-y0.locked:touch:edges2:kern-2: period + qsTea.full.ex-y0.locked: a kern of -2 makes the ink touch at rows [0, 1], pixel edges shared: 2",
+    "E-CONTACT contact:period:qsTea.full.ex-y0:touch:edges2:kern-2: period + qsTea.full.ex-y0: a kern of -2 makes the ink touch at rows [0, 1], pixel edges shared: 2",
+    "E-CONTACT contact:period:qsTea.full.locked:touch:edges2:kern-2: period + qsTea.full.locked: a kern of -2 makes the ink touch at rows [0, 1], pixel edges shared: 2",
+    "E-CONTACT contact:period:qsTea.full:touch:edges2:kern-2: period + qsTea.full: a kern of -2 makes the ink touch at rows [0, 1], pixel edges shared: 2",
+    "E-CONTACT contact:qsDay_qsUtter.full:qsIt.sole.ex-y0.locked:touch:edges6:kern-1: qsDay_qsUtter.full + qsIt.sole.ex-y0.locked: a kern of -1 makes the ink touch at rows [0, 1, 2, 3, 4, 5], pixel edges shared: 6",
+    "E-CONTACT contact:qsDay_qsUtter.full:qsIt.sole.locked:touch:edges6:kern-1: qsDay_qsUtter.full + qsIt.sole.locked: a kern of -1 makes the ink touch at rows [0, 1, 2, 3, 4, 5], pixel edges shared: 6",
+    "E-CONTACT contact:qsIt.sole.en-y0:qsTea.full.ex-y0.locked:touch:edges6:kern-1: qsIt.sole.en-y0 + qsTea.full.ex-y0.locked: a kern of -1 makes the ink touch at rows [0, 1, 2, 3, 4, 5], pixel edges shared: 6",
+    "E-CONTACT contact:qsIt.sole.en-y0:qsTea.full.locked:touch:edges6:kern-1: qsIt.sole.en-y0 + qsTea.full.locked: a kern of -1 makes the ink touch at rows [0, 1, 2, 3, 4, 5], pixel edges shared: 6",
+    "E-CONTACT contact:qsIt.sole.locked:qsTea.full.ex-y0.locked:touch:edges6:kern-1: qsIt.sole.locked + qsTea.full.ex-y0.locked: a kern of -1 makes the ink touch at rows [0, 1, 2, 3, 4, 5], pixel edges shared: 6",
+    "E-CONTACT contact:qsIt.sole.locked:qsTea.full.locked:touch:edges6:kern-1: qsIt.sole.locked + qsTea.full.locked: a kern of -1 makes the ink touch at rows [0, 1, 2, 3, 4, 5], pixel edges shared: 6",
+    "E-CONTACT contact:qsIt.sole:qsTea.full.ex-y0.locked:touch:edges6:kern-1: qsIt.sole + qsTea.full.ex-y0.locked: a kern of -1 makes the ink touch at rows [0, 1, 2, 3, 4, 5], pixel edges shared: 6",
+    "E-CONTACT contact:qsIt.sole:qsTea.full.locked:touch:edges6:kern-1: qsIt.sole + qsTea.full.locked: a kern of -1 makes the ink touch at rows [0, 1, 2, 3, 4, 5], pixel edges shared: 6",
+    "E-CONTACT contact:qsIt.sole:qsTea.full:touch:edges6:kern-1: qsIt.sole + qsTea.full: a kern of -1 makes the ink touch at rows [0, 1, 2, 3, 4, 5], pixel edges shared: 6",
+    "E-CONTACT contact:qsUtter.sole.en-y0:qsIt.sole.ex-y0.locked:touch:edges2:kern-1: qsUtter.sole.en-y0 + qsIt.sole.ex-y0.locked: a kern of -1 makes the ink touch at rows [0, 5], pixel edges shared: 2",
+    "E-CONTACT contact:qsUtter.sole.en-y0:qsIt.sole.locked:touch:edges2:kern-1: qsUtter.sole.en-y0 + qsIt.sole.locked: a kern of -1 makes the ink touch at rows [0, 5], pixel edges shared: 2",
+    "E-CONTACT contact:qsUtter.sole.locked:qsIt.sole.ex-y0.locked:touch:edges2:kern-1: qsUtter.sole.locked + qsIt.sole.ex-y0.locked: a kern of -1 makes the ink touch at rows [0, 5], pixel edges shared: 2",
+    "E-CONTACT contact:qsUtter.sole.locked:qsIt.sole.locked:touch:edges2:kern-1: qsUtter.sole.locked + qsIt.sole.locked: a kern of -1 makes the ink touch at rows [0, 5], pixel edges shared: 2",
+    "E-CONTACT contact:qsUtter.sole:qsIt.sole.ex-y0.locked:touch:edges2:kern-1: qsUtter.sole + qsIt.sole.ex-y0.locked: a kern of -1 makes the ink touch at rows [0, 5], pixel edges shared: 2",
+    "E-CONTACT contact:qsUtter.sole:qsIt.sole.locked:touch:edges2:kern-1: qsUtter.sole + qsIt.sole.locked: a kern of -1 makes the ink touch at rows [0, 5], pixel edges shared: 2",
+    "E-CONTACT contact:quotedblleft:qsTea.full.ex-y0.locked:touch:edges3:kern-2: quotedblleft + qsTea.full.ex-y0.locked: a kern of -2 makes the ink touch at rows [5, 6, 7], pixel edges shared: 3",
+    "E-CONTACT contact:quotedblleft:qsTea.full.ex-y0:touch:edges3:kern-2: quotedblleft + qsTea.full.ex-y0: a kern of -2 makes the ink touch at rows [5, 6, 7], pixel edges shared: 3",
+    "E-CONTACT contact:quotedblleft:qsTea.full.locked:touch:edges3:kern-2: quotedblleft + qsTea.full.locked: a kern of -2 makes the ink touch at rows [5, 6, 7], pixel edges shared: 3",
+    "E-CONTACT contact:quotedblleft:qsTea.full:touch:edges3:kern-2: quotedblleft + qsTea.full: a kern of -2 makes the ink touch at rows [5, 6, 7], pixel edges shared: 3"
+  ],
+  "defect_flags": [],
+  "unused_records": [
+    "/private/tmp/claude-501/s/078774670777/scratchpad/glyph-chain/cli2/marked-sources/runes/qsTea.yaml:policy.pad_left[0]"
+  ],
+  "waiting_on_absent_family": [],
+  "unmatched_allows": [],
+  "notes": [
+    "gates ran over 28 glyphs and 1 configurations; 36 errors, 0 flags, 578 blessed"
+  ],
+  "variation_sequences": []
+}

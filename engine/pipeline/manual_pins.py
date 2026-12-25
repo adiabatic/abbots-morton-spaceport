@@ -1,4 +1,4 @@
-"""The pin gate: checks every `data-expect` pin of the pin pages against the built font through the checker the font suite uses (`pins_exec.check_pins`, one run of `ams-sweep check-pins` over the pages the crate's `PIN_PAGES` names), and reports each failure.
+"""The pin gate: checks every `data-expect` pin of the pin pages against the built font through the checker the font suite uses (`pins_exec.check_pins`, one run of `ams-sweep check-pins` over the pages the sweep package's `PIN_PAGES` names), and reports each failure.
 
 The pages are the repository's transcription of what The Manual requires letters to look like (`site/the-manual.html`, and `site/index.html`, which quotes it). The root conftest checks the same pins against the fonts it publishes under `site/` through the same call, so the suite and this gate agree on every pin they both check. `run_build` fails the build on any failure, when no pin is in scope, or when a pin in scope was not checked (`run_build_gates.manual_pin_gate_failure`). There is no waiver list. A failure means either the rune data breaks a requirement (fix the runes) or the pin mistranscribes it (fix the pin).
 

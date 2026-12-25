@@ -1,0 +1,86 @@
+// The tests of the Latin features.
+namespace ams_build
+
+priv const LATIN_LETTERS: str = "glyphs:\n  a:\n    bitmap: [\"###\"]\n    top_mark_y: 6\n    bottom_mark_y: -1\n  f:\n    bitmap: [\"##\"]\n  f.alt:\n    bitmap: [\"##\"]\n  i:\n    bitmap: [\"#\"]\n    top_mark_y: 7\n    top_mark_x: 1\n  j:\n    kerning: [space-for-j]\n    bitmap: [\"##\"]\n  j.sc:\n    bitmap: [\"##\"]\n  dotlessi:\n    bitmap: [\"#\"]\n  o.sc:\n    advance_width: 5\n    bottom_mark_y: -2\n    bottom_mark_x: -1\n  uni0300:\n    is_mark: true\n    y_offset: 7\n    bitmap: [\"#\", \"#\"]\n  uni0301:\n    is_mark: true\n    y_offset: 7\n    bitmap: [\"#\"]\n    base_y_adjust:\n      a: 1\n    mark_base_x_adjust:\n      i: -0.5\n      a: 0.25\n  uni0323:\n    is_mark: true\n    y_offset: -3\n    bitmap: [\"#\", \"#\"]\n"
+
+/// The Latin features of a glyph file's records at 50 units a pixel, or what refuses them.
+priv fn latin_said(text: str) -> str {
+    let file = parse_glyph_file(text, 0) catch { BuildError { message } => return message }
+    latin_fea(file.glyphs, file.kerning, 50) catch { BuildError { message } => return message }
+}
+
+/// The part of a font's Latin features from one text to another.
+priv fn latin_part(text: str, from: str) -> str {
+    for part in latin_said(text).split("\n\nfeature ") {
+        if part.starts_with(from) { return part.clone() }
+    }
+    ""
+}
+
+test "a kern rule writes one lookup of two sorted classes" {
+    let rules = "kerning:\n  space-for-j:\n    right: [j]\n    value: -1\n  f-family:\n    left_family: [f]\n    right_group: sc\n    except_right: [j]\n    value: 2\n  stance:\n    left_stance: [j, a]\n    except_left: [j.sc]\n    right_family: [j, f]\n    except_right: [f.alt]\n    value: -3\n  none-left:\n    left: []\n    right: [a]\n    value: 1\n  none-right:\n    left: [a]\n    right_family: [f]\n    except_right: [f]\n    value: 1\n"
+    assert latin_part("$LATIN_LETTERS$rules", "feature kern") == "feature kern {\n    lookup kern_space-for-j {\n        pos [a dotlessi f f.alt i j.sc o.sc uni0300 uni0301 uni0323] [j] -50;\n    } kern_space-for-j;\n    lookup kern_f-family {\n        pos [f f.alt] [j.sc o.sc] 100;\n    } kern_f-family;\n    lookup kern_stance {\n        pos [a j] [f j j.sc] -150;\n    } kern_stance;\n} kern;"
+}
+
+test "a kern rule that names nothing the font holds is refused" {
+    let head = "${LATIN_LETTERS}kerning:\n  space-for-j:\n    right: [j]\n    value: -1\n  k:\n"
+    assert latin_said("$head    left: [a, zed]\n    right: [j]\n    value: 1\n") == "the Latin kern rule k names the glyph zed in its `left`, and the font has no glyph of that name"
+    assert latin_said("$head    left: [a]\n    right: [j, why]\n    value: 1\n") == "the Latin kern rule k names the glyph why in its `right`, and the font has no glyph of that name"
+    assert latin_said("$head    left: [a]\n    value: 1\n") == "the Latin kern rule k names no right side: it holds none of `right_group`, `right_family`, `right_stance` and `right`"
+    for (field, sides) in [("left_family", "left_family: [f, zed]\n    right: [j]"), ("right_family", "left: [a]\n    right_family: [zed, j]"), ("left_stance", "left_stance: [zed]\n    right: [j]"), ("right_stance", "left: [a]\n    right_stance: [j, zed]"), ("except_left", "except_left: [a, zed]\n    right: [j]"), ("except_right", "left: [a]\n    right: [j]\n    except_right: [zed]")] {
+        assert latin_said("$head    $sides\n    value: 1\n") == "the Latin kern rule k names zed in its `$field`, and the font has no glyph of that name, with a suffix or without"
+    }
+    // `f.al` is no name of `f.alt`'s: a name reaches a glyph whole or up to a dot.
+    assert latin_said("$head    left_stance: [f.al]\n    right: [j]\n    value: 1\n").starts_with("the Latin kern rule k names f.al")
+    assert latin_said("$head    left: [a]\n    right_group: cs\n    value: 1\n") == "the Latin kern rule k names the `right_group` cs, and no glyph of the font has a name that ends in .cs"
+    assert latin_said("$head    except_left: [qsPea.half]\n    right: [j]\n    except_right: [qsTea]\n    value: 1\n").contains("lookup kern_k {")
+    assert latin_said(LATIN_LETTERS) == "the glyph j names space-for-j in its `kerning`, and there is no Latin kern rule of that name"
+}
+
+test "a kern value past its field is refused" {
+    for value in ["656", "-656", "9223372036854775807"] {
+        assert latin_said("glyphs:\n  a:\n    bitmap: ['#']\nkerning:\n  wide:\n    left: [a]\n    right: [a]\n    value: $value\n") == "the Latin kern rule wide kerns by $value pixels of 50 units, past the 16-bit field a kern value goes in"
+    }
+    assert latin_said("glyphs:\n  a:\n    bitmap: ['#']\nkerning:\n  wide:\n    left: [a]\n    right: [a]\n    value: 655\n").contains("pos [a] [a] 32750;")
+}
+
+test "a letter with a dotless form loses its dot before a top mark" {
+    let text = LATIN_LETTERS.replace("    kerning: [space-for-j]\n", "")
+    assert latin_said(text).starts_with("feature ccmp {\n    @top_marks = [uni0300 uni0301];\n\n    lookup ccmp_i_before_top_marks {\n        sub i' @top_marks by dotlessi;\n    } ccmp_i_before_top_marks;\n} ccmp;\n\nfeature mark {")
+    assert latin_said("glyphs:\n  i:\n    bitmap: [\"#\"]\n  dotlessi:\n    bitmap: [\"#\"]\n") == ""
+    assert latin_said("glyphs:\n  i:\n    bitmap: [\"#\"]\n  uni0300:\n    is_mark: true\n") == ""
+}
+
+test "marks attach at their bases' anchors" {
+    let text = LATIN_LETTERS.replace("    kerning: [space-for-j]\n", "")
+    assert latin_part(text, "mark {") == "mark {\n    markClass uni0300 <anchor 0 350> @mark_top;\n    markClass uni0323 <anchor 0 -50> @mark_bottom;\n    markClass uni0301 <anchor 0 350> @mark_uni0301;\n\n    lookup mark_top {\n        pos base a <anchor 125 300> mark @mark_top;\n        pos base i <anchor 125 350> mark @mark_top;\n    } mark_top;\n\n    lookup mark_bottom {\n        pos base a <anchor 125 -50> mark @mark_bottom;\n        pos base o.sc <anchor 75 -100> mark @mark_bottom;\n    } mark_bottom;\n\n    lookup mark_uni0301 {\n        pos base a <anchor 137 350> mark @mark_uni0301;\n        pos base i <anchor 100 350> mark @mark_uni0301;\n    } mark_uni0301;\n} mark;"
+    assert latin_said("glyphs:\n  a:\n    bitmap: [\"#\"]\n    top_mark_y: 6\n") == ""
+}
+
+test "the feature file is the Latin features and then the Quikscript code" {
+    assert fea_assemble("a", "b") == "a\n\nb"
+    assert fea_assemble("", "b") == "b"
+    assert fea_assemble("a", "") == "a"
+    assert fea_assemble("", "") == ""
+}
+
+test "an anchor past the ends of a 64-bit number wraps, and its field refuses it" {
+    let font = "glyphs:\n  a:\n    bitmap: ['##']\n    top_mark_y: PLACE\n  uni0301:\n    is_mark: true\n    bitmap: ['#']\n    advance_width: 0\n"
+    assert latin_said(font.replace("PLACE", "288230376151711744")).contains("pos base a <anchor 100 -4035225266123964416> mark @mark_top;")
+    assert latin_said(font.replace("PLACE", "9223372036854775807")).contains("pos base a <anchor 100 -50> mark @mark_top;")
+    assert latin_half(-9223372036854775807 - 1) == -4611686018427387904 && latin_half(-3) == -2 && latin_half(3) == 1
+}
+
+test "a mark moves over each base by the number the base has in the finer list, or else in the other" {
+    let font = "glyphs:\n  a: &BASE\n    bitmap: ['##']\n    top_mark_y: 6\n  b: *BASE\n  c: *BASE\n  uni0301:\n    is_mark: true\n    bitmap: ['#']\n    advance_width: 0\n    base_x_adjust: {a: 1, b: 2}\n    mark_base_x_adjust: {b: 0.5}\n    base_y_adjust: {c: -1}\n"
+    let said = latin_said(font)
+    assert said.contains("pos base a <anchor 150 300> mark @mark_uni0301;") && said.contains("pos base b <anchor 125 300> mark @mark_uni0301;") && said.contains("pos base c <anchor 100 250> mark @mark_uni0301;")
+}
+
+test "the Latin features are the kerning, the dotless forms and the marks, in that order" {
+    let said = latin_said("${LATIN_LETTERS}kerning:\n  space-for-j:\n    right: [j]\n    value: -1\n")
+    let parts = said.split("\n\nfeature ")
+    assert parts.len() == 3 && parts[0].starts_with("feature kern {") && parts[0].ends_with("} kern;") && parts[1].starts_with("ccmp {") && parts[2].starts_with("mark {")
+    assert latin_said("") == ""
+    assert latin_said("${LATIN_LETTERS}kerning:\n  space-for-jj:\n    right: [j]\n    value: -1\n") == "the glyph j names space-for-j in its `kerning`, and there is no Latin kern rule of that name"
+}

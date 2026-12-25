@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_trailing_dependencies_are_transitive",
+ "omissions": false
+}

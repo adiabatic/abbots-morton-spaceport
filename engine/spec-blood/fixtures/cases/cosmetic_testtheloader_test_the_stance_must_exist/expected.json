@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:23 at cosmetic[0].stance: cosmetic record names unknown stance 'loop'",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "cosmetic[0].stance",
+    "line": 23,
+    "message": "cosmetic record names unknown stance 'loop'"
+   }
+  ]
+ }
+}

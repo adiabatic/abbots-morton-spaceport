@@ -1,0 +1,20 @@
+rune: qsMay
+codepoint: 0xE665
+ductus:
+  sole: |
+    A loop.
+stances:
+  sole:
+    motion: sole
+    bitmap: ["##", "##", "##", "##", "##", "##"]
+    bitmaps:
+      entry-form: {bitmap: ["# ", "# ", "# ", "# ", "# ", "##"]}
+      exit-form: {bitmap: [" #", " #", " #", " #", " #", "##"]}
+    surface:
+      entries:
+        x-height: {x: 0, joined: entry-form}
+      cells:
+      - {entry: x-height, exit: x-height, bitmap: entry-form}
+      exits:
+        baseline: {x: 2, unjoined: exit-form}
+        x-height: {x: 2, unjoined: safe}

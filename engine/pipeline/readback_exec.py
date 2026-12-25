@@ -1,6 +1,6 @@
-"""Run read-back, the check that a compiled font holds exactly what its emission planned, in a process of its own (`ams-build readback`, `engine/build-rs/src/readback.rs`, whose module docs say what it checks and specify the request and the answer), and decode what it answers. The tests that compile a font of their own run it; every build, a scratch build among them, reads its fonts back inside the after-tables run (`engine/pipeline/after_tables_exec.py`), which gives the failures this module names.
+"""Run read-back, the check that a compiled font holds exactly what its emission planned, in a process of its own (`ams-build readback`, `engine/build-blood/readback.blood`, whose opening comment specifies the request and the answer), and decode what it answers. The tests that compile a font of their own run it; every build, a scratch build among them, reads its fonts back inside the after-tables run (`engine/pipeline/after_tables_exec.py`), which gives the failures this module names.
 
-`verify` writes the plan's bytes and the request to a scratch directory, runs the binary over them (`run`) and returns the answer (`Answer`): the text of `readback_summary.json`, the report it holds, the coverage check's `glyph_facts.GlyphFactsError` message or None, and the binary's peaks. `request_document` writes the request: the compiled Regular, the Bold beside it or none, the plan file (`ams-emit-plan/1`), the glyph chain's variation sequences, for the glyph-facts sidecar's coverage check the sidecar's text and the spec's runes, and what the crate computes the build's intent for the font's glyphs, advances, cmap and GDEF glyph classes from (`IntentSources`, `engine/build-rs/src/readback_intent/senior.rs`), or none for a read-back that checks none of them. The answer to a request with those sources holds the intent the crate computed (`Answer.intent`), which `run` and `verify` hold the answer to (`answer_to`): an answer with an intent the request did not ask for, or without the one it did, is an answer outside the specification and raises `build_exec.RunError`. A request, a plan or a font the binary refuses raises `ReadbackRunError` with the binary's message; any other failure of the binary, one that has not answered and exited within `TIMEOUT` among them, its pipes closed or not, raises `build_exec.RunError`. A report that does not pass is an answer, not an error: the caller writes the summary and then raises `readback.ReadbackError`. When the binary gives no report, the caller writes `failure_summary` in its place, so a summary left by an earlier build never stands beside a font it did not read.
+`verify` writes the plan's bytes and the request to a scratch directory, runs the binary over them (`run`) and returns the answer (`Answer`): the text of `readback_summary.json`, the report it holds, the coverage check's `glyph_facts.GlyphFactsError` message or None, and the binary's peaks. `request_document` writes the request: the compiled Regular, the Bold beside it or none, the plan file (`ams-emit-plan/1`), the glyph chain's variation sequences, for the glyph-facts sidecar's coverage check the sidecar's text and the spec's runes, and what the binary computes the build's intent for the font's glyphs, advances, cmap and GDEF glyph classes from (`IntentSources`, `engine/build-blood/readback_senior.blood`), or none for a read-back that checks none of them. The answer to a request with those sources holds the intent the binary computed (`Answer.intent`), which `run` and `verify` hold the answer to (`answer_to`): an answer with an intent the request did not ask for, or without the one it did, is an answer outside the specification and raises `build_exec.RunError`. A request, a plan or a font the binary refuses raises `ReadbackRunError` with the binary's message; any other failure of the binary, one that has not answered and exited within `TIMEOUT` among them, its pipes closed or not, raises `build_exec.RunError`. A report that does not pass is an answer, not an error: the caller writes the summary and then raises `readback.ReadbackError`. When the binary gives no report, the caller writes `failure_summary` in its place, so a summary left by an earlier build never stands beside a font it did not read.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
 
 FORMAT = "ams-readback/2"
 ANSWER_KEYS = ("format", "summary", "coverage")
-# The key the answer to a request that carries `intent_sources` holds after them: the intent the crate computed, a mapping of `INTENT_KEYS`.
+# The key the answer to a request that carries `intent_sources` holds after them: the intent the binary computed, a mapping of `INTENT_KEYS`.
 ANSWER_INTENT_KEY = "intent"
 INTENT_KEYS = ("advances", "cmap", "glyph_classes")
 PLAN_FORMAT = "ams-emit-plan/1"
@@ -34,7 +34,7 @@ class ReadbackRunError(build_exec.RunError):
 
 @dataclass(frozen=True)
 class Answer:
-    """One run's answer: the summary text, the report decoded from it, the coverage check's message, the binary's peaks, and, for a request that carried `intent_sources`, the intent the crate computed from them, a mapping of `INTENT_KEYS`."""
+    """One run's answer: the summary text, the report decoded from it, the coverage check's message, the binary's peaks, and, for a request that carried `intent_sources`, the intent the binary computed from them, a mapping of `INTENT_KEYS`."""
 
     summary: str
     report: dict[str, Any]
@@ -45,7 +45,7 @@ class Answer:
 
 @dataclass(frozen=True)
 class IntentSources:
-    """What the crate computes the build's intent from (the request's `intent_sources`, which readback.rs's module docs specify): the glyph records the glyph chain minted, as a compile request carries them (`compile_exec.glyph_entries`), each modeled rune's code point, None for a rune of none, the glyph files in the order they merge, or None for a font of runes alone, the glyph-name map, and the checkout the glyph files lie under, which a refusal names them relative to."""
+    """What the binary computes the build's intent from (the request's `intent_sources`, which `engine/build-blood/readback_sources.blood` reads): the glyph records the glyph chain minted, as a compile request carries them (`compile_exec.glyph_entries`), each modeled rune's code point, None for a rune of none, the glyph files in the order they merge, or None for a font of runes alone, the glyph-name map, and the checkout the glyph files lie under, which a refusal names them relative to."""
 
     glyphs: tuple[Mapping[str, Any], ...]
     rune_codepoints: Mapping[str, int | None]
@@ -91,7 +91,7 @@ def request_document(
     coverage: tuple[str, Iterable[str]] | None = None,
     intent_sources: IntentSources | None = None,
 ) -> dict[str, Any]:
-    """The request over `font`, `plan` (a plan file's path), `bold`, the variation sequences in their order, `coverage`, the sidecar's text and the runes, or None for no coverage check, and `intent_sources`, from which the crate computes the intent it checks, or None for no check of it."""
+    """The request over `font`, `plan` (a plan file's path), `bold`, the variation sequences in their order, `coverage`, the sidecar's text and the runes, or None for no coverage check, and `intent_sources`, from which the binary computes the intent it checks, or None for no check of it."""
     carried = {"intent": None} if intent_sources is None else {"intent_sources": intent_sources.document()}
     return {
         "format": FORMAT,
@@ -108,7 +108,7 @@ def request_document(
 
 
 def _is_intent(value: Any) -> bool:
-    """Whether `value` is an intent as readback.rs answers one: `INTENT_KEYS` in their order, `advances` and `glyph_classes` mappings of glyph names to integers, and `cmap` a list of `[code point, glyph]` pairs."""
+    """Whether `value` is an intent as `engine/build-blood/readback.blood` answers one: `INTENT_KEYS` in their order, `advances` and `glyph_classes` mappings of glyph names to integers, and `cmap` a list of `[code point, glyph]` pairs."""
 
     def whole(number: Any) -> bool:
         return isinstance(number, int) and not isinstance(number, bool)
@@ -158,7 +158,7 @@ def decode(stdout: bytes, peaks: ReapedPeaks) -> Answer:
 
 
 def answer_to(request: Mapping[str, Any], answer: Answer) -> Answer:
-    """Hold `answer` to what `request` asked and return it: a request that carried `intent_sources` is answered the intent the crate computed, and any other is answered none. Raises `build_exec.RunError`, as `decode` does for an answer of another shape, for an answer with an intent the request did not ask for, or without the one it did: the binary answered wrongly, and refused nothing."""
+    """Hold `answer` to what `request` asked and return it: a request that carried `intent_sources` is answered the intent the binary computed, and any other is answered none. Raises `build_exec.RunError`, as `decode` does for an answer of another shape, for an answer with an intent the request did not ask for, or without the one it did: the binary answered wrongly, and refused nothing."""
     asked = "intent_sources" in request
     if asked and answer.intent is None:
         raise build_exec.RunError(
@@ -223,7 +223,7 @@ def verify(
     coverage: tuple[str, Iterable[str]] | None = None,
     intent_sources: IntentSources | None = None,
 ) -> Answer:
-    """Read back `font`, and `bold` beside it, against `plan`, the plan's bytes as the emission wrote them, and against the intent the crate computes from `intent_sources`, through `run`: the plan and the request are written to a scratch directory the call removes. Raises what `run` raises."""
+    """Read back `font`, and `bold` beside it, against `plan`, the plan's bytes as the emission wrote them, and against the intent the binary computes from `intent_sources`, through `run`: the plan and the request are written to a scratch directory the call removes. Raises what `run` raises."""
     build_exec.ensure_built()
     with tempfile.TemporaryDirectory() as scratch:
         plan_path = Path(scratch) / "plan.json"

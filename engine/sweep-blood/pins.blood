@@ -1,0 +1,262 @@
+// The pins of the pin pages: the collector that reads each pin with its text split into runs ([`collect_pins`]), and the split of a pin's tokens among its runs ([`Pin.runs_with_tokens`]).
+//
+// A pin is a `<td>`, `<span>` or `<dd>` with a `data-expect` attribute, or a `data-expect-noncanonically` one where it has no `data-expect`, whose value is more than whitespace. A pin inside another is part of the outer one's text. A run is a stretch of the text shaped with one font and one feature set: a `<td>`, `<span>` or `<dd>` inside the pin starts a Junior run by the class `force-junior`, and a run with further stylistic sets by `data-stylistic-set`, and a run carries the sets of every such element still open around it. The pin's own `data-stylistic-set` turns its sets on for every run.
+//
+// A page is refused for what would leave a pin unread: an attribute whose name begins as a pin's do and is none of them, a pin's attribute on another element, and a pin that is not closed.
+namespace ams_sweep
+
+/// The pages whose pins the suite and the build check.
+pub const PIN_PAGES: [str; 2] = ["site/index.html", "site/the-manual.html"]
+
+/// The attribute that marks a pin the engine disagrees with, its value saying why.
+priv const PENDING_ATTRIBUTE: str = "data-expect-pending"
+
+priv const EXPECT_ATTRIBUTE: str = "data-expect"
+
+priv const NONCANONICAL_ATTRIBUTE: str = "data-expect-noncanonically"
+
+/// The elements that hold nothing and have no end tag.
+priv const VOID_TAGS: [str; 13] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]
+
+/// Which font a run shapes with.
+@derive(Copy, Eq)
+pub enum RunFont { Senior, Junior }
+
+pub fn RunFont.name(f: RunFont) -> str { if f == .Senior { "senior" } else { "junior" } }
+
+/// One run of a pin's text.
+@derive(Eq)
+pub struct Run {
+    pub font: RunFont,
+    pub text: str,
+    /// The features it turns on, each once, in the order the page gives them.
+    pub features: Vec<str>,
+}
+
+/// A run with the tokens and connections of the pin that fall in it.
+pub struct PartitionedRun {
+    pub run: Run,
+    pub tokens: Vec<Token>,
+    pub connections: Vec<Connection>,
+}
+
+/// One pin of a page.
+pub struct Pin {
+    pub page: str,
+    pub line: u64,
+    /// The whole text.
+    pub text: str,
+    pub expect: str,
+    /// The features its own `data-stylistic-set` turns on.
+    pub features: Vec<str>,
+    pub runs: Vec<Run>,
+    /// Why the pin is pending, or None for one that is not.
+    pub pending: Option<str>,
+}
+
+priv fn add_feature(mut features: Vec<str>, feature: str) { if !features.contains(feature) { features.push(feature.clone()) } }
+
+/// Adds the features a `data-stylistic-set` value turns on: `ss` and each of its numbers, padded with zeros to two characters.
+priv fn add_stylistic_sets(mut features: Vec<str>, value: str) {
+    for number in words_of(value) {
+        let zeros = ["00", "0", ""][std.num.min(std.text.char_count(number), 2)]
+        add_feature(mut features, "ss$zeros$number")
+    }
+}
+
+/// `page:line`, as a message says where the pin is.
+pub fn Pin.source(p: Pin) -> str { "${p.page}:${p.line}" }
+
+/// The pin's runs with its tokens and connections split among them, each run's features after the pin's own.
+pub fn Pin.runs_with_tokens(p: Pin, grammar: Grammar) -> Vec<PartitionedRun> fails { SweepError } {
+    let parse = grammar.parse(p.expect)?
+    let out = partition_by_runs(p.runs, parse)?
+    for at in 0..out.len() {
+        let merged = p.features.clone()
+        for feature in out[at].run.features { add_feature(mut merged, feature) }
+        out[at].run.features = merged
+    }
+    out
+}
+
+/// Gives each token to the run that holds its characters, and each connection between two tokens of one run to that run. A connection between runs is dropped, since each run is shaped on its own. Tokens and characters that do not line up are refused, and so is a token that straddles two runs.
+pub fn partition_by_runs(runs: [Run], parse: ExpectParse) -> Vec<PartitionedRun> fails { SweepError } {
+    let text: Vec<u32> = []
+    let run_of: Vec<u64> = []
+    for number in 0..runs.len() {
+        for c in points_of(runs[number].text) {
+            text.push(c)
+            run_of.push(number)
+        }
+    }
+    let out: Vec<PartitionedRun> = []
+    for run in runs { out.push(PartitionedRun { run: run.clone(), tokens: [], connections: [] }) }
+    // The runs' texts follow one another, so a run's tokens do too.
+    let owner_before: u64 = 0
+    let at: u64 = 0
+    for number in 0..parse.tokens.len() {
+        let token = parse.tokens[number]
+        while at < text.len() && is_modifier_char(text[at]) { at += 1 }
+        if at >= text.len() { fail sweep_failure("Not enough input chars for token ${token.quoted()} at char $at") }
+        let owner = run_of[at]
+        let taken: u64 = 0
+        while taken < token.char_count() {
+            if at >= text.len() { fail sweep_failure("Token ${token.quoted()} overruns text at char $at") }
+            if !is_modifier_char(text[at]) {
+                if run_of[at] != owner { fail sweep_failure("Token ${token.quoted()} straddles run boundary at char $at") }
+                taken += 1
+            }
+            at += 1
+        }
+        while at < text.len() && is_modifier_char(text[at]) { at += 1 }
+        if number > 0 && owner == owner_before { out[owner].connections.push(parse.connections[number - 1]) }
+        out[owner].tokens.push(token.clone())
+        owner_before = owner
+    }
+    if at != text.len() { fail sweep_failure("Run text not fully consumed: used $at of ${text.len()} chars") }
+    out
+}
+
+/// One element open inside a pin, the pin's own first.
+priv struct OpenTag {
+    tag: str,
+    junior: bool,
+    /// Its `data-stylistic-set`, or an empty text. Only a `<td>`, `<span>` or `<dd>` inside the pin has one here.
+    stylistic_set: str,
+}
+
+/// The pin tags and the ones that start a run inside a pin.
+priv fn is_pin_tag(tag: str) -> bool { tag == "td" || tag == "span" || tag == "dd" }
+
+priv fn is_void_tag(tag: str) -> bool {
+    for known in VOID_TAGS { if known == tag { return true } }
+    false
+}
+
+/// What is wrong with the attributes of a tag whose names begin as a pin's do.
+priv fn attribute_fault(tag: str, attributes: [PageAttribute]) -> Option<str> {
+    for attribute in attributes {
+        let name = attribute.name
+        if !name.starts_with(EXPECT_ATTRIBUTE) { continue }
+        let known = name == EXPECT_ATTRIBUTE || name == NONCANONICAL_ATTRIBUTE || name == PENDING_ATTRIBUTE
+        if known && is_pin_tag(tag) { continue }
+        if known { return .Some("$name on a <$tag>, where no pin is read; put it on a <td>, <span> or <dd>") }
+        return .Some("the attribute $name is not one a pin has: $EXPECT_ATTRIBUTE, $NONCANONICAL_ATTRIBUTE and $PENDING_ATTRIBUTE are")
+    }
+    .None
+}
+
+/// An attribute's value, or None for an attribute with no value and for one the tag lacks.
+priv fn attribute_value(attributes: [PageAttribute], name: str) -> Option<str> {
+    for attribute in attributes { if attribute.name == name { return attribute.value.clone() } }
+    .None
+}
+
+priv fn has_attribute(attributes: [PageAttribute], name: str) -> bool {
+    for attribute in attributes { if attribute.name == name { return true } }
+    false
+}
+
+/// What the collector knows at a point of the page. Outside a pin nothing is open.
+priv struct PinCollector {
+    pins: Vec<Pin>,
+    open: Vec<OpenTag>,
+    /// The pin being read, once a tag has opened it. Its text is still to come.
+    pin: Option<Pin>,
+    runs: Vec<Run>,
+}
+
+/// Starts a run with the font and the features of the elements open here.
+priv fn PinCollector.start_run(mut c: PinCollector) {
+    let run = Run { font: .Senior, text: "", features: [] }
+    for tag in c.open {
+        if tag.junior { run.font = .Junior }
+        add_stylistic_sets(mut run.features, tag.stylistic_set)
+    }
+    c.runs.push(move run)
+}
+
+/// The fault of a pin still open where `before` comes.
+priv fn PinCollector.unclosed(c: PinCollector, line: u64, before: str) -> PageFault {
+    let tag = c.open[c.open.len() - 1].tag
+    let what = if c.open.len() == 1 { "the pin's <$tag> is not closed" } else { "the pin holds a <$tag> that is not closed" }
+    PageFault { line, message: "$what before $before" }
+}
+
+priv fn PinCollector.start_tag(mut c: PinCollector, page: str, scan: PageScanner) fails { PageFault } {
+    if attribute_fault(scan.tag, scan.attributes) is .Some(message) { fail PageFault { line: scan.line, message } }
+    if !is_pin_tag(scan.tag) {
+        if c.pin.is_some() && !is_void_tag(scan.tag) { c.open.push(OpenTag { tag: scan.tag.clone(), junior: false, stylistic_set: "" }) }
+        return
+    }
+    let sets = attribute_value(scan.attributes, "data-stylistic-set") ?? ""
+    if c.pin.is_none() {
+        let named = if has_attribute(scan.attributes, EXPECT_ATTRIBUTE) { EXPECT_ATTRIBUTE } else { NONCANONICAL_ATTRIBUTE }
+        let .Some(expect) = attribute_value(scan.attributes, named) else { return }
+        let features: Vec<str> = []
+        add_stylistic_sets(mut features, sets)
+        c.pin = .Some(Pin { page: page.clone(), line: scan.line, text: "", expect, features, runs: [], pending: attribute_value(scan.attributes, PENDING_ATTRIBUTE) })
+        c.runs.clear()
+        c.open.push(OpenTag { tag: scan.tag.clone(), junior: false, stylistic_set: "" })
+        c.start_run()
+        return
+    }
+    let junior = words_of(attribute_value(scan.attributes, "class") ?? "").contains("force-junior")
+    let starts_run = junior || !sets.is_empty()
+    c.open.push(OpenTag { tag: scan.tag.clone(), junior, stylistic_set: sets })
+    if starts_run { c.start_run() }
+}
+
+priv fn PinCollector.end_tag(mut c: PinCollector, tag: str) fails { PageFault } {
+    if is_void_tag(tag) { return }
+    let .Some(started) = c.pin else { return }
+    if c.open[c.open.len() - 1].tag != tag { fail c.unclosed(started.line, "</$tag>") }
+    let closed = c.open.pop() catch { std.NotFound {} => { return } }
+    if !c.open.is_empty() {
+        if closed.junior || !closed.stylistic_set.is_empty() { c.start_run() }
+        return
+    }
+    let pin = started.clone()
+    c.pin = .None
+    if trim_text(pin.expect).is_empty() { return }
+    let whole: str = ""
+    for run in c.runs {
+        whole.push(run.text)
+        let text = trim_text(run.text)
+        if !text.is_empty() { pin.runs.push(Run { font: run.font, text, features: run.features.clone() }) }
+    }
+    if pin.runs.is_empty() { pin.runs.push(Run { font: .Senior, text: "", features: [] }) }
+    pin.text = trim_text(whole)
+    c.pins.push(move pin)
+}
+
+priv fn PinCollector.read(mut c: PinCollector, page: str, move html: str) fails { PageFault } {
+    let scan = PageScanner.new(move html)
+    loop {
+        match scan.next()? {
+            .Start => c.start_tag(page, scan)?,
+            .End => c.end_tag(scan.tag)?,
+            .Text => { if c.pin.is_some() { c.runs[c.runs.len() - 1].text.push(scan.text) } },
+            .Finished => { break },
+        }
+    }
+    if c.pin is .Some(started) { fail c.unclosed(started.line, "the page ends") }
+}
+
+/// The pins of one page's HTML in document order. `page` is its name in messages.
+pub fn collect_pins(page: str, move html: str) -> Vec<Pin> fails { SweepError } {
+    let c = PinCollector { pins: [], open: [], pin: .None, runs: [] }
+    c.read(page, move html) catch { PageFault { line, message } => fail sweep_failure("$page:$line: $message") }
+    std.mem.take(mut c.pins)
+}
+
+/// The pins of each page under a root directory, page by page.
+pub fn read_pins(root: str, pages: [str]) -> Vec<Pin> needs { std.sys.Fs } fails { SweepError } {
+    let out: Vec<Pin> = []
+    for page in pages {
+        let html = read_page(if page.starts_with("/") { page.clone() } else { ams_kernel.path_in(root, page) })?
+        let collected = collect_pins(page, move html)?
+        for pin in move collected { out.push(pin) }
+    }
+    out
+}

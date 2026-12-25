@@ -1,0 +1,311 @@
+// Tests of how conditions rank by what they admit, over one rune, ·Host, whose records hold the conditions the cases compare.
+namespace ams_kernel
+
+priv const HALVES: str = "[\"halves-that-exit-at-x-height\"]"
+
+/// One record of ·Host with an id, a pointer made from the id, and `by: 1`, each of which `given` may replace.
+priv fn host_record(id: str, given: [(str, str)]) -> str {
+    let all: Vec<(str, str)> = [("id", json_str(id)), ("provenance", name_list(["qsHost.yaml", "policy.extend.$id"])), ("by", "1")]
+    for item in given { all.push(item.clone()) }
+    record_json(all)
+}
+
+/// A condition on some families but for what other conditions match.
+priv fn families_but(families: [str], excepted: [str]) -> str { condition_json([("family", name_list(families)), ("except_", list_of(excepted))]) }
+
+/// A condition on the predicate class but for what another condition matches.
+priv fn halves_but(excepted: str) -> str { condition_json([("klass", HALVES), ("except_", "[$excepted]")]) }
+
+priv fn host_index() -> Index {
+    let tea = family_json(["qsTea"])
+    let it = family_json(["qsIt"])
+    let it_then_may = letters_after(["qsIt", "qsMay"])
+    let halves = condition_json([("klass", HALVES)])
+    let boundary = condition_json([("is_token", "\"boundary\"")])
+    let hop_but = condition_json([("family", "[\"qsTea\"]"), ("then", condition_json([("except_", list_of([family_json(["qsPea"]), it_then_may.clone()]))]))])
+    let chain = condition_json([("family", "[\"qsTea\"]"), ("then", condition_json([("family", "[\"qsMay\"]"), ("then", boundary.clone())]))])
+    let extends = [
+        host_record("left-tea", [when_left(tea)]),
+        host_record("left-class", [when_left(halves)]),
+        host_record("left-tea-and-class", [when_left(condition_json([("family", "[\"qsTea\",\"qsMay\"]"), ("klass", HALVES)]))]),
+        host_record("left-tea-joined", [when_left(condition_json([("family", "[\"qsTea\"]"), ("joined_at", "\"x-height\"")]))]),
+        host_record("left-tea-twin", [when_left(tea)]),
+        host_record("left-tea-by-two", [when_left(tea), ("by", "2")]),
+        host_record("left-tea-ok-band", [when_left(tea), ("ok", "[1,1]")]),
+        host_record("left-class-carved", [when_left(halves_but(family_json(["qsPea"])))]),
+        host_record("left-class-carved-multi-axis", [when_left(halves_but(condition_json([("family", "[\"qsPea\"]"), ("stance", "[\"half\"]")])))]),
+        host_record("right-it-carved-chain", [when_right(families_but(["qsIt"], [it_then_may.clone()]))]),
+        host_record("right-it-or-tea-carved-chain", [when_right(families_but(["qsIt", "qsTea"], [it_then_may.clone()]))]),
+        host_record("right-it-or-tea-carved-back", [when_right(families_but(["qsIt", "qsTea"], [families_but(["qsIt"], [it_then_may.clone()])]))]),
+        host_record("right-it-then-may", [when_right(it_then_may)]),
+        host_record("right-tea-then-carved", [when_right(hop_but)]),
+        host_record("right-tea-it-may", [when_right(letters_after(["qsTea", "qsIt", "qsMay"]))]),
+        host_record("left-liga", [when_left(family_json(["qsPea_qsTea"]))]),
+        host_record("left-liga-and-parts", [when_left(family_json(["qsPea", "qsTea", "qsPea_qsTea"]))]),
+        host_record("left-tea-may", [when_left(family_json(["qsTea", "qsMay"]))]),
+        host_record("left-tea-it", [when_left(family_json(["qsTea", "qsIt"]))]),
+        host_record("left-broad-four", [when_left(family_json(["qsPea", "qsTea", "qsMay", "qsIt"]))]),
+        host_record("left-group", [when_left(condition_json([("klass", "[\"utter-both-sides-baseline-vetoes\"]")]))]),
+        host_record("right-it", [when_right(it)]),
+        host_record("right-it-by-two", [when_right(it), ("by", "2")]),
+        host_record("self-entry-live", [("when", when_json([("self_entry", "\"live\"")]))]),
+        host_record("keyed-none", [("when", when_json([("self_entry", "\"none\""), ("right", it.clone())]))]),
+        host_record("right-boundary", [when_right(boundary)]),
+        host_record("right-chain", [when_right(chain)]),
+        host_record("right-chain-shallow", [when_right(letters_after(["qsTea", "qsMay"]))]),
+        host_record("unconstrained", []),
+        host_record("no-provenance", [("when", when_json([("self_entry", "\"live\"")])), ("provenance", "null"), ("by", "3")]),
+    ]
+    let contract = host_record("narrow-contract", [("kind", "\"contract\""), when_left(tea)])
+    let groups = mapping([("utter-both-sides-baseline-vetoes", name_list(["qsMay", "qsPea"]))])
+    let policy = policy_json([("extend", list_of(extends)), ("contract", "[$contract]"), ("groups", groups)])
+    ligature_spec_of([rune_json("qsHost", [], [("policy", policy)])])
+}
+
+/// The axes a record's condition constrains on its own slots, before any `except:` that names more than families is taken out.
+priv fn axes_of(index: Index, id: str) -> AxisBox {
+    let when: view When = index.record(record_named(index, id)).when
+    let out = AxisBox { axes: [] }
+    try {
+        if when.left is .Some(cond) { add_axes(index, cond, 0, 0, mut out)? }
+        if when.right is .Some(cond) { add_axes(index, cond, 0, RIGHT, mut out)? }
+    } catch { SettleError { .. } => { assert false } }
+    if when.self_entry is .Some(state) { out.axes.push(Axis { key: SELF_ENTRY, values: Values { but: false, listed: [state.id] } }) }
+    out
+}
+
+/// The names one axis lists, in alphabetical order. An axis left open is a mistake of the test.
+priv fn axis_of(index: Index, id: str, key: u32) -> Vec<str> {
+    for axis in axes_of(index, id).axes {
+        if axis.key != key { continue }
+        assert !axis.values.but
+        let names: Vec<str> = []
+        for name in axis.values.listed { names.push(index.resolve(Sym { id: name }).to_owned()) }
+        names.sort()
+        return names
+    }
+    assert false
+}
+
+/// The same axes written out, for comparing two records'.
+priv fn axes_text(index: Index, id: str) -> str {
+    let out = ""
+    for axis in axes_of(index, id).axes { out.push("${axis.key}:${std.text.join(axis_of(index, id, axis.key), ",")};") }
+    out
+}
+
+priv fn host_set(index: Index, id: str) -> MatchSet {
+    match_set(index, index.record(record_named(index, id)).when, 0) catch { SettleError { .. } => { assert false } }
+}
+
+priv fn ranked_by(index: Index, a: str, b: str) -> Rank { compare_match_sets(host_set(index, a), host_set(index, b)) }
+
+/// The id of the record picked among some, or the refusal's message.
+priv fn picked_of(index: Index, ids: [str]) -> str {
+    let records: Vec<u32> = []
+    for id in ids { records.push(record_named(index, id)) }
+    let tried = try pick_most_specific(index, records)
+    match tried {
+        .Ok(winner) => {
+            let .Some(id) = index.record(winner).id else { assert false }
+            index.resolve(id).to_owned()
+        },
+        .Err(error) => {
+            assert error.kind == .Incomparable
+            error.message.clone()
+        },
+    }
+}
+
+test "a class reference expands to its registry membership" { assert axis_of(host_index(), "left-class", FAMILY) == ["qsPea", "qsTea"] }
+
+test "a rune-local group expands through the owner scan" { assert axis_of(host_index(), "left-group", FAMILY) == ["qsMay", "qsPea"] }
+
+test "a family list and a class are conjunctive" { assert axis_of(host_index(), "left-tea-and-class", FAMILY) == ["qsTea"] }
+
+test "an except entry carves the family axis" { assert axis_of(host_index(), "left-class-carved", FAMILY) == ["qsTea"] }
+
+/// The entry that names a stance too narrows no single axis, and still takes ·Pea in its half stance out. Taking every ·Pea out takes more.
+test "a multi-axis except subtracts only where every axis matches" {
+    let index = host_index()
+    assert axes_text(index, "left-class-carved-multi-axis") == axes_text(index, "left-class")
+    assert ranked_by(index, "left-class-carved-multi-axis", "left-class") == .AOutranks
+    assert ranked_by(index, "left-class-carved", "left-class-carved-multi-axis") == .AOutranks
+}
+
+/// Only a condition's own slots make axes, so the entry's chain adds none; ·It before ·May is taken out all the same.
+test "an except entry carrying a chain subtracts only what its chain matches" {
+    let index = host_index()
+    assert axes_text(index, "right-it-carved-chain") == axes_text(index, "right-it")
+    assert ranked_by(index, "right-it-carved-chain", "right-it") == .AOutranks
+}
+
+/// ·Tea is only in the first record, and ·It before ·May only in the second.
+test "a chain carve-out that leaves records overlapping without nesting is incomparable" {
+    assert ranked_by(host_index(), "right-it-or-tea-carved-chain", "right-it") == .Incomparable
+}
+
+/// The entry takes ·It except before ·May, so ·It before ·May stays in; the other record keeps ·It only before anything else.
+test "a nested except gives back what its parent carve-out took" {
+    let index = host_index()
+    assert ranked_by(index, "right-it-then-may", "right-it-or-tea-carved-back") == .AOutranks
+    assert ranked_by(index, "right-it-or-tea-carved-back", "right-it-or-tea-carved-chain") == .Incomparable
+}
+
+/// The second slot's entry removes exactly ·Tea ·It ·May, so the two sets have nothing in common.
+test "an except entry inside a then hop subtracts at that hop" { assert ranked_by(host_index(), "right-tea-it-may", "right-tea-then-carved") == .Incomparable }
+
+/// A ligature's name expands to itself, never to the components it is spelled from.
+test "a ligature family name ranks as an ordinary family" {
+    let index = host_index()
+    assert axis_of(index, "left-liga", FAMILY) == ["qsPea_qsTea"]
+    assert ranked_by(index, "left-liga", "left-liga-and-parts") == .AOutranks
+    assert ranked_by(index, "left-liga-and-parts", "left-liga") == .BOutranks
+}
+
+test "is boundary expands to the four boundary kinds" { assert axis_of(host_index(), "right-boundary", RIGHT | IS) == ["edge", "namer-dot", "space", "zwnj"] }
+
+/// The deeper slot is a constraint of its own, so the longer chain is strictly narrower.
+test "a then chain keys one axis set per hop" {
+    let index = host_index()
+    assert axis_of(index, "right-chain", RIGHT | FAMILY) == ["qsTea"]
+    assert axis_of(index, "right-chain", (RIGHT + 8) | FAMILY) == ["qsMay"]
+    assert axis_of(index, "right-chain", (RIGHT + 16) | IS) == ["edge", "namer-dot", "space", "zwnj"]
+    assert axes_of(index, "right-chain").axes.len() == 3
+    assert ranked_by(index, "right-chain", "right-chain-shallow") == .AOutranks
+}
+
+test "a literal singleton outranks the class it belongs to" {
+    let index = host_index()
+    assert ranked_by(index, "left-tea", "left-class") == .AOutranks
+    assert ranked_by(index, "left-class", "left-tea") == .BOutranks
+}
+
+test "one more constrained axis outranks" {
+    let index = host_index()
+    assert ranked_by(index, "left-tea-joined", "left-tea") == .AOutranks
+    assert ranked_by(index, "unconstrained", "left-tea") == .BOutranks
+}
+
+test "identical conditions are equal whatever they demand" {
+    let index = host_index()
+    assert ranked_by(index, "left-tea", "left-tea-twin") == .Equal
+    assert ranked_by(index, "left-tea", "left-tea-by-two") == .Equal
+}
+
+test "non-nested axes and overlapping lists are incomparable" {
+    let index = host_index()
+    assert ranked_by(index, "left-tea", "right-it") == .Incomparable
+    assert ranked_by(index, "left-tea-may", "left-tea-it") == .Incomparable
+}
+
+test "an except narrowing is a strict subset" { assert ranked_by(host_index(), "left-class-carved", "left-class") == .AOutranks }
+
+test "a nested conflict resolves silently to the narrow record" { assert picked_of(host_index(), ["left-class", "left-tea-by-two"]) == "left-tea-by-two" }
+
+/// Both ask for `by: 1`, and the first record gathered stands for the two.
+test "an equal demand at a non-nested overlap is tolerated" { assert picked_of(host_index(), ["right-it", "self-entry-live"]) == "right-it" }
+
+test "the ok band defaults to the by it repeats" {
+    let index = host_index()
+    let plain = record_named(index, "left-tea")
+    let spelled = record_named(index, "left-tea-ok-band")
+    assert same_demand(index.record(plain), index.record(spelled))
+    assert band(index.record(plain)) == .Some((1, 1))
+    assert picked_of(index, ["left-tea", "left-tea-ok-band"]) == "left-tea"
+}
+
+test "conflicting demands at a non-nested overlap refuse to guess" {
+    assert picked_of(host_index(), ["self-entry-live", "right-it-by-two"]) == "E-INCOMPARABLE: 2 records co-match one window with non-nested conditions and conflicting demands: qsHost.yaml:policy.extend.self-entry-live; qsHost.yaml:policy.extend.right-it-by-two. Settle it by editing the records: narrow one record's when: so the conditions nest (the narrower record wins) or no longer overlap, make the records demand the same thing, or remove one."
+}
+
+test "a record with no provenance is described by its kind" {
+    assert picked_of(host_index(), ["no-provenance", "right-it-by-two"]).contains("demands: extend; qsHost.yaml:policy.extend.right-it-by-two.")
+}
+
+test "specificity ranks a contract and an extend by their conditions alone" { assert ranked_by(host_index(), "narrow-contract", "left-broad-four") == .AOutranks }
+
+test "a record keyed on a declined junction is narrower than its sibling" {
+    let index = host_index()
+    assert ranked_by(index, "keyed-none", "right-it") == .AOutranks
+    assert picked_of(index, ["right-it", "keyed-none"]) == "keyed-none"
+}
+
+test "one record is its own winner" {
+    let index = host_index()
+    assert picked_of(index, ["left-tea"]) == "left-tea"
+    assert picked_of(index, ["left-tea", "left-tea"]) == "left-tea"
+}
+
+test "comparing pre-expanded axes answers what outranks answers" {
+    let index = host_index()
+    let narrow = MatchSet { boxes: boxed(axes_of(index, "left-tea")) }
+    let broad = MatchSet { boxes: boxed(axes_of(index, "left-class")) }
+    assert compare_match_sets(narrow, broad) == .AOutranks
+    assert compare_match_sets(broad, narrow) == .BOutranks
+    assert compare_match_sets(narrow, narrow) == .Equal
+    let open = MatchSet { boxes: boxed(AxisBox { axes: [] }) }
+    assert compare_match_sets(open, open) == .Equal
+}
+
+/// Whether one record's axes lie within another's: each axis the other constrains, this one constrains to values on the other's list.
+priv fn axes_within(index: Index, a: str, b: str) -> bool {
+    let inner = axes_of(index, a)
+    for wide in axes_of(index, b).axes {
+        let held = false
+        for axis in inner.axes { if axis.key == wide.key { held = axis.values.listed.all({ name => wide.values.listed.contains(name) }) } }
+        if !held { return false }
+    }
+    true
+}
+
+/// Records that no chained or many-sided `except:` cuts are one box each, whose order can be read off axis by axis.
+test "the axis-by-axis comparison answers what the subtraction answers" {
+    let index = host_index()
+    let ids = [
+        "left-tea", "left-class", "left-tea-and-class", "left-tea-joined", "left-class-carved", "left-tea-may", "left-tea-it", "left-liga-and-parts", "right-it",
+        "keyed-none", "right-boundary", "right-chain", "right-chain-shallow", "self-entry-live", "unconstrained",
+    ]
+    for a in ids {
+        for b in ids {
+            let within = axes_within(index, a, b)
+            let around = axes_within(index, b, a)
+            let wanted: Rank = if within && around { .Equal } else if within { .AOutranks } else if around { .BOutranks } else { .Incomparable }
+            assert ranked_by(index, a, b) == wanted
+        }
+    }
+}
+
+/// One value of an axis lies within everything but another value of it, on the left as on the right, and apart from that other value.
+test "a condition on one axis is narrower than an except of another value there" {
+    let axes = [("stroke", "\"rising\"", "\"horizontal\"", true), ("is_token", "\"space\"", "\"zwnj\"", true), ("stance", "[\"half\"]", "[\"full\"]", false), ("joined_at", "\"baseline\"", "\"x-height\"", false)]
+    for axis in axes {
+        for right in [false, true] {
+            if right && !axis.3 { continue }
+            let one = condition_json([(axis.0.clone(), axis.1.clone())])
+            let other = condition_json([(axis.0.clone(), axis.2.clone())])
+            let extends: Vec<str> = []
+            for item in [("one", one.clone()), ("other", other.clone()), ("but-other", condition_json([("except_", list_of([other.clone()]))])), ("but-one", condition_json([("except_", list_of([one.clone()]))]))] {
+                extends.push(host_record(item.0, [if right { when_right(item.1) } else { when_left(item.1) }]))
+            }
+            let index = ligature_spec_of([rune_json("qsHost", [], [("policy", policy_json([("extend", list_of(extends))]))])])
+            assert ranked_by(index, "one", "but-other") == .AOutranks
+            assert ranked_by(index, "but-one", "other") == .BOutranks
+            assert ranked_by(index, "one", "other") == .Incomparable
+            assert ranked_by(index, "one", "but-one") == .Incomparable
+            assert ranked_by(index, "but-one", "but-other") == .Incomparable
+        }
+    }
+}
+
+/// ·Host's condition names letters on one side, by a list or by an `except:`, and leaves the other side open.
+test "a match set says which letters stand beside the record's own" {
+    let index = host_index()
+    let tea = known_sym(index, "qsTea")
+    let may = known_sym(index, "qsMay")
+    for item in [("left-tea", false, true, false), ("left-tea", true, true, true), ("right-it", true, false, false), ("right-it", false, true, true), ("left-class-carved", false, true, false), ("right-tea-then-carved", true, true, false), ("unconstrained", true, true, true)] {
+        let set = host_set(index, item.0)
+        assert set.admits_beside(item.1, tea) == item.2
+        assert set.admits_beside(item.1, may) == item.3
+    }
+}

@@ -1,0 +1,789 @@
+// Reads the layout tables of a compiled font for read-back into the lists of `otf_model.blood`, from bytes that are held to what a shaper reads. `otf_font.blood` reads the font file's directory, its cmap and its metrics.
+//
+// The reader refuses what a shaper would read otherwise than it does: a field or an array past the end of its table, a NULL offset where the compile writes a table, a glyph past the glyph order, a coverage or a ClassDef out of order, a count that is not its coverage's, and a glyph or a sequence of which a shaper takes the first of two. A table's fixed fields that do not fit give read-fonts' message, and anything after them that does not fit "runs past the end of its data".
+//
+// It also refuses a font that holds a table the font compile does not write, since a shaper may read one in place of another: an AAT `morx` or `mort` instead of GSUB and GPOS. The reader shares no code with the font compile, so read-back stays an independent check of what the compile wrote. It holds a table to what a shaper reads, not to what the build meant: a well-formed table that maps or moves a glyph otherwise than intended reads without complaint, and read-back's comparisons find it.
+namespace ams_build
+
+pub fn otf_unread(what: str, why: str) -> BuildError { build_failure("$what does not read: $why") }
+
+pub fn otf_out_of_bounds(what: str) -> BuildError { otf_unread(what, "An offset was out of bounds") }
+
+/// Refuses a table shorter than its fixed fields.
+@inline
+pub fn otf_fixed(span: ams_sweep.TableSpan, size: u64, what: str) fails { BuildError } { if span.start + size > span.end { fail otf_out_of_bounds(what) } }
+
+/// Refuses a table that a field or an array ending at `at` leaves.
+@inline
+pub fn otf_through(span: ams_sweep.TableSpan, at: u64, what: str) fails { BuildError } { if at > span.end { fail build_failure("$what runs past the end of its data") } }
+
+/// What lies from an offset on. A NULL offset and one past the data are refused.
+@inline
+pub fn otf_split(span: ams_sweep.TableSpan, offset: u64, what: str) -> ams_sweep.TableSpan fails { BuildError } {
+    if offset == 0 { fail build_failure("$what has a NULL offset where the font compile writes a table") }
+    if span.start + offset > span.end { fail build_failure("$what lies past the end of its table") }
+    ams_sweep.TableSpan { start: span.start + offset, end: span.end }
+}
+
+/// The table at an offset, whose fixed fields take `size` bytes.
+@inline
+pub fn otf_follow(span: ams_sweep.TableSpan, offset: u64, size: u64, what: str) -> ams_sweep.TableSpan fails { BuildError } {
+    let found = otf_split(span, offset, what)?
+    otf_fixed(found, size, what)?
+    found
+}
+
+priv fn otf_unknown(what: str, format: u64) -> BuildError {
+    let first = what.byte(0)
+    let vowel = first == 'a' || first == 'e' || first == 'i' || first == 'o' || first == 'u'
+    build_failure("${if vowel { "an" } else { "a" }} $what of format $format, which the specification does not define")
+}
+
+/// A subtable's format word, refused past `last`.
+priv fn otf_format(data: [u8], span: ams_sweep.TableSpan, last: u64, what: str) -> u64 fails { BuildError } {
+    otf_fixed(span, 2, what)?
+    let format = ams_sweep.be16(data, span.start)
+    if format == 0 || format > last { fail otf_unknown(what, format) }
+    format
+}
+
+/// The same for a type of which read-fonts itself refuses an unknown format. Its last formats may be the ones for fonts of more glyphs than 16 bits count, which read-fonts reads and the specification does not define: the caller refuses one once it has read as read-fonts reads it, so that one cut short is refused for that.
+priv fn otf_checked_format(data: [u8], span: ams_sweep.TableSpan, last: u64, what: str) -> u64 fails { BuildError } {
+    otf_fixed(span, 2, what)?
+    let format = ams_sweep.be16(data, span.start)
+    if format == 0 || format > last { fail otf_unread(what, ams_sweep.invalid_format(format).message) }
+    format
+}
+
+@inline
+priv fn otf_paired(count: u64, covered: u64, what: str) fails { BuildError } { if count != covered { fail build_failure("$what holds $count for its $covered covered glyphs") } }
+
+priv fn otf_glyph_past(glyph: u64, order: u64) -> BuildError { build_failure("a table names glyph $glyph, past the $order glyphs of the font") }
+
+/// Adds `count` glyph ids read from a place that is known to hold them.
+priv fn otf_push_glyphs(data: [u8], at: u64, count: u64, order: u64, mut out: Vec<u32>) -> OtfRun fails { BuildError } {
+    let from = list_place(out.len())
+    for item in 0..count {
+        let glyph = ams_sweep.be16(data, at + 2 * item)
+        if glyph >= order { fail otf_glyph_past(glyph, order) }
+        out.push(list_place(glyph))
+    }
+    OtfRun { from, to: list_place(out.len()) }
+}
+
+priv fn otf_push_classes(data: [u8], at: u64, count: u64, mut out: Vec<u32>) -> OtfRun {
+    let from = list_place(out.len())
+    for item in 0..count { out.push(ams_sweep.be16(data, at + 2 * item).to_u32()) }
+    OtfRun { from, to: list_place(out.len()) }
+}
+
+@inline
+priv fn otf_packed_run(run: OtfRun) -> u64 { (run.from.to_u64() << 32) | run.to.to_u64() }
+
+@inline
+priv fn otf_unpacked_run(word: u64) -> OtfRun { OtfRun { from: (word >> 32).to_u32(), to: (word & 0xFFFF_FFFF).to_u32() } }
+
+/// The glyphs of the coverage at an offset, in coverage order: those of format 1 in ascending glyph order, and the ranges of format 2 in the order of their coverage indices.
+pub fn otf_coverage(data: [u8], span: ams_sweep.TableSpan, offset: u64, order: u64, mut pool: OtfPool) -> OtfRun fails { BuildError } {
+    let what = "a coverage table"
+    let found = otf_split(span, offset, what)?
+    if pool.coverages.get(found.start) is .Some(word) { return otf_unpacked_run(word) }
+    let format = otf_format(data, found, 2, "coverage table")?
+    otf_fixed(found, 4, what)?
+    let count = ams_sweep.be16(data, found.start + 2)
+    let first = found.start + 4
+    let run = OTF_EMPTY
+    if format == 1 {
+        otf_through(found, first + 2 * count, what)?
+        run = otf_push_glyphs(data, first, count, order, mut pool.glyphs)?
+        let covered = run.of(pool.glyphs)
+        for at in 1..covered.len() { if covered[at - 1] >= covered[at] { fail build_failure("a coverage's glyphs are not in ascending glyph order") } }
+    } else {
+        otf_through(found, first + 6 * count, what)?
+        // A range is its coverage index, its first glyph and its last, which is also the order they are taken in.
+        let ranges: Vec<u64> = Vec.with_capacity(count)
+        let last: Option<u64> = .None
+        for item in 0..count {
+            let start = ams_sweep.be16(data, first + 6 * item)
+            let end = ams_sweep.be16(data, first + 6 * item + 2)
+            if end < start || end >= order { fail build_failure("a coverage range runs from glyph $start to $end, which ends before it starts or past the $order glyphs of the font") }
+            if last is .Some(before) { if before >= start { fail build_failure("a coverage's ranges overlap or are not in ascending glyph order") } }
+            last = .Some(end)
+            ranges.push((ams_sweep.be16(data, first + 6 * item + 4) << 32) | (start << 16) | end)
+        }
+        ranges.sort()
+        let from = pool.glyphs.len()
+        for range in ranges {
+            if range >> 32 != pool.glyphs.len() - from { fail build_failure("a coverage's ranges do not count their coverage indices once each from 0") }
+            for glyph in ((range >> 16) & 0xFFFF)..=(range & 0xFFFF) { pool.glyphs.push(list_place(glyph)) }
+        }
+        run = OtfRun { from: list_place(from), to: list_place(pool.glyphs.len()) }
+    }
+    pool.coverages.put(found.start, otf_packed_run(run))
+    run
+}
+
+priv fn otf_class_past(class: u64, order: u64) -> BuildError { build_failure("a ClassDef gives the class $class, past the font's $order glyphs") }
+
+/// The ClassDef at an offset.
+pub fn otf_class_def(data: [u8], span: ams_sweep.TableSpan, offset: u64, order: u64, mut pool: OtfPool) -> OtfRun fails { BuildError } {
+    let what = "a ClassDef"
+    let found = otf_split(span, offset, what)?
+    if pool.class_defs.get(found.start) is .Some(word) { return otf_unpacked_run(word) }
+    let format = otf_format(data, found, 2, "ClassDef")?
+    let from = list_place(pool.classed.len())
+    if format == 1 {
+        otf_fixed(found, 6, what)?
+        let start = ams_sweep.be16(data, found.start + 2)
+        let count = ams_sweep.be16(data, found.start + 4)
+        otf_through(found, found.start + 6 + 2 * count, what)?
+        if start + count > order { fail build_failure("a ClassDef classes glyphs past the font's $order") }
+        for item in 0..count {
+            let class = ams_sweep.be16(data, found.start + 6 + 2 * item)
+            if class > order { fail otf_class_past(class, order) }
+            if class != 0 { pool.classed.push(((start + item) << 16) | class) }
+        }
+    } else {
+        otf_fixed(found, 4, what)?
+        let count = ams_sweep.be16(data, found.start + 2)
+        otf_through(found, found.start + 4 + 6 * count, what)?
+        let last: Option<u64> = .None
+        for item in 0..count {
+            let place = found.start + 4 + 6 * item
+            let start = ams_sweep.be16(data, place)
+            let end = ams_sweep.be16(data, place + 2)
+            let class = ams_sweep.be16(data, place + 4)
+            let over = if last is .Some(before) { start <= before } else { false }
+            if end < start || end >= order || over { fail build_failure("a ClassDef range runs from glyph $start to $end, which ends before it starts, past the $order glyphs of the font or over the range before it") }
+            last = .Some(end)
+            if class > order { fail otf_class_past(class, order) }
+            if class != 0 { for glyph in start..=end { pool.classed.push((glyph << 16) | class) } }
+        }
+    }
+    let run = OtfRun { from, to: list_place(pool.classed.len()) }
+    pool.class_defs.put(found.start, otf_packed_run(run))
+    run
+}
+
+/// Adds the records of a rule, read from a place that is known to hold them.
+priv fn OtfLayout.push_records(mut t: OtfLayout, data: [u8], at: u64, count: u64) -> OtfRun {
+    let from = list_place(t.records.len())
+    for item in 0..count { t.records.push(OtfRecord { sequence: ams_sweep.be16(data, at + 4 * item).to_u16(), lookup: ams_sweep.be16(data, at + 4 * item + 2).to_u16() }) }
+    OtfRun { from, to: list_place(t.records.len()) }
+}
+
+/// A subtable that covers glyphs and holds nothing yet.
+priv fn otf_subtable(kind: OtfKind, format: u64, covered: OtfRun) -> OtfSubtable {
+    OtfSubtable { kind, format: format.to_u16(), value_format: 0, covered, items: OTF_EMPTY, backtrack: OTF_EMPTY, input: OTF_EMPTY, lookahead: OTF_EMPTY, bases: OTF_EMPTY, base_anchors: OTF_EMPTY, classes: 0 }
+}
+
+/// Adds a coverage for each of `count` offsets.
+priv fn OtfLayout.push_coverages(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, at: u64, count: u64, order: u64) -> OtfRun fails { BuildError } {
+    let from = list_place(t.runs.len())
+    for item in 0..count {
+        let covered = otf_coverage(data, span, ams_sweep.be16(data, at + 2 * item), order, mut t.pool)?
+        t.runs.push(covered)
+    }
+    OtfRun { from, to: list_place(t.runs.len()) }
+}
+
+/// The format-3 subtable of one rule.
+priv fn OtfLayout.one_rule(mut t: OtfLayout, kind: OtfKind, rule: OtfRule) -> OtfSubtable {
+    let out = otf_subtable(kind, 3, OTF_EMPTY)
+    t.rules.push(rule)
+    out.items = OtfRun { from: list_place(t.rules.len()) - 1, to: list_place(t.rules.len()) }
+    out
+}
+
+/// A contextual subtable, held as the chained-context one of no backtrack and no lookahead.
+priv fn OtfLayout.read_context(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, order: u64, kind: OtfKind) -> OtfSubtable fails { BuildError } {
+    let what = "a contextual subtable"
+    let format = otf_format(data, span, 3, "contextual subtable")?
+    let start = span.start
+    if format == 3 {
+        otf_fixed(span, 6, what)?
+        let glyphs = ams_sweep.be16(data, start + 2)
+        let records = ams_sweep.be16(data, start + 4)
+        otf_through(span, start + 6 + 2 * glyphs + 4 * records, what)?
+        if glyphs == 0 { fail build_failure("a contextual rule has no input glyph") }
+        let input = t.push_coverages(data, span, start + 6, glyphs, order)?
+        let applied = t.push_records(data, start + 6 + 2 * glyphs, records)
+        return t.one_rule(kind, OtfRule { backtrack: OTF_EMPTY, input, lookahead: OTF_EMPTY, records: applied })
+    }
+    let count_at = if format == 1 { start + 4 } else { start + 6 }
+    otf_fixed(span, count_at + 2 - start, what)?
+    let count = ams_sweep.be16(data, count_at)
+    otf_through(span, count_at + 2 + 2 * count, what)?
+    let covered = otf_coverage(data, span, ams_sweep.be16(data, start + 2), order, mut t.pool)?
+    let out = otf_subtable(kind, format, covered)
+    if format == 1 { otf_paired(count, covered.len(), "a format-1 contextual subtable's rule sets")? } else { out.input = otf_class_def(data, span, ams_sweep.be16(data, start + 4), order, mut t.pool)? }
+    let set_name = if format == 1 { "a contextual rule set" } else { "a contextual class rule set" }
+    let rule_name = if format == 1 { "a contextual rule" } else { "a contextual class rule" }
+    let from = list_place(t.runs.len())
+    for item in 0..count {
+        let offset = ams_sweep.be16(data, count_at + 2 + 2 * item)
+        if offset == 0 {
+            t.runs.push(OTF_ABSENT)
+            continue
+        }
+        let set = otf_follow(span, offset, 2, set_name)?
+        let rules = ams_sweep.be16(data, set.start)
+        otf_through(set, set.start + 2 + 2 * rules, set_name)?
+        let first = list_place(t.rules.len())
+        for at in 0..rules {
+            let rule = otf_follow(set, ams_sweep.be16(data, set.start + 2 + 2 * at), 4, rule_name)?
+            let glyphs = ams_sweep.be16(data, rule.start)
+            let after = if glyphs == 0 { 0 } else { glyphs - 1 }
+            let records = ams_sweep.be16(data, rule.start + 2)
+            otf_through(rule, rule.start + 4 + 2 * after + 4 * records, rule_name)?
+            if glyphs == 0 { fail build_failure("a contextual rule has no input glyph") }
+            let input = if format == 1 { otf_push_glyphs(data, rule.start + 4, after, order, mut t.pool.glyphs)? } else { otf_push_classes(data, rule.start + 4, after, mut t.pool.glyphs) }
+            let applied = t.push_records(data, rule.start + 4 + 2 * after, records)
+            t.rules.push(OtfRule { backtrack: OTF_EMPTY, input, lookahead: OTF_EMPTY, records: applied })
+        }
+        t.runs.push(OtfRun { from: first, to: list_place(t.rules.len()) })
+    }
+    out.items = OtfRun { from, to: list_place(t.runs.len()) }
+    out
+}
+
+/// Where the three sequences and the records of a chained-context rule lie, each as its count and its first byte.
+@derive(Copy)
+priv struct OtfChainParts {
+    backtrack: u64,
+    backtrack_at: u64,
+    /// The input count as written, which counts the first glyph.
+    input: u64,
+    input_at: u64,
+    lookahead: u64,
+    lookahead_at: u64,
+    records: u64,
+    records_at: u64,
+}
+
+/// Walks the counts of a chained-context rule from `at` on. `skipped` is how many of the input its list leaves out.
+priv fn otf_chain_parts(data: [u8], span: ams_sweep.TableSpan, at: u64, skipped: u64, what: str) -> OtfChainParts fails { BuildError } {
+    otf_through(span, at + 2, what)?
+    let backtrack = ams_sweep.be16(data, at)
+    let backtrack_at = at + 2
+    let input_count_at = backtrack_at + 2 * backtrack
+    otf_through(span, input_count_at + 2, what)?
+    let input = ams_sweep.be16(data, input_count_at)
+    let input_at = input_count_at + 2
+    let listed = if input < skipped { 0 } else { input - skipped }
+    let lookahead_count_at = input_at + 2 * listed
+    otf_through(span, lookahead_count_at + 2, what)?
+    let lookahead = ams_sweep.be16(data, lookahead_count_at)
+    let lookahead_at = lookahead_count_at + 2
+    let record_count_at = lookahead_at + 2 * lookahead
+    otf_through(span, record_count_at + 2, what)?
+    let records = ams_sweep.be16(data, record_count_at)
+    otf_through(span, record_count_at + 2 + 4 * records, what)?
+    OtfChainParts { backtrack, backtrack_at, input, input_at, lookahead, lookahead_at, records, records_at: record_count_at + 2 }
+}
+
+priv const OTF_NO_CHAIN_INPUT: str = "a chained-context rule has no input glyph"
+
+priv fn OtfLayout.read_chain(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, order: u64, kind: OtfKind) -> OtfSubtable fails { BuildError } {
+    let what = "a chained-context subtable"
+    let format = otf_checked_format(data, span, 5, what)?
+    let start = span.start
+    if format > 3 {
+        otf_fixed(span, if format == 4 { 9 } else { 20 }, what)?
+        let after = if format == 4 { 9 + 3 * ams_sweep.be24(data, start + 6) } else { 20 + 3 * ams_sweep.be16(data, start + 18) }
+        otf_through(span, start + after, what)?
+        fail otf_unknown("chained-context subtable", format)
+    }
+    if format == 3 {
+        otf_fixed(span, 10, what)?
+        let parts = otf_chain_parts(data, span, start + 2, 0, what)?
+        if parts.input == 0 { fail build_failure(OTF_NO_CHAIN_INPUT) }
+        let backtrack = t.push_coverages(data, span, parts.backtrack_at, parts.backtrack, order)?
+        let input = t.push_coverages(data, span, parts.input_at, parts.input, order)?
+        let lookahead = t.push_coverages(data, span, parts.lookahead_at, parts.lookahead, order)?
+        let applied = t.push_records(data, parts.records_at, parts.records)
+        return t.one_rule(kind, OtfRule { backtrack, input, lookahead, records: applied })
+    }
+    let count_at = if format == 1 { start + 4 } else { start + 10 }
+    otf_fixed(span, count_at + 2 - start, what)?
+    let count = ams_sweep.be16(data, count_at)
+    otf_through(span, count_at + 2 + 2 * count, what)?
+    let covered = otf_coverage(data, span, ams_sweep.be16(data, start + 2), order, mut t.pool)?
+    let out = otf_subtable(kind, format, covered)
+    if format == 1 {
+        otf_paired(count, covered.len(), "a format-1 chained-context subtable's rule sets")?
+    } else {
+        out.backtrack = otf_class_def(data, span, ams_sweep.be16(data, start + 4), order, mut t.pool)?
+        out.input = otf_class_def(data, span, ams_sweep.be16(data, start + 6), order, mut t.pool)?
+        out.lookahead = otf_class_def(data, span, ams_sweep.be16(data, start + 8), order, mut t.pool)?
+    }
+    let set_name = if format == 1 { "a chained-context rule set" } else { "a chained-context class rule set" }
+    let rule_name = if format == 1 { "a chained-context rule" } else { "a chained-context class rule" }
+    let from = list_place(t.runs.len())
+    for item in 0..count {
+        let offset = ams_sweep.be16(data, count_at + 2 + 2 * item)
+        if offset == 0 {
+            t.runs.push(OTF_ABSENT)
+            continue
+        }
+        let set = otf_follow(span, offset, 2, set_name)?
+        let rules = ams_sweep.be16(data, set.start)
+        otf_through(set, set.start + 2 + 2 * rules, set_name)?
+        let first = list_place(t.rules.len())
+        for at in 0..rules {
+            let rule = otf_follow(set, ams_sweep.be16(data, set.start + 2 + 2 * at), 8, rule_name)?
+            let parts = otf_chain_parts(data, rule, rule.start, 1, rule_name)?
+            if parts.input == 0 { fail build_failure(OTF_NO_CHAIN_INPUT) }
+            let backtrack = OTF_EMPTY
+            let input = OTF_EMPTY
+            let lookahead = OTF_EMPTY
+            if format == 1 {
+                backtrack = otf_push_glyphs(data, parts.backtrack_at, parts.backtrack, order, mut t.pool.glyphs)?
+                input = otf_push_glyphs(data, parts.input_at, parts.input - 1, order, mut t.pool.glyphs)?
+                lookahead = otf_push_glyphs(data, parts.lookahead_at, parts.lookahead, order, mut t.pool.glyphs)?
+            } else {
+                backtrack = otf_push_classes(data, parts.backtrack_at, parts.backtrack, mut t.pool.glyphs)
+                input = otf_push_classes(data, parts.input_at, parts.input - 1, mut t.pool.glyphs)
+                lookahead = otf_push_classes(data, parts.lookahead_at, parts.lookahead, mut t.pool.glyphs)
+            }
+            let applied = t.push_records(data, parts.records_at, parts.records)
+            t.rules.push(OtfRule { backtrack, input, lookahead, records: applied })
+        }
+        t.runs.push(OtfRun { from: first, to: list_place(t.rules.len()) })
+    }
+    out.items = OtfRun { from, to: list_place(t.runs.len()) }
+    out
+}
+
+/// How a list of ligatures, in the order a shaper tries them, holds one it never forms.
+@derive(Copy, Eq)
+priv enum OtfShadow {
+    Nothing,
+    /// A component sequence is given twice.
+    Twice,
+    /// A ligature comes after one whose components are a prefix of its own.
+    Prefix,
+}
+
+pub fn otf_starts_with(whole: [u32], part: [u32]) -> bool {
+    if part.len() > whole.len() { return false }
+    for at in 0..part.len() { if whole[at] != part[at] { return false } }
+    true
+}
+
+/// Compares two glyph lists as their sorted order takes them.
+pub fn otf_compare(a: [u32], b: [u32]) -> std.Ordering {
+    for at in 0..std.num.min(a.len(), b.len()) { if a[at] != b[at] { return a[at].cmp(b[at]) } }
+    a.len().cmp(b.len())
+}
+
+/// The components of a ligature by its place in the list of them.
+@inline
+priv fn OtfLayout.components(t: OtfLayout, ligature: u32) -> [u32] from { t } { t.ligatures[ligature.to_u64()].components.of(t.pool.glyphs) }
+
+/// Finds a ligature that others shadow. In sorted order equal sequences lie side by side and the prefixes of a sequence come before it, each a prefix of the next, so a stack of them holds every one.
+priv fn OtfLayout.shadow(t: OtfLayout, ligatures: [u32]) -> OtfShadow {
+    if ligatures.len() < 2 { return .Nothing }
+    let order: Vec<u64> = Vec.with_capacity(ligatures.len())
+    for at in 0..ligatures.len() { order.push(at) }
+    order.sort_by() { a, b => otf_compare(t.components(ligatures[a]), t.components(ligatures[b])) }
+    for at in 1..order.len() { if otf_compare(t.components(ligatures[order[at - 1]]), t.components(ligatures[order[at]])) == .Equal { return .Twice } }
+    // Each entry is a sequence's place, and the earliest place among it and those under it.
+    let prefixes: Vec<(u64, u64)> = []
+    for at in order {
+        while prefixes.len() > 0 && !otf_starts_with(t.components(ligatures[at]), t.components(ligatures[prefixes[prefixes.len() - 1].0])) { prefixes.truncate(prefixes.len() - 1) }
+        let earliest = if prefixes.is_empty() { std.u64.MAX } else { prefixes[prefixes.len() - 1].1 }
+        if earliest < at { return .Prefix }
+        prefixes.push((at, std.num.min(earliest, at)))
+    }
+    .Nothing
+}
+
+/// The coverage of a subtable that is a format word, a coverage and a counted list of offsets, one for each covered glyph.
+priv fn OtfLayout.read_covered(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, order: u64, what: str, items: str) -> OtfRun fails { BuildError } {
+    otf_fixed(span, 6, what)?
+    let count = ams_sweep.be16(data, span.start + 4)
+    otf_through(span, span.start + 6 + 2 * count, what)?
+    let covered = otf_coverage(data, span, ams_sweep.be16(data, span.start + 2), order, mut t.pool)?
+    otf_paired(count, covered.len(), items)?
+    covered
+}
+
+priv fn OtfLayout.read_ligatures(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, glyphs: OtfGlyphs) -> OtfSubtable fails { BuildError } {
+    let _ = otf_format(data, span, 1, "ligature substitution")?
+    let order = glyphs.order
+    let covered = t.read_covered(data, span, order, "a ligature substitution", "a ligature substitution's sets")?
+    let out = otf_subtable(.LigatureSubst, 0, covered)
+    let from = list_place(t.runs.len())
+    let listed: Vec<u32> = []
+    for item in 0..covered.len() {
+        let set = otf_follow(span, ams_sweep.be16(data, span.start + 6 + 2 * item), 2, "a ligature set")?
+        let count = ams_sweep.be16(data, set.start)
+        otf_through(set, set.start + 2 + 2 * count, "a ligature set")?
+        let first = list_place(t.ligatures.len())
+        listed.clear()
+        for at in 0..count {
+            let ligature = otf_follow(set, ams_sweep.be16(data, set.start + 2 + 2 * at), 4, "a ligature")?
+            let components = ams_sweep.be16(data, ligature.start + 2)
+            let after = if components == 0 { 0 } else { components - 1 }
+            otf_through(ligature, ligature.start + 4 + 2 * after, "a ligature")?
+            if components == 0 { fail build_failure("a ligature has no component") }
+            let glyph = ams_sweep.be16(data, ligature.start)
+            if glyph >= order { fail otf_glyph_past(glyph, order) }
+            let run = otf_push_glyphs(data, ligature.start + 4, after, order, mut t.pool.glyphs)?
+            listed.push(list_place(t.ligatures.len()))
+            t.ligatures.push(OtfLigature { glyph: list_place(glyph), components: run })
+        }
+        let shadow = t.shadow(listed)
+        if shadow != .Nothing {
+            let name = glyphs.name(t.pool.glyphs[covered.from.to_u64() + item])
+            fail build_failure(if shadow == .Twice { "the ligature set of $name holds one component sequence twice" } else { "the ligature set of $name lists a ligature after one whose components are a prefix of its own, which a shaper, forming the first ligature of the set that matches, never forms" })
+        }
+        t.runs.push(OtfRun { from: first, to: list_place(t.ligatures.len()) })
+    }
+    out.items = OtfRun { from, to: list_place(t.runs.len()) }
+    out
+}
+
+priv fn OtfLayout.read_single(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, order: u64) -> OtfSubtable fails { BuildError } {
+    let what = "a single substitution"
+    let format = otf_checked_format(data, span, 4, what)?
+    let start = span.start
+    if format > 2 {
+        otf_fixed(span, 9, what)?
+        if format == 4 { otf_through(span, start + 9 + 3 * ams_sweep.be24(data, start + 6), what)? }
+        fail otf_unknown("single substitution", format)
+    }
+    otf_fixed(span, 6, what)?
+    // Format 1 gives what is added to each glyph, and format 2 how many substitutes follow.
+    let last = ams_sweep.be16(data, start + 4)
+    if format == 2 { otf_through(span, start + 6 + 2 * last, what)? }
+    let covered = otf_coverage(data, span, ams_sweep.be16(data, start + 2), order, mut t.pool)?
+    let out = otf_subtable(.SingleSubst, format, covered)
+    if format == 2 {
+        out.items = otf_push_glyphs(data, start + 6, last, order, mut t.pool.glyphs)?
+        otf_paired(last, covered.len(), "a format-2 single substitution's substitutes")?
+        return out
+    }
+    let from = list_place(t.pool.glyphs.len())
+    for at in covered.from..covered.to {
+        let target = (t.pool.glyphs[at.to_u64()].to_u64() + last) & 0xFFFF
+        if target >= order { fail otf_glyph_past(target, order) }
+        t.pool.glyphs.push(target.to_u32())
+    }
+    out.items = OtfRun { from, to: list_place(t.pool.glyphs.len()) }
+    out
+}
+
+/// A multiple or an alternate substitution.
+priv fn OtfLayout.read_sequences(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, order: u64, kind: OtfKind) -> OtfSubtable fails { BuildError } {
+    let multiple = kind == .MultipleSubst
+    let _ = otf_format(data, span, 1, if multiple { "multiple substitution" } else { "alternate substitution" })?
+    let covered = t.read_covered(data, span, order, if multiple { "a multiple substitution" } else { "an alternate substitution" }, if multiple { "a multiple substitution's sequences" } else { "an alternate substitution's sets" })?
+    let what = if multiple { "a sequence" } else { "an alternate set" }
+    let out = otf_subtable(kind, 0, covered)
+    let from = list_place(t.runs.len())
+    for item in 0..covered.len() {
+        let set = otf_follow(span, ams_sweep.be16(data, span.start + 6 + 2 * item), 2, what)?
+        let count = ams_sweep.be16(data, set.start)
+        otf_through(set, set.start + 2 + 2 * count, what)?
+        let run = otf_push_glyphs(data, set.start + 2, count, order, mut t.pool.glyphs)?
+        t.runs.push(run)
+    }
+    out.items = OtfRun { from, to: list_place(t.runs.len()) }
+    out
+}
+
+/// Which layout table is read.
+@derive(Copy, Eq)
+pub enum OtfTable {
+    Gsub,
+    Gpos,
+}
+
+pub fn OtfTable.name(t: OtfTable) -> str { if t == .Gsub { "GSUB" } else { "GPOS" } }
+
+/// Reads one subtable of a lookup type that is not the extension's.
+pub fn OtfLayout.read_subtable(mut t: OtfLayout, table: OtfTable, kind: u64, data: [u8], span: ams_sweep.TableSpan, glyphs: OtfGlyphs) -> OtfSubtable fails { BuildError } {
+    let order = glyphs.order
+    if table == .Gpos {
+        if kind == 7 { return t.read_context(data, span, order, .ContextPos)? }
+        if kind == 8 { return t.read_chain(data, span, order, .ChainPos)? }
+        return t.read_position(kind, data, span, order)?
+    }
+    match kind {
+        1 => t.read_single(data, span, order)?,
+        2 => t.read_sequences(data, span, order, .MultipleSubst)?,
+        3 => t.read_sequences(data, span, order, .AlternateSubst)?,
+        4 => t.read_ligatures(data, span, glyphs)?,
+        5 => t.read_context(data, span, order, .ContextSubst)?,
+        6 => t.read_chain(data, span, order, .ChainSubst)?,
+        _ => fail build_failure("a GSUB lookup of type $kind (reverse chaining), which read-back does not read"),
+    }
+}
+
+/// How many bytes the params of a feature of a tag begin with: only `size`, `ss01` to `ss20` and `cv01` to `cv99` hold any.
+priv fn otf_params_size(tag: u64) -> Option<u64> {
+    if tag == 0x73697A65 { return .Some(10) }
+    let tens = (tag >> 8) & 0xFF
+    let ones = tag & 0xFF
+    if tens < 0x30 || tens > 0x39 || ones < 0x30 || ones > 0x39 { return .None }
+    let number = (tens - 0x30) * 10 + ones - 0x30
+    if tag >> 16 == 0x7373 && number >= 1 && number <= 20 { return .Some(4) }
+    if tag >> 16 == 0x6376 && number >= 1 { return .Some(14) }
+    .None
+}
+
+priv fn otf_feature_params(data: [u8], feature: ams_sweep.TableSpan, tag: u64) fails { BuildError } {
+    let offset = ams_sweep.be16(data, feature.start)
+    if offset == 0 { return }
+    let .Some(size) = otf_params_size(tag) else { fail build_failure("its ${ams_sweep.tag_text(tag)} feature holds params, which no feature of that tag holds") }
+    let what = "a feature's params"
+    let params = otf_follow(feature, offset, size, what)?
+    if size == 14 { otf_through(params, params.start + 14 + 3 * ams_sweep.be16(data, params.start + 12), what)? }
+}
+
+/// The `required` of a language system that requires no feature.
+pub const OTF_NO_FEATURE: u16 = 0xFFFF
+
+/// A language system by its script and its own name, with the features it registers.
+priv struct OtfSystem {
+    script: str,
+    label: str,
+    required: u16,
+    features: OtfRun,
+}
+
+priv fn OtfLayout.push_indices(mut t: OtfLayout, data: [u8], at: u64, count: u64) -> OtfRun {
+    let from = list_place(t.indices.len())
+    for item in 0..count { t.indices.push(ams_sweep.be16(data, at + 2 * item).to_u16()) }
+    OtfRun { from, to: list_place(t.indices.len()) }
+}
+
+priv fn OtfLayout.read_system(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, offset: u64, script: str, label: str, what: str) -> OtfSystem fails { BuildError } {
+    let found = otf_follow(span, offset, 6, what)?
+    let count = ams_sweep.be16(data, found.start + 4)
+    otf_through(found, found.start + 6 + 2 * count, what)?
+    let features = t.push_indices(data, found.start + 6, count)
+    OtfSystem { script: script.clone(), label: label.clone(), required: ams_sweep.be16(data, found.start + 2).to_u16(), features }
+}
+
+/// Reads the script list, and answers every language system of it.
+priv fn OtfLayout.read_scripts(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, name: str) -> Vec<OtfSystem> fails { BuildError } {
+    let what = "the $name script list"
+    let list = otf_follow(span, ams_sweep.be16(data, span.start + 4), 2, what)?
+    let count = ams_sweep.be16(data, list.start)
+    otf_through(list, list.start + 2 + 6 * count, what)?
+    for item in 1..count { if ams_sweep.be32(data, list.start + 6 * item - 4) >= ams_sweep.be32(data, list.start + 6 * item + 2) { fail build_failure("its $name script list's tags are not in ascending order") } }
+    let systems: Vec<OtfSystem> = []
+    for item in 0..count {
+        let record = list.start + 2 + 6 * item
+        let script = otf_follow(list, ams_sweep.be16(data, record + 4), 4, "a script")?
+        let languages = ams_sweep.be16(data, script.start + 2)
+        otf_through(script, script.start + 4 + 6 * languages, "a script")?
+        let tag = ams_sweep.tag_text(ams_sweep.be32(data, record))
+        let default = ams_sweep.be16(data, script.start)
+        let required = OTF_NO_FEATURE
+        let features = OTF_EMPTY
+        if default != 0 {
+            let system = t.read_system(data, script, default, tag, "default", "a default language system")?
+            required = system.required
+            features = system.features
+            systems.push(system)
+        }
+        for language in 0..languages {
+            let place = script.start + 4 + 6 * language
+            let label = ams_kernel.debug_str(ams_sweep.tag_text(ams_sweep.be32(data, place)))
+            let system = t.read_system(data, script, ams_sweep.be16(data, place + 4), tag, label, "a language system")?
+            systems.push(system)
+        }
+        t.scripts.push(OtfScript { tag, has_default: default != 0, required, features, language_systems: languages })
+    }
+    systems
+}
+
+priv fn OtfLayout.read_features(mut t: OtfLayout, data: [u8], span: ams_sweep.TableSpan, name: str) fails { BuildError } {
+    let what = "the $name feature list"
+    let list = otf_follow(span, ams_sweep.be16(data, span.start + 6), 2, what)?
+    let count = ams_sweep.be16(data, list.start)
+    otf_through(list, list.start + 2 + 6 * count, what)?
+    for item in 0..count {
+        let record = list.start + 2 + 6 * item
+        let tag = ams_sweep.be32(data, record)
+        let feature = otf_follow(list, ams_sweep.be16(data, record + 4), 4, "a feature")?
+        let held = ams_sweep.be16(data, feature.start + 2)
+        otf_through(feature, feature.start + 4 + 2 * held, "a feature")?
+        otf_feature_params(data, feature, tag)?
+        let lookups = t.push_indices(data, feature.start + 4, held)
+        t.features.push(OtfFeature { tag: ams_sweep.tag_text(tag), lookups })
+    }
+}
+
+/// Refuses a language system that registers two features of one tag, of which a shaper applies the first.
+priv fn OtfLayout.check_systems(t: OtfLayout, systems: [OtfSystem], name: str) fails { BuildError } {
+    for system in systems {
+        let seen: Set<str> = Set.new()
+        let registered: Vec<u16> = system.features.of(t.indices).to_vec()
+        if system.required != OTF_NO_FEATURE { registered.push(system.required) }
+        for index in registered {
+            if index.to_u64() >= t.features.len() { continue }
+            let tag = t.features[index.to_u64()].tag.clone()
+            if !seen.insert(tag.clone()) { fail build_failure("its $name script ${system.script}'s ${system.label} language system registers two $tag features, of which a shaper applies only the first") }
+        }
+    }
+}
+
+/// Refuses a single substitution of which two subtables cover one glyph.
+priv fn OtfLayout.check_covered_once(t: OtfLayout, subtables: OtfRun, glyphs: OtfGlyphs, lookup: str) fails { BuildError } {
+    let listed = subtables.of(t.subtables)
+    if listed.len() < 2 { return }
+    let first: Map<u32, u64> = Map.new()
+    for position in 0..listed.len() {
+        if listed[position].kind != .SingleSubst { return }
+        for glyph in t.glyphs_of(listed[position].covered) {
+            if first.get_cloned(glyph) is .Some(earlier) { fail build_failure("$lookup: subtables $earlier and $position both cover ${glyphs.name(glyph)}, where a shaper applies only the first") }
+            first.insert(glyph, position)
+        }
+    }
+}
+
+/// Refuses a ligature substitution whose ligatures of one first glyph, joined across its subtables, hold one a shaper never forms. A shaper falls through from a subtable none of whose ligatures matches to the next.
+priv fn OtfLayout.check_joined_ligatures(t: OtfLayout, subtables: OtfRun, glyphs: OtfGlyphs, lookup: str) fails { BuildError } {
+    let listed = subtables.of(t.subtables)
+    if listed.len() < 2 { return }
+    for subtable in listed { if subtable.kind != .LigatureSubst { return } }
+    // Every ligature behind the place its first glyph is first met at. Ligatures are numbered in the order they are read in, so sorting keeps each glyph's in the order a shaper tries them.
+    let places: Map<u32, u64> = Map.new()
+    let firsts: Vec<u32> = []
+    let joined: Vec<u64> = []
+    for subtable in listed {
+        let covered = t.glyphs_of(subtable.covered)
+        let sets = subtable.items.of(t.runs)
+        for at in 0..covered.len() {
+            let place = firsts.len()
+            if places.get_cloned(covered[at]) is .Some(held) {
+                place = held
+            } else {
+                places.insert(covered[at], place)
+                firsts.push(covered[at])
+            }
+            for ligature in sets[at].from..sets[at].to { joined.push((place << 32) | ligature.to_u64()) }
+        }
+    }
+    joined.sort()
+    let at: u64 = 0
+    let group: Vec<u32> = []
+    while at < joined.len() {
+        let place = joined[at] >> 32
+        group.clear()
+        while at < joined.len() && joined[at] >> 32 == place {
+            group.push((joined[at] & 0xFFFF_FFFF).to_u32())
+            at += 1
+        }
+        let shadow = t.shadow(group)
+        if shadow == .Nothing { continue }
+        let how = if shadow == .Twice { "hold one component sequence twice, of which a shaper forms the first" } else { "list a ligature after one whose components are a prefix of its own, which a shaper never forms" }
+        fail build_failure("$lookup: the ligatures of ${glyphs.name(firsts[place])}, joined across its subtables in the order a shaper tries them, $how")
+    }
+}
+
+priv fn otf_last_kind(table: OtfTable) -> u64 { if table == .Gsub { 8 } else { 9 } }
+
+priv fn otf_undefined(table: OtfTable, kind: u64) -> str { "a ${table.name()} lookup type $kind, which the specification does not define" }
+
+/// Reads the subtable an offset of a lookup names, unwrapping an extension's. `inner` is the type the lookup's extensions wrap, 0 before one has been read.
+priv fn OtfLayout.read_offset(mut t: OtfLayout, table: OtfTable, kind: u64, mut inner: u64, data: [u8], lookup: ams_sweep.TableSpan, offset: u64, glyphs: OtfGlyphs) -> OtfSubtable fails { BuildError } {
+    let raw = otf_split(lookup, offset, "it")?
+    let extension: u64 = if table == .Gsub { 7 } else { 9 }
+    if kind != extension { return t.read_subtable(table, kind, data, raw, glyphs)? }
+    let _ = otf_format(data, raw, 1, "extension subtable")?
+    otf_fixed(raw, 4, "an extension")?
+    let wrapped = ams_sweep.be16(data, raw.start + 2)
+    if wrapped == extension { fail build_failure("an extension that wraps another extension") }
+    if wrapped == 0 || wrapped > otf_last_kind(table) { fail build_failure(otf_undefined(table, wrapped)) }
+    if inner != 0 && inner != wrapped { fail build_failure("an extension lookup whose subtables are of two types") }
+    inner = wrapped
+    otf_fixed(raw, 8, "an extension")?
+    let span = otf_split(raw, ams_sweep.be32(data, raw.start + 4), "its extension")?
+    t.read_subtable(table, wrapped, data, span, glyphs)?
+}
+
+/// Reads a GSUB or GPOS table whole. `span` is the table in the font's bytes.
+pub fn otf_layout(table: OtfTable, data: [u8], span: ams_sweep.TableSpan, glyphs: OtfGlyphs) -> OtfLayout fails { BuildError } {
+    let name = table.name()
+    let t = OtfLayout.new()
+    otf_fixed(span, 4, name)?
+    let major = ams_sweep.be16(data, span.start)
+    let minor = ams_sweep.be16(data, span.start + 2)
+    if major != 1 || minor > 1 { fail build_failure("its $name table is of version $major.$minor, where the font compile writes 1.0") }
+    if minor == 1 {
+        otf_fixed(span, 14, name)?
+        if ams_sweep.be32(data, span.start + 10) != 0 { fail build_failure("its $name table holds FeatureVariations, which the font compile does not write") }
+    }
+    otf_fixed(span, 6, name)?
+    let systems = t.read_scripts(data, span, name)?
+    otf_fixed(span, 8, name)?
+    t.read_features(data, span, name)?
+    t.check_systems(systems, name)?
+    otf_fixed(span, 10, name)?
+    let what = "the $name lookup list"
+    let list = otf_follow(span, ams_sweep.be16(data, span.start + 8), 2, what)?
+    let count = ams_sweep.be16(data, list.start)
+    otf_through(list, list.start + 2 + 2 * count, what)?
+    for index in 0..count {
+        let label = "$name lookup $index"
+        let lookup = otf_follow(list, ams_sweep.be16(data, list.start + 2 + 2 * index), 6, label)?
+        let kind = ams_sweep.be16(data, lookup.start)
+        let flag = ams_sweep.be16(data, lookup.start + 2)
+        let held = ams_sweep.be16(data, lookup.start + 4)
+        let after = lookup.start + 6 + 2 * held
+        otf_through(lookup, after, label)?
+        if kind == 0 || kind > otf_last_kind(table) { fail build_failure("$label: ${otf_undefined(table, kind)}") }
+        let from = list_place(t.subtables.len())
+        let inner: u64 = 0
+        for position in 0..held {
+            let read = t.read_offset(table, kind, mut inner, data, lookup, ams_sweep.be16(data, lookup.start + 6 + 2 * position), glyphs) catch { BuildError { message } => fail build_failure("$label subtable $position: $message") }
+            t.subtables.push(read)
+        }
+        let subtables = OtfRun { from, to: list_place(t.subtables.len()) }
+        t.check_covered_once(subtables, glyphs, label)?
+        t.check_joined_ligatures(subtables, glyphs, label)?
+        let filtering: Option<u16> = if (flag & 0x10) != 0 && after + 2 <= lookup.end { .Some(ams_sweep.be16(data, after).to_u16()) } else { .None }
+        t.lookups.push(OtfLookup { kind: kind.to_u16(), flag: flag.to_u16(), mark_filtering_set: filtering, subtables })
+    }
+    t
+}
+
+/// Reads GDEF, of which the compile writes no attachment points and no ligature carets.
+pub fn otf_gdef(data: [u8], span: ams_sweep.TableSpan, order: u64) -> OtfGdef fails { BuildError } {
+    let short = "its GDEF"
+    let start = span.start
+    otf_through(span, start + 4, short)?
+    let major = ams_sweep.be16(data, start)
+    let minor = ams_sweep.be16(data, start + 2)
+    if major != 1 || (minor != 0 && minor != 2) { fail build_failure("its GDEF is of version $major.$minor, where the font compile writes 1.0, or 1.2 with mark glyph sets") }
+    otf_through(span, start + 12, short)?
+    let classes = ams_sweep.be16(data, start + 4)
+    let marks = ams_sweep.be16(data, start + 10)
+    if ams_sweep.be16(data, start + 6) != 0 { fail build_failure("its GDEF holds an attachment point list, which the font compile does not write") }
+    if ams_sweep.be16(data, start + 8) != 0 { fail build_failure("its GDEF holds a ligature caret list, which the font compile does not write") }
+    let out = OtfGdef { pool: OtfPool.new(), glyph_classes: .None, mark_attachment: OTF_EMPTY, mark_sets: [] }
+    if classes != 0 { out.glyph_classes = .Some(otf_class_def(data, span, classes, order, mut out.pool)?) }
+    if marks != 0 { out.mark_attachment = otf_class_def(data, span, marks, order, mut out.pool)? }
+    if minor == 0 { return out }
+    otf_through(span, start + 14, short)?
+    let offset = ams_sweep.be16(data, start + 12)
+    if offset == 0 { return out }
+    let what = "its GDEF's mark glyph sets"
+    let sets = otf_split(span, offset, what)?
+    let _ = otf_format(data, sets, 1, "a mark glyph sets table")?
+    otf_through(sets, sets.start + 4, short)?
+    let count = ams_sweep.be16(data, sets.start + 2)
+    if count > order { fail build_failure("$what count $count sets, more than the font's $order glyphs") }
+    for index in 0..count {
+        let place = sets.start + 4 + 4 * index
+        otf_through(sets, place + 4, short)?
+        out.mark_sets.push(otf_coverage(data, sets, ams_sweep.be32(data, place), order, mut out.pool)?)
+    }
+    out
+}

@@ -1,0 +1,229 @@
+// The tests of what the intent reads of the glyph files, the glyph-name map and a request's sources.
+namespace ams_build
+
+/// Glyph files merged in order, each given by its name under `/checkout` and its text.
+priv fn files_of(files: [(str, str)]) -> FontFiles fails { BuildError } {
+    let merge = FileMerge.new()
+    for (name, text) in files { merge.add("/checkout/$name", text)? }
+    merge.finish()?
+}
+
+priv const FIFTY: str = "metadata:\n  pixel_size: 50\n"
+
+/// The refusal of one glyph file, after its path.
+priv fn file_refusal(text: str) -> str {
+    let _files = files_of([("a.yaml", text.clone())]) catch { BuildError { message } => { return message.replace("/checkout/a.yaml", "") } }
+    "it reads"
+}
+
+priv fn record_of(files: FontFiles, key: str) -> view SourceRecord from { files } { files.records[files.glyphs.values_view()[files.glyphs.index_of_str_opt(key) ?? 0].record] }
+
+test "an alias is its anchor's bitmap and two bitmaps written apart are two" {
+    let files = files_of([("a.yaml", "$FIFTY\nglyphs:\n  grave: {bitmap: &GRAVE [\"# \", \" #\"]}\n  uni0300: {bitmap: *GRAVE, is_mark: true, base_y_adjust: {U: -1}}\n  acute: {bitmap: [\"# \", \" #\"]}\n  empty: {bitmap: &EMPTY []}\n  also: {bitmap: *EMPTY}\n  apart: {bitmap: []}\n")])?
+    let grave = record_of(files, "grave").place()
+    assert grave == record_of(files, "uni0300").place() && grave != record_of(files, "acute").place() && grave != NO_PLACE
+    assert record_of(files, "empty").place() == record_of(files, "also").place() && record_of(files, "empty").place() != record_of(files, "apart").place()
+    let mark = record_of(files, "uni0300")
+    assert mark.is_mark && mark.rows() == 2 && mark.width() == 2 && mark.base_y_adjust == .Some([("U", -1)])
+}
+
+/// The ink of a row, each run's first column and the one past its last.
+priv fn row_ink(row: str) -> str {
+    let bitmap = SourceBitmap.new(NO_PLACE)
+    bitmap.push_row(row)
+    let out = "${bitmap.width}:"
+    for run in bitmap.ink { out.push(" ${run.first}..${run.end}") }
+    out
+}
+
+test "only a number sign is ink and adjacent pixels are one run" {
+    assert row_ink("## #x###") == "8: 0..2 3..4 5..8" && row_ink("  X\u{b7}") == "4:" && row_ink("") == "0:"
+}
+
+test "mark fields, kern rules and metadata read as they are given" {
+    let files = files_of([
+        ("a.yaml", "metadata: {pixel_size: 50, font_name: F, version: 1.5, copyright_year: 2026, strikeout_position: 1, strikeout_thickness: 2, underline_position: -3, underline_thickness: 4, sample_text: S, other: [1]}\nglyphs:\n  a: {top_mark_x: 1, bottom_mark_x: -1, kerning: [k, l]}\n  m: {base_x_adjust: {a: 2}, mark_base_x_adjust: {a: 0.5, b: 1}, mark_base_y_adjust: {a: -0.5}}\nkerning:\n  k: {left: [a], right: [b], value: 1, note: x}\n  l: {right_group: sc, value: 2}\n"),
+        ("b.yaml", "kerning:\n  k: {left_family: [a], except_left: [b], right_family: [c], except_right: [d], value: -3}\n---\nkerning:\n"),
+    ])?
+    let base = record_of(files, "a")
+    assert base.top_mark_x == .Some(1) && base.bottom_mark_x == .Some(-1) && base.kerning == ["k", "l"]
+    let mark = record_of(files, "m")
+    assert mark.base_x_adjust == .Some([("a", 2)]) && mark.mark_base_x_adjust == .Some([("a", 0.5), ("b", 1.0)]) && mark.mark_base_y_adjust == .Some([("a", -0.5)])
+    // The later file's rule replaces the earlier one's in its place.
+    let rules = files.kerning.values_view()
+    assert rules.len() == 2 && rules[0].name == "k" && rules[0].left == .None && rules[0].left_family == .Some(["a"]) && rules[0].except_left == .Some(["b"]) && rules[0].right_family == .Some(["c"]) && rules[0].except_right == .Some(["d"]) && rules[0].value == -3
+    assert rules[1].name == "l" && rules[1].right_group == .Some("sc") && rules[1].value == 2
+    let metadata = files.metadata
+    assert metadata.font_name == .Some("F") && metadata.version == .Some(1.5) && metadata.copyright_year == .Some(2026) && metadata.sample_text == .Some("S") && metadata.ascender == .None
+    assert metadata.strikeout_position == .Some(1) && metadata.strikeout_thickness == .Some(2) && metadata.underline_position == .Some(-3) && metadata.underline_thickness == .Some(4)
+}
+
+test "files and their documents merge in order" {
+    let files = files_of([
+        ("a.yaml", "metadata:\n  pixel_size: 40\n  font_name: F\nglyphs:\n  a: {y_offset: 1}\n  b: {y_offset: 2, kern: [1], shape: round}\n---\n---\n~\n---\nkerning: {k: {value: -1}}\nkern_groups: [anything]\n"),
+        ("b.yaml", "glyphs:\n  a: {y_offset: 3}\n  c:\n  d: [1]\n  e: text\n---\nmetadata:\n  pixel_size: 50\n"),
+        ("c.yaml", "glyphs:\n"),
+    ])?
+    assert files.pixel_size == 50 && files.metadata.font_name == .None && files.glyphs.keys() == ["a", "b", "c", "d", "e"] && record_of(files, "a").y_offset == .Some(3)
+    assert files.file_of("a", "/checkout") == "b.yaml" && files.file_of("b", "/checkout") == "a.yaml" && files.file_of("a", "/elsewhere") == "/checkout/b.yaml" && files.file_of("z", "/checkout") == "the glyph data"
+    let entries = files.glyphs.values_view()
+    assert entries[2].record == NO_RECORD && entries[2].other == .None && entries[3].other == .Some("list") && entries[4].other == .Some("str")
+}
+
+priv fn pixel_size_after(later: str) -> i64 fails { BuildError } { files_of([("a.yaml", "metadata: {pixel_size: 40}\n"), ("b.yaml", later.clone())])?.pixel_size }
+
+test "metadata that is null or empty leaves the earlier file's" {
+    for later in ["metadata:\nglyphs: {}\n", "metadata: {}\n", "glyphs: {}\n", "metadata: {pixel_size: 50}\n---\nmetadata:\n"] { assert pixel_size_after(later)? == 40 }
+    for later in ["metadata:\n---\nmetadata: {pixel_size: 50}\n", "metadata: {pixel_size: 50}\n---\nglyphs: {}\n"] { assert pixel_size_after(later)? == 50 }
+}
+
+priv fn advance_shown(advance: SourceAdvance) -> str {
+    match advance {
+        .Absent => "none",
+        .Whole(pixels) => "$pixels pixels",
+        .Other(text) => text.clone(),
+    }
+}
+
+test "an advance that is no integer is kept as Python writes it" {
+    let files = files_of([("a.yaml", "metadata: {pixel_size: 50}\nglyphs:\n  a: {advance_width: 6}\n  b: {advance_width: 6.0}\n  c: {advance_width: 2.5}\n  d: {advance_width: '6'}\n  e: {advance_width: true}\n  f: {}\n")])?
+    let shown = ""
+    for key in ["a", "b", "c", "d", "e", "f"] { shown.push("${advance_shown(record_of(files, key).advance)}, ") }
+    assert shown == "6 pixels, 6.0, 2.5, '6', True, none, "
+}
+
+test "what no glyph file writes is refused with its line" {
+    let shape = ": a document is not a mapping of glyphs, kern_groups, kerning, metadata"
+    let refused: [(str, str)] = [
+        ("- a\n", shape.clone()),
+        ("lost\n", shape.clone()),
+        ("glyphs: {}\nfeatures: {}\n", shape.clone()),
+        ("1: {}\n", shape.clone()),
+        ("metadata:\n  pixel_size: 50\n---\n- a\n", shape.clone()),
+        ("glyphs: {}\nglyphs: {}\n", ":2: the key \"glyphs\" is already in a glyph file's document, at line 1"),
+        ("glyphs:\n  a: {}\n  a: {}\n", ":3: the key \"a\" is already in `glyphs`, at line 2"),
+        ("glyphs:\n  a: {top: b, top: c}\n", ":2: the key \"top\" is already in glyph \"a\", at line 2"),
+        ("glyphs: [a]\n", ":1: `glyphs` is a list, not a mapping"),
+        ("glyphs:\n  1: {}\n", ":2: a key of `glyphs` is an integer, not a string"),
+        ("glyphs:\n  a: {bitmap: '#'}\n", ":2: glyph \"a\"'s `bitmap` is a string, not a list"),
+        ("glyphs:\n  a:\n    bitmap: ['#', 11]\n", ":3: an item of glyph \"a\"'s `bitmap` is an integer, not a string"),
+        ("glyphs:\n  a:\n    bitmap:\n", ":3: glyph \"a\"'s `bitmap` is null, not a list"),
+        ("glyphs:\n  a: {y_offset: yes}\n", ":2: glyph \"a\"'s `y_offset` is a string, not an integer"),
+        ("glyphs:\n  a: {top_mark_y: 1.5}\n", ":2: glyph \"a\"'s `top_mark_y` is a float, not an integer"),
+        ("glyphs:\n  a: {base: 1}\n", ":2: glyph \"a\"'s `base` is an integer, not a string"),
+        ("glyphs:\n  a: {is_mark: 1}\n", ":2: glyph \"a\"'s `is_mark` is an integer, not a boolean"),
+        ("glyphs:\n  a: {base_y_adjust: {o: 1.5}}\n", ":2: glyph \"a\"'s `base_y_adjust`[\"o\"] is a float, not an integer"),
+        ("glyphs:\n  a: {mark_base_x_adjust: {o: far}}\n", ":2: glyph \"a\"'s `mark_base_x_adjust`[\"o\"] is a string, not a number"),
+        ("glyphs:\n  a: {kerning: k}\n", ":2: glyph \"a\"'s `kerning` is a string, not a list"),
+        ("kerning: [k]\n", ":1: `kerning` is a list, not a mapping"),
+        ("kerning:\n  k: {left: [a]}\n", ":2: kern rule \"k\" has no `value`"),
+        ("kerning:\n  k: {left: a, value: 1}\n", ":2: kern rule \"k\"'s `left` is a string, not a list"),
+        ("metadata: {pixel_size: 50, version: 2}\n", ":1: `metadata.version` is an integer, not a float"),
+        ("metadata: {pixel_size: 50, underline_thickness: thin}\n", ":1: `metadata.underline_thickness` is a string, not an integer"),
+        ("metadata: {pixel_size: 50, ascender: 1.5}\n", ":1: `metadata.ascender` is a float, not an integer"),
+        ("glyphs:\n  a: {advance_width: [6]}\n", ":2: glyph \"a\"'s `advance_width` is a list, not an integer"),
+        ("glyphs:\n  a: {advance_width: ~}\n", ":2: glyph \"a\"'s `advance_width` is null, not an integer"),
+        ("glyphs:\n  a: {bitmap: &X ['#']}\n---\nglyphs:\n  b: {bitmap: *X}\n", ":5: an alias names a collection that holds it, or an anchor of another document"),
+        ("metadata:\n  font_name: F\n", ":2: `metadata` has no `pixel_size`"),
+        ("metadata:\n  pixel_size: 50.0\n", ":2: `metadata.pixel_size` is a float, not an integer"),
+        ("metadata: [a]\n", ":1: `metadata` is a list, not a mapping"),
+    ]
+    for (text, message) in refused { std.test.assert_eq_str(text, file_refusal(text), message) }
+    assert file_refusal("glyphs:\n  a: {y_offset: 017}\n").contains("leading zero") && file_refusal("glyphs:\n  a: !!map {}\n").contains("the tag !!map is not allowed") && file_refusal("glyphs: [\n").starts_with(":")
+    for text in ["glyphs: {}\n", "metadata:\n", "metadata: {}\n", "metadata: {pixel_size: 50}\n---\nmetadata:\n"] { assert file_refusal(text) == "no glyph file holds the font's `metadata`, whose `pixel_size` the intent reads" }
+}
+
+/// The names of a glyph-name map with their code points, or its refusal.
+priv fn name_map_read(text: str) -> str {
+    let names = parse_name_map(text) catch { BuildError { message } => { return message.clone() } }
+    let out = ""
+    for at in 0..names.len() { out.push("${names.keys_view()[at]}:${names.values_view()[at]} ") }
+    out
+}
+
+test "a glyph-name map holds code points" {
+    assert name_map_read("space: 0x0020\nqsPea: 0xE650\nu: 117\n") == "space:32 qsPea:58960 u:117 "
+    for text in ["", "~\n", "{}\n"] { assert name_map_read(text) == "" }
+    for text in ["- a\n", "a\n"] { assert name_map_read(text) == " the glyph-name map is no mapping" }
+    assert name_map_read("a: 0x110000\n") == "1: 1114112 is not a code point" && name_map_read("a: -1\n") == "1: -1 is not a code point" && name_map_read("a: 0x100000041\n") == "1: 4294967361 is not a code point"
+    assert name_map_read("a: '0x41'\n") == "1: the code point of \"a\" is a string, not an integer"
+    assert name_map_read("a: 1\na: 2\n") == "2: the key \"a\" is already in the glyph-name map, at line 1"
+    assert name_map_read("a: 1\n---\nb: 2\n") == "2: a file holds one YAML document, and this is a second"
+}
+
+priv const SOURCES_JSON: str = "{\"glyphs\":[{\"name\":\"qsPea\",\"bitmap\":[\"#####\",\"#\"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"qsTea\",\"bitmap\":[],\"y_offset\":-3,\"advance_width\":4},{\"name\":\"qsOy\",\"bitmap\":[],\"y_offset\":0,\"advance_width\":6.0}],\"rune_codepoints\":{\"qsPea\":58960,\"qsPea_qsTea\":null},\"glyph_files\":null,\"glyph_names\":\"names.yaml\",\"root\":\"/checkout\"}"
+
+priv fn sources_of(from: str, to: str) -> IntentSources fails { BuildError } {
+    assert SOURCES_JSON.contains(from)
+    let doc = ams_kernel.parse_json(SOURCES_JSON.replace(from, to)) catch { ams_kernel.JsonError { message } => fail build_failure(message) }
+    read_intent_sources(doc, doc.root)?
+}
+
+priv fn sources_refusal(from: str, to: str) -> str {
+    let _sources = sources_of(from, to) catch { BuildError { message } => { return message.clone() } }
+    "they read"
+}
+
+test "a request's sources read" {
+    let sources = sources_of("{", "{")?
+    let pea = sources.glyphs[0]
+    assert pea.name == "qsPea" && pea.bitmap.rows == 2 && pea.bitmap.width == 5 && pea.bitmap.ink.len() == 2 && pea.bitmap.place == NO_PLACE && advance_shown(pea.advance) == "none"
+    assert sources.glyphs[1].y_offset == -3 && advance_shown(sources.glyphs[1].advance) == "4 pixels" && advance_shown(sources.glyphs[2].advance) == "6.0"
+    assert sources.rune_codepoints.get_cloned_str("qsPea") == .Some(.Some(0xE650)) && sources.rune_codepoints.get_cloned_str("qsPea_qsTea") == .Some(.None) && sources.glyph_files.is_none()
+}
+
+test "sources of another shape are refused" {
+    let refused: [(str, str, str)] = [
+        ("\"advance_width\":null", "\"advance_width\":9223372036854775808", "intent_sources.glyphs[0].advance_width is 9223372036854775808, out of the range of a 64-bit integer"),
+        ("\"advance_width\":null", "\"advance_width\":[6]", "intent_sources.glyphs[0].advance_width is neither an integer nor null"),
+        ("[\"#####\",\"#\"]", "[1]", "a row of intent_sources.glyphs[0].bitmap is a number, not a string"),
+        ("\"y_offset\":-3", "\"y_offset\":\"0\"", "intent_sources.glyphs[1].y_offset is a string, not an integer within 64 bits"),
+        ("\"y_offset\":-3,", "", "intent_sources.glyphs[1] holds the fields [\"advance_width\", \"bitmap\", \"name\"], where it holds exactly"),
+        ("58960", "\"E650\"", "intent_sources.rune_codepoints[\"qsPea\"] is a string, not an integer within 64 bits"),
+        ("\"glyph_files\":null", "\"glyph_files\":\"a.yaml\"", "intent_sources.glyph_files is a string, not a list"),
+        ("\"/checkout\"", "null", "intent_sources.root is null, not a string"),
+        (",\"root\":\"/checkout\"", "", "intent_sources holds the fields"),
+    ]
+    for (from, to, message) in refused {
+        let told = sources_refusal(from, to)
+        std.test.assert_eq_str(to, told[0..std.num.min(told.len(), message.len())], message)
+    }
+}
+
+test "a path is given relative to the checkout it lies under" {
+    assert path_under("/checkout/a/b.yaml", "/checkout") == .Some("a/b.yaml") && path_under("/checkouts/b.yaml", "/checkout") == .None && path_under("b.yaml", "/checkout") == .None
+}
+
+/// The part of a path under a directory, or `none`.
+priv fn under_told(path: str, root: str) -> str { path_under(path, root) ?? "none" }
+
+test "a path and its checkout are read by their components" {
+    // Each expected text is what Rust's `Path::strip_prefix` gives.
+    assert under_told("/c/a/b.yaml", "/c") == "a/b.yaml" && under_told("/c", "/c") == "" && under_told("/c/", "/c") == "" && under_told("/c/..", "/c") == ".."
+    assert under_told("/c/.a", "/c") == ".a" && under_told("/c/a/.", "/c") == "a" && under_told("/c/a//", "/c") == "a" && under_told("/c/a/.//.", "/c") == "a"
+    assert under_told("/c/a.", "/c") == "a." && under_told("/ca", "/c") == "none" && under_told("c", "/c") == "none" && under_told("/c///.//d", "/c") == "d"
+    assert under_told("/c//a/./b.yaml/", "/c/") == "a/./b.yaml"
+    assert under_told("/c/./a", "//c/.") == "a"
+    assert under_told("/", "/") == "" && under_told("//a", "/") == "a" && under_told("/.", "/") == "" && under_told("/./.a/b/.", "/") == ".a/b"
+    assert under_told("a/b", "a") == "b" && under_told("./a/b", "a") == "none" && under_told("a/./b/..", "a") == "b/.." && under_told("a/..b/.", "a") == "..b"
+    assert under_told("./a/b", "./a") == "b"
+    assert under_told("./a", ".") == "a" && under_told(".", ".") == ""
+    assert under_told("a", "") == "a" && under_told("./a/", "") == "./a" && under_told("/a", "") == "/a" && under_told("/", "") == "/"
+    assert under_told("//", "") == "/" && under_told(".", "") == "." && under_told("", "") == ""
+    assert under_told("/c/a/..", "/c/a") == ".."
+    assert under_told("/c/x", "/c/x/y") == "none"
+}
+
+test "a file that cannot be read is refused by its path, and a refusal of the glyph-name map starts with its own" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/names.yaml", "qsPea: 0xE650\n")?
+        std.sys.write_text("/late.yaml", "a: 0x110000\n")?
+        assert read_name_map("/names.yaml")?.get_cloned_str("qsPea") == .Some(0xE650)
+        let late = try read_name_map("/late.yaml")
+        assert (if late is .Err(error) { error.message.clone() } else { "" }) == "/late.yaml:1: 1114112 is not a code point"
+        let names = try read_name_map("/none.yaml")
+        assert (if names is .Err(error) { error.message.clone() } else { "" }).starts_with("/none.yaml: ")
+        let files = try read_font_files(["/none.yaml"])
+        assert (if files is .Err(error) { error.message.clone() } else { "" }).starts_with("/none.yaml: ")
+    }
+}

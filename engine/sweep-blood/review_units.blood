@@ -1,0 +1,398 @@
+// The review corpus's units: the visible changes between two builds, each a change of a cell, a join row, a glyph, a kern row or another part of the font, under the configurations it holds in and over a text that shows it.
+//
+// A changed row of a table is evidence and never a unit, since a settlement row is a rule over many windows and one join change re-folds many rules. A cell unit is one letter that the accepted build settles to one cell and the new build to another, folded across the glyphs it does so after. A join unit is one changed join row. A quiet unit stands for a letter whose rules changed where no candidate text shows it settled differently, and a provenance unit for a letter whose rules credit other records alone. A glyph unit is a glyph that draws differently or that one font alone has, or a change of the font that is neither ([`ShownChange`]). A kern unit is a facing pair whose kern value moved, which is judged in the kerning view and takes no verdict here.
+//
+// `review_fold.blood` finds the units of the changed rows, `review_glyphs.blood` those of the glyphs and the kern table, and `review_rest.blood` those of the rest of the font. [`ReviewBook.merge`] joins the units that show the same text.
+namespace ams_sweep
+
+/// The configurations the build settles, in the order a unit lists its configurations.
+pub const SETTLED_CONFIGS: [str; 6] = ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07"]
+
+/// The left glyph at a run's start.
+pub const RUN_START: str = "#EDGE"
+
+/// Python's `(len(text), text)` order.
+pub fn text_order(left: [u32], right: [u32]) -> Ordering {
+    let order = left.len().cmp(right.len())
+    if order == .Equal { left.cmp(right) } else { order }
+}
+
+/// The rune part of a glyph's name or a label: what comes before its first dot, or before the sets that the table for every combination names a letter with ([`ams_kernel.COPY_SEPARATOR`]).
+pub fn base_label(name: str) -> view str from { name } { name[0..std.bytes.find_byte(name, 0, std.bytes.find_byte(name, 0, name.len(), '.'), '@')] }
+
+/// A unit's kind, in the order in which units of one place are told apart.
+@derive(Copy, Eq)
+pub enum ReviewKind { Settlement, Quiet, Join, Provenance, Glyph, Kern }
+
+pub fn ReviewKind.name(kind: ReviewKind) -> str {
+    match kind {
+        .Settlement => "settlement",
+        .Quiet => "quiet",
+        .Join => "join",
+        .Provenance => "provenance",
+        .Glyph => "glyph",
+        .Kern => "kern",
+    }
+}
+
+/// The class a unit of this kind stands in.
+pub fn ReviewKind.class_id(kind: ReviewKind) -> str {
+    match kind {
+        .Settlement | .Quiet => "settlement",
+        .Join => "joins",
+        .Provenance => "provenance-only",
+        .Glyph => "glyphs",
+        .Kern => "kerning",
+    }
+}
+
+/// Whether a unit of this kind takes no verdict.
+pub fn ReviewKind.no_verdict(kind: ReviewKind) -> bool { kind == .Provenance || kind == .Kern }
+
+/// Where a merged unit's members of this kind come, or None for a kind that does not merge.
+priv fn ReviewKind.precedence(kind: ReviewKind) -> Option<u8> {
+    match kind {
+        .Join => .Some(0),
+        .Settlement => .Some(1),
+        .Glyph => .Some(2),
+        .Kern => .Some(3),
+        .Quiet | .Provenance => .None,
+    }
+}
+
+/// A rune and the cell each font settles it to, by the book's names.
+@derive(Copy, Eq, Hash)
+pub struct CellChange {
+    pub rune: u32,
+    pub old: u32,
+    pub new: u32,
+}
+
+/// What a join table gives a pair: the junction's name, or 0 where it lacks the pair, and the extension.
+@derive(Copy, Eq, Hash)
+pub struct JoinState {
+    pub junction: u32,
+    pub extension: i64,
+}
+
+/// A pair that a table lacks.
+pub const NO_JOIN: JoinState = JoinState { junction: 0, extension: 0 }
+
+/// One changed join row: its cells, and what each table gives them.
+@derive(Copy, Eq, Hash)
+pub struct JoinChange {
+    pub left: u32,
+    pub right: u32,
+    pub old: JoinState,
+    pub new: JoinState,
+}
+
+/// Where a row that a table had, or did not have, went.
+priv fn change_name(before: bool, after: bool) -> str { if !before { "added" } else if !after { "removed" } else { "changed" } }
+
+pub fn JoinChange.bucket(join: JoinChange) -> str { change_name(join.old.junction != 0, join.new.junction != 0) }
+
+/// A glyph whose facts differ between the fonts, or that one font alone has: its name, the digest of its facts in each font, or 0 for a font without it, and the list of what differs.
+@derive(Copy)
+pub struct GlyphSubject {
+    pub name: u32,
+    pub old: u32,
+    pub new: u32,
+    pub differs: u32,
+}
+
+/// A change of the font that is no glyph's and no table row's, always over a text.
+pub struct ShownChange {
+    /// What the unit's row key calls it.
+    pub what: str,
+    pub old: str,
+    pub new: str,
+    pub sentence: str,
+    /// The code point whose family the unit's group is.
+    pub lead: u32,
+    /// Every text the unit stands for, where it shows a few of many.
+    pub texts: Option<str>,
+    /// Whether it is shaped with kerning on, as a unit of pairs outside Quikscript is.
+    pub kerned: bool,
+}
+
+/// One facing pair whose kern value moved: its two sides, its row's two runes, and what each table gives it, None where a table lacks it.
+@derive(Copy)
+pub struct KernChange {
+    pub leading_side: u32,
+    pub following_side: u32,
+    pub leading: u32,
+    pub following: u32,
+    pub old: Option<i64>,
+    pub new: Option<i64>,
+}
+
+pub fn KernChange.bucket(kern: KernChange) -> str { change_name(kern.old.is_some(), kern.new.is_some()) }
+
+/// What a unit shows, as a place in one of the book's lists, or the name of a letter.
+@derive(Copy, Eq)
+pub enum Subject {
+    Cell { at: u32 },
+    Join { at: u32 },
+    Glyph { at: u32 },
+    Shown { at: u32 },
+    Kern { at: u32 },
+    Letter { rune: u32 },
+}
+
+/// One unit. Its names, lists and texts are ids in the book, where 0 stands for none.
+@derive(Copy)
+pub struct ReviewUnit {
+    pub kind: ReviewKind,
+    pub subject: Subject,
+    /// The list of its configurations, in the settled configurations' order.
+    pub configs: u32,
+    /// Its text, 0 for none. Until the units merge, [`EMPTY_TEXT`] is one that is there and holds nothing.
+    pub text: u32,
+    /// The list of the row buckets or glyph kinds it is of.
+    pub kinds: u32,
+    pub found_by: u32,
+    /// Whether no machine check may approve it.
+    pub unattributed: bool,
+    /// The glyph left of the change in its text, for a cell change.
+    pub left: u32,
+    /// The record a kern row credits.
+    pub record: u32,
+    /// The units it merges, a range of the book's members, empty for a unit that is only itself.
+    pub members_from: u32,
+    pub members_end: u32,
+}
+
+/// The number of a unit's text that is there and holds nothing. Units merge by it, and a merged unit shows it as no text.
+pub const EMPTY_TEXT: u32 = 0xFFFF_FFFF
+
+/// What the units of one build are made of: every name, list and text once, and what the units show.
+pub struct ReviewBook {
+    /// Labels, glyph names, configurations and the other words of a unit.
+    pub names: ams_kernel.Interner,
+    /// Lists of names.
+    pub lists: ams_kernel.ListPool<u32>,
+    pub texts: ams_kernel.ListPool<u32>,
+    pub cells: Vec<CellChange>,
+    /// For each cell change, the list of the glyphs it is seen after, each a pair of names, before and after, in the order of their texts.
+    pub lefts: Vec<u32>,
+    pub joins: Vec<JoinChange>,
+    pub glyphs: Vec<GlyphSubject>,
+    pub shown: Vec<ShownChange>,
+    pub kerns: Vec<KernChange>,
+    pub members: Vec<ReviewUnit>,
+    /// The list of the settled configurations.
+    pub settled: u32,
+}
+
+/// A book with no names.
+pub fn ReviewBook.new() -> ReviewBook { ReviewBook.over(ams_kernel.Interner.new()) }
+
+/// A book that starts with some names under the ids they have there, so that a glyph of fonts whose names it starts with ([`InkFonts`]) has one id in both.
+pub fn ReviewBook.over(names: ams_kernel.Interner) -> ReviewBook {
+    let held = ams_kernel.Interner.new()
+    for id in 1..=names.len() { let _ = held.intern(names.resolve(ams_kernel.Sym { id: id.to_u32() }).to_owned()) }
+    let b = ReviewBook { names: held, lists: ams_kernel.ListPool.new(), texts: ams_kernel.ListPool.new(), cells: [], lefts: [], joins: [], glyphs: [], shown: [], kerns: [], members: [], settled: 0 }
+    b.settled = b.name_list(SETTLED_CONFIGS)
+    b
+}
+
+/// The id of a name, made where the book has not seen it.
+pub fn ReviewBook.id(mut b: ReviewBook, name: str) -> u32 { b.names.intern(name).id }
+
+/// The name of an id other than 0.
+pub fn ReviewBook.name(b: ReviewBook, id: u32) -> view str from { b } { b.names.resolve(ams_kernel.Sym { id }) }
+
+/// The list of some names, in the order given.
+pub fn ReviewBook.name_list(mut b: ReviewBook, names: [str]) -> u32 {
+    let ids: Vec<u32> = Vec.with_capacity(names.len())
+    for name in names { ids.push(b.id(name)) }
+    b.lists.intern(ids)
+}
+
+/// The names of a list.
+pub fn ReviewBook.names_of(b: ReviewBook, list: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in b.lists.get(list) { out.push(b.name(id).to_owned()) }
+    out
+}
+
+/// A list's names with something between them.
+pub fn ReviewBook.joined(b: ReviewBook, list: u32, between: str) -> str {
+    let out: str = ""
+    let ids = b.lists.get(list)
+    for at in 0..ids.len() {
+        if at > 0 { out.push(between) }
+        out.push(b.name(ids[at]))
+    }
+    out
+}
+
+/// Two names in the order of their texts.
+pub fn ReviewBook.compare_names(b: ReviewBook, left: u32, right: u32) -> Ordering { if left == right { .Equal } else { b.name(left).cmp(b.name(right)) } }
+
+/// Two texts in the order of their lengths and then of their code points.
+pub fn ReviewBook.compare_texts(b: ReviewBook, left: u32, right: u32) -> Ordering { if left == right { .Equal } else { text_order(b.texts.get(left), b.texts.get(right)) } }
+
+/// A unit that is only itself.
+pub fn ReviewBook.unit(mut b: ReviewBook, kind: ReviewKind, subject: Subject, configs: u32, text: u32, kinds: u32, found_by: str) -> ReviewUnit {
+    ReviewUnit { kind, subject, configs, text, kinds, found_by: b.id(found_by), unattributed: false, left: 0, record: 0, members_from: 0, members_end: 0 }
+}
+
+/// How many units this one shows: its members, or itself alone.
+pub fn ReviewUnit.part_count(unit: ReviewUnit) -> u64 { std.num.max((unit.members_end - unit.members_from).to_u64(), 1) }
+
+/// One of the units this one shows.
+pub fn ReviewBook.part(b: ReviewBook, unit: ReviewUnit, at: u64) -> ReviewUnit { if unit.members_end == unit.members_from { unit } else { b.members[unit.members_from.to_u64() + at] } }
+
+/// Whether the unit is shaped, compared and drawn with kerning on.
+pub fn ReviewBook.is_kerned(b: ReviewBook, unit: ReviewUnit) -> bool {
+    if unit.kind == .Kern { return true }
+    match unit.subject {
+        .Shown { at } => b.shown[at].kerned,
+        _ => false,
+    }
+}
+
+/// Adds what a join table gives a pair, as Python's `(junction, extension)` or `None`.
+pub fn ReviewBook.push_join_value(b: ReviewBook, mut py: Py, value: JoinState) {
+    if value.junction == 0 {
+        py.none()
+        return
+    }
+    py.begin()
+    py.text(b.name(value.junction))
+    py.int(value.extension)
+    py.end()
+}
+
+pub fn push_kern_value(mut py: Py, value: Option<i64>) { if value is .Some(held) { py.int(held) } else { py.none() } }
+
+/// A digest of a glyph's facts, or nothing for a font without the glyph.
+pub fn ReviewBook.digest_text(b: ReviewBook, digest: u32) -> view str from { b } { if digest == 0 { "" } else { b.name(digest) } }
+
+/// What a unit is, as its id and the order of merged members read it.
+pub fn ReviewBook.subject_key(b: ReviewBook, subject: Subject) -> Py {
+    let py = Py.new()
+    py.begin()
+    match subject {
+        .Cell { at } => {
+            py.text("settlement")
+            py.text(b.name(b.cells[at].rune))
+            py.text(b.name(b.cells[at].old))
+            py.text(b.name(b.cells[at].new))
+        }
+        .Join { at } => {
+            py.text("join")
+            py.text(b.name(b.joins[at].left))
+            py.text(b.name(b.joins[at].right))
+            b.push_join_value(mut py, b.joins[at].old)
+            b.push_join_value(mut py, b.joins[at].new)
+        }
+        .Glyph { at } => {
+            py.text("glyph")
+            py.text(b.name(b.glyphs[at].name))
+            py.text(b.digest_text(b.glyphs[at].old))
+            py.text(b.digest_text(b.glyphs[at].new))
+        }
+        .Shown { at } => {
+            py.text("shown")
+            py.text(b.shown[at].what)
+            py.text(b.shown[at].old)
+            py.text(b.shown[at].new)
+        }
+        .Kern { at } => {
+            py.text("kern")
+            py.text(b.name(b.kerns[at].leading_side))
+            py.text(b.name(b.kerns[at].following_side))
+            push_kern_value(mut py, b.kerns[at].old)
+            push_kern_value(mut py, b.kerns[at].new)
+        }
+        .Letter { rune } => {
+            py.text("letter")
+            py.text(b.name(rune))
+        }
+    }
+    py.end()
+    py
+}
+
+/// Sorts a list's names by their texts, each once, and answers the list of them.
+pub fn ReviewBook.sorted_list(mut b: ReviewBook, move ids: Vec<u32>) -> u32 {
+    b.sort_names(mut ids)
+    b.lists.intern(ids)
+}
+
+/// Sorts names by their texts and drops repeats.
+pub fn ReviewBook.sort_names(b: ReviewBook, mut ids: Vec<u32>) {
+    ids.sort_by() { left, right => b.compare_names(left, right) }
+    ids.dedup()
+}
+
+/// A unit as it is shown, whose empty text is none.
+priv fn without_empty_text(unit: ReviewUnit) -> ReviewUnit {
+    let out = unit
+    if out.text == EMPTY_TEXT { out.text = 0 }
+    out
+}
+
+/// Joins the units that show the same thing: join, cell and glyph units over one text under one set of configurations become one unit, and kern units of one text and set one among themselves. The members come by kind (join, cell, glyph, kern) and then by what each is; the unit takes the first member's kind, subject and way of being found, and the kinds of all. A quiet or provenance unit and a unit with no text stay as they are.
+pub fn ReviewBook.merge(mut b: ReviewBook, units: [ReviewUnit]) -> Vec<ReviewUnit> {
+    // Each group's units, chained by their places from the first to the last.
+    let next: Vec<u32> = Vec.filled(units.len(), NO_PLACE)
+    let first: Vec<u32> = []
+    let last: Vec<u32> = []
+    let groups: Map<(u32, u32, u8), u32> = Map.new()
+    for at in 0..units.len() {
+        let unit = units[at]
+        if unit.text == 0 || unit.kind.precedence().is_none() {
+            first.push(at.to_u32())
+            last.push(at.to_u32())
+            continue
+        }
+        let drawn: u8 = if unit.kind == .Kern { 2 } else if b.is_kerned(unit) { 1 } else { 0 }
+        let key = (unit.text, unit.configs, drawn)
+        if groups.lookup(key) is .Some(group) {
+            next[last[group]] = at.to_u32()
+            last[group] = at.to_u32()
+        } else {
+            groups.insert(key, first.len().to_u32())
+            first.push(at.to_u32())
+            last.push(at.to_u32())
+        }
+    }
+    let out: Vec<ReviewUnit> = Vec.with_capacity(first.len())
+    for group in 0..first.len() {
+        if first[group] == last[group] {
+            out.push(without_empty_text(units[first[group]]))
+            continue
+        }
+        let members: Vec<(ReviewUnit, Py)> = []
+        let at = first[group]
+        while at != NO_PLACE {
+            members.push((without_empty_text(units[at]), b.subject_key(units[at].subject)))
+            at = next[at]
+        }
+        members.sort_by() { left, right =>
+            let order = (left.0.kind.precedence() ?? 0).cmp(right.0.kind.precedence() ?? 0)
+            if order == .Equal { left.1.compare(right.1) } else { order }
+        }
+        let unit = members[0].0
+        let kinds: Vec<u32> = []
+        unit.members_from = b.members.len().to_u32()
+        unit.record = 0
+        for (member, _) in members {
+            for kind in b.lists.get(member.kinds) { kinds.push(kind) }
+            if unit.left == 0 { unit.left = member.left }
+            unit.unattributed = unit.unattributed || member.unattributed
+            b.members.push(member)
+        }
+        unit.members_end = b.members.len().to_u32()
+        unit.kinds = b.sorted_list(move kinds)
+        out.push(unit)
+    }
+    out
+}
+
+/// The end of a chain of places.
+priv const NO_PLACE: u32 = 0xFFFF_FFFF

@@ -1,0 +1,99 @@
+// Tests of exactly which rows a small table has: the slots that are divided and the ones that are not, their order, and the records and classes the table lists beside them.
+namespace ams_kernel
+
+/// A table whose deep slots only the conditions of a letter's own window open, a row for each letter.
+priv fn plainly_enumerated(index: Index) -> Product {
+    let modes = TABLE_MODES
+    modes.simulated = false
+    modes.follower_slots = false
+    enumerated(index, modes)
+}
+
+/// The slots after a letter in the rows it has behind one left, in their order.
+priv fn slots_behind(p: Product, input: str, left: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for base in p.bases {
+        if p.labels.text(base.input) != input || p.labels.text(base.left) != left { continue }
+        for at in base.from..base.to { out.push(std.text.join(p.key(base, p.rows[at.to_u64()])[2..].to_vec(), " ")) }
+    }
+    out
+}
+
+test "a spec of one letter has nine windows behind each of the lefts it reaches" {
+    let p = plainly_enumerated(index_of_dump(dump_json([inclined("qsPea", [shape("half", [], [], [])], [])], true, [])))
+    let heads: Vec<str> = []
+    for base in p.bases {
+        let head = "${p.labels.text(base.input)} ${p.labels.text(base.left)}"
+        if heads.is_empty() || heads[heads.len() - 1] != head { heads.push(head) }
+    }
+    assert heads == ["qsPea #EDGE", "qsPea periodcentered", "qsPea qsPea.half", "qsPea space", "qsPea.noentry uni200C"]
+    // Nothing follows a boundary inside a window.
+    assert slots_behind(p, "qsPea", "#EDGE") == [
+        "#EDGE #NA #NA #NA", "periodcentered #NA #NA #NA", "qsPea #EDGE #NA #NA", "qsPea periodcentered #NA #NA", "qsPea qsPea #NA #NA", "qsPea space #NA #NA", "qsPea uni200C #NA #NA", "space #NA #NA #NA", "uni200C #NA #NA #NA",
+    ]
+    assert p.rows.len() == 45 && p.config == "default" && p.reached.len() == 1
+    for row in p.rows { assert p.labels.text(p.outcomes[row.settled.to_u64()]) == "qsPea.half" }
+}
+
+/// ·Pea's one record looks for ·Tea, ·May, ·Pea and ·Tea, and nothing else of the spec reads past the second letter.
+test "a deep slot is divided only in the windows whose letters leave the record that reads it unanswered" {
+    let p = plainly_enumerated(index_of_dump(four_letters_dump()))
+    let divided: Set<str> = Set.new()
+    let settled: Vec<str> = []
+    for base in p.bases {
+        for at in base.from..base.to {
+            let row = p.rows[at.to_u64()]
+            let key = p.key(base, row)
+            if key[4] == NA_LABEL { continue }
+            divided.insert("${key[0]} ${key[2]} ${key[3]}")
+            if key[0] == "qsPea" && key[1] == EDGE_LABEL && key[4] == "qsPea" { settled.push("${key[5]} ${p.labels.text(p.outcomes[row.settled.to_u64()])}") }
+        }
+    }
+    assert divided.len() == 2 && divided.contains("qsPea qsTea qsMay") && divided.contains("qsPea.noentry qsTea qsMay")
+    let slots: Vec<str> = []
+    for slot in slots_behind(p, "qsPea", "#EDGE") { if slot.starts_with("qsTea qsMay ") { slots.push(slot["qsTea qsMay ".len()..].clone()) } }
+    assert slots == [
+        "#EDGE #NA", "periodcentered #NA", "qsMay #NA", "qsPea #EDGE", "qsPea periodcentered", "qsPea qsMay", "qsPea qsPea", "qsPea qsTea", "qsPea space", "qsPea uni200C", "qsTea #NA", "space #NA", "uni200C #NA",
+    ]
+    assert settled == [
+        "#EDGE qsPea.half.ex-y0", "periodcentered qsPea.half.ex-y0", "qsMay qsPea.half.ex-y0", "qsPea qsPea.half.ex-y0", "qsTea qsPea.full.ex-y5", "space qsPea.half.ex-y0", "uni200C qsPea.half.ex-y0",
+    ]
+}
+
+/// ·Pea joins at the x-height only before ·Tea, ·May, ·Pea and ·Tea, so the letters after that join are the ones it was settled before, and the letter after next is too.
+test "what a left was settled before limits the windows of the two letters after it" {
+    let p = plainly_enumerated(index_of_dump(four_letters_dump()))
+    assert slots_behind(p, "qsTea", "qsPea.full.ex-y5") == ["qsMay qsPea #NA #NA"]
+    assert slots_behind(p, "qsMay", "qsTea.plain.en-y5.ex-y0") == ["qsPea qsTea #NA #NA"]
+    let open: Vec<str> = []
+    for slot in slots_behind(p, "qsMay", "qsTea.plain.en-y0.ex-y0") { if slot.starts_with("qsPea ") { open.push(slot.split(" ")[1].clone()) } }
+    assert open == ["#EDGE", "periodcentered", "qsMay", "qsPea", "qsTea", "space", "uni200C"]
+}
+
+test "a table's rows are in the order of their labels, and it lists every record its rows name and every class once" {
+    let mini = mini_index()
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let tables = [enumerated(mini, TABLE_MODES), enumerate_settled(mini, [known_sym(mini, "ss03")], TABLE_MODES, stop)?.product.clone(), enumerated(index_of_dump(prospect_dump()), TABLE_MODES), enumerated(index_of_dump(two_sided_dump()), TABLE_MODES)]
+    let classes: u64 = 0
+    for p in tables {
+        let before: Vec<str> = []
+        for base in p.bases {
+            for at in base.from..base.to {
+                let row = p.rows[at.to_u64()]
+                let key = p.key(base, row)
+                if !before.is_empty() { assert before.cmp(key) == .Less }
+                before = key
+                assert p.reached.contains(row.settled.to_u32())
+                let left = p.left_settled(base, row)
+                assert (left == 0) == boundaryish(p.labels.text(base.left)) && (left == 0 || p.reached.contains(left.to_u32()))
+            }
+        }
+        assert !before.is_empty()
+        let seen: Set<str> = Set.new()
+        for class in p.classes {
+            assert class.members.len() > 1 && p.labels.text(class.label) == class_label(p.labels.spelled(class.members)) && seen.insert(p.labels.text(class.label).to_owned())
+            classes += 1
+        }
+    }
+    assert classes > 0
+}

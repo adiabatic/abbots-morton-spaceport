@@ -1,0 +1,261 @@
+// The fields of the glyph chain's request that other commands' requests hold as well. `glyph_chain_exec.request_document` writes them. The chain's own `emit` and `compile` are read by the chain.
+//
+// - `format`: the format of the request that holds the fields.
+// - `inputs`: the stamp that every configuration's windows head must carry.
+// - `tables`: `{"config", "head", "head_file", "joins"}` for each configuration in the build's order, each once: its name, and the paths of its windows head, its head file and its join table.
+// - `kern`: the kern records, as the `kern` of a kern request (`kern_input.blood` of `ams_kernel`).
+// - `cosmetic`: each modeled rune's `cosmetic:` records, `{rune: [{"feature", "stance", "bitmap", "y_offset"}, …]}`. A rune with none is left out.
+// - `variation_sequences`: the registry's variation sequences, each `{"selector": <code point>, "fonts": [<font>, …], "runes": {rune: stance}}`, a selector once.
+// - `namer_dots`: the drawings of `periodcentered` and `periodcentered.lowered`, in that order, each `{"name", "bitmap", "y_offset"}`.
+// - `allow`: the signatures of the defects that `engine/contact-allow.yaml` blesses, strictly ascending.
+// - `outputs`: `{"kern_tsv", "kern_classes", "glyph_facts", "summary"}`, each the path that file is written at, or null for one that is not. No two are one path.
+// - `answered`: which of `kern_tsv`, `kern_classes` and `glyph_facts` the answer carries the text of, in that order, none of them one that `outputs` names a path for.
+//
+// The spec dump leaves out what `kern`, `cosmetic` and `variation_sequences` hold (`model.KERNEL_FIELD`), and `namer_dots` and `allow` come from YAML files beside the spec, so the request carries all five.
+namespace ams_build
+
+pub const CHAIN_REQUEST_FORMAT: str = "ams-glyph-chain-request/1"
+/// The namer dot's two glyphs, in the order the request lists them.
+pub const NAMER_DOTS: [str; 2] = ["periodcentered", "periodcentered.lowered"]
+/// The files whose text the chain's answer can carry, in the order `answered` lists them.
+pub const ANSWERABLE: [str; 3] = ["kern_tsv", "kern_classes", "glyph_facts"]
+
+priv const CHAIN_FIELDS: [str; 10] = ["format", "inputs", "tables", "kern", "cosmetic", "variation_sequences", "namer_dots", "allow", "outputs", "answered"]
+priv const CHAIN_TABLE_FIELDS: [str; 4] = ["config", "head", "head_file", "joins"]
+priv const COSMETIC_FIELDS: [str; 4] = ["feature", "stance", "bitmap", "y_offset"]
+priv const SELECTOR_FIELDS: [str; 3] = ["selector", "fonts", "runes"]
+priv const DOT_FIELDS: [str; 3] = ["name", "bitmap", "y_offset"]
+priv const CHAIN_OUTPUT_FIELDS: [str; 4] = ["kern_tsv", "kern_classes", "glyph_facts", "summary"]
+
+/// A rune's drawing under a cosmetic set.
+pub struct RequestCosmetic {
+    pub feature: str,
+    pub stance: str,
+    pub bitmap: Vec<str>,
+    pub y_offset: i64,
+}
+
+/// A variation selector: the fonts that carry its sequences, and the stance it selects of each rune.
+pub struct RequestSelector {
+    pub selector: i64,
+    pub fonts: Vec<str>,
+    pub runes: Vec<(str, str)>,
+}
+
+/// One of the namer dot's drawings.
+pub struct RequestDrawing {
+    pub name: str,
+    pub bitmap: Vec<str>,
+    pub y_offset: i64,
+}
+
+/// What minting reads that neither the spec dump nor the tables hold, by its names.
+pub struct RequestExtras {
+    pub cosmetic: Vec<(str, Vec<RequestCosmetic>)>,
+    pub variation_sequences: Vec<RequestSelector>,
+    pub namer_dots: Vec<RequestDrawing>,
+}
+
+priv fn intern_all(mut pool: ams_kernel.Interner, texts: [str]) -> Vec<ams_kernel.Sym> {
+    let out: Vec<ams_kernel.Sym> = []
+    for text in texts { out.push(pool.intern(text)) }
+    out
+}
+
+/// The same with its names in the glyph pool, as minting takes it.
+pub fn RequestExtras.pooled(extras: RequestExtras, mut pool: ams_kernel.Interner) -> Extras {
+    let out = no_extras()
+    for entry in extras.cosmetic {
+        let records: Vec<CosmeticRecord> = []
+        for record in entry.1 {
+            let feature = pool.intern(record.feature)
+            let stance = pool.intern(record.stance)
+            let bitmap = intern_all(mut pool, record.bitmap)
+            records.push(CosmeticRecord { feature, stance, bitmap, y_offset: record.y_offset })
+        }
+        let rune = pool.intern(entry.0)
+        out.cosmetic.push((rune, records))
+    }
+    for entry in extras.variation_sequences {
+        let runes: Vec<(ams_kernel.Sym, ams_kernel.Sym)> = []
+        for pair in entry.runes {
+            let rune = pool.intern(pair.0)
+            runes.push((rune, pool.intern(pair.1)))
+        }
+        out.variation_sequences.push(VariationSelector { selector: entry.selector, fonts: entry.fonts.clone(), runes })
+    }
+    for drawing in extras.namer_dots {
+        let name = pool.intern(drawing.name)
+        let bitmap = intern_all(mut pool, drawing.bitmap)
+        out.namer_dots.push(NamedDrawing { name, bitmap, y_offset: drawing.y_offset })
+    }
+    out
+}
+
+/// Where each file is written, or None for one that is not.
+pub struct ChainOutputs {
+    pub kern_tsv: Option<str>,
+    pub kern_classes: Option<str>,
+    pub glyph_facts: Option<str>,
+    pub summary: Option<str>,
+}
+
+/// The outputs as `(field, path)`, in the request's order.
+pub fn ChainOutputs.named(outputs: ChainOutputs) -> Vec<(str, Option<str>)> {
+    [("kern_tsv", outputs.kern_tsv.clone()), ("kern_classes", outputs.kern_classes.clone()), ("glyph_facts", outputs.glyph_facts.clone()), ("summary", outputs.summary.clone())]
+}
+
+pub struct ChainRequest {
+    /// The stamp every windows head carries.
+    pub inputs: str,
+    pub tables: Vec<TablePaths>,
+    /// The kern records, as a kern request with no cell, table or copy.
+    pub kern: ams_kernel.KernRequest,
+    pub extras: RequestExtras,
+    /// The signatures of the defects that are allowed, ascending.
+    pub allow: Vec<str>,
+    pub outputs: ChainOutputs,
+    /// The files whose text the answer carries.
+    pub answered: Vec<str>,
+}
+
+/// Reads the shared fields of a chain request. `others` are the fields that the object may hold beside them, which the caller reads, and `without` the ones it holds that are not the chain's.
+pub fn read_chain_request(doc: ams_kernel.Json, top: u32, others: [str], without: [str]) -> ChainRequest fails { BuildError } {
+    let held: Vec<str> = []
+    let fields = CHAIN_FIELDS.to_vec()
+    for at in 0..doc.len(top) {
+        let name = doc.key(top, at).to_owned()
+        if has_text(without, name) { continue }
+        if has_text(others, name) { fields.push(name.clone()) }
+        held.push(name)
+    }
+    check_field_names(move held, "the request", fields)?
+    let inputs = request_name(doc, request_field(doc, top, "inputs"), "inputs")?
+    let tables = read_table_paths(doc, request_field(doc, top, "tables"))?
+    let kern = ams_kernel.parse_kern_payload(doc, top) catch { ams_kernel.IngestError { message } => fail build_failure("kern: $message") }
+    let cosmetic = read_cosmetic(doc, request_field(doc, top, "cosmetic"))?
+    let variation_sequences = read_selectors(doc, request_field(doc, top, "variation_sequences"))?
+    let namer_dots = read_namer_dots(doc, request_field(doc, top, "namer_dots"))?
+    let allow = request_texts(doc, request_field(doc, top, "allow"), "allow")?
+    for at in 1..std.num.max(allow.len(), 1) {
+        if allow[at - 1] >= allow[at] { fail build_failure("allow[$at] is not after allow[${at - 1}], where the signatures strictly ascend") }
+    }
+    let outputs = read_chain_outputs(doc, request_field(doc, top, "outputs"))?
+    let answered = read_answered(doc, request_field(doc, top, "answered"), outputs)?
+    ChainRequest { inputs, tables, kern, extras: RequestExtras { cosmetic, variation_sequences, namer_dots }, allow, outputs, answered }
+}
+
+priv fn read_table_paths(doc: ams_kernel.Json, node: u32) -> Vec<TablePaths> fails { BuildError } {
+    check_items(doc, node, "tables")?
+    let out: Vec<TablePaths> = []
+    for at in 0..doc.len(node) {
+        let what = "tables[$at]"
+        let entry = doc.item(node, at)
+        check_fields(doc, entry, what, CHAIN_TABLE_FIELDS)?
+        let config = request_name(doc, request_field(doc, entry, "config"), "$what.config")?
+        let head = request_name(doc, request_field(doc, entry, "head"), "$what.head")?
+        let head_file = request_name(doc, request_field(doc, entry, "head_file"), "$what.head_file")?
+        let joins = request_name(doc, request_field(doc, entry, "joins"), "$what.joins")?
+        for held in out { if held.config == config { fail build_failure("$what lists the configuration $config a second time") } }
+        out.push(TablePaths { config, head, head_file, joins })
+    }
+    out
+}
+
+priv fn read_cosmetic(doc: ams_kernel.Json, node: u32) -> Vec<(str, Vec<RequestCosmetic>)> fails { BuildError } {
+    check_mapping(doc, node, "cosmetic")?
+    let out: Vec<(str, Vec<RequestCosmetic>)> = []
+    for at in 0..doc.len(node) {
+        let rune = doc.key(node, at).to_owned()
+        let listed = doc.value(node, at)
+        check_items(doc, listed, "cosmetic.$rune")?
+        let records: Vec<RequestCosmetic> = []
+        for i in 0..doc.len(listed) {
+            let what = "cosmetic.$rune[$i]"
+            let record = doc.item(listed, i)
+            check_fields(doc, record, what, COSMETIC_FIELDS)?
+            let feature = request_name(doc, request_field(doc, record, "feature"), "$what.feature")?
+            let stance = request_name(doc, request_field(doc, record, "stance"), "$what.stance")?
+            let bitmap = request_texts(doc, request_field(doc, record, "bitmap"), "$what.bitmap")?
+            let y_offset = request_integer(doc, request_field(doc, record, "y_offset"), "$what.y_offset")?
+            records.push(RequestCosmetic { feature, stance, bitmap, y_offset })
+        }
+        if records.is_empty() { fail build_failure("cosmetic.$rune lists no record, where a rune with none is left out") }
+        out.push((rune, records))
+    }
+    out
+}
+
+priv fn read_selectors(doc: ams_kernel.Json, node: u32) -> Vec<RequestSelector> fails { BuildError } {
+    check_items(doc, node, "variation_sequences")?
+    let out: Vec<RequestSelector> = []
+    for at in 0..doc.len(node) {
+        let what = "variation_sequences[$at]"
+        let entry = doc.item(node, at)
+        check_fields(doc, entry, what, SELECTOR_FIELDS)?
+        let selector = request_integer(doc, request_field(doc, entry, "selector"), "$what.selector")?
+        if selector < 0 || selector > 0x10FFFF { fail build_failure("$what.selector $selector is no code point") }
+        for held in out { if held.selector == selector { fail build_failure("$what lists the selector $selector a second time") } }
+        let listed = request_field(doc, entry, "runes")
+        check_mapping(doc, listed, "$what.runes")?
+        let runes: Vec<(str, str)> = []
+        for i in 0..doc.len(listed) {
+            let rune = doc.key(listed, i).to_owned()
+            let stance = request_name(doc, doc.value(listed, i), "$what.runes.$rune")?
+            runes.push((rune, stance))
+        }
+        let fonts = request_texts(doc, request_field(doc, entry, "fonts"), "$what.fonts")?
+        out.push(RequestSelector { selector, fonts, runes })
+    }
+    out
+}
+
+priv fn read_namer_dots(doc: ams_kernel.Json, node: u32) -> Vec<RequestDrawing> fails { BuildError } {
+    check_items(doc, node, "namer_dots")?
+    if doc.len(node) != NAMER_DOTS.len() { fail build_failure("namer_dots lists ${doc.len(node)} drawings, where it lists the two of ${ams_kernel.debug_strs(NAMER_DOTS)}") }
+    let out: Vec<RequestDrawing> = []
+    for at in 0..NAMER_DOTS.len() {
+        let what = "namer_dots[$at]"
+        let drawing = doc.item(node, at)
+        check_fields(doc, drawing, what, DOT_FIELDS)?
+        let name = request_name(doc, request_field(doc, drawing, "name"), "$what.name")?
+        if name != NAMER_DOTS[at] { fail build_failure("$what is $name, where it is ${NAMER_DOTS[at]}") }
+        let bitmap = request_texts(doc, request_field(doc, drawing, "bitmap"), "$what.bitmap")?
+        let y_offset = request_integer(doc, request_field(doc, drawing, "y_offset"), "$what.y_offset")?
+        out.push(RequestDrawing { name, bitmap, y_offset })
+    }
+    out
+}
+
+priv fn read_chain_outputs(doc: ams_kernel.Json, node: u32) -> ChainOutputs fails { BuildError } {
+    check_fields(doc, node, "outputs", CHAIN_OUTPUT_FIELDS)?
+    let kern_tsv = request_opt_name(doc, request_field(doc, node, "kern_tsv"), "outputs.kern_tsv")?
+    let kern_classes = request_opt_name(doc, request_field(doc, node, "kern_classes"), "outputs.kern_classes")?
+    let glyph_facts = request_opt_name(doc, request_field(doc, node, "glyph_facts"), "outputs.glyph_facts")?
+    let summary = request_opt_name(doc, request_field(doc, node, "summary"), "outputs.summary")?
+    let outputs = ChainOutputs { kern_tsv, kern_classes, glyph_facts, summary }
+    let named = outputs.named()
+    for at in 0..named.len() {
+        let .Some(path) = named[at].1 else { continue }
+        for earlier in 0..at {
+            if named[earlier].1 is .Some(held) { if held == path { fail build_failure("outputs.${named[at].0} names the path outputs.${named[earlier].0} names, $path") } }
+        }
+    }
+    outputs
+}
+
+priv fn read_answered(doc: ams_kernel.Json, node: u32, outputs: ChainOutputs) -> Vec<str> fails { BuildError } {
+    let answered = request_texts(doc, node, "answered")?
+    let named = outputs.named()
+    let next: u64 = 0
+    for at in 0..answered.len() {
+        let file: view str = answered[at]
+        while next < ANSWERABLE.len() && ANSWERABLE[next] != file { next += 1 }
+        if next == ANSWERABLE.len() {
+            fail build_failure("answered[$at] is ${ams_kernel.debug_str(file)}, where answered lists ${ams_kernel.debug_strs(ANSWERABLE)} in that order, each at most once")
+        }
+        next += 1
+        for output in named { if output.0 == file && output.1.is_some() { fail build_failure("answered[$at] asks for $file in the answer, and outputs.$file names a path for it") } }
+    }
+    answered
+}

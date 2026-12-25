@@ -1,0 +1,475 @@
+// The Latin features the build intends, computed from the glyph files apart from the compile and its feature text, and the font's lookups held to them by what they do to a pair or a glyph, whatever subtables they are written in: what the font lacks, what it does beside, and what it does by another value.
+//
+// - `kern`. A rule adds its value to the advance of each of its left glyphs before each of its right glyphs, and a pair that two rules name takes the sum. A family or stance name reaches the glyph of that name and those named with a `.` after it. A rule without a left selector takes every glyph whose record does not list the rule.
+// - `ccmp`. `i` and `j` lose their dot before a top mark, where the font holds both glyphs and a top mark, which is a combining mark whose `y_offset` is not below 0.
+// - `mark`. A combining mark attaches to every base with an anchor of its side. The base's anchor stands in the middle of the advance the base has before Quikscript glyphs are set closer, moved by the base's own place across and by the mark's adjustments for that base. The mark's anchor is on the origin's vertical, at the bottom of a top mark's bitmap and at the top of any other's.
+namespace ams_build
+
+/// What a Latin kern rule does: each left glyph before each right glyph moves by the value in font units. A glyph is a place in [`SeniorGlyphs.glyphs`].
+priv struct LatinKern {
+    left: Vec<u32>,
+    right: Vec<u32>,
+    value: i64,
+}
+
+/// A base's anchor for one mark.
+@derive(Copy)
+priv struct LatinBase {
+    glyph: u32,
+    x: i64,
+    y: i64,
+}
+
+/// A combining mark with its anchor and the bases it attaches to.
+priv struct LatinMark {
+    glyph: u32,
+    y: i64,
+    bases: Vec<LatinBase>,
+}
+
+/// What the Latin features do.
+pub struct ReadLatin {
+    kerns: Vec<LatinKern>,
+    top_marks: Vec<str>,
+    /// Each letter that loses its dot, and the letter it becomes.
+    dotless: Vec<(str, str)>,
+    marks: Vec<LatinMark>,
+}
+
+/// Whether one of some names reaches a glyph.
+priv fn reaches(names: [str], glyph: str) -> bool {
+    for name in names { if glyph.starts_with(name) && (glyph.len() == name.len() || glyph.byte(name.len()) == '.') { return true } }
+    false
+}
+
+priv fn latin_holds(names: [str], name: str) -> bool {
+    for held in names { if held == name { return true } }
+    false
+}
+
+/// Whether a kern rule takes a glyph on its left.
+priv fn SourceKern.takes_left(rule: SourceKern, glyph: str, record: SourceRecord) -> bool {
+    if rule.except_left is .Some(names) { if reaches(names, glyph) { return false } }
+    if rule.left_family is .Some(names) { return reaches(names, glyph) }
+    if rule.left_stance is .Some(names) { return reaches(names, glyph) }
+    if rule.left is .Some(names) { return latin_holds(names, glyph) }
+    !latin_holds(record.kerning, rule.name)
+}
+
+/// Whether a kern rule takes a glyph on its right. A group's rule has no exceptions there.
+priv fn SourceKern.takes_right(rule: SourceKern, glyph: str) -> bool {
+    if rule.right_group is .Some(group) { return glyph.len() > group.len() && glyph.ends_with(group) && glyph.byte(glyph.len() - group.len() - 1) == '.' }
+    if rule.except_right is .Some(names) { if reaches(names, glyph) { return false } }
+    if rule.right_family is .Some(names) { return reaches(names, glyph) }
+    if rule.right_stance is .Some(names) { return reaches(names, glyph) }
+    if rule.right is .Some(names) { return latin_holds(names, glyph) }
+    false
+}
+
+/// Whether a record is of a combining mark that sits on top.
+priv fn is_top_mark(record: SourceRecord) -> bool { record.is_mark && (record.y_offset ?? 0) >= 0 }
+
+/// A base's advance in pixels with a blank pixel on each side, or None for a glyph that neither draws nor gives one.
+priv fn full_advance(record: SourceRecord) -> Option<i64> {
+    match record.advance {
+        .Whole(pixels) => .Some(pixels),
+        _ => if record.rows() > 0 { .Some(record.width() + 2) } else { .None },
+    }
+}
+
+/// How far a mark moves a base's anchor on one axis, in pixels: the first list that names the base decides.
+priv fn mark_move(over: Option<Vec<(str, f64)>>, under: Option<Vec<(str, i64)>>, base: str) -> f64 {
+    if over is .Some(pairs) { for pair in pairs { if pair.0 == base { return pair.1 } } }
+    if under is .Some(pairs) { for pair in pairs { if pair.0 == base { return pair.1.to_f64() } } }
+    0.0
+}
+
+/// A number cut to a whole one toward 0, kept within 64 bits; one that is no number is 0.
+pub fn whole_part(value: f64) -> i64 {
+    if value != value { return 0 }
+    if value >= 9223372036854775808.0 { return std.i64.MAX }
+    if value <= -9223372036854775808.0 { return std.i64.MIN }
+    value.to_i64()
+}
+
+/// A combining mark's anchor and those of its bases.
+priv fn latin_mark(held: SeniorGlyphs, at: u64) -> LatinMark {
+    let record = held.records[held.glyphs[at].record]
+    let pixel = held.pixel
+    let on_top = is_top_mark(record)
+    let height = (record.y_offset ?? 0).saturating_add(if on_top { 0 } else { record.rows() })
+    let bases: Vec<LatinBase> = []
+    for place in 0..held.glyphs.len() {
+        let base = held.records[held.glyphs[place].record]
+        if base.is_mark { continue }
+        let .Some(advance) = full_advance(base) else { continue }
+        let .Some(up) = if on_top { base.top_mark_y } else { base.bottom_mark_y } else { continue }
+        let aside = (if on_top { base.top_mark_x } else { base.bottom_mark_x }) ?? 0
+        let name = held.glyphs[place].name
+        let x = half_down(advance.saturating_mul(pixel)).saturating_add(aside.saturating_mul(pixel))
+        let right = mark_move(record.mark_base_x_adjust, record.base_x_adjust, name)
+        let raised = mark_move(record.mark_base_y_adjust, record.base_y_adjust, name)
+        bases.push(LatinBase { glyph: list_place(place), x: whole_part(x.to_f64() + right * pixel.to_f64()), y: whole_part(up.saturating_mul(pixel).to_f64() + raised * pixel.to_f64()) })
+    }
+    LatinMark { glyph: list_place(at), y: height.saturating_mul(pixel), bases }
+}
+
+/// What the Latin features of a font of these glyphs do, by the glyph files' kern rules.
+pub fn intended_latin(held: SeniorGlyphs, rules: [SourceKern]) -> ReadLatin {
+    let out = ReadLatin { kerns: [], top_marks: [], dotless: [], marks: [] }
+    for rule in rules {
+        let kern = LatinKern { left: [], right: [], value: rule.value.saturating_mul(held.pixel) }
+        for at in 0..held.glyphs.len() {
+            let name = held.glyphs[at].name
+            if rule.takes_left(name, held.records[held.glyphs[at].record]) { kern.left.push(list_place(at)) }
+            if rule.takes_right(name) { kern.right.push(list_place(at)) }
+        }
+        out.kerns.push(kern)
+    }
+    for at in 0..held.glyphs.len() {
+        let record = held.records[held.glyphs[at].record]
+        if is_top_mark(record) { out.top_marks.push(held.glyphs[at].name.clone()) }
+        if record.is_mark { out.marks.push(latin_mark(held, at)) }
+    }
+    if !out.top_marks.is_empty() { for pair in [("i", "dotlessi"), ("j", "dotlessj")] { if held.find(pair.0).is_some() && held.find(pair.1).is_some() { out.dotless.push((pair.0.clone(), pair.1.clone())) } } }
+    out
+}
+
+/// What a pair adjustment adds to its two glyphs: the first's placement across and up and its advance across and up, and then the second's.
+@derive(Copy, Eq)
+priv struct LatinMoves {
+    one: (i64, i64, i64, i64),
+    two: (i64, i64, i64, i64),
+}
+
+priv fn value_moves(value: OtfValue) -> (i64, i64, i64, i64) { (value.x_placement.to_i64(), value.y_placement.to_i64(), value.x_advance.to_i64(), value.y_advance.to_i64()) }
+
+priv fn pair_moves(one: OtfValue, two: OtfValue) -> LatinMoves { LatinMoves { one: value_moves(one), two: value_moves(two) } }
+
+priv fn four_sum(a: (i64, i64, i64, i64), b: (i64, i64, i64, i64)) -> (i64, i64, i64, i64) { (a.0.wrapping_add(b.0), a.1.wrapping_add(b.1), a.2.wrapping_add(b.2), a.3.wrapping_add(b.3)) }
+
+priv fn four_order(a: (i64, i64, i64, i64), b: (i64, i64, i64, i64)) -> std.Ordering {
+    if a.0 != b.0 { a.0.cmp(b.0) } else if a.1 != b.1 { a.1.cmp(b.1) } else if a.2 != b.2 { a.2.cmp(b.2) } else { a.3.cmp(b.3) }
+}
+
+priv fn LatinMoves.order(a: LatinMoves, b: LatinMoves) -> std.Ordering { if a.one != b.one { four_order(a.one, b.one) } else { four_order(a.two, b.two) } }
+
+priv fn LatinMoves.is_none(m: LatinMoves) -> bool { m.one == (0, 0, 0, 0) && m.two == (0, 0, 0, 0) }
+
+priv fn LatinMoves.text(m: LatinMoves) -> str {
+    if m.one.0 == 0 && m.one.1 == 0 && m.one.3 == 0 && m.two == (0, 0, 0, 0) { return "by ${m.one.2}" }
+    "by ${repr_ints([m.one.0, m.one.1, m.one.2, m.one.3, m.two.0, m.two.1, m.two.2, m.two.3])} (each glyph's placement and advance)"
+}
+
+/// Pairs of glyphs with what moves them.
+priv struct MovedPairs {
+    places: ams_kernel.WordMap<u32>,
+    pairs: Vec<u64>,
+    moves: Vec<LatinMoves>,
+}
+
+priv fn MovedPairs.new() -> MovedPairs { MovedPairs { places: ams_kernel.WordMap.new<u32>(NO_SET), pairs: [], moves: [] } }
+
+priv fn MovedPairs.add(mut m: MovedPairs, pair: u64, by: LatinMoves) {
+    let at = m.places.get(pair) ?? NO_SET
+    if at == NO_SET {
+        m.places.put(pair, list_place(m.pairs.len()))
+        m.pairs.push(pair)
+        m.moves.push(by)
+    } else {
+        let held = m.moves[at]
+        m.moves[at] = LatinMoves { one: four_sum(held.one, by.one), two: four_sum(held.two, by.two) }
+    }
+}
+
+priv fn MovedPairs.of(m: MovedPairs, pair: u64) -> LatinMoves {
+    let at = m.places.get(pair) ?? NO_SET
+    if at == NO_SET { LatinMoves { one: (0, 0, 0, 0), two: (0, 0, 0, 0) } } else { m.moves[at] }
+}
+
+/// The glyphs of each class of a subtable.
+pub struct ClassGlyphs {
+    priv glyphs: Vec<u32>,
+    /// Where each class's glyphs begin in `glyphs`, and at the end how many glyphs there are.
+    priv starts: Vec<u32>,
+}
+
+/// The glyphs by class, where `classes` gives each glyph's.
+pub fn ClassGlyphs.new(classes: [u16]) -> ClassGlyphs {
+    let most: u64 = 0
+    for class in classes { most = std.num.max(most, class.to_u64()) }
+    let starts: Vec<u32> = Vec.filled(most + 2, 0)
+    for class in classes { starts[class.to_u64() + 1] += 1 }
+    for class in 1..starts.len() { starts[class] += starts[class - 1] }
+    let next = starts.clone()
+    let glyphs: Vec<u32> = Vec.filled(classes.len(), 0)
+    for glyph in 0..classes.len() {
+        let class = classes[glyph].to_u64()
+        glyphs[next[class]] = list_place(glyph)
+        next[class] += 1
+    }
+    ClassGlyphs { glyphs, starts }
+}
+
+pub fn ClassGlyphs.of(c: ClassGlyphs, class: u16) -> [u32] from { c } {
+    let at = class.to_u64()
+    if at + 1 >= c.starts.len() { c.glyphs[0..0] } else { c.glyphs[c.starts[at].to_u64()..c.starts[at + 1].to_u64()] }
+}
+
+/// Adds what a lookup does to each pair. The first subtable that lists a pair decides it, and a subtable of classes lists every pair whose first glyph it covers.
+priv fn add_moved_pairs(ctx: ReadCtx, gpos: OtfLayout, lookup: u64, mut out: MovedPairs) fails { BuildError } {
+    let order = ctx.glyphs.order
+    let listed: ams_kernel.WordMap<u32> = ams_kernel.WordMap.new<u32>(0)
+    let ended: Vec<bool> = Vec.filled(order, false)
+    for subtable in gpos.subtables_of(lookup) {
+        if subtable.kind != .PairPos { fail build_failure("Latin kern: GPOS lookup $lookup holds a ${subtable.kind_name()} subtable, where the Latin kern rules give pairs alone") }
+        let covered = gpos.glyphs_of(subtable.covered)
+        if subtable.format == 1 {
+            let sets = subtable.items.of(gpos.runs)
+            for at in 0..covered.len() {
+                if ended[covered[at]] { continue }
+                for held in sets[at].of(gpos.pairs) {
+                    let pair = glyph_pair(covered[at], held.second)
+                    if listed.get(pair).is_some() { continue }
+                    listed.put(pair, 1)
+                    out.add(pair, pair_moves(held.one, held.two))
+                }
+            }
+            continue
+        }
+        let leads: Vec<u16> = Vec.filled(order, 0)
+        let follows: Vec<u16> = Vec.filled(order, 0)
+        for entry in subtable.input.of(gpos.pool.classed) { leads[otf_classed_glyph(entry)] = otf_class(entry) }
+        for entry in subtable.lookahead.of(gpos.pool.classed) { follows[otf_classed_glyph(entry)] = otf_class(entry) }
+        let seconds = ClassGlyphs.new(follows)
+        let moving = subtable.items.of(gpos.class_pairs)
+        for first in covered {
+            if ended[first] { continue }
+            ended[first] = true
+            for held in moving {
+                if held.first != leads[first] { continue }
+                let by = pair_moves(held.one, held.two)
+                for second in seconds.of(held.second) {
+                    let pair = glyph_pair(first, second)
+                    if listed.get(pair).is_none() { out.add(pair, by) }
+                }
+            }
+        }
+    }
+}
+
+/// A pair that the font moves otherwise than the rules do.
+@derive(Copy)
+priv struct PartedPair {
+    have: LatinMoves,
+    want: LatinMoves,
+    first: u32,
+    second: u32,
+}
+
+/// The place among the font's glyphs of each intended glyph, [`NO_GLYPH`] for one the font lacks.
+priv fn font_places(ctx: ReadCtx, held: SeniorGlyphs) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(held.glyphs.len())
+    for glyph in held.glyphs { out.push(ctx.glyphs.in_font(glyph.name) ?? NO_GLYPH) }
+    out
+}
+
+/// The Latin lookups of `kern` move each pair as the rules do. Answers how many pairs the rules move.
+priv fn check_latin_kern(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, latin: ReadLatin, places: [u32]) -> u64 {
+    let want = MovedPairs.new()
+    for kern in latin.kerns {
+        let by = LatinMoves { one: (0, 0, kern.value, 0), two: (0, 0, 0, 0) }
+        for left in kern.left {
+            if places[left] == NO_GLYPH { continue }
+            for right in kern.right { if places[right] != NO_GLYPH { want.add(glyph_pair(places[left], places[right]), by) } }
+        }
+    }
+    let have = MovedPairs.new()
+    let lookups: Vec<u16> = if font.has_gpos { kern_lookups(mut ctx, font.gpos, plan, false).latin } else { [] }
+    for index in lookups {
+        if index.to_u64() >= font.gpos.lookups.len() { continue }
+        add_moved_pairs(ctx, font.gpos, index.to_u64(), mut have) catch { BuildError { message } => ctx.diverge(message) }
+    }
+    let parted: Vec<PartedPair> = []
+    let intended: u64 = 0
+    for at in 0..want.pairs.len() { if !want.moves[at].is_none() { intended += 1 } }
+    for at in 0..have.pairs.len() {
+        let pair = have.pairs[at]
+        let meant = want.of(pair)
+        if have.moves[at] != meant { parted.push(parted_pair(pair, have.moves[at], meant)) }
+    }
+    for at in 0..want.pairs.len() {
+        let pair = want.pairs[at]
+        if have.places.get(pair).is_none() && !want.moves[at].is_none() { parted.push(parted_pair(pair, have.of(pair), want.moves[at])) }
+    }
+    parted.sort_by() { a, b =>
+        if a.have != b.have { a.have.order(b.have) } else if a.want != b.want { a.want.order(b.want) } else if a.first != b.first { ctx.ranks[a.first].cmp(ctx.ranks[b.first]) } else { ctx.ranks[a.second].cmp(ctx.ranks[b.second]) }
+    }
+    let from: u64 = 0
+    while from < parted.len() {
+        let lead = parted[from]
+        let to = from
+        while to < parted.len() && parted[to].have == lead.have && parted[to].want == lead.want { to += 1 }
+        let some: Vec<str> = []
+        for at in from..std.num.min(to, from + 5) { some.push("${ctx.name(parted[at].first)} ${ctx.name(parted[at].second)}") }
+        ctx.diverge("Latin kern: the font moves ${to - from} pair(s), ${repr_texts(some)}, ${lead.have.text()}, where the glyph files' rules move them ${lead.want.text()}")
+        from = to
+    }
+    intended
+}
+
+/// The entry for a pair of [`glyph_pair`].
+priv fn parted_pair(pair: u64, have: LatinMoves, want: LatinMoves) -> PartedPair { PartedPair { have, want, first: ((pair >> 32) - 1).to_u32(), second: (pair & 0xFFFF_FFFF).to_u32() } }
+
+/// The one lookup that a rule applies to a single glyph with nothing before it and one mark after it, or None for any other rule.
+priv fn dotless_target(gsub: OtfLayout, row: ReadRow) -> Option<Vec<(u32, u32)>> {
+    if row.records.len() != 1 || row.backtrack.len() != 0 || row.input.len() != 1 || row.lookahead.len() != 1 { return .None }
+    let record = row.records.of(gsub.records)[0]
+    if record.sequence != 0 || record.lookup.to_u64() >= gsub.lookups.len() { return .None }
+    single_mapping(gsub, record.lookup.to_u64())
+}
+
+/// The lookups that `ccmp` registers take the dot from the letters that the glyph files give, before the marks they give, and do nothing else. Answers how many letters lose their dot.
+priv fn check_ccmp(mut ctx: ReadCtx, font: ReadFont, latin: ReadLatin) -> u64 {
+    let top = latin.top_marks.clone()
+    top.sort()
+    let marks = std.text.join(top, " ")
+    let want: Vec<str> = []
+    for pair in latin.dotless { want.push("${pair.0} to ${pair.1} before [$marks]") }
+    let have: Vec<str> = []
+    let indices: Vec<u16> = if font.has_gsub { ReadIndices.of(font.gsub).get("ccmp").to_vec() } else { [] }
+    for index in indices {
+        if index.to_u64() >= font.gsub.lookups.len() { continue }
+        let read = chain_rows(mut ctx, font.gsub, index.to_u64())
+        for problem in read.problems { ctx.diverge("ccmp: GSUB lookup $index $problem") }
+        for at in 0..read.rows.len() {
+            let row = read.rows[at]
+            let .Some(mapping) = dotless_target(font.gsub, row) else {
+                ctx.diverge("ccmp: rule $at of GSUB lookup $index is not the substitution of one letter before one mark")
+                continue
+            }
+            let followers = ctx.joined(ctx.sorted(ctx.sets.get(row.lookahead.of(read.slots)[0])))
+            for letter in ctx.sets.get(row.input.of(read.slots)[0]) {
+                for pair in mapping {
+                    if pair.0 != letter { continue }
+                    have.push("${ctx.name(letter)} to ${ctx.name(pair.1)} before [$followers]")
+                    break
+                }
+            }
+        }
+    }
+    want.sort()
+    have.sort()
+    for line in have { if !latin_holds(want, line) { ctx.diverge("ccmp: the font substitutes $line, which the glyph files do not give") } }
+    for line in want { if !latin_holds(have, line) { ctx.diverge("ccmp: the font does not substitute $line, which the glyph files give") } }
+    want.len()
+}
+
+/// A mark on a base: the anchor of each, and the last lookup to attach the two.
+@derive(Copy)
+priv struct Attachment {
+    mark: (i64, i64),
+    base: (i64, i64),
+    lookup: u32,
+}
+
+/// The attachments of pairs of a mark and a base.
+priv struct Attachments {
+    places: ams_kernel.WordMap<u32>,
+    pairs: Vec<u64>,
+    held: Vec<Attachment>,
+}
+
+priv fn Attachments.new() -> Attachments { Attachments { places: ams_kernel.WordMap.new<u32>(NO_SET), pairs: [], held: [] } }
+
+/// Attaches a pair, a later lookup in place of an earlier one; the first attachment within a lookup stands.
+priv fn Attachments.put(mut a: Attachments, pair: u64, held: Attachment) {
+    let at = a.places.get(pair) ?? NO_SET
+    if at == NO_SET {
+        a.places.put(pair, list_place(a.pairs.len()))
+        a.pairs.push(pair)
+        a.held.push(held)
+    } else if a.held[at].lookup != held.lookup { a.held[at] = held }
+}
+
+priv fn anchors_text(held: Attachment) -> str { "its anchor (${held.mark.0}, ${held.mark.1}) on (${held.base.0}, ${held.base.1})" }
+
+/// How a mark's attachments part from the intended ones: the pair, and 0 for one that only the font has, 1 for one that both have elsewhere, and 2 for one that the font lacks.
+@derive(Copy)
+priv struct PartedMark {
+    pair: u64,
+    how: u8,
+}
+
+/// The lookups that `mark` registers attach every combining mark to every base that the glyph files give, at their anchors, and nothing else. Answers how many pairs that is.
+priv fn check_marks(mut ctx: ReadCtx, font: ReadFont, latin: ReadLatin, places: [u32]) -> u64 {
+    let want = Attachments.new()
+    for mark in latin.marks {
+        if places[mark.glyph] == NO_GLYPH { continue }
+        for base in mark.bases { if places[base.glyph] != NO_GLYPH { want.put(glyph_pair(places[mark.glyph], places[base.glyph]), Attachment { mark: (0, mark.y), base: (base.x, base.y), lookup: 0 }) } }
+    }
+    let have = Attachments.new()
+    let indices: Vec<u16> = if font.has_gpos { ReadIndices.of(font.gpos).get("mark").to_vec() } else { [] }
+    let gpos = font.gpos
+    for turn in 0..indices.len() {
+        let index = indices[turn].to_u64()
+        if index >= gpos.lookups.len() { continue }
+        for subtable in gpos.subtables_of(index) {
+            if subtable.kind != .MarkBasePos {
+                ctx.diverge("mark: GPOS lookup $index holds a ${subtable.kind_name()} subtable, where the glyph files give attachments of a mark to a base alone")
+                continue
+            }
+            let covered = gpos.glyphs_of(subtable.covered)
+            let marks = subtable.items.of(gpos.marks)
+            let bases = gpos.glyphs_of(subtable.bases)
+            let anchors = subtable.base_anchors.of(gpos.anchors)
+            let classes = subtable.classes.to_u64()
+            for at in 0..covered.len() {
+                let class = marks[at].class.to_u64()
+                if class >= classes { continue }
+                let own = marks[at].anchor
+                for place in 0..bases.len() {
+                    let anchor = anchors[place * classes + class]
+                    if anchor.held { have.put(glyph_pair(covered[at], bases[place]), Attachment { mark: (own.x.to_i64(), own.y.to_i64()), base: (anchor.x.to_i64(), anchor.y.to_i64()), lookup: list_place(turn) }) }
+                }
+            }
+        }
+    }
+    let parted: Vec<PartedMark> = []
+    for at in 0..have.pairs.len() {
+        let meant = want.places.get(have.pairs[at]) ?? NO_SET
+        if meant == NO_SET { parted.push(PartedMark { pair: have.pairs[at], how: 0 }) } else if want.held[meant].mark != have.held[at].mark || want.held[meant].base != have.held[at].base { parted.push(PartedMark { pair: have.pairs[at], how: 1 }) }
+    }
+    for pair in want.pairs { if have.places.get(pair).is_none() { parted.push(PartedMark { pair, how: 2 }) } }
+    parted.sort_by() { a, b => if a.pair >> 32 != b.pair >> 32 { a.pair.cmp(b.pair) } else if a.how != b.how { a.how.cmp(b.how) } else { a.pair.cmp(b.pair) } }
+    let from: u64 = 0
+    while from < parted.len() {
+        // One line for each mark and each way it parts, with the first base in glyph order as the example.
+        let lead = parted[from]
+        let to = from
+        while to < parted.len() && parted[to].pair >> 32 == lead.pair >> 32 && parted[to].how == lead.how { to += 1 }
+        let name = ctx.name(((lead.pair >> 32) - 1).to_u32())
+        let others = "${to - from} base(s), such as ${ctx.name((lead.pair & 0xFFFF_FFFF).to_u32())}"
+        let one = have.places.get(lead.pair) ?? 0
+        let two = want.places.get(lead.pair) ?? 0
+        let line = if lead.how == 0 { "mark: $name attaches to $others with ${anchors_text(have.held[one])}, where the glyph files attach it to none" } else if lead.how == 1 { "mark: $name attaches to $others with ${anchors_text(have.held[one])}, where the glyph files put ${anchors_text(want.held[two])}" } else { "mark: $name does not attach to $others, where the glyph files put ${anchors_text(want.held[two])}" }
+        ctx.diverge(line)
+        from = to
+    }
+    want.pairs.len()
+}
+
+/// Holds the font's Latin lookups to the intended ones, and adds what was compared to the report.
+pub fn check_latin(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, held: SeniorGlyphs, latin: ReadLatin, mut checked: ReadChecked) {
+    let places = font_places(ctx, held)
+    let pen = report_pen(2)
+    pen.begin_map()
+    pen.key("kern_pairs")
+    pen.count(check_latin_kern(mut ctx, font, plan, latin, places))
+    pen.key("ccmp_letters")
+    pen.count(check_ccmp(mut ctx, font, latin))
+    pen.key("mark_attachments")
+    pen.count(check_marks(mut ctx, font, latin, places))
+    pen.end_map()
+    checked.written("latin", mut pen)
+}

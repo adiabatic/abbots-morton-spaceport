@@ -1,0 +1,275 @@
+// The replay of a table's rows against a plain loop that takes the first rule to admit each row, and the open slots of the rows against every label a text can hold there.
+namespace ams_kernel
+
+/// A copy of a table without the rule at `at`, or with it changed.
+priv fn table_of(table: RuleTable, rules: Vec<Rule>) -> RuleTable { RuleTable { labels: table.labels.clone(), rules: rules.clone() } }
+
+/// The faults a table can have by one rule, each with the input whose rules it changes: each rule dropped, given another outcome, put after the next of its input, and freed of each of its classes.
+priv fn faulty_tables(table: RuleTable, step: u64) -> Vec<(RuleTable, u32)> {
+    let out: Vec<(RuleTable, u32)> = []
+    let other = if table.labels.find("qsNowhere") is .Some(label) { rule_label(label) } else { 0 }
+    let at: u64 = 0
+    while at < table.rules.len() {
+        let dropped: Vec<Rule> = []
+        for place in 0..table.rules.len() { if place != at { dropped.push(table.rules[place].clone()) } }
+        out.push((table_of(table, dropped), table.rules[at].input))
+        let wrong = table.rules.clone()
+        wrong[at].outcome = other
+        out.push((table_of(table, wrong), table.rules[at].input))
+        if at + 1 < table.rules.len() && table.rules[at + 1].input == table.rules[at].input {
+            let swapped = table.rules.clone()
+            swapped[at] = table.rules[at + 1].clone()
+            swapped[at + 1] = table.rules[at].clone()
+            out.push((table_of(table, swapped), table.rules[at].input))
+        }
+        for slot in 0..5 {
+            if !table.rules[at].slots[slot].constrained { continue }
+            let widened = table.rules.clone()
+            widened[at].slots[slot] = NO_SLOT.clone()
+            out.push((table_of(table, widened), table.rules[at].input))
+        }
+        at += step
+    }
+    out
+}
+
+/// The first of some rules, by place, that admits a window's labels.
+priv fn first_among(table: RuleTable, places: [u32], key: [u32]) -> Option<u64> {
+    for at in places { if table.rules[at.to_u64()].admits(key) { return .Some(at.to_u64()) } }
+    .None
+}
+
+/// Whether the rules answer a window otherwise than with `wanted` for some labels from `slot` on. A label is each one of the table, and after a boundary none.
+priv fn wrong_somewhere(table: RuleTable, n: LabelOrder, places: [u32], mut key: Vec<u32>, slot: u64, wanted: u32) -> bool {
+    if slot == 6 {
+        let outcome = if first_among(table, places, key) is .Some(at) { table.rules[at].outcome } else { key[0] }
+        return outcome != wanted
+    }
+    let held = key[slot]
+    let wrong = false
+    for label in 0u16..table.labels.len().to_u16() {
+        if label == n.na { continue }
+        key[slot] = rule_label(label)
+        let past = slot + 1
+        // Nothing past a boundary is read, which a label no rule names stands for.
+        if n.is_boundary(label) {
+            let rest = key.clone()
+            for after in past..6 { rest[after] = NO_RULE_LABEL }
+            wrong = wrong || wrong_somewhere(table, n, places, mut rest, 6, wanted)
+        } else {
+            wrong = wrong || wrong_somewhere(table, n, places, mut key, past, wanted)
+        }
+        if wrong { break }
+    }
+    key[slot] = held
+    wrong
+}
+
+/// Whether some row of an input, or some text one stands for, gets another outcome from the rules than it settles to.
+priv fn plainly_wrong(g: Grain, table: RuleTable, input: u32) -> bool {
+    let by = table.by_input()
+    for row in 0..g.len().to_u32() {
+        let key = g.key(row).rule_list()
+        if key[0] != input { continue }
+        let slot: u64 = 6
+        for at in 2..6 { if slot == 6 && key[at] == rule_label(g.order.na) && (at == 2 || !g.order.is_boundary(row_label(key[at - 1]))) { slot = at } }
+        let places = by.of(key[0]).to_vec()
+        if wrong_somewhere(table, g.order, places, mut key, slot, rule_label(g.outcome(row))) { return true }
+    }
+    false
+}
+
+/// What the build says of a table's rules: the replay's findings, or its words.
+priv fn replayed_with(index: Index, g: Grain, table: RuleTable, chains: Chains, covered: [ReplayLefts]) -> FirstRows fails { SettleError } {
+    let m = Matcher.new(g, table, index)
+    let found = replay_rows(g, table, m, chains, covered)?
+    check_continuations(g, table, m, chains, found.doubtful)?
+    found
+}
+
+test "a rule's rows are the ones it is the first to match, the shortest chains first" {
+    let specs = folding_specs()
+    for text in specs {
+        let index = index_of_dump(text)
+        let g = Grain.of(enumerated(index, TABLE_MODES))
+        let folded = rules_of(index, g)?
+        let chains = Chains.over(g)?
+        let found = replayed_with(index, g, folded.table, chains, folded.covered)?
+        let wanted: Vec<Vec<u64>> = []
+        for _ in folded.table.rules { wanted.push([]) }
+        for input in folded.covered {
+            for row in g.starts[input.first]..g.starts[input.last] {
+                if !input.lefts.contains(g.key(row).left) { continue }
+                if plain_match(folded.table, g.key(row)) is .Some(at) { wanted[at].push((chains.length(row).to_u64() << 32) | row.to_u64()) }
+            }
+        }
+        for at in 0..wanted.len() {
+            wanted[at].sort()
+            wanted[at].truncate(ROW_CAP)
+            assert found.of_rules[at] == wanted[at]
+        }
+    }
+}
+
+test "a table with one faulty rule is refused exactly where some text gets a wrong answer" {
+    let refusals: u64 = 0
+    let passes: u64 = 0
+    let dropped: u64 = 0
+    let specs: Vec<Index> = [mini_index(), index_of_dump(follower_prefer_dump()), index_of_dump(long_text_dump())]
+    for index in specs {
+        let product = enumerated(index, TABLE_MODES)
+        product.labels.intern("qsNowhere")
+        let g = Grain.of(move product)
+        let folded = rules_of(index, g)?
+        let chains = Chains.over(g)?
+        for input in folded.covered { if input.lefts.len() < g.lefts_among(input.first, input.last) { dropped += 1 } }
+        for input in folded.covered { assert !plainly_wrong(g, folded.table, rule_label(input.input)) }
+        assert (try replayed_with(index, g, folded.table, chains, folded.covered)).is_ok()
+        for faulty in faulty_tables(folded.table, folded.table.rules.len() / 12 + 1) {
+            let wrong = plainly_wrong(g, faulty.0, faulty.1)
+            assert (try replayed_with(index, g, faulty.0, chains, folded.covered)).is_err() == wrong
+            if wrong { refusals += 1 } else { passes += 1 }
+        }
+    }
+    // Both answers are given, by a replay that leaves some lefts out.
+    assert refusals > 0 && passes > 0 && dropped > 0
+}
+
+/// How many lefts some bases have.
+priv fn Grain.lefts_among(g: Grain, first: u64, last: u64) -> u64 {
+    let count: u64 = 0
+    for at in first..last { if at == first || g.product.bases[at].left != g.product.bases[at - 1].left { count += 1 } }
+    count
+}
+
+test "a rule no row matches first is refused with its text, and so is one behind its twin" {
+    let index = mini_index()
+    let g = Grain.of(enumerated(index, TABLE_MODES))
+    let folded = rules_of(index, g)?
+    let chains = Chains.over(g)?
+    let cases: Vec<(bool, str)> = [(true, "a dead rule"), (false, "")]
+    for case in cases {
+        let table = table_of(folded.table, folded.table.rules)
+        let last = table.rules[table.rules.len() - 1].clone()
+        if case.0 {
+            last.slots = [RuleSlot { constrained: true, members: [table.labels.intern_rule("qsNever.loop")] }, NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone()]
+            last.provenance = ["a dead rule"]
+        }
+        table.rules.push(last)
+        let found = replayed_with(index, g, table, chains, folded.covered)?
+        let reached: Vec<bool> = []
+        for rows in found.of_rules { reached.push(!rows.is_empty()) }
+        let said = refused(try check_reached(table, reached))
+        assert said == "1 unreachable rule(s), which no replayed row first-matches: ${rule_repr(table.labels, table.rules[table.rules.len() - 1])}"
+        assert said.contains(case.1)
+        reached.truncate(reached.len() - 1)
+        assert (try check_reached(folded.table, reached)).is_ok()
+    }
+}
+
+/// A rule for ·Pea with no backtrack: its lookahead classes, each as labels between spaces, and its outcome.
+priv fn pea_rule(mut labels: LabelPool, looks: [str], outcome: str) -> Rule {
+    let slots: Vec<RuleSlot> = [NO_SLOT.clone()]
+    for look in looks {
+        let members: Vec<u32> = []
+        for label in look.split(" ") { members.push(labels.intern_rule(label)) }
+        slots.push(RuleSlot { constrained: true, members })
+    }
+    while slots.len() < 5 { slots.push(NO_SLOT.clone()) }
+    Rule { input: labels.intern_rule("qsPea"), slots, outcome: labels.intern_rule(outcome), provenance: [], joint: false }
+}
+
+/// What the build says of one row and these rules for ·Pea, or nothing when it passes. `under` holds the combinations of the sets that reach the row.
+priv fn said_of(index: Index, row: [str; 7], rules: [(str, str)], under: u32) -> str {
+    let product = product_of(index, [hand_row(row)])
+    let written: Vec<Rule> = []
+    for rule in rules { written.push(pea_rule(mut product.labels, rule.0.split(", "), rule.1)) }
+    let g = Grain.of(move product)
+    let table = RuleTable { labels: g.product.labels.clone(), rules: move written }
+    let chains = Chains { starts: [0], dists: [0], parents: [UNREACHED], under: [under], later: [] }
+    let lefts: Vec<ReplayLefts> = [ReplayLefts { input: g.key(0).input, lefts: [g.key(0).left], first: 0, last: 1 }]
+    let tried = try replayed_with(index, g, table, chains, lefts)
+    match tried {
+        .Ok(found) => "",
+        .Err(error) => error.message.clone(),
+    }
+}
+
+test "a slot a row leaves open is tried with every label the rules name there" {
+    let index = mini_index()
+    let row: [str; 7] = ["qsPea", "qsTea.y", "a", "b", "#NA", "#NA", "qsPea.y"]
+    let own = ("a, b", "qsPea.y")
+    let cases: Vec<(Vec<(str, str)>, str)> = [
+        ([own.clone()], ""),
+        ([("a, b, a", "qsPea.x"), own.clone()], "a"),
+        // A rule behind the row's own never gets a text.
+        ([own.clone(), ("a, b, a", "qsPea.x")], ""),
+        ([("a, b, space", "qsPea.x"), own.clone()], "space"),
+        ([("a, b, a qsMay@, b", "qsPea.x"), own.clone()], "a b"),
+        // No text of a configuration holds a copy's name, and none reads past a boundary.
+        ([("a, b, qsMay@", "qsPea.x"), own.clone()], ""),
+        ([("a, b, a, qsMay@ss03 qsMay.noentry@", "qsPea.x"), own.clone()], ""),
+        ([("a, b, space, a", "qsPea.x"), own.clone()], ""),
+        ([("a, c, a", "qsPea.x"), own.clone()], ""),
+        // A rule ahead answers some of the texts right, or all of them.
+        ([("a, b, a, b space", "qsPea.y"), ("a, b, a, b space", "qsPea.x"), own.clone()], ""),
+        ([("a, b, a, b space", "qsPea.y"), ("a, b, a", "qsPea.x"), own.clone()], "a"),
+    ]
+    for case in cases {
+        let wanted = if case.1.is_empty() { "" } else {
+            "1 first-match-wins replay mismatches: ('qsPea', 'qsTea.y', 'a', 'b', '#NA', '#NA'): settlement says qsPea.y whatever follows, rules say qsPea.x before ${case.1} there"
+        }
+        assert said_of(index, row, case.0, 0xFFFF_FFFF) == wanted
+    }
+    assert said_of(index, row, [("a, b", "qsPea.x")], 0xFFFF_FFFF) == "1 first-match-wins replay mismatches: ('qsPea', 'qsTea.y', 'a', 'b', '#NA', '#NA'): settlement says qsPea.y, rules say qsPea.x"
+    assert said_of(index, row, [("a, c", "qsPea.x")], 0xFFFF_FFFF) == "1 first-match-wins replay mismatches: ('qsPea', 'qsTea.y', 'a', 'b', '#NA', '#NA'): settlement says qsPea.y, rules say qsPea"
+}
+
+test "in the every-set table an open slot is tried with the copies a text can hold there" {
+    let every = busy_every_set()
+    let combinations = LetterCombinations.new(every)
+    let with_ss04 = combinations.of(letter_named(every, "qsIt@ss04"))
+    let row: [str; 7] = ["qsPea", "qsTea.sole", "qsTea@ss03", "#NA", "#NA", "#NA", "qsPea.right"]
+    let cases: Vec<(str, u32, bool)> = [
+        ("qsMay", 0xFFFF_FFFF, true), ("qsTea@ss03", 0xFFFF_FFFF, true), ("qsTea", 0xFFFF_FFFF, false), ("qsTea@ss03_ss05", 0xFFFF_FFFF, false),
+        ("qsIt@ss04", 0xFFFF_FFFF, true), ("qsMay, qsIt@ss04", 0xFFFF_FFFF, true), ("qsIt@ss04, qsIt", 0xFFFF_FFFF, false),
+        // The row stands under every combination its letters do, and only the ones that reach it count.
+        ("qsIt@ss04", with_ss04, true), ("qsIt@ss04", ~with_ss04, false),
+    ]
+    for case in cases {
+        let wanted = if case.2 {
+            "1 first-match-wins replay mismatches: ('qsPea', 'qsTea.sole', 'qsTea@ss03', '#NA', '#NA', '#NA'): settlement says qsPea.right whatever follows, rules say qsPea.wrong before ${case.0.replace(",", "")} there"
+        } else { "" }
+        assert said_of(every, row, [("qsTea@ss03, ${case.0}", "qsPea.wrong"), ("qsTea@ss03", "qsPea.right")], case.1) == wanted
+    }
+}
+
+test "a rule keeps the smallest of its rows in order, up to the cap" {
+    for count in [0u64, 1, ROW_CAP - 1, ROW_CAP, ROW_CAP + 1, 200] {
+        let kept: Vec<u64> = []
+        let all: Vec<u64> = []
+        for at in 0..count {
+            let word = scramble(at) >> 40
+            keep_row(mut kept, word)
+            all.push(word)
+        }
+        all.sort()
+        all.truncate(ROW_CAP)
+        assert kept == all
+    }
+}
+
+test "a slot is open after a letter and never after a boundary" {
+    let labels = LabelPool.new()
+    let cases: Vec<([str; 6], u64)> = [
+        (["qsSee", "L", "#NA", "#NA", "#NA", "#NA"], 0), (["qsSee", "L", "qsAt", "#NA", "#NA", "#NA"], 1), (["qsSee", "L", "qsAt", "qsMay", "#NA", "#NA"], 2), (["qsSee", "L", "qsAt", "qsMay", "qsIt", "#NA"], 3),
+        (["qsSee", "L", "#EDGE", "#NA", "#NA", "#NA"], 4), (["qsSee", "L", "qsAt", "space", "#NA", "#NA"], 4), (["qsSee", "L", "qsAt", "qsMay", "uni200C", "#NA"], 4), (["qsSee", "L", "a", "b", "c", "d"], 4),
+    ]
+    for case in cases { for text in case.0 { labels.intern(text) } }
+    let order = LabelOrder.of(mut labels)
+    for case in cases {
+        let ids: Vec<u16> = []
+        for text in case.0 { ids.push(labels.intern(text)) }
+        assert open_look(order, Key { input: ids[0], left: ids[1], right1: ids[2], right2: ids[3], right3: ids[4], right4: ids[5] }) == case.1
+    }
+}

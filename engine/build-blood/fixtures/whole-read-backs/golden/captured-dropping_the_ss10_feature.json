@@ -1,0 +1,52 @@
+{
+  "pass": false,
+  "font": "target/test-scratch/readback/captured-dropping_the_ss10_feature/font.otf",
+  "checked": {
+    "gsub_budget": {
+      "gsub_bytes": 19330,
+      "lookups": 39,
+      "subtables": 121,
+      "lookuplist_offset_headroom": 65007,
+      "subtable_offset_headroom": 63775,
+      "tightest_lookup_index": 24,
+      "floor": 16384
+    },
+    "gsub_features": 5,
+    "gsub_lookups_flag_checked": 39,
+    "boundary_glyphs": {
+      "substituted_positions": 1474,
+      "uni200C": {
+        "advance": 0,
+        "inked": false
+      },
+      "space": {
+        "advance": 350,
+        "inked": false
+      }
+    },
+    "gpos_features": 1,
+    "gpos_lookups_flag_checked": 4,
+    "cursive_anchors": {
+      "y0": 95,
+      "y5": 87,
+      "y6": 13,
+      "y8": 19
+    },
+    "kern": {},
+    "anchorless_copies": 9,
+    "foreign_lookups": {
+      "gsub_lookups": 0,
+      "gpos_lookups": 0,
+      "kern": 0
+    },
+    "variation_sequences": {
+      "sequences": 0,
+      "glyphs": 0
+    }
+  },
+  "divergences": [
+    "feature list: GSUB registers ['calt', 'ss02', 'ss03', 'ss04', 'ss05'], expected ['calt', 'ss02', 'ss03', 'ss04', 'ss05', 'ss10'] and any of ['ccmp']",
+    "foreign lookups: GSUB lookups [0] are reached by no feature"
+  ],
+  "divergence_count": 2
+}

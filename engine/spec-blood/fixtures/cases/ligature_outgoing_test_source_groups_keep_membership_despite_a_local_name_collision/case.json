@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_source_groups_keep_membership_despite_a_local_name_collision",
+ "omissions": false
+}

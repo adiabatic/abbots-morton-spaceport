@@ -1,0 +1,283 @@
+// The remap of Departure Mono's GDEF, GSUB and GPOS into Mono's glyph order: the bytes of a table that `departure_form.blood` has read whole become the model the serializer writes (`layout_model.blood`), with each glyph id the id of the glyph of the same name in Mono.
+//
+// Each Coverage is written over its glyphs in ascending order, and what it indexes goes into the same order. A single substitution has format 1 when one number added maps every glyph. Everything else stays as Departure Mono holds it: scripts, language systems, features, each lookup's type, flag and mark filtering set, the order of the ligatures and rules of a set, the mark classes and every anchor.
+namespace ams_build
+
+/// Departure Mono's glyph ids in Mono's glyph order, and its glyph names.
+pub struct DepartureRemap { pub ids: Vec<u16>, pub names: Vec<str> }
+
+/// The remap of the glyphs `names`, in Departure Mono's order, to the ids of `order`. A glyph that has none is refused.
+pub fn DepartureRemap.new(names: [str], order: Map<str, u16>) -> DepartureRemap fails { BuildError } {
+    let ids: Vec<u16> = Vec.with_capacity(names.len())
+    let held: Vec<str> = Vec.with_capacity(names.len())
+    for name in names {
+        let found: Option<u64> = order.index_of_str_opt(name)
+        let .Some(at) = found else { fail build_failure("Departure Mono's glyph $name is not in Mono's glyph order") }
+        ids.push(order.values_view()[at])
+        held.push(name.clone())
+    }
+    DepartureRemap { ids, names: held }
+}
+
+priv fn DepartureRemap.glyph(remap: DepartureRemap, old: u64, what: str) -> u16 fails { BuildError } {
+    if old >= remap.ids.len() { fail build_failure("$what names glyph $old, past Departure Mono's glyphs") }
+    remap.ids[old]
+}
+
+/// Appends the glyphs of a list, and answers their run.
+priv fn DepartureRemap.list(remap: DepartureRemap, mut pool: OtPool, data: [u8], at: u64, count: u64, what: str) -> OtRun fails { BuildError } {
+    let start = pool.words.len()
+    for i in 0..departure_items(data, at, count, 2) { pool.words.push(remap.glyph(departure_word(data, at + 2 * i), what)?) }
+    OtRun.new(start, pool.words.len() - start)
+}
+
+/// Appends the numbers after a count, and answers their run. `size` is how many numbers one of the counted items has.
+priv fn departure_counted(mut pool: OtPool, data: [u8], at: u64, size: u64) -> OtRun {
+    let start = pool.words.len()
+    for i in 0..departure_items(data, at + 2, departure_word(data, at), 2 * size) * size { pool.words.push(departure_word(data, at + 2 + 2 * i).to_u16()) }
+    OtRun.new(start, pool.words.len() - start)
+}
+
+/// A Coverage over its glyphs' new ids: its index in the pool, those ids ascending, and where each stood in the old Coverage.
+pub struct DepartureCovered { pub coverage: u32, pub glyphs: Vec<u16>, pub places: Vec<u64> }
+
+/// Appends the Coverage of glyphs given in the order of their old indices.
+pub fn DepartureRemap.covered(remap: DepartureRemap, mut pool: OtPool, glyphs: [u32], what: str) -> DepartureCovered fails { BuildError } {
+    let entries: Vec<u64> = Vec.with_capacity(glyphs.len())
+    for at in 0..glyphs.len() { entries.push((remap.glyph(glyphs[at].to_u64(), what)?.to_u64() << 32) | at) }
+    entries.sort()
+    let sorted: Vec<u16> = Vec.with_capacity(entries.len())
+    let places: Vec<u64> = Vec.with_capacity(entries.len())
+    for entry in entries {
+        let id = (entry >> 32).to_u16()
+        let place = entry & 0xFFFFFFFF
+        if sorted.len() > 0 && sorted[sorted.len() - 1] == id { fail build_failure("$what covers ${remap.names[glyphs[place]]} twice") }
+        sorted.push(id)
+        places.push(place)
+    }
+    DepartureCovered { coverage: pool.add_coverage(sorted), glyphs: sorted, places }
+}
+
+priv fn DepartureRemap.coverage(remap: DepartureRemap, mut pool: OtPool, data: [u8], base: u64, place: u64, what: str) -> DepartureCovered fails { BuildError } {
+    let glyphs = departure_coverage_ids(data, base, place, what)?
+    remap.covered(mut pool, glyphs, what)?
+}
+
+/// Appends the Coverages of a list of offsets, and answers their run.
+priv fn DepartureRemap.coverages(remap: DepartureRemap, mut pool: OtPool, data: [u8], base: u64, at: u64, count: u64, what: str) -> OtRun fails { BuildError } {
+    let start = pool.coverages.len()
+    for i in 0..departure_items(data, at, count, 2) { let _ = remap.coverage(mut pool, data, base, at + 2 * i, what)? }
+    OtRun.new(start, pool.coverages.len() - start)
+}
+
+/// Where the 16-bit offset at a place leads from `base`.
+priv fn departure_at(data: [u8], base: u64, place: u64) -> u64 { base + departure_word(data, place) }
+
+priv fn DepartureRemap.single(remap: DepartureRemap, mut pool: OtPool, data: [u8], at: u64, what: str) -> OtSubtable fails { BuildError } {
+    let old = departure_coverage_ids(data, at, at + 2, what)?
+    let covered = remap.covered(mut pool, old, what)?
+    let adds = departure_word(data, at) == 1
+    let substitutes: Vec<u16> = Vec.with_capacity(old.len())
+    let one = !old.is_empty()
+    let first: i64 = 0
+    for i in 0..covered.places.len() {
+        let place = covered.places[i]
+        let glyph = if adds { (old[place].to_u64() + departure_word(data, at + 4)) & 0xFFFF } else { departure_word(data, at + 6 + 2 * place) }
+        let id = remap.glyph(glyph, what)?
+        let delta = (id.to_i64() - covered.glyphs[i].to_i64()) & 0xFFFF
+        if i == 0 { first = delta }
+        one = one && delta == first
+        substitutes.push(id)
+    }
+    if one { return .SingleDelta { coverage: covered.coverage, delta: (if first >= 0x8000 { first - 0x10000 } else { first }).to_i16() } }
+    .SingleList { coverage: covered.coverage, glyphs: pool.add_words(substitutes) }
+}
+
+/// The ligatures of a set. They keep their order.
+priv fn DepartureRemap.ligatures(remap: DepartureRemap, mut table: OtTable, data: [u8], set: u64, what: str) -> OtRun fails { BuildError } {
+    let start = table.ligatures.len()
+    for i in 0..departure_items(data, set + 2, departure_word(data, set), 2) {
+        let ligature = departure_at(data, set, set + 2 + 2 * i)
+        let glyph = remap.glyph(departure_word(data, ligature), what)?
+        let components = remap.list(mut table.pool, data, ligature + 4, departure_word(data, ligature + 2) - 1, what)?
+        table.ligatures.push(OtLigature { glyph, components })
+    }
+    OtRun.new(start, table.ligatures.len() - start)
+}
+
+/// The rules of a chained context's rule set. They keep their order.
+priv fn DepartureRemap.rules(remap: DepartureRemap, mut table: OtTable, data: [u8], set: u64, what: str) -> OtRun fails { BuildError } {
+    let start = table.rules.len()
+    for i in 0..departure_items(data, set + 2, departure_word(data, set), 2) {
+        let rule = departure_at(data, set, set + 2 + 2 * i)
+        let input_at = rule + 2 + 2 * departure_word(data, rule)
+        let lookahead_at = input_at + 2 * departure_word(data, input_at)
+        let at = ot_index(table.pool.words.len())
+        let backtrack = remap.list(mut table.pool, data, rule + 2, departure_word(data, rule), what)?
+        let input = remap.list(mut table.pool, data, input_at + 2, departure_word(data, input_at) - 1, what)?
+        let lookahead = remap.list(mut table.pool, data, lookahead_at + 2, departure_word(data, lookahead_at), what)?
+        let records = departure_counted(mut table.pool, data, lookahead_at + 2 + 2 * departure_word(data, lookahead_at), 2)
+        table.rules.push(OtRule { at, backtrack: backtrack.len, input: input.len, lookahead: lookahead.len, records: records.len / 2 })
+    }
+    OtRun.new(start, table.rules.len() - start)
+}
+
+/// A GSUB's subtable of a lookup type the form reads.
+priv fn DepartureRemap.substitution(remap: DepartureRemap, mut table: OtTable, data: [u8], at: u64, kind: u64, what: str) -> OtSubtable fails { BuildError } {
+    if kind == 1 { return remap.single(mut table.pool, data, at, what)? }
+    if departure_word(data, at) == 3 {
+        let runs: Vec<OtRun> = []
+        let next = at + 2
+        for _ in 0..3 {
+            let count = departure_word(data, next)
+            runs.push(remap.coverages(mut table.pool, data, at, next + 2, count, what)?)
+            next += 2 + 2 * count
+        }
+        return .ChainCoverages { backtrack: runs[0], input: runs[1], lookahead: runs[2], records: departure_counted(mut table.pool, data, next, 2) }
+    }
+    let covered = remap.coverage(mut table.pool, data, at, at + 2, what)?
+    let sets: Vec<OtRun> = Vec.with_capacity(covered.places.len())
+    for place in covered.places {
+        let set = departure_at(data, at, at + 6 + 2 * place)
+        if kind == 3 { sets.push(remap.list(mut table.pool, data, set + 2, departure_word(data, set), what)?) } else if kind == 4 { sets.push(remap.ligatures(mut table, data, set, what)?) } else { sets.push(if set == at { OtRun.none() } else { remap.rules(mut table, data, set, what)? }) }
+    }
+    let run = table.push_runs(sets)
+    if kind == 3 { return .Alternate { coverage: covered.coverage, sets: run } }
+    if kind == 4 { return .Ligature { coverage: covered.coverage, sets: run } }
+    .ChainGlyphs { coverage: covered.coverage, sets: run }
+}
+
+/// Appends the anchor at a place, and answers its index. A device that does not read is left out.
+priv fn departure_anchor(mut table: OtTable, data: [u8], at: u64) -> u32 {
+    let anchor = OtAnchor.at(std.bytes.load_i16_be(data, at + 2), std.bytes.load_i16_be(data, at + 4))
+    anchor.format = departure_word(data, at).to_u16()
+    if anchor.format == 2 { anchor.point = departure_word(data, at + 6).to_u16() }
+    if anchor.format == 3 {
+        anchor.x_device = departure_device(mut table.pool, data, at, at + 6)
+        anchor.y_device = departure_device(mut table.pool, data, at, at + 8)
+    }
+    table.anchors.push(anchor)
+    ot_index(table.anchors.len() - 1)
+}
+
+priv fn departure_device(mut pool: OtPool, data: [u8], base: u64, place: u64) -> u32 {
+    if departure_word(data, place) == 0 { return OT_NONE }
+    let read = try pool.read_device(data, departure_at(data, base, place))
+    read.ok() ?? OT_NONE
+}
+
+/// A GPOS's mark attachment: the marks and the bases, or the second marks, each with their anchors.
+priv fn DepartureRemap.attachment(remap: DepartureRemap, mut table: OtTable, data: [u8], at: u64, what: str) -> OtSubtable fails { BuildError } {
+    let classes = departure_word(data, at + 6)
+    let marks = remap.coverage(mut table.pool, data, at, at + 2, what)?
+    let mark_array = departure_at(data, at, at + 8)
+    let first_mark = table.marks.len()
+    for place in marks.places {
+        let record = mark_array + 2 + 4 * place
+        let anchor = departure_anchor(mut table, data, departure_at(data, mark_array, record + 2))
+        table.marks.push(OtMark { class: departure_word(data, record).to_u16(), anchor })
+    }
+    let bases = remap.coverage(mut table.pool, data, at, at + 4, what)?
+    let base_array = departure_at(data, at, at + 10)
+    let first_anchor = table.anchor_ids.len()
+    for place in bases.places {
+        for class in 0..classes {
+            let offset = base_array + 2 + 2 * (place * classes + class)
+            let anchor = if departure_word(data, offset) == 0 { OT_NONE } else { departure_anchor(mut table, data, departure_at(data, base_array, offset)) }
+            table.anchor_ids.push(anchor)
+        }
+    }
+    .MarkAttach {
+        mark_coverage: marks.coverage,
+        base_coverage: bases.coverage,
+        classes: ot_index(classes),
+        marks: OtRun.new(first_mark, marks.places.len()),
+        bases: ot_index(bases.places.len()),
+        anchors: OtRun.new(first_anchor, bases.places.len() * classes),
+    }
+}
+
+/// Appends a language system, and answers its index.
+priv fn departure_language(mut table: OtTable, data: [u8], at: u64, tag: u32) -> u32 {
+    let features = departure_counted(mut table.pool, data, at + 4, 1)
+    table.languages.push(OtLanguage { tag, required: departure_word(data, at + 2).to_u16(), features })
+    ot_index(table.languages.len() - 1)
+}
+
+/// Appends the scripts and the features, which name no glyph.
+priv fn departure_records(mut table: OtTable, data: [u8]) {
+    let scripts = departure_word(data, 4)
+    for i in 0..departure_items(data, scripts + 2, departure_word(data, scripts), 6) {
+        let record = scripts + 2 + 6 * i
+        let script = departure_at(data, scripts, record + 4)
+        let default_language = if departure_word(data, script) == 0 { OT_NONE } else { departure_language(mut table, data, departure_at(data, script, script), 0) }
+        let start = table.languages.len()
+        for l in 0..departure_items(data, script + 4, departure_word(data, script + 2), 6) {
+            let language = script + 4 + 6 * l
+            let _ = departure_language(mut table, data, departure_at(data, script, language + 4), std.bytes.load_u32_be(data, language))
+        }
+        table.scripts.push(OtScript { tag: std.bytes.load_u32_be(data, record), default_language, languages: OtRun.new(start, table.languages.len() - start) })
+    }
+    let features = departure_word(data, 6)
+    for i in 0..departure_items(data, features + 2, departure_word(data, features), 6) {
+        let record = features + 2 + 6 * i
+        let feature = departure_at(data, features, record + 4)
+        let offset = departure_word(data, feature)
+        let params: OtParams = if offset == 0 { .None } else { .StylisticSet { name: departure_word(data, feature + offset + 2).to_u16() } }
+        table.features.push(OtFeature { tag: std.bytes.load_u32_be(data, record), params, lookups: departure_counted(mut table.pool, data, feature + 2, 1) })
+    }
+}
+
+/// A GSUB or a GPOS in Mono's glyph order, from bytes that [`read_departure_form`] has read.
+pub fn DepartureRemap.layout(remap: DepartureRemap, data: [u8], tag: str) -> OtTable fails { BuildError } {
+    let table = OtTable.new(tag == "GPOS")
+    departure_records(mut table, data)
+    let list = departure_word(data, 8)
+    for index in 0..departure_word(data, list) {
+        let lookup = departure_at(data, list, list + 2 + 2 * index)
+        let kind = departure_word(data, lookup)
+        // write-fonts holds a lookup of no known type as an empty one of single glyphs. This one has no subtable, or the reading would have refused it.
+        let known = kind > 0 && kind <= (if table.gpos { 9 } else { 8 })
+        if !known { kind = 1 }
+        let handled = if table.gpos { kind == 4 || kind == 6 } else { kind == 1 || kind == 3 || kind == 4 || kind == 6 }
+        if !handled { fail build_failure("Departure Mono's $tag lookup $index is of type $kind, which the Mono remap does not handle") }
+        let flag: u16 = if known { departure_word(data, lookup + 2).to_u16() } else { 0 }
+        let count = departure_word(data, lookup + 4)
+        let start = table.subtables.len()
+        for i in 0..count {
+            let what = "Departure Mono's $tag lookup $index subtable $i"
+            let at = departure_at(data, lookup, lookup + 6 + 2 * i)
+            let subtable: OtSubtable = if table.gpos { remap.attachment(mut table, data, at, what)? } else { remap.substitution(mut table, data, at, kind, what)? }
+            table.subtables.push(subtable)
+        }
+        let mark_filtering_set: Option<u16> = if flag & OT_USE_MARK_FILTERING_SET != 0 { .Some(departure_word(data, lookup + 6 + 2 * count).to_u16()) } else { .None }
+        table.lookups.push(OtLookup { kind: kind.to_u16(), extension: false, flag, mark_filtering_set, subtables: OtRun.new(start, count) })
+    }
+    table
+}
+
+/// A GDEF's glyph classes and mark glyph sets in Mono's glyph order, from bytes that [`departure_definitions`] has read. `count` is how many glyphs Mono has.
+pub fn DepartureRemap.definitions(remap: DepartureRemap, data: [u8], count: u64) -> OtGdef fails { BuildError } {
+    let gdef = OtGdef.new()
+    let what = "Departure Mono's GDEF"
+    let classes_at = departure_word(data, 4)
+    if classes_at != 0 {
+        let glyphs: Vec<u32> = []
+        let classes: Vec<u32> = []
+        let _ = departure_read_classes(data, classes_at, mut glyphs, mut classes)?
+        let held: Vec<u16> = Vec.filled(count, 0)
+        for at in 0..glyphs.len() { if classes[at] != 0 { held[remap.glyph(glyphs[at].to_u64(), "$what's glyph classes")?] = classes[at].to_u16() } }
+        let ids: Vec<u16> = []
+        let named: Vec<u16> = []
+        for id in 0..count { if held[id] != 0 { ids.push(id.to_u16()); named.push(held[id]) } }
+        gdef.glyph_classes = ot_add_font_tools_class_def(mut gdef.pool, ids, named, false)
+    }
+    let sets = if departure_word(data, 0) != 1 || departure_word(data, 2) < 2 { 0 } else { departure_word(data, 12) }
+    if sets == 0 { return gdef }
+    gdef.has_mark_sets = true
+    for i in 0..departure_items(data, sets + 4, departure_word(data, sets + 2), 4) {
+        let high = departure_word(data, sets + 4 + 4 * i) << 16
+        gdef.mark_sets.push(remap.coverage(mut gdef.pool, data, sets + high, sets + 6 + 4 * i, "$what's mark glyph set $i")?.coverage)
+    }
+    gdef
+}

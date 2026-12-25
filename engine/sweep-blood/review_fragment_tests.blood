@@ -1,0 +1,158 @@
+// A unit's configuration badge, its cluster and the identity its id is made from.
+namespace ams_sweep
+
+/// A badge's note over the settled configurations, after `gate` where it has clauses.
+priv fn badge_words(configs: [str]) -> str {
+    let badge = config_badge(configs, SETTLED_CONFIGS)
+    "${if badge.gate.is_empty() { "" } else { "gate: " }}${badge.note ?? "nothing"}"
+}
+
+test "a badge names the smallest conjunction that selects the configurations" {
+    assert badge_words(SETTLED_CONFIGS) == "nothing"
+    assert badge_words(["ss03", "ss03+ss05"]) == "gate: only when ss03 is on"
+    assert badge_words(["default", "ss04", "ss05", "ss07"]) == "gate: only when ss03 is off"
+    assert badge_words(["ss07"]) == "gate: only when ss07 is on"
+    assert badge_words(["ss05"]) == "gate: only when ss05 is on and ss03 is off"
+    assert badge_words(["ss03"]) == "gate: only when ss03 is on and ss05 is off"
+    assert badge_words(["ss03+ss05"]) == "gate: only when ss03 is on and ss05 is on"
+    assert badge_words(["default", "ss04", "ss07"]) == "gate: only when ss03 is off and ss05 is off"
+    assert badge_words(["default", "ss03"]) == "gate: only when ss04 is off and ss05 is off and ss07 is off"
+}
+
+test "a badge over the combinations names every set it needs" {
+    let sets: [str; 4] = ["ss03", "ss04", "ss05", "ss07"]
+    let universe: Vec<str> = []
+    for on in 0u64..16 {
+        let tags: Vec<str> = []
+        for at in 0..4 { if on >> at & 1 == 1 { tags.push(sets[at].clone()) } }
+        universe.push(if tags.is_empty() { "default" } else { std.text.join(tags, "+") })
+    }
+    assert config_badge(["ss03+ss04+ss05+ss07"], universe).note == .Some("only when ss03 is on and ss04 is on and ss05 is on and ss07 is on")
+    assert config_badge(["ss03+ss07", "ss03+ss04+ss07", "ss03+ss05+ss07", "ss03+ss04+ss05+ss07"], universe).note == .Some("only when ss03 is on and ss07 is on")
+}
+
+test "a badge lists the configurations that no small conjunction selects" {
+    assert badge_words(["ss04", "ss07"]) == "only under: ss04, ss07"
+    assert badge_words(["ss10"]) == "only under: ss10"
+    assert badge_words(["default"]) == "only under: default"
+}
+
+test "a cluster is the digest of its deltas, or of what a unit with no text is" {
+    // The ids are Python's `hashlib.sha1` of the tuples' `repr`s.
+    assert cluster_id(["d-0123456789ab", "d-ba9876543210", "d-0123456789ab"])? == "c-8d604f86" && cluster_id(["d-ba9876543210", "d-0123456789ab"])? == "c-8d604f86"
+    assert cluster_id(["d-0123456789ab"])? == "c-0e1679f6"
+    let b = ReviewBook.new()
+    for (row, config) in [("a b - x-height:0", "ss07"), ("qsTea.full qsMay.loop.en-y9 - x-height:0", "ss04")] {
+        let unit = test_unit(mut b, .Join, test_join(mut b, row), [config.clone()], [], "added")
+        assert b.structural_cluster(unit)? == "c-299ebb72"
+    }
+}
+
+test "adjustments sum their side" {
+    assert adjustment("qsTea.half.en-ext-2.ex-con-1", "en")? == 2 && adjustment("qsTea.half.en-ext-2.ex-con-1", "ex")? == -1
+    assert adjustment("qsTea.en-ext-1.en-con-3.en-ext", "en")? == -2 && adjustment("qsTea.full", "en")? == 0
+}
+
+/// A writer of units over the two fonts, whose ·Tea draws differently.
+priv fn test_writer() -> UnitWriter needs { std.sys.Host, Harfbuzz } fails { SweepError } {
+    let fonts = open_ink_fonts(ink_font(["qsTea.full 100 0-50", "qsPea.full 100 0-50"], []), ink_font(["qsTea.full 100 0-30", "qsPea.full 100 0-50"], []))?
+    UnitWriter.new(ReviewBook.over(fonts.names), ChangedRows.new(), move fonts, SETTLED_CONFIGS)
+}
+
+test "an identity moves with what a unit shows and not with what it is called" {
+    provide { std.sys.Host, Harfbuzz } {
+        let w = test_writer()?
+        let text: [u32; 1] = [0xE001]
+        let shown = test_unit(mut w.book, .Settlement, test_cell(mut w.book, "qsTea qsTea.x qsTea.y", ["a"]), ["default"], text, "changed")
+        let first = w.identity(shown, [("old", "new")])?
+        assert w.identity(shown, [("old", "redrawn")])? != first && w.identity(shown, [("other", "new")])? != first
+        let wider = shown
+        wider.configs = w.book.name_list(["default", "ss03"])
+        assert w.identity(wider, [("old", "new")])? != first
+        let renamed = test_unit(mut w.book, .Settlement, test_cell(mut w.book, "qsTea qsTea.x qsTea.renamed", ["b"]), ["default"], text, "changed")
+        renamed.found_by = w.book.id("another search")
+        renamed.left = w.book.id("b")
+        assert w.identity(renamed, [("old", "new")])? == first
+        let joined = test_unit(mut w.book, .Join, test_join(mut w.book, "qsIt.x qsTea.x - x-height:0"), ["default"], text, "added")
+        let merged = w.book.merge([shown, joined])
+        assert merged.len() == 1 && w.identity(merged[0], [("old", "new")])? == first
+        // The kinds that do not merge can stand over one text, so each names its kind and its letter.
+        let ids: Set<str> = Set.new()
+        let _ = ids.insert(first)
+        for (kind, rune) in [(ReviewKind.Quiet, "qsTea"), (ReviewKind.Quiet, "qsMay"), (ReviewKind.Provenance, "qsTea")] {
+            let unit = test_unit(mut w.book, kind, .Letter { rune: w.book.id(rune) }, ["default"], text, "changed")
+            let _ = ids.insert(w.identity(unit, [("old", "new")])?)
+        }
+        assert ids.len() == 4
+        let UnitWriter { fonts, .. } = move w
+        fonts.close()
+    }
+}
+
+test "an identity with no text holds its glyphs' facts" {
+    provide { std.sys.Host, Harfbuzz } {
+        let w = test_writer()?
+        let ids: Set<str> = Set.new()
+        // The last row differs from the first in the font whose ·Tea its values mean, and the fonts draw it differently.
+        for row in ["qsTea.full qsPea.full - x-height:0", "qsTea.gone qsPea.full - x-height:0", "qsTea.full qsPea.full x-height:0 -"] {
+            let unit = test_unit(mut w.book, .Join, test_join(mut w.book, row), ["default"], [], "added")
+            let _ = ids.insert(w.identity(unit, [])?)
+        }
+        assert ids.len() == 3
+        let UnitWriter { fonts, .. } = move w
+        fonts.close()
+    }
+}
+
+/// The identities of a join row with no text in two pairs of fonts, whose after fonts draw ·Tea with these widths.
+priv fn textless_ids(row: str, widths: [i64; 2]) -> [str; 2] needs { std.sys.Host, Harfbuzz } fails { SweepError } {
+    let out: [str; 2] = ["", ""]
+    for at in 0..2 {
+        let fonts = open_ink_fonts(ink_font(["qsTea.full 100 0-50", "qsPea.full 100 0-50"], []), ink_font(["qsTea.full 100 0-${widths[at]}", "qsPea.full 100 0-50"], []))?
+        let w = UnitWriter.new(ReviewBook.over(fonts.names), ChangedRows.new(), move fonts, SETTLED_CONFIGS)
+        let unit = test_unit(mut w.book, .Join, test_join(mut w.book, row), ["default"], [], "added")
+        out[at] = w.identity(unit, [])?
+        let UnitWriter { fonts: opened, .. } = move w
+        opened.close()
+    }
+    out
+}
+
+test "an identity with no text moves with a glyph it names, in the font whose side names it" {
+    provide { std.sys.Host, Harfbuzz } {
+        // The after font alone draws ·Tea otherwise, so a row that the old table alone holds stays as it is.
+        for (row, moves) in [("qsTea.full qsPea.full - x-height:0", true), ("qsTea.full qsPea.full x-height:0 -", false), ("qsPea.full qsPea.full - x-height:0", false)] {
+            let ids = textless_ids(row, [30, 20])?
+            assert (ids[0] != ids[1]) == moves
+        }
+    }
+}
+
+test "subsets come in the order of `itertools.combinations`" {
+    assert subsets(4, 2) == [0b0011, 0b0101, 0b1001, 0b0110, 0b1010, 0b1100] && subsets(3, 0) == [0] && subsets(2, 3).is_empty()
+}
+
+test "only a unit under a combination has its badge over the combinations" {
+    provide { std.sys.Host, Harfbuzz } {
+        let w = test_writer()?
+        w.combinations = ["ss03+ss04", "ss04+ss05", "ss03+ss04+ss05"]
+        let whole = SETTLED_CONFIGS.to_vec()
+        for name in w.combinations { whole.push(name.clone()) }
+        let both: [str; 2] = ["ss04", "ss03+ss04"]
+        assert w.badge_over(both) == config_badge(both, whole) && w.badge_over(both) != config_badge(both, SETTLED_CONFIGS)
+        assert w.badge_over(["ss04"]) == config_badge(["ss04"], SETTLED_CONFIGS) && w.badge_over(["ss04"]) != config_badge(["ss04"], whole)
+        let UnitWriter { fonts, .. } = move w
+        fonts.close()
+    }
+}
+
+test "a badge's clauses each have their own words, and its note is theirs joined" {
+    let badge = config_badge(["ss03"], SETTLED_CONFIGS)
+    let said: Vec<str> = []
+    let texts: Vec<str> = []
+    for at in 0..badge.gate.len() {
+        texts.push(badge.gate[at].text(at == 0))
+        said.push("${badge.gate[at].feature} ${badge.gate[at].state()}: ${texts[at]}")
+    }
+    assert said == ["ss03 on: only when ss03 is on", "ss05 off: and ss05 is off"] && badge.note == .Some(std.text.join(texts, " "))
+}

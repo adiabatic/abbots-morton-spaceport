@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "punctuation.yaml:2 at glyphs.space: the kern glyph 'space' needs a drawing: bitmap rows of one width with ink",
+  "issues": [
+   {
+    "file": "punctuation.yaml",
+    "path": "glyphs.space",
+    "line": 2,
+    "message": "the kern glyph 'space' needs a drawing: bitmap rows of one width with ink"
+   }
+  ]
+ }
+}

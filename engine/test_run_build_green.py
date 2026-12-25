@@ -40,9 +40,9 @@ from engine.tools import cycle_timings as ct
 LONG_AGO_NS = 1_000_000_000
 
 STAGE_A = {"data": "d", "pipeline_code": "p"}
-# The defect fields of a chain that found nothing, as the build crate's glyph chain answers them in its summary.
+# The defect fields of a chain that found nothing, as the build binary's glyph chain answers them in its summary.
 CLEAN_DEFECTS = {key: [] for key in glyph_chain_exec.DEFECT_SUMMARY_KEYS}
-# The facing pairs of a chain that resolved one, as the build crate's glyph chain answers them, less the keys no test here reads.
+# The facing pairs of a chain that resolved one, as the build binary's glyph chain answers them, less the keys no test here reads.
 RESOLUTION = {
     "sides": [
         ["qsNo", "leading", "loop", "none", None, False],
@@ -181,7 +181,7 @@ def test_a_cycle_child_leaves_green_finalization_to_its_parent(monkeypatch, gree
 
 
 def _answered(red=None, **fields):
-    """The answer of a build crate's run that passed every stage, or went red at `red`'s, with the given fields in place of its own."""
+    """The answer of a build binary's run that passed every stage, or went red at `red`'s, with the given fields in place of its own."""
     stages: dict[str, str] = dict.fromkeys(run_build_exec.STAGES, "passed")
     if red is not None:
         stages[red.stage] = "refused" if red.finding else "failed"
@@ -205,7 +205,7 @@ REQUEST = {"tables": {"reuse": {"lines": {"spec": "dump"}}}}
 
 
 def _stub_full_run(monkeypatch, out_dir, *, defect_errors=(), pins=True, pins_in_scope=143, answer=None):
-    """Stubs everything `run_build.full_run` calls, the Stage A capture included, and points `run_build.OUT_DIR`, where the Stage A record is deleted and written, at `out_dir`. The build crate's run gives `answer`, or one that passed with `defect_errors` in its summary."""
+    """Stubs everything `run_build.full_run` calls, the Stage A capture included, and points `run_build.OUT_DIR`, where the Stage A record is deleted and written, at `out_dir`. The build binary's run gives `answer`, or one that passed with `defect_errors` in its summary."""
     monkeypatch.setattr(run_build, "OUT_DIR", out_dir)
     monkeypatch.setattr(run_build.fingerprint, "stage_a", lambda root: dict(STAGE_A))
     monkeypatch.setattr(run_build, "load_default_spec", lambda: object())
@@ -560,7 +560,7 @@ def test_a_build_that_outlives_the_green_of_another_leaves_nothing_that_skips_on
 
 
 class _Runs:
-    """Runs of `run_build` that overlap, each on a thread of its own, over the stubs of `_full_run_over`: the build crate's run writes the run's name into a table and then into the font, and does between the two what `between` holds for it. `log` is what each did, in order. The lock is held through an open file of each run's own, so threads exclude each other as processes do."""
+    """Runs of `run_build` that overlap, each on a thread of its own, over the stubs of `_full_run_over`: the build binary's run writes the run's name into a table and then into the font, and does between the two what `between` holds for it. `log` is what each did, in order. The lock is held through an open file of each run's own, so threads exclude each other as processes do."""
 
     FILES = ("settlement-default.tsv", "Senior-Regular.otf")
 
@@ -1081,7 +1081,7 @@ def test_a_bare_run_that_raises_before_its_handlers_files_the_exception_and_clea
 def test_a_bare_run_over_an_allow_list_that_does_not_read_files_the_exception_and_clears_a_matching_green(
     monkeypatch, tmp_path
 ):
-    """A contact allow-list entry with no signature raises KeyError as the build's request is written (`run_build.run_request`), before the build crate runs, and `run_build.full_run` handles no such error. `main` records it as a FAILED red naming it on the `build` check line and clears the green over the same content before it propagates with its traceback."""
+    """A contact allow-list entry with no signature raises KeyError as the build's request is written (`run_build.run_request`), before the build binary runs, and `run_build.full_run` handles no such error. `main` records it as a FAILED red naming it on the `build` check line and clears the green over the same content before it propagates with its traceback."""
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
     monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
@@ -1453,7 +1453,7 @@ def test_a_hand_conform_only_run_defaults_to_the_conform_sweeps_budget(monkeypat
 
 
 class TestTheConformanceSweep:
-    """The per-edit conformance sweep runs in the binaries (`sweep_run_exec.conform_sweep`: the facts in `ams-build sweep-facts`, the units, the merges and the summary in `ams-sweep sweep-run`), which the crates' tests hold to what they find (engine/sweep-rs/tests/sweep_run.rs). Here the driver is stubbed, so what is held is what crosses the boundary: what the gate hands the driver, the summary it returns, the `conform-sweep` pool record it writes from the driver's answer, its refusals before the driver runs, and how `main` records each way the run can end as a check line."""
+    """The per-edit conformance sweep runs in the binaries (`sweep_run_exec.conform_sweep`: the facts in `ams-build sweep-facts`, the units, the merges and the summary in `ams-sweep sweep-run`), which the packages' tests hold to what they find (engine/sweep-blood/sweep_unit_tests.blood and sweep_run_tests.blood). Here the driver is stubbed, so what is held is what crosses the boundary: what the gate hands the driver, the summary it returns, the `conform-sweep` pool record it writes from the driver's answer, its refusals before the driver runs, and how `main` records each way the run can end as a check line."""
 
     def _answer(self, summary: dict, width: int = 3) -> sweep_run_exec.Answer:
         return sweep_run_exec.Answer(
@@ -1599,7 +1599,7 @@ class TestTheConformanceSweep:
     def test_a_binary_that_does_not_build_or_start_records_a_red_check_and_clears_a_matching_green(
         self, monkeypatch, tmp_path, fails, status, message
     ):
-        """A crate that does not compile, a binary that does not start and input for the facts that cannot be written (the spec's dump, a scratch directory, the request) are each raised by their runner as the error its other failures raise (`SweepFactsRunError`, `SweepRunError`), so the gate records its red check line, clears a green over the same content and stops with the message, not a traceback."""
+        """A program that does not compile, a binary that does not start and input for the facts that cannot be written (the spec's dump, a scratch directory, the request) are each raised by their runner as the error its other failures raise (`SweepFactsRunError`, `SweepRunError`), so the gate records its red check line, clears a green over the same content and stops with the message, not a traceback."""
         from engine.pipeline import build_exec, kernel_exec
 
         def raising(error):
@@ -1735,7 +1735,7 @@ class TestGatesOnly:
         )
 
     def _build(self, monkeypatch, tmp_path, ran, *, fields=None):
-        """Stubs the build this pass reuses: the font and its glyph-facts sidecar beside the stamped tables, the join tables the defect gate reads beside the enumeration, and the build crate's glyph chain, whose summary carries the defect fields `fields` (none found when None), as the crate formats them. The chain is handed the tables under the pass's directory and their stamp."""
+        """Stubs the build this pass reuses: the font and its glyph-facts sidecar beside the stamped tables, the join tables the defect gate reads beside the enumeration, and the build binary's glyph chain, whose summary carries the defect fields `fields` (none found when None), as the binary formats them. The chain is handed the tables under the pass's directory and their stamp."""
         (tmp_path / "Senior-Regular.otf").write_bytes(b"font")
         (tmp_path / glyph_facts.FILE_NAME).write_text("{}")
         monkeypatch.setattr(run_build, "OUT_DIR", tmp_path)
@@ -1871,7 +1871,7 @@ class TestGatesOnly:
                 run_build_gates.run_gates_only(out_dir=tmp_path)
 
     def test_it_runs_the_defect_gate_then_the_pins(self, monkeypatch, tmp_path, capsys):
-        """The defect gate runs first because its errors stop the pass before any pin is replayed, and the build crate it runs in is built before it (`build_exec.ensure_built`). The Stage A values are captured before anything else and checked again after the pin gate, where the record they go into is written."""
+        """The defect gate runs first because its errors stop the pass before any pin is replayed, and the build binary it runs in is built before it (`build_exec.ensure_built`). The Stage A values are captured before anything else and checked again after the pin gate, where the record they go into is written."""
         ran = self._reuse(monkeypatch, {})
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
@@ -1987,7 +1987,7 @@ class TestGatesOnly:
         assert (reported.status, reported.failures) == (status, [reason])
 
     def test_a_crate_refusal_is_filed_with_its_message_and_writes_nothing(self, monkeypatch, tmp_path):
-        """The build crate's refusal of a stage (`glyph_chain_exec.GlyphChainError`) stops the pass before its first write with the refusal's class and message, not a traceback, records it as a FAILED red and clears the green over the same content; the build's summary and Stage A record stay as they were."""
+        """The build binary's refusal of a stage (`glyph_chain_exec.GlyphChainError`) stops the pass before its first write with the refusal's class and message, not a traceback, records it as a FAILED red and clears the green over the same content; the build's summary and Stage A record stay as they were."""
         ran = self._reuse(monkeypatch, {})
         self._build(monkeypatch, tmp_path, ran)
 
@@ -2014,7 +2014,7 @@ class TestGatesOnly:
     def test_an_exception_past_the_passs_handlers_is_filed_and_clears_a_matching_green_unless_a_cycle_owns_it(
         self, monkeypatch, tmp_path, capsys, cycle
     ):
-        """A contact allow-list entry with no signature makes the defect gate raise KeyError as it reads the list (`defects.read_allow`, before the build crate runs), which no handler in the pass catches. `main` records it as a FAILED red naming the exception (`run_build_gates._recording_failure`) before it propagates with its traceback: by hand in the journal, clearing the green over the same content, and under a cycle on the `[check]` line the cycle files."""
+        """A contact allow-list entry with no signature makes the defect gate raise KeyError as it reads the list (`defects.read_allow`, before the build binary runs), which no handler in the pass catches. `main` records it as a FAILED red naming the exception (`run_build_gates._recording_failure`) before it propagates with its traceback: by hand in the journal, clearing the green over the same content, and under a cycle on the `[check]` line the cycle files."""
         allow = tmp_path / "contact-allow.yaml"
         allow.write_text("- why: no signature\n")
         monkeypatch.setattr(run_build, "CONTACT_ALLOW_YAML", allow)
@@ -2391,7 +2391,7 @@ class TestKernOnly:
         return out, files, store
 
     def _chain(self, monkeypatch, ran, *, error=None):
-        """Stubs the glyph chain: it writes a new font, kern assignment and summary into the directory it is handed, then raises `error` when one is given, as a kern error or a read-back divergence would after the compile. The pass hands it the tables' stamp and the build's directory as the one the build crate reads the tables from, and asks for the kern inventory and no shipped order."""
+        """Stubs the glyph chain: it writes a new font, kern assignment and summary into the directory it is handed, then raises `error` when one is given, as a kern error or a read-back divergence would after the compile. The pass hands it the tables' stamp and the build's directory as the one the build binary reads the tables from, and asks for the kern inventory and no shipped order."""
 
         def chain(spec, tables, out_dir, commit, inputs, *, tables_dir=None, inventory=False, ship=None):
             ran.append(out_dir)
@@ -2416,7 +2416,7 @@ class TestKernOnly:
         monkeypatch.setattr(run_build, "_run_glyph_chain", chain)
 
     def _report(self, font):
-        """The read-back report the build crate writes for a passing read-back of `font`."""
+        """The read-back report the build binary writes for a passing read-back of `font`."""
         report = {"pass": True, "font": str(font), "checked": 3, "divergences": [], "divergence_count": 0}
         return json.dumps(report, indent=2) + "\n"
 

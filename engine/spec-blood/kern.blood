@@ -1,0 +1,346 @@
+// The kern records' reference checks (`check_kern`, `check_follower`) and the registry's kern glyphs and kern groups, read from the glyph file they are drawn in (`load_kern_glyphs`).
+namespace ams_spec
+
+pub const KERN_GROUPS_KEY: str = "kern_groups"
+
+priv fn joined_or_none(names: NameSet) -> str { if names.is_empty() { "none" } else { std.text.join(names.names, ", ") } }
+
+/// A kern record's follower, a rune's or the glyph file's.
+pub fn kern_follower(t: Tree, raw: Ref) -> KernFollower {
+    let except: Vec<KernFollower> = []
+    for atom in t.items(t.get(raw, "except")) { except.push(kern_follower(t, atom)) }
+    KernFollower {
+        family: t.as_tuple(t.get(raw, "family")),
+        klass: t.opt_text(t.get(raw, "class")),
+        stance: t.opt_text(t.get(raw, "stance")),
+        exit: t.opt_text(t.get(raw, "exit")),
+        bitmap: t.opt_text(t.get(raw, "bitmap")),
+        except,
+        glyph: t.as_tuple(t.get(raw, "glyph")),
+    }
+}
+
+/// Whether one of a rune's stances, or the one named, binds a drawing.
+priv fn binds(rune: Rune, stance: Option<str>, bitmap: str) -> bool {
+    for held in rune.stances.values_view() {
+        if (stance.is_none() || is_text(stance, held.name)) && held.bitmaps.contains_str(bitmap) { return true }
+    }
+    false
+}
+
+/// What a store's kern records are checked against.
+pub struct KernStore {
+    pub runes: Map<str, Rune>
+    pub classes: Map<str, NameSet>
+    /// The registry's kern glyphs.
+    pub glyphs: NameSet
+}
+
+/// Checks every rune's kern records against what the store holds, each follower through `check_follower`.
+pub fn check_kern(contexts: Vec<FileContext>, store: KernStore, mut report: Report) {
+    let all = NameSet.of(store.runes.keys_view())
+    for at in 0..store.runes.len() {
+        let rune: view Rune = store.runes.values_view()[at]
+        let c: view FileContext = contexts[at]
+        for i in 0..rune.kern.records.len() {
+            let record: view KernRecord = rune.kern.records[i]
+            let known: bool = true
+            let owner = rune.name.clone()
+            if record.stance is .Some(stance) {
+                known = rune.stances.contains(stance)
+                owner.push(".$stance")
+                if !known {
+                    c.error(mut report, "kern[$i].stance", "kern record names unknown stance ${str_repr(stance)} of ${rune.name}")
+                }
+            }
+            if known && record.bitmap is .Some(bitmap) && !binds(rune, record.stance, bitmap) {
+                c.error(mut report, "kern[$i].bitmap", "bitmap ${str_repr(bitmap)} is not a bound drawing of $owner: name a bitmaps: sibling or a padded-left-N copy a pad_left record makes")
+            }
+            check_follower(c, record.right, "kern[$i].right", rune, store, all, store.glyphs, mut report)
+        }
+    }
+}
+
+priv fn is_set(text: Option<str>) -> bool { text is .Some(value) && !value.is_empty() }
+
+/// The keys a follower that names a kern glyph sets beside it.
+priv fn beside_glyph(follower: KernFollower) -> Vec<str> {
+    let beside: Vec<str> = []
+    if follower.family.len() > 0 { beside.push("family") }
+    if is_set(follower.klass) { beside.push("class") }
+    if is_set(follower.stance) { beside.push("stance") }
+    if is_set(follower.exit) { beside.push("exit") }
+    if is_set(follower.bitmap) { beside.push("bitmap") }
+    if follower.except.len() > 0 { beside.push("except") }
+    beside
+}
+
+/// Checks what one kern record's follower names against what the store holds: `rune` is the record's own, `parent` the followers an `except:` entry narrows, and `glyphs` the kern glyphs it may name.
+pub fn check_follower(c: FileContext, follower: KernFollower, path: str, rune: Rune, store: KernStore, parent: NameSet, glyphs: NameSet, mut report: Report) {
+    if follower.glyph.len() > 0 {
+        for glyph in follower.glyph {
+            if !glyphs.contains(glyph) {
+                c.error(mut report, "${path}.glyph", "kern follower ${str_repr(glyph)} is not one of the registry's kern_glyphs; a kern record names a punctuation mark only once the registry lists it")
+            }
+        }
+        let beside = beside_glyph(follower)
+        if beside.len() > 0 {
+            c.error(mut report, path.clone(), "`glyph` stands alone in a kern follower, and this one also sets ${std.text.join(beside, ", ")}: a punctuation mark has one shape, and a record that kerns letters too is a second record")
+        }
+        return
+    }
+    let followers = parent.clone()
+    if follower.family.len() > 0 {
+        followers = NameSet.new()
+        for family in follower.family {
+            if store.runes.contains(family) {
+                followers.insert(family.clone())
+            } else {
+                c.error(mut report, "${path}.family", "kern follower ${str_repr(family)} has no rune file; a kern record names only loaded runes")
+            }
+        }
+    }
+    if follower.klass is .Some(klass) {
+        if store.classes.contains(klass) || rune.policy.groups.contains(klass) {
+            let members = members_of(store.classes, rune, klass)
+            // A follower must be in both, so a family outside the class adds nothing and the record or exception does not say what it seems to.
+            for family in follower.family {
+                if followers.contains(family) && !members.contains(family) {
+                    c.error(mut report, "${path}.family", "kern follower ${str_repr(family)} is not in the class ${str_repr(klass)} beside it, and a follower must be in both: take it out, or name it in a record of its own")
+                }
+            }
+            if follower.family.is_empty() { followers = NameSet.of(store.runes.keys_view()) }
+            followers = followers.shared(members)
+        } else {
+            c.error(mut report, "${path}.class", "unknown class ${str_repr(klass)}; not a registry predicate class and not a rune-local group of this rune")
+            followers = NameSet.new()
+        }
+    }
+    let with_stance: bool = false
+    let with_bitmap: bool = false
+    for name in followers.all() {
+        if store.runes.get_view(name) is .Some(held) {
+            if follower.stance is .Some(stance) && held.stances.contains(stance) { with_stance = true }
+            if follower.bitmap is .Some(bitmap) && binds(held, follower.stance, bitmap) { with_bitmap = true }
+        }
+    }
+    if follower.stance is .Some(stance) && !with_stance {
+        c.error(mut report, "${path}.stance", "no follower this record names (${joined_or_none(followers)}) has a stance ${str_repr(stance)}")
+    }
+    if follower.bitmap is .Some(bitmap) && !with_bitmap {
+        c.error(mut report, "${path}.bitmap", "bitmap ${str_repr(bitmap)} is not a bound drawing of any follower this record names (${joined_or_none(followers)})")
+    }
+    for i in 0..follower.except.len() {
+        check_follower(c, follower.except[i], "${path}.except[$i]", rune, store, followers, NameSet.new(), mut report)
+    }
+}
+
+/// `kern_glyph_key(glyphs, name)`: the key of the record a kern glyph is drawn from, `<name>.prop` before `name`, and the empty text for neither.
+priv fn kern_glyph_key(t: Tree, glyphs: Ref, name: str) -> str {
+    if t.has(glyphs, "${name}.prop") { return "${name}.prop" }
+    if t.has(glyphs, name) { name.clone() } else { "" }
+}
+
+/// The registry's kern glyphs, each read from its record in the glyph file with its kern list, and the file's kern groups.
+pub struct KernGlyphs {
+    pub glyphs: Map<str, KernGlyph> = Map.new()
+    pub groups: Map<str, KernGroup> = Map.new()
+}
+
+/// Checks the registry's own list of kern glyphs.
+priv fn check_listed(registry: FileContext, names: Vec<str>, store: KernStore, mut report: Report) {
+    let seen = NameSet.new()
+    for i in 0..names.len() {
+        if seen.contains(names[i]) { registry.error(mut report, "kern_glyphs[$i]", "lists ${str_repr(names[i])} twice") }
+        seen.insert(names[i].clone())
+        if store.runes.contains(names[i]) {
+            registry.error(mut report, "kern_glyphs[$i]", "${str_repr(names[i])} is a rune; a kern record names a rune with `family:`, not as a kern glyph")
+        }
+    }
+    let dots: Vec<str> = ["periodcentered", "periodcentered.lowered"]
+    for i in 0..2 {
+        let other: view str = dots[1 - i]
+        if seen.contains(dots[i]) && !seen.contains(other) {
+            registry.error(mut report, "kern_glyphs", "lists ${dots[i]} without $other; the font draws the namer dot as either glyph, so the two are kern glyphs together or not at all")
+        }
+    }
+}
+
+pub fn load_kern_glyphs(mut t: Tree, names: Vec<str>, glyphs_path: str, root: str, registry: FileContext, schema: Schema, store: KernStore, mut report: Report) -> KernGlyphs needs { std.sys.Fs } fails { PyErr } {
+    check_listed(registry, names, store, mut report)
+    if names.is_empty() { return KernGlyphs {} }
+    let is_file = try { std.sys.Fs.stat(glyphs_path)?.kind == .File } catch { std.sys.IoError { .. } => false }
+    if !is_file {
+        registry.error(mut report, "kern_glyphs", "lists kern glyphs, but the glyph file they are drawn in, $glyphs_path, does not exist")
+        return KernGlyphs {}
+    }
+    let c = FileContext.open(glyphs_path, root, mut t, mut report)?
+    let glyphs = t.get(c.data, "glyphs")
+    if !t.is_dict(glyphs) {
+        if !c.unreadable { c.error(mut report, "", "the file the kern glyphs are drawn in must hold a `glyphs:` mapping") }
+        return KernGlyphs {}
+    }
+    let checked = schema.definition("glyphKernBlock")?
+    let owners = NameSet.new()
+    for name in names {
+        let key = kern_glyph_key(t, glyphs, name)
+        if !key.is_empty() { owners.insert(key) }
+    }
+    for i in 0..t.len(glyphs) {
+        let entry = t.entry(glyphs, i)
+        let key = t.py_str(entry.key)
+        if !t.has(entry.value, "kern") || owners.contains(key) { continue }
+        let shown = t.repr(entry.key)
+        let message = if owners.contains("${key}.prop") {
+            "the proportional fonts draw $shown from its `.prop` record, so its `kern:` list goes there"
+        } else {
+            "$shown carries a `kern:` list, but the registry's kern_glyphs does not list it"
+        }
+        c.error(mut report, "glyphs.${key}.kern", message)
+    }
+    let kern_glyphs: Map<str, KernGlyph> = []
+    for i in 0..names.len() {
+        let name = names[i].clone()
+        if kern_glyphs.contains_str(name) || store.runes.contains_str(name) { continue }
+        let key = kern_glyph_key(t, glyphs, name)
+        if key.is_empty() {
+            registry.error(mut report, "kern_glyphs[$i]", "${str_repr(name)} is no glyph of ${c.file}; a kern glyph is a punctuation mark drawn there")
+            continue
+        }
+        let definition = t.get(glyphs, key)
+        let where_ = "glyphs.$key"
+        let Some(record) = glyph_record(t, c, name, definition, where_, mut report) else { continue }
+        let records = glyph_kern_records(t, c, t.get(definition, "kern"), "${where_}.kern", name, schema, checked, store, mut report)
+        kern_glyphs.insert(name.clone(), KernGlyph { name, record: record.clone(), kern: KernBlock { records } })
+    }
+    let groups = load_kern_groups(t, c, kern_glyphs, glyphs, schema, checked, store, mut report)?
+    KernGlyphs { glyphs: kern_glyphs, groups }
+}
+
+/// The record a kern glyph is drawn from, or None where it has no drawing or more than one.
+priv fn glyph_record(t: Tree, c: FileContext, name: str, definition: Ref, where_: str, mut report: Report) -> Option<GlyphRecord> {
+    let shown = str_repr(name)
+    let rows = t.items(t.get(definition, "bitmap"))
+    let inked: bool = false
+    let even = rows.len() > 0
+    let width: u64 = 0
+    for i in 0..rows.len() {
+        let text: view str = t.text(rows[i])
+        for ch in text.chars() {
+            if ch == '#' { inked = true }
+            if ch == '#' || ch == ' ' { continue }
+            let stray: str = ""
+            stray.push_scalar(ch)
+            c.error(mut report, "${where_}.bitmap[$i]", "the kern glyph $shown has ${str_repr(stray)} in its row ${t.repr(rows[i])}, where a pixel is `#` for ink or a space for blank")
+            return .None
+        }
+        if i == 0 { width = char_count(text) }
+        if !t.is_str(rows[i]) || char_count(text) != width { even = false }
+    }
+    if !even || !inked {
+        c.error(mut report, where_.clone(), "the kern glyph $shown needs a drawing: bitmap rows of one width with ink")
+        return .None
+    }
+    let extra = NameSet.new()
+    for i in 0..t.len(definition) {
+        let key = t.py_str(t.entry(definition, i).key)
+        if !(key is "bitmap" | "y_offset" | "kern" | "kerning") { extra.insert(key) }
+    }
+    if !extra.is_empty() {
+        c.error(mut report, where_.clone(), "the kern glyph $shown carries ${std.text.join(extra.names, ", ")}; a kern glyph takes its advance and its ink position from its drawing alone")
+        return .None
+    }
+    let tightened = name.starts_with("qs") || name.starts_with("uniE6")
+    let y_offset = t.get(definition, "y_offset")
+    let offset = if y_offset == ABSENT { Option<i64>.Some(0) } else { t.opt_int(y_offset) }
+    .Some(GlyphRecord {
+        name: name.clone(),
+        bitmap: t.as_tuple(t.get(definition, "bitmap")),
+        y_offset: offset,
+        y_offset_kind: t.kind(y_offset),
+        advance_width: width.to_i64() + if tightened { 1 } else { 2 },
+        provenance: "${c.file}:$where_",
+    })
+}
+
+/// Checks a value of the glyph file against one of the rune schema's definitions, each issue under the value's own path. Whether it is clean.
+priv fn check_definition(t: Tree, c: FileContext, raw: Ref, where_: str, schema: Schema, checked: Ref, mut report: Report) -> bool {
+    let problems = schema.check(checked, t, raw)
+    for problem in problems {
+        let joiner = if problem.path.is_empty() || problem.path.starts_with("[") { "" } else { "." }
+        c.error(mut report, "$where_$joiner${problem.path}", problem.message.clone())
+    }
+    problems.is_empty()
+}
+
+/// One kern glyph's or kern group's kern list, each record checked against the rune schema's kern record and the store.
+priv fn glyph_kern_records(t: Tree, c: FileContext, raw: Ref, where_: str, owner_name: str, schema: Schema, checked: Ref, store: KernStore, mut report: Report) -> Vec<KernRecord> {
+    let records: Vec<KernRecord> = []
+    if !t.truthy(raw) || !check_definition(t, c, raw, where_, schema, checked, mut report) { return records }
+    let owner = Rune { name: owner_name.clone() }
+    let all = NameSet.of(store.runes.keys_view())
+    let items = t.items(raw)
+    for i in 0..items.len() {
+        let right = kern_follower(t, t.get(items[i], "right"))
+        check_follower(c, right, "${where_}[$i].right", owner, store, all, store.glyphs, mut report)
+        records.push(KernRecord {
+            rune: owner_name.clone(),
+            right,
+            by: t.int_or_zero(t.get(items[i], "by")),
+            why: t.opt_text(t.get(items[i], "why")),
+            provenance: c.provenance("${where_}[$i]"),
+        })
+    }
+    records
+}
+
+/// The glyph file's kern groups, each with its members and its kern list.
+priv fn load_kern_groups(t: Tree, c: FileContext, kern_glyphs: Map<str, KernGlyph>, glyphs: Ref, schema: Schema, checked: Ref, store: KernStore, mut report: Report) -> Map<str, KernGroup> fails { PyErr } {
+    let groups: Map<str, KernGroup> = []
+    let raw = t.get(c.data, KERN_GROUPS_KEY)
+    if !t.is_some(raw) { return groups }
+    let shape = schema.definition("glyphKernGroups")?
+    if !check_definition(t, c, raw, KERN_GROUPS_KEY, schema, shape, mut report) { return groups }
+    for entry in t.fields(raw) {
+        let name = t.text(entry.key).to_owned()
+        let where_ = "${KERN_GROUPS_KEY}.$name"
+        if t.has(glyphs, name) {
+            c.error(mut report, where_, "${str_repr(name)} is a glyph of this file; name the group something else")
+            continue
+        }
+        let key: str = if t.has(entry.value, "glyphs") { "glyphs" } else { "except" }
+        let named = t.as_tuple(t.get(entry.value, key))
+        let unknown: Vec<str> = []
+        let all_drawn: bool = true
+        for glyph in named {
+            if !store.glyphs.contains(glyph) { unknown.push(str_repr(glyph)) }
+            if !kern_glyphs.contains(glyph) { all_drawn = false }
+        }
+        if unknown.len() > 0 {
+            c.error(mut report, "${where_}.$key", "names ${std.text.join(unknown, ", ")}, which the registry's kern_glyphs does not list; a kern group holds kern glyphs")
+            continue
+        }
+        let members: Vec<str> = []
+        for glyph in kern_glyphs.keys_view() {
+            if named.contains(glyph) == (key == "glyphs") { members.push(glyph.clone()) }
+        }
+        if members.is_empty() && all_drawn {
+            c.error(mut report, "${where_}.$key", "leaves the group no kern glyph to hold")
+            continue
+        }
+        let records = glyph_kern_records(t, c, t.get(entry.value, "kern"), "${where_}.kern", name, schema, checked, store, mut report)
+        groups.insert(name.clone(), KernGroup { name: name.clone(), glyphs: members, kern: KernBlock { records } })
+    }
+    for i in 0..groups.len() {
+        for j in i + 1..groups.len() {
+            let one = NameSet.of(groups.values_view()[i].glyphs)
+            let other = NameSet.of(groups.values_view()[j].glyphs)
+            let shared = one.shared(other)
+            let nested = one != other && (shared == one || shared == other)
+            if !shared.is_empty() && !nested {
+                c.error(mut report, "${KERN_GROUPS_KEY}.${groups.keys_view()[j]}", "shares ${std.text.join(shared.names, ", ")} with the group ${str_repr(groups.keys_view()[i])}, and neither group's marks lie strictly inside the other's; a mark reads its groups from the narrowest out, so two groups that share a mark nest")
+            }
+        }
+    }
+    groups
+}

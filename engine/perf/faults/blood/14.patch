@@ -1,0 +1,97 @@
+--- a/engine/kernel-blood/engine.blood
++++ b/engine/kernel-blood/engine.blood
+@@ -118,6 +118,8 @@ pub struct Engine {
+     priv gathered: Vec<u32>,
+     priv expanded: Vec<u32>,
+     priv spare: Vec<Vec<Candidate>>,
++    /// The engine that enumerated the default configuration, whose trace memo this one reads.
++    pub defaults: Option<std.Box<Engine>>,
+ }
+ 
+ pub fn Engine.new(index: Index, features: Vec<Sym>, modes: Modes) -> Engine {
+@@ -132,7 +134,7 @@ pub fn Engine.new(index: Index, features: Vec<Sym>, modes: Modes) -> Engine {
+         read_sets: ListPool.new(), effects: [0], effect_ids: WordMap.new(0), cells: WordMap.new(Cells { list: 0, eliminated: 0, effects: 0 }),
+         lists: ListPool.new(), eliminations: ListPool.new(), prospects: WordMap.new(0), traces: TraceTable.new(modes.trace_buckets),
+         settled: ListPool.new(), notes: ListPool.new(), ranks: WordMap.new(0), ranking: Ranking { ranked: [], eliminated: 0, runner_up: NO_CANDIDATE },
+-        gathered: [], expanded: [], spare: [],
++        gathered: [], expanded: [], spare: [], defaults: .None,
+     }
+ }
+ 
+@@ -1206,9 +1208,25 @@ pub fn Engine.trace(mut e: Engine, cx: Cx, left: Left, token: Token, slots: Slot
+     }
+     if !e.modes.trace_memo { return e.settle(cx, left, token, slots, WHOLE)? }
+     if e.traced(left, token, slots) is .Some(trace) { return trace }
++    if e.from_defaults(left, token, slots) is .Some(trace) { return trace }
+     e.settle_missed(cx, left, token, slots)?
+ }
+ 
++/// The default configuration's answer for a window its memo holds, whatever this configuration's features change of it.
++priv fn Engine.from_defaults(mut e: Engine, left: Left, token: Token, slots: Slots) -> Option<Trace> {
++    let .Some(held) = std.mem.replace(mut e.defaults, .None) else { return .None }
++    let other = held.take()
++    let out: Option<Trace> = .None
++    if other.traced(left, token, slots) is .Some(trace) {
++        let settled = e.settled.intern(other.settled_words(trace.settled()))
++        let notes = e.notes.intern(other.notes_of(trace.notes()))
++        for at in 0..e.fired.len() { e.fired[at] |= other.fired[at] }
++        out = .Some(Trace.new(settled, notes, trace.prospect(), trace.joint_tiebreak(), trace.stage(), 0))
++    }
++    e.defaults = .Some(std.Box.new(move other))
++    out
++}
++
+ /// What a prospect is for a cell the probes make up. Its follower's settlement is not kept, since the probes keep their own verdicts and a row's ranking seldom asks for that window.
+ pub fn Engine.probe(mut e: Engine, cx: Cx, cell: Candidate, slots: Slots) -> u32 fails { SettleError } { e.prospect(cx, cell, slots, false)? }
+ 
+--- a/engine/kernel-blood/enumerate.blood
++++ b/engine/kernel-blood/enumerate.blood
+@@ -323,6 +323,7 @@ pub fn enumerate_telling(index: Index, features: Vec<Sym>, modes: TableModes, st
+     settling.trace_buckets = modes.trace_buckets
+     settling.skip_concrete_deep = modes.skip_concrete_deep
+     let e = Engine.new(index, features, settling)
++    if !features.is_empty() && !index.is_every_set() { e.defaults = .Some(std.Box.new(defaults_engine(index, settling, modes, stands)?)) }
+     let o = Options.new(index)?
+     let live = Liveness.new(index, settling)
+     let fibers = Fibers.new()
+@@ -383,6 +384,40 @@ pub fn enumerate_telling(index: Index, features: Vec<Sym>, modes: TableModes, st
+     Enumeration { product, options: o, unsettled: passed.unsettled.clone() }
+ }
+ 
++/// The engine that has enumerated the default configuration, with its memos full.
++priv fn defaults_engine(index: Index, settling: Modes, modes: TableModes, stands: [u32]) -> Engine fails { SettleError } {
++    let cx = Cx { index }
++    let kept = settling
++    kept.skip_concrete_deep = false
++    let e = Engine.new(index, [], kept)
++    let o = Options.new(index)?
++    let live = Liveness.new(index, settling)
++    let fibers = Fibers.new()
++    let tokens = o.order.clone()
++    let log = new_log(index, tokens)
++    let w = Items { ids: WordMap.new(0), items: [], done: [], under: [], stack: [], allowed: ListPool.new() }
++    let passed = PassedOver { windows: [], unsettled: [] }
++    for boundary in [EDGE, SPACE, ZWNJ, NAMER_DOT] {
++        for letter in o.letters { w.push(boundary.code(), letter, UNKNOWN, .None, .None, 0xFFFF_FFFF) }
++    }
++    loop {
++        let id = w.stack.pop() catch { std.NotFound {} => { break } }
++        if w.done[id.to_u64()] { continue }
++        w.done[id.to_u64()] = true
++        let word = w.items[id.to_u64()]
++        let number = (word & 0xFFFF).to_u32()
++        let rune = Token { bits: ((word >> 16) & 0x7F).to_u32() }
++        let after = Token { bits: ((word >> 23) & 0x7F).to_u32() }
++        let item = Item { number, left: left_of(e, number), rune, second: w.mask((word >> 30) & 0x1_FFFF), third: w.mask(word >> 47) }
++        let under = w.under[id.to_u64()] & stands[rune.code().to_u64()]
++        for right1 in tokens {
++            if after != UNKNOWN && right1 != after { continue }
++            settle_item(mut e, cx, mut o, mut live, mut fibers, mut log, mut w, mut passed, tokens, stands, item, right1, modes.classes && live.deep, under)?
++        }
++    }
++    e
++}
++
+ priv fn new_log(index: Index, tokens: [Token]) -> Log {
+     let labels = LabelPool.new()
+     let token_labels = std.Vec.filled(CODES, NO_ID)

@@ -1,0 +1,90 @@
+// The `probe` answer: what each window settles into in every configuration of [`PROBE_CONFIGS`], or under the one combination of sets the command line gives, as its settled cells and the junctions between them.
+//
+// A window's block opens with its name. Each configuration then has an empty line, its name in brackets, a note where it needs one, and two lines: the cell of each position, `<rune>.<stance>/en=<entry>/ex=<exit>/<adjustments>`, and the junction after each position but the last, `y<value>` or `break`. A window's block is what the window writes when it is probed alone.
+namespace ams_build
+
+/// The configurations a window is probed in when the command line names no sets: the ones the font settles under, and the isolated overlay.
+pub const PROBE_CONFIGS: [str; 7] = ["default", "ss03", "ss05", "ss03+ss05", "ss04", "ss07", "ss10"]
+
+/// The features a configuration's name gives.
+pub fn features_for_config(config: str) -> Vec<str> { if config == ams_kernel.DEFAULT_CONFIG { [] } else { config.split("+") } }
+
+/// What a reader must know of a configuration that its lines do not say: a cosmetic set redraws unjoined letters once joining has settled, which no cell shows. None for a configuration with no such set, and under an isolated overlay, where nothing joins whatever else is on.
+pub fn config_note(index: ams_kernel.Index, features: [str]) -> Option<str> {
+    if isolated_overlay_active(index, features) { return .None }
+    let cosmetic: Vec<str> = []
+    for name in overlay_features(index, "cosmetic") {
+        let text = index.resolve(name).to_owned()
+        if has_text(features, text) { cosmetic.push(text) }
+    }
+    if cosmetic.is_empty() { return .None }
+    .Some("${config_token(cosmetic)} only redraws unjoined letters, which is not shown here.")
+}
+
+priv fn side_text(index: ams_kernel.Index, height: u32) -> view str from { index } { if height == 0 { "None" } else { index.height_text(height) } }
+
+priv fn push_probe_cell(mut out: str, index: ams_kernel.Index, outcome: Outcome) {
+    match outcome.kind {
+        .Boundary => out.push("${outcome.token.kind().text()}.boundary/en=None/ex=None/"),
+        .Overlay => out.push("${index.rune_text(outcome.token.code())}.${index.resolve(outcome.stance)}/en=None/ex=None/"),
+        .Settled => {
+            let settled: view ams_kernel.Settled = outcome.settled
+            out.push("${index.rune_text(settled.code())}.${index.stance_text(settled.stance())}/en=${side_text(index, settled.entry())}/ex=${side_text(index, settled.exit())}/")
+            for at in 0..settled.adjustments.len() {
+                if at > 0 { out.push("+") }
+                out.push((ams_kernel.Adjustment { bits: settled.adjustments[at] }).text(index))
+            }
+        },
+    }
+}
+
+/// Appends one window's block. `reports` holds the window's positions in each of `configs`.
+pub fn push_window(mut out: str, index: ams_kernel.Index, window: str, configs: [Vec<str>], reports: [Vec<Outcome>]) {
+    out.push("=== window $window ===\n")
+    for at in 0..configs.len() {
+        out.push("\n[${config_token(configs[at])}]\n")
+        if config_note(index, configs[at]) is .Some(note) { out.push("  note : $note\n") }
+        out.push("  cells : ")
+        let outcomes: view Vec<Outcome> = reports[at]
+        for position in 0..outcomes.len() {
+            if position > 0 { out.push(" | ") }
+            push_probe_cell(mut out, index, outcomes[position])
+        }
+        out.push("\n  junctions : ")
+        for position in 1..outcomes.len() {
+            if position > 1 { out.push(",") }
+            let junction = outcomes[position - 1].settled.junction()
+            if junction == 0 { out.push("break") } else { out.push("y${index.y_of(junction)}") }
+        }
+        out.push("\n")
+    }
+}
+
+/// Settles each window of the command line in every configuration, or under the one combination its feature lists name together, and writes a block for each. The windows are read before the spec, so a usage mistake does not hang on the spec.
+pub fn probe_command(rest: [str]) -> u8 needs { std.sys.Host } fails { BuildError, BadUsage } {
+    let line = settle_line(rest)?
+    let names: Vec<str> = []
+    let windows: Vec<Vec<Codepoint>> = []
+    for text in line.texts {
+        let name = uppercased(text)
+        let .Some(codepoints) = parse_window(name) else { fail BadUsage { line: .Some("not a codepoint window: $name") } }
+        names.push(name)
+        windows.push(codepoints)
+    }
+    if windows.is_empty() { fail bad_usage() }
+    let configs: Vec<Vec<str>> = []
+    if line.features is .Some(features) {
+        configs.push(features.clone())
+    } else {
+        for config in PROBE_CONFIGS { configs.push(features_for_config(config)) }
+    }
+    let index = read_spec_index(line.spec)?
+    let requests: Vec<SettleRequest> = []
+    for codepoints in windows { for config in configs { requests.push(SettleRequest.new(codepoints, config)) } }
+    let settler = Settler.new(index, line.spec, line.modes, false)
+    let answers = settler.settle(index, requests)?
+    let out = ""
+    for at in 0..names.len() { push_window(mut out, index, names[at], configs, answers[at * configs.len()..(at + 1) * configs.len()]) }
+    write_answer(out)?
+    0
+}

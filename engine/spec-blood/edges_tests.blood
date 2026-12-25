@@ -1,0 +1,98 @@
+// Edges of the loader that a store or a pinned case seldom reaches: how values compare, the message for a file that is not UTF-8, a path that is its own root, and the largest document.
+namespace ams_spec
+
+test "a false alternative takes no value" {
+    let any: str = "{\"anyOf\": [false, {\"type\": \"string\"}]}"
+    assert verdict(any, "x")? == ""
+    assert verdict(any, "1")? == ": does not satisfy any permitted alternative"
+    assert verdict("{\"oneOf\": [false, true]}", "1")? == ""
+    assert verdict("{\"not\": false}", "1")? == ""
+}
+
+test "a schema's lists and mappings are equal to a document's item by item" {
+    let listed: str = "{\"enum\": [[1, \"a\"], {\"b\": [true]}]}"
+    for taken in ["[1, a]", "{b: [true]}"] { assert verdict(listed, taken)? == "" }
+    for refused in ["[1, b]", "[1]", "[1, a, 2]", "{b: [1]}", "{b: [true], c: 1}", "{c: [true]}"] { assert verdict(listed, refused)? != "" }
+    assert verdict("{\"const\": [1, 2]}", "[1, 2]")? == ""
+    assert verdict("{\"const\": [1, 2]}", "[2, 1]")? != ""
+}
+
+/// Whether a list's two values are equal, asked from each side.
+priv fn alike(text: str) -> (bool, bool) fails { YamlError } {
+    let t = Tree.new()
+    let pair = read_document(text, mut t)?.data
+    (t.equal(t.items(pair)[0], t.items(pair)[1]), t.equal(t.items(pair)[1], t.items(pair)[0]))
+}
+
+test "two mappings are equal when they hold the same keys and values" {
+    assert alike("[{a: 1, b: 2}, {b: 2, a: 1}]")? == (true, true)
+    assert alike("[{a: 1}, {a: 1, b: 2}]")? == (false, false)
+    assert alike("[{}, {a: 1}]")? == (false, false)
+    assert alike("[{a: 1}, {a: 2}]")? == (false, false)
+    assert alike("[{a: 1}, [a, 1]]")? == (false, false)
+}
+
+test "the rows of a kern glyph are one width" {
+    provide { std.sys.Host } {
+        let store = Store.of("${REGISTRY}kern_glyphs: [period]\n").rune("qsIt", IT)
+        for rows in ["[\"##\", \"#\"]", "[\"#\", \"##\"]", "[\"  \"]", "[]"] {
+            let issue = store.file("punctuation.yaml", "glyphs:\n  period.prop:\n    bitmap: $rows\n").issue("kern glyph")?
+            assert issue.message == "the kern glyph 'period' needs a drawing: bitmap rows of one width with ink"
+        }
+        store.file("punctuation.yaml", "glyphs:\n  period.prop:\n    bitmap: [\"# \", \" #\"]\n").loads()?
+    }
+}
+
+/// The issues stand in the order of their names, whatever order the file has them in.
+test "the motions no stance names are reported by name" {
+    provide { std.sys.Host } {
+        let issues = it(IT.replace("ductus:\n", "ductus:\n  wave: |\n    One.\n  arc: |\n    Two.\n  pole: |\n    Three.\n")).issues()?
+        let paths: Vec<str> = []
+        for issue in issues { if issue.message.contains("ductus parity") { paths.push(issue.path.clone()) } }
+        assert paths == ["ductus.arc", "ductus.pole", "ductus.wave"]
+    }
+}
+
+test "a path under a root is named from it and the root itself is a dot" {
+    assert relative_label("/a/b/c.yaml", "/a") == "b/c.yaml"
+    assert relative_label("/a/b", "/a/b") == "."
+    assert relative_label("/a/./b/", "/a/b") == "."
+    assert relative_label("/a", "/a/b") == "/a"
+    assert relative_label("/a/c", "/a/b") == "/a/c"
+    assert relative_label("a/b", "/a") == "a/b"
+}
+
+test "a minimum holds whole numbers and fractions alike" {
+    for item in [("0.5", "1", true), ("0.5", "0", false), ("0.5", "0.5", true), ("1", "0.5", false), ("1", "1.0", true), ("-64", "-65", false)] {
+        assert verdict("{\"minimum\": ${item.0}}", item.1)?.is_empty() == item.2
+    }
+    // The two whole numbers are one as floats.
+    assert !verdict("{\"minimum\": 9007199254740993}", "9007199254740992")?.is_empty()
+}
+
+/// The values are the Rust loader's.
+test "a decimal number needs a digit on one side of its point only" {
+    for item in [("1.", 1.0f64), (".5", 0.5), ("1.e3", 1000.0), ("-.5", -0.5), ("+1.5", 1.5), ("1e5", 100000.0), ("1.5e-3", 0.0015), ("-1.", -1.0), ("1.E+2", 100.0), ("+.5e1", 5.0)] {
+        let read = plain_scalar(item.0)
+        assert read.kind == .Float && read.float == item.1
+    }
+    for text in [".", "1.e", "5e"] { assert plain_scalar(text).kind == .Str }
+}
+
+test "a name is forbidden for two s and an ASCII digit" {
+    for name in ["ss0", "ss9", "sss5", "s-ss1x"] { std.test.assert_msg(is_forbidden(name), name) }
+    for name in ["ss", "s5", "ss/", "ss:", "SS1", "s1s", "ss-1", "as1", "sa1", "ss\u{663}"] { std.test.assert_msg(!is_forbidden(name), name) }
+}
+
+/// What flow YAML needs no quotes for, tried with every ASCII character in the first place and in the second.
+test "a plain word is a letter and then word characters, dots and hyphens" {
+    let letters: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    for c in 0u32..0x80 {
+        let one: str = ""
+        one.push_scalar(c)
+        std.test.assert_msg(is_plain_word(one) == letters.contains(one), "U+${hex4(c.to_i64())} alone")
+        let held = "${letters}0123456789_.-".contains(one)
+        for tail in ["", "é"] { std.test.assert_msg(is_plain_word("a$one$tail") == held, "U+${hex4(c.to_i64())} after a letter, then '$tail'") }
+    }
+    for text in ["", "é", "éa", "a\u{B7}", "a\u{80}"] { std.test.assert_msg(!is_plain_word(text), str_repr(text)) }
+}

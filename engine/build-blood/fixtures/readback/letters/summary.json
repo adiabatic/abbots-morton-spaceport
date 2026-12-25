@@ -1,0 +1,105 @@
+{
+  "pass": true,
+  "font": "font.otf",
+  "checked": {
+    "gsub_budget": {
+      "gsub_bytes": 1818,
+      "lookups": 21,
+      "subtables": 26,
+      "lookuplist_offset_headroom": 65327,
+      "subtable_offset_headroom": 64993,
+      "tightest_lookup_index": 18,
+      "floor": 16384,
+      "largest_group_rule_bytes": 348,
+      "largest_group_lookup_index": 17,
+      "largest_group_subtable_index": 0,
+      "group_rule_bytes_ceiling": 49151
+    },
+    "gsub_features": 8,
+    "gsub_lookups_flag_checked": 21,
+    "boundary_glyphs": {
+      "substituted_positions": 136,
+      "uni200C": {
+        "advance": 0,
+        "inked": false
+      },
+      "space": {
+        "advance": 350,
+        "inked": false
+      }
+    },
+    "ss10_substitutions": 3,
+    "isolation": {
+      "cmap_letters": 3,
+      "copies": 3,
+      "positions_checked": 131
+    },
+    "marker_substitutions": 8,
+    "cosmetic_substitutions": 2,
+    "zwnj_lock_members": 11,
+    "settle_rules": 65,
+    "settle_input_glyphs": 14,
+    "settle_font_rules": 65,
+    "settle_bucketed_rules": 65,
+    "settle_nested_lookups": 0,
+    "settle_dispatched": false,
+    "settle_subtable_formats": {
+      "format2": 3,
+      "format3": 0
+    },
+    "namer_rows": 4,
+    "gpos_features": 3,
+    "gpos_lookups_flag_checked": 12,
+    "cursive_anchors": {
+      "y0": 21,
+      "y5": 25,
+      "y6": 8,
+      "y8": 11
+    },
+    "kern": {
+      "rules": 4,
+      "adjacent_rules": 2,
+      "one_zwnj_rules": 2,
+      "value_lookups": 2,
+      "pairs": 19,
+      "values": [
+        "qs_kern_value_m50",
+        "qs_kern_value_p50"
+      ]
+    },
+    "anchorless_copies": 3,
+    "cosmetic_registrations": 2,
+    "foreign_lookups": {
+      "gsub_lookups": 4,
+      "ccmp": 2,
+      "gpos_lookups": 5,
+      "kern": 2,
+      "mark": 3
+    },
+    "variation_sequences": {
+      "sequences": 2,
+      "glyphs": 2
+    },
+    "advances": 68,
+    "cmap": 20,
+    "glyph_classes": 8,
+    "ink": 68,
+    "latin": {
+      "kern_pairs": 69,
+      "ccmp_letters": 2,
+      "mark_attachments": 11
+    },
+    "table_values": {
+      "regular": 75,
+      "bold": 75
+    },
+    "intent_divergences": 0,
+    "bold": {
+      "glyphs": 68,
+      "overstruck": 66,
+      "overstrike": 25
+    }
+  },
+  "divergences": [],
+  "divergence_count": 0
+}

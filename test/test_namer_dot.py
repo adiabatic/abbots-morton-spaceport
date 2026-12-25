@@ -1,4 +1,4 @@
-"""When the namer dot (·) starts a word whose first letter is Short, it drops one pixel so it is centered on that letter. The substitution is in `calt` and exists only in the proportional fonts (Senior and Junior). Mono keeps Departure Mono's single dot. `namer_dot_lookup` in engine/build-rs/src/emit_gsub.rs writes Senior's lookup and Junior's."""
+"""When the namer dot (·) starts a word whose first letter is Short, it drops one pixel so it is centered on that letter. The substitution is in `calt` and exists only in the proportional fonts (Senior and Junior). Mono keeps Departure Mono's single dot. `namer_dot_lookup` in engine/build-blood/emit_gsub.blood writes Senior's lookup and Junior's."""
 
 from functools import cache
 from pathlib import Path

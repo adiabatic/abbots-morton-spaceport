@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "script.yaml:1: the registry must be a YAML mapping",
+  "issues": [
+   {
+    "file": "script.yaml",
+    "path": "",
+    "line": 1,
+    "message": "the registry must be a YAML mapping"
+   }
+  ]
+ }
+}

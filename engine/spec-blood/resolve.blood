@@ -1,0 +1,842 @@
+// The resolution stages of a load between linting and the kern glyphs: left-condition `bitmap:` resolution (`resolve_left_bitmaps`), predicate-class evaluation, rune-local group resolution, ligature outgoing inheritance and left-facing ligature expansion.
+namespace ams_spec
+
+/// A left-facing condition a rune authors, by its key path.
+priv struct LeftCondition {
+    path: str
+    raw: Ref
+}
+
+/// Every top-level left-facing condition a rune authors, in this order: each policy record's `when.left`, then per stance each unlock's `when.left` and each entry row's `from:` entries.
+priv fn left_conditions(t: Tree, raw: Ref) -> Vec<LeftCondition> {
+    let found: Vec<LeftCondition> = []
+    for kind in POLICY_LISTS {
+        let records = t.items(t.get2(raw, "policy", kind))
+        for i in 0..records.len() {
+            let left = t.get2(records[i], "when", "left")
+            if t.is_dict(left) { found.push(LeftCondition { path: "policy.$kind[$i].when.left", raw: left }) }
+        }
+    }
+    for stance in t.fields(t.get(raw, "stances")) {
+        let base = "stances.${t.text(stance.key)}.surface"
+        let surface = t.get(stance.value, "surface")
+        let unlocks = t.items(t.get(surface, "unlocks"))
+        for i in 0..unlocks.len() {
+            let left = t.get2(unlocks[i], "when", "left")
+            if t.is_dict(left) { found.push(LeftCondition { path: "${base}.unlocks[$i].when.left", raw: left }) }
+        }
+        for row in t.fields(t.get(surface, "entries")) {
+            let from = t.items(t.get(row.value, "from"))
+            for i in 0..from.len() {
+                if t.is_dict(from[i]) {
+                    found.push(LeftCondition { path: "${base}.entries.${t.text(row.key)}.from[$i]", raw: from[i] })
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Rewrites each left condition's `bitmap:` to the `stance:` whose sole drawing it names, in place, reporting a bitmap the settled left cannot carry. `names` holds each file's rune.
+pub fn resolve_left_bitmaps(mut t: Tree, contexts: Vec<FileContext>, names: Vec<str>, mut report: Report) {
+    let rewrites: Vec<Ref> = []
+    for c in contexts {
+        for condition in left_conditions(t, c.data) {
+            if t.is_some(t.get(condition.raw, "bitmap")) && left_bitmap_resolves(t, c, condition, contexts, names, mut report) {
+                rewrites.push(condition.raw)
+            }
+        }
+    }
+    for condition in rewrites {
+        let pairs: Vec<Ref> = []
+        for i in 0..t.len(condition) {
+            let entry = t.entry(condition, i)
+            let name: view str = t.text(entry.key)
+            if name != "bitmap" && name != "stance" {
+                pairs.push(entry.key)
+                pairs.push(entry.value)
+            }
+        }
+        let bitmap = t.get(condition, "bitmap")
+        pairs.push(t.str("stance"))
+        pairs.push(bitmap)
+        let rewritten = t.dict(pairs)
+        t.replace(condition, rewritten)
+    }
+}
+
+/// Whether a left condition's `bitmap:` names the sole drawing of a stance of every family beside it, reporting what it names instead.
+priv fn left_bitmap_resolves(t: Tree, c: FileContext, condition: LeftCondition, contexts: Vec<FileContext>, names: Vec<str>, mut report: Report) -> bool {
+    let path = "${condition.path}.bitmap"
+    let families = t.as_tuple(t.get(condition.raw, "family"))
+    if families.is_empty() {
+        c.error(mut report, path, "bitmap: needs family: beside it, naming the runes whose drawing this is")
+        return false
+    }
+    if t.is_some(t.get(condition.raw, "stance")) {
+        c.error(mut report, path, "bitmap: and stance: name the same axis; write one or the other")
+        return false
+    }
+    let bitmap: view str = t.text(t.get(condition.raw, "bitmap"))
+    let shown = str_repr(bitmap)
+    let resolved: bool = true
+    for family in families {
+        let .Some(at) = names.find_index({ name => name == family }) else {
+            c.error(mut report, path.clone(), "bitmap $shown: $family is not a modeled rune")
+            resolved = false
+            continue
+        }
+        let stance = t.get2(contexts[at].data, "stances", bitmap)
+        let siblings = t.get(stance, "bitmaps")
+        if stance == ABSENT {
+            c.error(mut report, path.clone(), "bitmap $shown names no stance of $family: a bitmap is addressed by the stance whose base drawing it is")
+            resolved = false
+        } else if t.truthy(siblings) {
+            let drawn = NameSet.of(t.key_names(siblings))
+            c.error(mut report, path.clone(), "bitmap $shown is one of several drawings ${family}.$bitmap renders (siblings ${str_list_repr(drawn.all())}); the settled left carries stance and junction only, so a bitmap condition can name only a stance's sole drawing")
+            resolved = false
+        }
+    }
+    resolved
+}
+
+/// What the store holds beside its runes: each predicate class's member runes, and the ligatures that end in each letter.
+pub struct Names {
+    pub classes: Map<str, NameSet>
+    pub by_trailing: Map<str, Vec<str>>
+    /// The runes with a file.
+    pub modeled: NameSet
+}
+
+/// Refuses each `stance:` of a left-facing condition, its `except:` entries' included, that the letters it is written about do not have, since such a condition matches nothing. Every letter `family:` names must have the stance, and at least one member of the class, or one letter of the store where the condition names no letters. A letter the condition itself names has it too where a ligature that ends in the letter does, because `expand_ligature_lefts` adds those ligatures to the condition; it adds none to an `except:` entry. An `except:` entry that names none is about its condition's, and takes out only the ones that have the stance, so one with it is enough. A family with no rune in the store is passed over.
+pub fn check_left_stances(t: Tree, contexts: Vec<FileContext>, runes: Map<str, Rune>, names: Names, mut report: Report) {
+    for i in 0..contexts.len() {
+        let c: view FileContext = contexts[i]
+        let rune: view Rune = runes.values_view()[i]
+        for condition in left_conditions(t, c.data) {
+            let raw = condition.raw
+            check_condition_stance(t, c, rune, runes, names, raw, raw, true, condition.path, mut report)
+            let atoms = t.items(t.get(raw, "except"))
+            for j in 0..atoms.len() {
+                let named = t.has(atoms[j], "family") || t.has(atoms[j], "class")
+                let letters = if named { atoms[j] } else { raw }
+                check_condition_stance(t, c, rune, runes, names, atoms[j], letters, !named, "${condition.path}.except[$j]", mut report)
+            }
+        }
+    }
+}
+
+/// Whether a rune has a stance, or has no file to say so.
+priv fn has_stance(runes: Map<str, Rune>, name: str, stance: str) -> bool {
+    match runes.get_view(name) {
+        .Some(rune) => rune.stances.contains_str(stance),
+        .None => true,
+    }
+}
+
+priv fn a_ligature_has_stance(runes: Map<str, Rune>, names: Names, name: str, stance: str) -> bool {
+    if names.by_trailing.get_view(name) is .Some(ligatures) {
+        for ligature in ligatures.view_of() {
+            if has_stance(runes, ligature, stance) { return true }
+        }
+    }
+    false
+}
+
+/// `check_left_stances` over one condition or `except:` entry, whose letters `letters` names: the condition itself, or the one an entry that names no letters stands in. `widened` says whether its families stand for the ligatures that end in them too.
+priv fn check_condition_stance(t: Tree, c: FileContext, rune: Rune, runes: Map<str, Rune>, names: Names, condition: Ref, letters: Ref, widened: bool, path: str, mut report: Report) {
+    let held = t.get(condition, "stance")
+    if !t.is_str(held) { return }
+    let stance: view str = t.text(held)
+    let shown = str_repr(stance)
+    let families = t.as_tuple(t.get(letters, "family"))
+    if families.len() > 0 {
+        let lacking: Vec<str> = []
+        for name in families {
+            if has_stance(runes, name, stance) || widened && a_ligature_has_stance(runes, names, name, stance) { continue }
+            if runes.get_view(name) is .Some(other) {
+                lacking.push("$name, whose stances are ${str_list_repr(other.stances.keys_view())}")
+            }
+        }
+        if lacking.is_empty() || condition != letters && lacking.len() < families.len() { return }
+        let ligatures: Vec<str> = []
+        for other in runes.values_view() {
+            if other.sequence is .Some(sequence) && sequence.len() > 0 {
+                let last: view str = sequence[sequence.len() - 1]
+                if families.contains(last) && !has_stance(runes, last, stance) && other.stances.contains_str(stance) {
+                    ligatures.push(other.name.clone())
+                }
+            }
+        }
+        let message = "stance $shown is no stance of ${std.text.join(lacking, "; nor of ")}"
+        if ligatures.len() > 0 {
+            message.push("; ${std.text.join(ligatures, " or ")} has it, and family: names a ligature only by its own name")
+        }
+        c.error(mut report, "${path}.stance", message)
+        return
+    }
+    let class = t.get(letters, "class")
+    let members = if t.is_str(class) { members_of(names.classes, rune, t.text(class)) } else { NameSet.of(runes.keys_view()) }
+    if members.is_empty() { return }
+    for name in members.all() {
+        if has_stance(runes, name, stance) { return }
+    }
+    let among = if t.is_str(class) { " in ${t.text(class)}" } else { "" }
+    c.error(mut report, "${path}.stance", "stance $shown is no stance of any letter$among")
+}
+
+/// The members of a predicate class or of a rune's group, and none for an unknown name.
+priv fn members_of(classes: Map<str, NameSet>, rune: Rune, name: str) -> NameSet {
+    if classes.get_view_str(name) is .Some(members) { return members.to_owned() }
+    if rune.policy.groups.get_view_str(name) is .Some(members) { return members.to_owned() }
+    NameSet.new()
+}
+
+priv fn stance_satisfies(t: Tree, expression: Ref, stance: Ref, is_ligature: bool) -> bool {
+    let entries = t.get2(stance, "surface", "entries")
+    let exits = t.get2(stance, "surface", "exits")
+    let height = t.get(expression, "can_enter_at")
+    if height != ABSENT {
+        let row = t.get(entries, t.text(height))
+        return row != ABSENT && (!t.has(row, "selectable") || t.truthy(t.get(row, "selectable")))
+    }
+    height = t.get(expression, "can_exit_at")
+    if height != ABSENT { return t.has(exits, t.text(height)) }
+    let wanted = t.get(expression, "trait")
+    if wanted != ABSENT {
+        for held in t.items(t.get(stance, "traits")) {
+            if t.equal(held, wanted) { return true }
+        }
+        return false
+    }
+    wanted = t.get(expression, "height_class")
+    if wanted != ABSENT {
+        let rows = t.items(t.get(stance, "bitmap")).len()
+        return !is_ligature && is_text(height_class(rows, t.int_or_zero(t.get(stance, "y_offset"))), t.text(wanted))
+    }
+    wanted = t.get(expression, "kind")
+    if wanted != ABSENT { return t.text(wanted) == if is_ligature { "ligature" } else { "letter" } }
+    wanted = t.get(expression, "stroke_at")
+    if wanted != ABSENT {
+        return t.any_stroke(entries, t.get(wanted, "entry")) && t.any_stroke(exits, t.get(wanted, "exit"))
+    }
+    wanted = t.get(expression, "all")
+    if wanted != ABSENT {
+        for part in t.items(wanted) {
+            if !stance_satisfies(t, part, stance, is_ligature) { return false }
+        }
+        return true
+    }
+    for part in t.items(t.get(expression, "union")) {
+        if stance_satisfies(t, part, stance, is_ligature) { return true }
+    }
+    false
+}
+
+/// Whether a side's rows hold a stroke, which every side does when none is asked for.
+priv fn Tree.any_stroke(t: Tree, rows: Ref, wanted: Ref) -> bool {
+    if !t.is_some(wanted) { return true }
+    for row in t.fields(rows) {
+        if t.has(row.value, "stroke") && t.equal(t.get(row.value, "stroke"), wanted) { return true }
+    }
+    false
+}
+
+/// Each predicate class's member runes, those with a stance that satisfies its expression, and the ligatures that end in each letter, in rune-name order.
+pub fn Names.gather(t: Tree, registry_raw: Ref, contexts: Vec<FileContext>, rune_names: Vec<str>) -> Names {
+    let classes: Map<str, NameSet> = []
+    for class in t.fields(t.get(registry_raw, "predicate_classes")) {
+        let members = NameSet.new()
+        for i in 0..contexts.len() {
+            let is_ligature = t.has(contexts[i].data, "sequence")
+            for stance in t.fields(t.get(contexts[i].data, "stances")) {
+                if stance_satisfies(t, class.value, stance.value, is_ligature) {
+                    members.insert(rune_names[i].clone())
+                    break
+                }
+            }
+        }
+        classes.insert(t.text(class.key).to_owned(), members)
+    }
+    let modeled = NameSet.of(rune_names)
+    let by_trailing: Map<str, Vec<str>> = []
+    for name in modeled.all() {
+        let at = rune_names.find_index({ other => other == name }) ?? 0
+        let sequence = t.as_tuple(t.get(contexts[at].data, "sequence"))
+        if sequence.len() > 0 { by_trailing.push_entry(sequence[sequence.len() - 1].clone(), name.clone()) }
+    }
+    Names { classes, by_trailing, modeled }
+}
+
+/// The family list with each modeled ligature that ends in one of its families appended, once.
+pub fn Names.expanded_family(names: Names, family: Vec<str>) -> Vec<str> {
+    let expanded = family.clone()
+    for name in family {
+        if names.by_trailing.get_view(name) is .Some(ligatures) {
+            for ligature in ligatures.view_of() {
+                if !expanded.contains(ligature) { expanded.push(ligature.clone()) }
+            }
+        }
+    }
+    expanded
+}
+
+/// Whether a group's atom is qualified by a trait or a stance.
+priv fn Tree.qualified(t: Tree, atom: Ref) -> bool { t.truthy(t.get(atom, "trait")) || t.truthy(t.get(atom, "stance")) }
+
+/// Each rune-local group's member families. A `minus:` that takes out no member of the `union:`, and one that leaves the group empty, are refused; a family with no rune in the store is passed over.
+pub fn resolve_groups(t: Tree, c: FileContext, names: Names, mut report: Report) -> Map<str, NameSet> {
+    let resolved: Map<str, NameSet> = []
+    for group in t.fields(t.get2(c.data, "policy", "groups")) {
+        let group_name: view str = t.text(group.key)
+        let path = "policy.groups.$group_name"
+        let united = NameSet.new()
+        for atom in t.items(t.get(group.value, "union")) {
+            if t.qualified(atom) {
+                report.warnings.push("${c.file}: $path carries a trait/stance qualifier; the frozen model resolves groups at family grain, so the qualifier is widened away")
+            }
+            united.insert_all(names.expanded_family(t.as_tuple(t.get(atom, "family"))))
+            for klass in t.as_tuple(t.get(atom, "class")) {
+                if names.classes.get_view(klass) is .Some(held) { united.insert_all(held.all()) }
+            }
+        }
+        let members = united.clone()
+        let minus = t.items(t.get(group.value, "minus"))
+        for i in 0..minus.len() {
+            let families = t.as_tuple(t.get(minus[i], "family"))
+            let removed = NameSet.of(families)
+            for family in families {
+                if names.modeled.contains(family) && !united.contains(family) {
+                    c.error(mut report, "${path}.minus[$i].family", "$family is not in this group's union:, so taking it out changes nothing: delete it here")
+                }
+            }
+            for klass in t.as_tuple(t.get(minus[i], "class")) {
+                if names.classes.get_view(klass) is .Some(held) {
+                    if !held.is_empty() && held.shared(united).is_empty() {
+                        c.error(mut report, "${path}.minus[$i].class", "no letter in $klass is in this group's union:, so taking the class out changes nothing: delete it here")
+                    }
+                    removed.insert_all(held.all())
+                }
+            }
+            if t.qualified(minus[i]) {
+                report.warnings.push("${c.file}: $path subtracts a qualified atom; family-grain resolution keeps the families (the qualifier cannot be honored)")
+            } else {
+                members = members.without(removed)
+            }
+        }
+        if members.is_empty() && !united.is_empty() {
+            c.error(mut report, "${path}.minus", "this minus: takes every letter out of $group_name, so a condition that names the group matches nothing")
+        }
+        resolved.insert(group_name.to_owned(), members)
+    }
+    resolved
+}
+
+/// Whether a cell pattern names an exit and nothing else.
+priv fn names_only_an_exit(pattern: Map<str, str>) -> bool { pattern.len() == 1 && pattern.contains("exit") }
+
+/// Whether a trailing component's exit-side record applies to a ligature stance that ends in one of its stances.
+pub fn is_outgoing(record: PolicyRecord, source: Stance) -> bool {
+    if record.stance is .Some(stance) && stance != source.name { return false }
+    if record.entry.is_some() { return false }
+    if record.when.left.is_some() || record.when.word.is_some() || record.when.self_entry.is_some() { return false }
+    let heights = NameSet.of(source.surface.exits.keys_view())
+    for unlock in source.surface.unlocks {
+        if unlock.exit is .Some(exit) { heights.insert(exit.clone()) }
+    }
+    match record.kind {
+        .Prefer => {
+            let .Some(cell) = record.cell else { return false }
+            if !names_only_an_exit(cell) { return false }
+            let exits: Vec<str> = [cell.lookup("exit") ?? ""]
+            if record.over is .Some(over) {
+                if !names_only_an_exit(over) { return false }
+                exits.push(over.lookup("exit") ?? "")
+            }
+            for exit in exits {
+                if exit != "none" && !heights.contains(exit) { return false }
+            }
+            true
+        }
+        .Refuse => if record.exit is .Some(exit) { heights.contains(exit) } else { true },
+        .Extend | .Contract => if record.exit is .Some(exit) { heights.contains(exit) } else { false },
+        .Resolve => false,
+    }
+}
+
+/// A condition written in one rune, as another rune's record holds it: each group of the first is named `<rune>.<group>` and added to the second's groups.
+priv fn renamed(condition: Condition, source: Rune, mut groups: Map<str, NameSet>) -> Condition {
+    let klass: Vec<str> = []
+    for group in condition.klass {
+        if source.policy.groups.get_view(group) is .Some(members) {
+            klass.push("${source.name}.$group")
+            groups.insert("${source.name}.$group", members.to_owned())
+        } else {
+            klass.push(group.clone())
+        }
+    }
+    let except: Vec<Condition> = []
+    for atom in condition.except { except.push(renamed(atom, source, mut groups)) }
+    let then: Option<Box<Condition>> = .None
+    if condition.then is .Some(next) { then = .Some(Box.new(renamed(next.view(), source, mut groups))) }
+    Condition { klass, except, then, ..condition.clone() }
+}
+
+priv fn renamed_when(when: When, source: Rune, mut groups: Map<str, NameSet>) -> When {
+    let right: Option<Condition> = .None
+    if when.right is .Some(condition) { right = .Some(renamed(condition, source, mut groups)) }
+    When { right, ..when.clone() }
+}
+
+/// An exit a ligature stance inherits: its height, the path an exception names it by, and what the stance has to copy from the trailing component where it excepts the exit and is still to join as before, `None` for an exit row with no `toward:`.
+priv struct Kept {
+    height: str
+    key: str
+    copied: Option<str>
+}
+
+/// One ligature stance's `outgoing:` declaration: its key path, and its exceptions and replacements as the file's entries.
+priv struct Outgoing {
+    path: str
+    exceptions: Vec<Entry>
+    replacements: Vec<Entry>
+    /// The exceptions that name something the stance would inherit.
+    used: NameSet
+}
+
+/// Whether the declaration excepts what a path names, reporting an exception without a reason.
+priv fn except_outgoing(t: Tree, c: FileContext, mut outgoing: Outgoing, key: str, mut report: Report) -> bool {
+    for exception in outgoing.exceptions {
+        if t.text(exception.key) != key { continue }
+        outgoing.used.insert(key.clone())
+        if strip(t.text(exception.value)).is_empty() {
+            c.error(mut report, "${outgoing.path}.exceptions", "$key needs an exception reason")
+        }
+        return true
+    }
+    false
+}
+
+/// The kind and the id a replacement names its record by, `policy.<kind>.<id>`.
+priv struct Replacement {
+    kind: RecordKind
+    id: str
+}
+
+priv fn parse_replacement(replacement: str) -> Option<Replacement> {
+    let rest = std.text.strip_prefix(replacement, "policy.") catch { NotFound => return .None }
+    let parts = std.text.splitn(rest, ".", 2)
+    if parts.len() < 2 { return .None }
+    let .Some(kind) = RecordKind.inherited(parts[0]) else { return .None }
+    .Some(Replacement { kind, id: parts[1].clone() })
+}
+
+/// The runes that inherit, and which of them are settled.
+priv struct Inheritance {
+    resolved: Map<str, Rune>
+    done: NameSet
+    visiting: NameSet
+}
+
+/// Ligature outgoing inheritance: each ligature stance takes its trailing component's outgoing records, less the exceptions its `outgoing:` declaration names, and records the trailing stance its kern records come from.
+pub fn inherit_ligature_outgoing(t: Tree, move runes: Map<str, Rune>, contexts: Vec<FileContext>, names: Names, mut report: Report) -> Map<str, Rune> {
+    let state = Inheritance { resolved: [], done: NameSet.new(), visiting: NameSet.new() }
+    for i in 0..runes.len() { inherit(t, runes, contexts, names, i, mut state, mut report) }
+    let settled = std.mem.take(mut state.resolved).into_entries()
+    for (name, rune) in move settled { runes.insert(name, rune) }
+    runes
+}
+
+priv fn inherit(t: Tree, runes: Map<str, Rune>, contexts: Vec<FileContext>, names: Names, at: u64, mut state: Inheritance, mut report: Report) {
+    let rune: view Rune = runes.values_view()[at]
+    let c: view FileContext = contexts[at]
+    if state.done.contains(rune.name) { return }
+    if state.visiting.contains(rune.name) {
+        c.error(mut report, "sequence", "cyclic outgoing inheritance")
+        return
+    }
+    let .Some(sequence) = rune.sequence else {
+        for stance in t.fields(t.get(c.data, "stances")) {
+            if t.has(stance.value, "outgoing") {
+                c.error(mut report, "stances.${t.text(stance.key)}.outgoing", "outgoing is only valid on a ligature stance")
+            }
+        }
+        state.done.insert(rune.name.clone())
+        return
+    }
+    state.visiting.insert(rune.name.clone())
+    let trailing = sequence[sequence.len() - 1].clone()
+    if runes.index_of_opt(trailing) is .Some(source_at) {
+        inherit(t, runes, contexts, names, source_at, mut state, mut report)
+    }
+    let source: Option<Rune> = state.resolved.lookup(trailing)
+    if source.is_none() { source = runes.lookup(trailing) }
+    let made = rune.to_owned()
+    for i in 0..rune.stances.len() {
+        inherit_stance(t, c, names, rune, rune.stances.values_view()[i], source, mut made, mut report)
+    }
+    state.visiting = state.visiting.without(NameSet.of([rune.name.clone()]))
+    state.done.insert(rune.name.clone())
+    state.resolved.insert(rune.name.clone(), made)
+}
+
+/// Gives one stance of a ligature what it inherits from its trailing component's rune, `source_rune`, in `made`, the rune as it is to be.
+priv fn inherit_stance(t: Tree, c: FileContext, names: Names, rune: Rune, stance: Stance, source_rune: Option<Rune>, mut made: Rune, mut report: Report) {
+    let stance_name: view str = stance.name
+    let raw = t.get2(c.data, "stances", stance_name)
+    let declaration = t.get(raw, "outgoing")
+    let path = "stances.${stance_name}.outgoing"
+    let exception = t.get(declaration, "exception")
+    if exception != ABSENT {
+        if strip(t.text(exception)).is_empty() { c.error(mut report, path, "an outgoing exception needs a reason") }
+        return
+    }
+    let .Some(from) = source_rune else {
+        c.error(mut report, path, "the trailing component has no rune in the spec, so the stance must declare an outgoing exception")
+        return
+    }
+    let source_name = t.text(t.get(declaration, "stance")).to_owned()
+    if !t.is_str(t.get(declaration, "stance")) {
+        if from.stances.len() != 1 {
+            c.error(mut report, path, "the trailing component has multiple stances; declare outgoing.stance explicitly")
+            return
+        }
+        source_name = from.stances.keys_view()[0].clone()
+    }
+    let .Some(source) = from.stances.get_view(source_name) else {
+        c.error(mut report, path, "unknown trailing stance ${str_repr(source_name)} on ${from.name}")
+        return
+    }
+    made.kern.inherits.insert(stance_name.to_owned(), source_name.clone())
+    let outgoing = Outgoing {
+        path: path.clone(),
+        exceptions: t.fields(t.get(declaration, "exceptions")),
+        replacements: t.fields(t.get(declaration, "replacements")),
+        used: NameSet.new(),
+    }
+    if refuse_positions(t, c, outgoing, from, source, rune, mut report) { return }
+    let kept: Vec<Kept> = []
+    let surface = stance.surface.clone()
+    for row in source.surface.exits.values_view() {
+        let height: view str = row.height
+        let key = "surface.exits.$height"
+        if except_outgoing(t, c, mut outgoing, key, mut report) { continue }
+        let .Some(local) = surface.exits.lookup_str(height) else {
+            c.error(mut report, path.clone(), "preserved outgoing join loses $key; declare ligature-local geometry or an explicit exception")
+            continue
+        }
+        let copied: Option<str> = .None
+        if row.scope.len() > 0 { copied = .Some("its toward: list into stances.${stance_name}.surface.exits.$height") }
+        kept.push(Kept { height: height.to_owned(), key: key.clone(), copied })
+        let scope: Vec<Condition> = []
+        for condition in row.scope { scope.push(renamed(condition, from, mut made.policy.groups)) }
+        let own_row = t.get(t.get2(raw, "surface", "exits"), height)
+        if t.has(own_row, "toward") && local.scope != row.scope {
+            c.error(mut report, path.clone(), "${key}.toward overrides the trailing component; declare an explicit exception")
+        }
+        surface.exits.insert(height.to_owned(), SurfaceRow { scope, ..local })
+    }
+    for unlock in source.surface.unlocks {
+        let .Some(height) = unlock.exit else { continue }
+        if unlock.entry.is_some() || unlock.pairing.is_some() { continue }
+        if unlock.when is .Some(when) && (when.left.is_some() || when.self_entry.is_some() || when.word.is_some()) { continue }
+        let key = "surface.unlocks.${unlock.feature}.$height"
+        if except_outgoing(t, c, mut outgoing, key, mut report) { continue }
+        if kept.find_index({ exit => exit.key == key }).is_none() {
+            let copied = "its ${unlock.feature} unlock of $height into stances.${stance_name}.surface.unlocks"
+            kept.push(Kept { height: height.clone(), key, copied: .Some(copied) })
+        }
+        let when: Option<When> = .None
+        if unlock.when is .Some(asked) { when = .Some(renamed_when(asked, from, mut made.policy.groups)) }
+        surface.unlocks.push(Unlock { when, ..unlock.clone() })
+    }
+    let replacing: Vec<Replacement> = []
+    for replacement in outgoing.replacements {
+        if parse_replacement(t.text(replacement.value)) is .Some(named) { replacing.push(named.clone()) }
+    }
+    refuse_unseen_conditions(c, names, rune, stance, "${from.name}.$source_name", kept, replacing, mut report)
+    for kind in [RecordKind.Refuse, .Prefer, .Extend, .Contract] {
+        let records = from.policy.records(kind)
+        for i in 0..records.len() {
+            let record: view PolicyRecord = records[i]
+            if !is_outgoing(record, source) { continue }
+            let key: str = ""
+            if record.id is .Some(id) { key = "policy.${kind.name()}.$id" }
+            if !key.is_empty() && except_outgoing(t, c, mut outgoing, key, mut report) {
+                let replaced = outgoing.replacements.find_index({ entry => t.text(entry.key) == key }).is_some()
+                if record.bind.is_some() && !replaced {
+                    c.error(mut report, "${path}.replacements", "$key binds a component bitmap; its exception needs a replacements entry naming the ligature-local policy")
+                }
+                continue
+            }
+            if record.bind.is_some() {
+                if key.is_empty() { key = "${from.name}'s policy.${kind.name()}[$i] (give it an id: to name it by)" }
+                c.error(mut report, path.clone(), "$key binds a component bitmap; declare an exception and a ligature-local policy")
+                continue
+            }
+            let when = renamed_when(record.when, from, mut made.policy.groups)
+            made.policy.add(PolicyRecord { when, stance: .Some(stance_name.to_owned()), ..record.to_owned() })
+        }
+    }
+    check_outgoing_names(t, c, outgoing, rune, stance_name, mut report)
+    made.stances.insert(stance_name.to_owned(), Stance { surface, ..stance.clone() })
+}
+
+/// Refuses an exception that names nothing the stance inherits, and a replacement that stands for no excepted policy or names no record of the ligature's that could.
+priv fn check_outgoing_names(t: Tree, c: FileContext, outgoing: Outgoing, rune: Rune, stance_name: str, mut report: Report) {
+    for exception in outgoing.exceptions {
+        if !outgoing.used.contains(t.text(exception.key)) {
+            c.error(mut report, "${outgoing.path}.exceptions", "${t.repr(exception.key)} does not name an applicable inherited exit, unlock, or policy")
+        }
+    }
+    for replacement in outgoing.replacements {
+        let key: view str = t.text(replacement.key)
+        let named = parse_replacement(t.text(replacement.value))
+        if !outgoing.used.contains(key) || !key.starts_with("policy.") { named = .None }
+        let .Some(local) = named else {
+            c.error(mut report, "${outgoing.path}.replacements", "${str_repr(key)} must name an excepted source policy and point to a local policy record")
+            continue
+        }
+        let applies: bool = false
+        for record in rune.policy.records(local.kind) {
+            if is_text(record.id, local.id) {
+                applies = record.stance.is_none() || is_text(record.stance, stance_name)
+                break
+            }
+        }
+        if !applies || !key.starts_with("policy.${local.kind.name()}.") {
+            c.error(mut report, "${outgoing.path}.replacements", "${str_repr(t.text(replacement.value))} must name a local record of the same kind applicable to $stance_name")
+        }
+    }
+}
+
+/// Refuses every exception and replacement of one `outgoing:` declaration that names an entry by its place in a list, since an entry added above it would move it to another, and says what to write instead. Whether it refused any.
+priv fn refuse_positions(t: Tree, c: FileContext, outgoing: Outgoing, source: Rune, source_stance: Stance, ligature: Rune, mut report: Report) -> bool {
+    let refused: bool = false
+    for exception in outgoing.exceptions {
+        if refuse_position(c, "${outgoing.path}.exceptions", t.text(exception.key), source, source, source_stance, mut report) { refused = true }
+    }
+    for replacement in outgoing.replacements {
+        let key: view str = t.text(replacement.key)
+        let path = "${outgoing.path}.replacements"
+        let excepted: bool = false
+        for exception in outgoing.exceptions {
+            if t.text(exception.key) == key { excepted = true }
+        }
+        if !excepted && refuse_position(c, path, key, source, source, source_stance, mut report) { refused = true }
+        if refuse_position(c, path, t.text(replacement.value), ligature, source, source_stance, mut report) { refused = true }
+    }
+    refused
+}
+
+/// The place in a list some digits name, with or without one plus sign before them, or None for any other text and for a number past the largest place.
+priv fn place_number(text: str) -> Option<u64> {
+    let digits = std.text.strip_prefix(text, "+") ?? text
+    if !all_digits(digits, 0, 10) { return .None }
+    let number: Option<u64> = try std.num.parse_u64(digits)
+    number
+}
+
+test "a place in a list is digits, with or without one plus sign" {
+    for case in [("0", 0u64), ("+0", 0), ("+12", 12), ("0007", 7), ("18446744073709551615", 18446744073709551615)] { assert place_number(case.0) == .Some(case.1) }
+    for text in ["", "+", "++1", "-1", "+-1", "1+", " 1", "0x1", "18446744073709551616"] { assert place_number(text).is_none() }
+}
+
+/// Refuses a path that names an entry by its place in a list, `policy.<kind>[<index>]` or `surface.unlocks[<index>]`. Whether it is one.
+priv fn refuse_position(c: FileContext, path: str, written: str, owner: Rune, source: Rune, source_stance: Stance, mut report: Report) -> bool {
+    let parts = std.text.splitn(written, "[", 2)
+    if parts.len() < 2 || !written.ends_with("]") { return false }
+    let .Some(index) = place_number(std.text.strip_suffix(parts[1], "]") ?? "") else { return false }
+    let list: view str = parts[0]
+    let instead: str = ""
+    if list == "surface.unlocks" {
+        instead = "${source.name}.${source_stance.name} unlocks no exit there; write ${list}.<feature>.<height> for the one you mean"
+        if source_stance.surface.unlocks.get_view(index) is .Some(unlock) && unlock.exit is .Some(height) {
+            instead = "write ${list}.${unlock.feature}.$height, which names every ${unlock.feature} unlock of that exit"
+        }
+    } else {
+        instead = "${owner.name} has no such record; write ${list}.<id> with the id: of the one you mean"
+        if RecordKind.inherited(std.text.strip_prefix(list, "policy.") ?? "") is .Some(kind) {
+            let records = owner.policy.records(kind)
+            if index < records.len() {
+                instead = "give that record of ${owner.name} an id: and write ${list}.<id>"
+                if records[index].id is .Some(id) { instead = "write ${list}.$id" }
+            }
+        }
+    }
+    c.error(mut report, path.clone(), "$written names a record by its place in the list, and a record added above it would move it: $instead")
+    true
+}
+
+/// The value a resolve's `pick:` gives a field, when it is text.
+pub fn picked(record: PolicyRecord, field: str) -> Option<str> {
+    if record.pick is .Some(picks) {
+        for pick in picks {
+            if pick.key == field { return pick.text.clone() }
+        }
+    }
+    .None
+}
+
+/// Each state a record asks of the stance's left side, wherever it writes one: a height, `none`, or `live` for any join.
+priv fn entries_named(record: PolicyRecord) -> Vec<str> {
+    let named: Vec<str> = []
+    if record.when.self_entry is .Some(entry) { named.push(entry.clone()) }
+    if record.entry is .Some(entry) { named.push(entry.clone()) }
+    if record.cell is .Some(cell) && cell.lookup("entry") is .Some(entry) { named.push(entry.clone()) }
+    if record.over is .Some(over) && over.lookup("entry") is .Some(entry) { named.push(entry.clone()) }
+    if picked(record, "entry") is .Some(entry) { named.push(entry.clone()) }
+    named
+}
+
+/// Whether a stance can be joined on its left as `entry` asks, by an entry row or an unlock of one.
+priv fn enters(stance: Stance, entry: str) -> bool {
+    if entry == "none" || stance.surface.entries.contains(entry) { return true }
+    if entry == "live" && stance.surface.entries.len() > 0 { return true }
+    for unlock in stance.surface.unlocks {
+        if unlock.entry is .Some(held) && (entry == "live" || held == entry) { return true }
+    }
+    false
+}
+
+/// Whether a record applies only after a letter, or only where the stance is joined on its left. The ligature outgoing check settles a stance after each boundary, with nothing joining it there, so it never sees such a record apply. It does see every word position, since a letter after the namer dot is medial or final.
+priv fn waits_for_a_left_letter(record: PolicyRecord, entries: Vec<str>) -> bool {
+    if record.when.left is .Some(left) && left.is_token.is_none() { return true }
+    for entry in entries {
+        if entry != "none" { return true }
+    }
+    false
+}
+
+/// Whether a refuse, prefer or resolve record can take a join from the exit at `height` or give it one: every exit for a refusal that names neither side, for a preference that outranks whatever it does not name, and for a resolve, whose pick stands against every other exit; otherwise the exits it names.
+priv fn moves_exit(record: PolicyRecord, height: str) -> bool {
+    match record.kind {
+        .Refuse => if record.exit is .Some(exit) { exit == height } else { record.entry.is_none() },
+        .Prefer => {
+            let cell: Option<str> = .None
+            let over: Option<str> = .None
+            if record.cell is .Some(pattern) { cell = pattern.lookup("exit") }
+            if record.over is .Some(pattern) { over = pattern.lookup("exit") }
+            if cell.is_none() && over.is_none() { return false }
+            cell.is_none() || over.is_none() || is_text(cell, height) || is_text(over, height)
+        }
+        _ => true,
+    }
+}
+
+/// Whether a class or a group of `owner`'s holds a letter, or None for an unknown one.
+priv fn class_holds(names: Names, owner: Rune, klass: str, family: str) -> Option<bool> {
+    if names.classes.get_view(klass) is .Some(members) { return .Some(members.contains(family)) }
+    if owner.policy.groups.get_view(klass) is .Some(members) { return .Some(members.contains(family)) }
+    .None
+}
+
+/// Whether `right`, a condition of `owner`'s on the next letter, is false of `family` whatever follows it, by the rules of `Engine.right` (`engine/kernel-blood/engine.blood`) that read the letter's name: its families, its classes and an exception of those alone. An answer that takes more, such as a stroke or a `then:`, is no.
+priv fn rules_out(right: Condition, family: str, owner: Rune, names: Names) -> bool {
+    if right.is_token.is_some() { return true }
+    if right.family.len() > 0 && !right.family.contains(family) { return true }
+    for klass in right.klass {
+        if class_holds(names, owner, klass, family) is .Some(held) && !held { return true }
+    }
+    for except in right.except {
+        let letters_alone = Condition { family: except.family.clone(), klass: except.klass.clone() }
+        if except != letters_alone { continue }
+        let excepted = except.family.is_empty() || except.family.contains(family)
+        for klass in except.klass {
+            if !(class_holds(names, owner, klass, family) ?? false) { excepted = false }
+        }
+        if excepted { return true }
+    }
+    false
+}
+
+/// Whether `record` is a resolve of `ligature`'s that only ever narrows the cell of the letter before the ligature. A resolve settles a conflict between a letter's prefer and its follower's, one of them its own rune's and the other that of the rune it is `against:`, and narrows the letter's cell with its `when:` read from the letter (`Engine.resolution` in `engine/kernel-blood/engine.blood`). It narrows the ligature's cell only where the rune it is against is the follower, so never where its `right:` rules that rune out.
+priv fn picks_for_the_letter_before(record: PolicyRecord, ligature: Rune, names: Names) -> bool {
+    if record.against is .Some(against) && record.when.right is .Some(right) {
+        return rules_out(right, against.rune, ligature, names)
+    }
+    false
+}
+
+/// Whether a stance can take every state a record asks of its left side.
+priv fn enters_all(stance: Stance, entries: Vec<str>) -> bool {
+    for entry in entries {
+        if !enters(stance, entry) { return false }
+    }
+    true
+}
+
+/// Refuses each of a ligature's own refuse, prefer and resolve records that can move a join at an exit `stance` inherits from `source`, but only after some letter: the ligature outgoing check would pass it unseen (`waits_for_a_left_letter`). It passes over a record that cannot apply to the stance, which names another stance or an entry this one lacks, a resolve that never narrows the ligature's cell (`picks_for_the_letter_before`), and one that `replacing` names by its kind and id: that is a declared replacement, and the check puts it in both versions it compares. A stance that excepts the exit answers for its joins itself, so the exit is not in `kept`.
+priv fn refuse_unseen_conditions(c: FileContext, names: Names, rune: Rune, stance: Stance, source: str, kept: Vec<Kept>, replacing: Vec<Replacement>, mut report: Report) {
+    for kind in [RecordKind.Refuse, .Prefer, .Resolve] {
+        let records = rune.policy.records(kind)
+        for i in 0..records.len() {
+            let record: view PolicyRecord = records[i]
+            if replacing.find_index({ named => named.kind == kind && is_text(record.id, named.id) }).is_some() { continue }
+            let own = record.stance.clone()
+            if own.is_none() { own = picked(record, "stance") }
+            if own.is_some() && !is_text(own, stance.name) { continue }
+            let entries = entries_named(record)
+            if !waits_for_a_left_letter(record, entries) || !enters_all(stance, entries) { continue }
+            if picks_for_the_letter_before(record, rune, names) { continue }
+            let keys: Vec<str> = []
+            let copied: Vec<str> = []
+            for exit in kept {
+                if !moves_exit(record, exit.height) { continue }
+                keys.push(exit.key.clone())
+                if exit.copied is .Some(what) { copied.push(what.clone()) }
+            }
+            if keys.is_empty() { continue }
+            let copy: str = ""
+            if copied.len() > 0 {
+                copy = ". The exception also drops what the stance takes from $source there, so other joins can change unless you copy ${std.text.join(copied, " and ")}"
+            }
+            let named = std.text.join(keys, " and ")
+            c.error(mut report, "policy.${kind.name()}[$i]", "this record can change where ${rune.name}.${stance.name} joins the next letter depending on the letter before it, and the check that the ligature joins as its last letter does never sees a letter there: condition it on the right alone, or name $named under stances.${stance.name}.outgoing.exceptions with the reason$copy")
+        }
+    }
+}
+
+priv fn Names.widened(names: Names, side: Option<Condition>) -> Option<Condition> {
+    if side is .Some(left) { return .Some(Condition { family: names.expanded_family(left.family), ..left.clone() }) }
+    .None
+}
+
+priv fn Names.widened_when(names: Names, when: Option<When>) -> Option<When> {
+    if when is .Some(asked) { return .Some(When { left: names.widened(asked.left), ..asked.clone() }) }
+    .None
+}
+
+/// Every family a `from:` scope or a `when.left` names also matches each modeled ligature that ends in it.
+pub fn expand_ligature_lefts(mut runes: Map<str, Rune>, names: Names) {
+    if names.by_trailing.is_empty() { return }
+    for i in 0..runes.len() {
+        runes.with_value_mut(i) { rune => expand_rune_lefts(mut rune, names) }
+    }
+}
+
+priv fn expand_rune_lefts(mut rune: Rune, names: Names) {
+    for i in 0..rune.stances.len() {
+        rune.stances.with_value_mut(i) { stance => expand_surface_lefts(mut stance.surface, names) }
+    }
+    for k in 0..rune.policy.records.len() {
+        for i in 0..rune.policy.records[k].len() {
+            let left = names.widened(rune.policy.records[k][i].when.left)
+            rune.policy.records[k][i].when.left = left
+        }
+    }
+}
+
+priv fn expand_surface_lefts(mut surface: Surface, names: Names) {
+    for i in 0..surface.entries.len() {
+        surface.entries.with_value_mut(i) { row => expand_scope(mut row.scope, names) }
+    }
+    for unlock in mut surface.unlocks {
+        let when = names.widened_when(unlock.when)
+        unlock.when = when
+    }
+}
+
+priv fn expand_scope(mut scope: Vec<Condition>, names: Names) {
+    for condition in mut scope { condition.family = names.expanded_family(condition.family) }
+}

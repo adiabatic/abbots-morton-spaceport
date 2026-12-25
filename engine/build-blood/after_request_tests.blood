@@ -1,0 +1,96 @@
+// The tests of the request of `after-tables` and of its rule that every file a run writes is a file of its own.
+namespace ams_build
+
+priv fn after_request_text() -> str needs { std.sys.Fs } { whole_text("${package_file(MINI_BUILD)}/request.json") }
+
+/// The refusal of the fixture's request with `from`, which it holds, changed to `to`, or an empty text.
+priv fn after_refusal_of(from: str, to: str, in_memory: bool) -> str needs { std.sys.Fs } {
+    let text = after_request_text()
+    assert text.contains(from)
+    let doc = parse_request_json(text.replace(from, to), AFTER_REQUEST_FORMAT) catch { BuildError { message } => { return message.clone() } }
+    let _ = read_after_request(doc, doc.root, in_memory) catch { BuildError { message } => { return message.clone() } }
+    ""
+}
+
+test "a request is read whole, and one that breaks its form is refused by what breaks it" {
+    provide { std.sys.Host } {
+        assert after_refusal_of("95521363", "95521364", false) == ""
+        assert after_refusal_of("\"commit\":\"95521363\"", "\"commit\":3", false).starts_with("commit is ")
+        assert after_refusal_of("\"answered\":[\"emitted_order\",\"plan\"]", "\"answered\":[\"emitted_order\"]", false) == "chain.emit.answered does not list plan, which read-back reads as the emission serialized it"
+        assert after_refusal_of("\"contexts\":true", "\"contexts\":false", false).starts_with("chain.emit answers the shipped order and its contexts exactly when `ship` names where they go")
+        assert after_refusal_of("\"kern_tsv\":null", "\"kern_tsv\":\"k\"", false).starts_with("chain names a glyph chain file to write or answer")
+        assert after_refusal_of("\"bold\":\"@OUT@/Senior-Bold.otf\"", "\"bold\":null", false) == "chain.compile.outputs.bold is null, where the run compiles Bold beside Regular and reads both back"
+        assert after_refusal_of("@OUT@/kern.tsv", "@OUT@/kern-classes.json", false) == "outputs.kern_classes names the path outputs.kern_tsv names, @OUT@/kern-classes.json"
+        assert after_refusal_of("\"root\"", "\"roof\"", false).starts_with("the request holds the fields ")
+    }
+}
+
+test "a request in memory names no path for its order and answers it all the same" {
+    provide { std.sys.Host } {
+        let named = "\"ship\":\"@OUT@/shipped-order.bin\""
+        assert after_refusal_of(named, "\"ship\":null", true) == ""
+        assert after_refusal_of(named, named, true) == "ship names a path, where the run hands the shipped order over itself"
+        assert after_refusal_of(named, "\"ship\":null", false).starts_with("chain.emit answers the shipped order")
+    }
+}
+
+/// The refusal of the fixture's request laid out under `root`, with `from` changed to `to` and, where `dangles` names one, a link to no file at that path. `@` stands for `root`.
+priv fn distinct_refusal(root: str, from: str, to: str, dangles: str) -> str needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.os.Errno, std.sys.IoError, BuildError } {
+    ams_sweep.make_directories("$root/in/site")?
+    ams_sweep.make_directories("$root/out")?
+    for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" { put_text("$root/in/${entry.name}", entry.name)? } }
+    put_text("$root/in/site/the-manual.html", "page")?
+    if !dangles.is_empty() { std.sys.Fs.symlink("$root/gone", "$root/$dangles")? }
+    let text = after_request_text().replace("@IN@", "$root/in").replace("@OUT@", "$root/out")
+    let place = from.replace("@", root)
+    assert text.contains(place)
+    let request = parse_after_request(text.replace(place, to.replace("@", root)))?
+    distinct_files("$root/in/spec.json", "$root/in/request.json", request) catch { BuildError { message } => { return message.replace(root, "@") } }
+    ""
+}
+
+test "a file the run writes is no other file of its own, whatever its spelling" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        // The path in place of `kern.tsv`'s, and a path at which a link to no file stands.
+        let cases: [(str, str); 6] = [("@/out/kern.tsv", ""), ("@/out/./Senior.fea", ""), ("@/in/spec.json", ""), ("@/none/kern.tsv", ""), ("@/out/k\u{e9}rn.tsv", ""), ("@/out/kern.tsv", "out/kern.tsv")]
+        let refused: Vec<bool> = []
+        for case in cases {
+            let dir = std.r#test.TempDir.with_prefix("ams-distinct")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            refused.push(distinct_refusal(dir.path(), "@/out/kern.tsv", case.0, case.1)?.contains("outputs.kern_tsv"))
+        }
+        assert refused == [false, true, true, true, true, true]
+    }
+}
+
+test "no other file of the run's is one it stages a file at, nor named as the compile names its own" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let cases: [(str, str, str); 3] = [
+            ("@/out/kern.tsv", "@/out/shipped-order.bin.partial", "outputs.kern_tsv names the file ship is staged at: "),
+            ("@/in/glyph-names.yaml", "@/out/kern-inventory.json.partial", "inventory.glyph_names names the file inventory.target is staged at: "),
+            ("@/out/kern.tsv", "@/out/.Senior-Regular.otf.ams-build-4242-0.tmp", "outputs.kern_tsv names @/out/.Senior-Regular.otf.ams-build-4242-0.tmp, a name the compile stages its files under in that directory"),
+        ]
+        for case in cases {
+            let dir = std.r#test.TempDir.with_prefix("ams-distinct")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            assert distinct_refusal(dir.path(), case.0, case.1, "")?.starts_with(case.2)
+        }
+    }
+}
+
+test "a path's own file is told with its count of names, and a link for itself" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-links")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let file = "${dir.path()}/file"
+        assert file_links(file)?.is_none()
+        put_text(file, "x")?
+        assert file_links(file)? == .Some((true, 1))
+        std.sys.Fs.link_os(std.path.OsPath.from_str(file), std.path.OsPath.from_str("${dir.path()}/other"))?
+        assert file_links(file)? == .Some((true, 2))
+        std.sys.Fs.symlink(file, "${dir.path()}/link")?
+        let through = file_links("${dir.path()}/link")? ?? (true, 0)
+        let above = file_links(dir.path())? ?? (true, 0)
+        assert !through.0 && !above.0
+    }
+}

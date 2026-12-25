@@ -1,0 +1,86 @@
+// Junior's Quikscript feature code: the registry's cosmetic sets and its isolated overlays as single substitutions, then the lookup that lowers the namer dot (`namer_dot_lookup`) under `calt`.
+//
+// - Each cosmetic set, in tag order, substitutes each letter by its cosmetic copy, and is left out when it has no copy.
+// - Each isolated overlay, in tag order, substitutes every Junior glyph that is not a bare letter by its letter.
+// - The namer dot lowers before each Junior glyph of a rune in the `shorts` predicate class, but not before a ZWNJ, nor after a mid-word glyph with no ZWNJ between the two. The lookup is left out when no glyph follows.
+//
+// The sets come first, each on the line after the one before, then a blank line and the namer dot's part. A part that is empty is left out with its blank line.
+namespace ams_build
+
+/// The namer dot and its lowered form.
+priv const JUNIOR_NAMER_DOT: str = "periodcentered"
+priv const JUNIOR_LOWERED_DOT: str = "periodcentered.lowered"
+
+/// A cosmetic set's tag and its substitutions, from letter to copy.
+pub struct CosmeticSet { pub tag: str, pub pairs: Vec<(str, str)> }
+
+/// What Junior's feature code is written from: the letter each Junior Quikscript glyph draws, a bare letter naming itself; each cosmetic set's substitutions; the registry's cosmetic sets and isolated overlays; and the runes of the `shorts` predicate class.
+pub struct JuniorCode {
+    pub letters: Vec<(str, str)>,
+    pub cosmetic: Vec<CosmeticSet>,
+    pub cosmetic_sets: Vec<str>,
+    pub isolated_sets: Vec<str>,
+    pub shorts: Vec<str>,
+}
+
+/// Appends one feature of single substitutions, sorted, or nothing for none. `blocks` parts are joined by a newline.
+priv fn junior_push_feature(mut out: str, tag: str, mut pairs: Vec<(str, str)>) {
+    if pairs.is_empty() { return }
+    pairs.sort_by() { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
+    if !out.is_empty() { out.push("\n") }
+    out.push("feature $tag {\n")
+    for at in 0..pairs.len() { out.push("    sub ${pairs[at].0} by ${pairs[at].1};\n") }
+    out.push("} ")
+    out.push("$tag;")
+}
+
+priv fn junior_sorted(tags: [str]) -> Vec<str> {
+    let out = tags.to_vec()
+    out.sort()
+    out
+}
+
+/// Junior's feature code, with the mid-word glyphs `midword`.
+pub fn JuniorCode.feature_code(code: JuniorCode, midword: [str]) -> str {
+    let out = ""
+    for tag in junior_sorted(code.cosmetic_sets) {
+        let pairs: Vec<(str, str)> = []
+        for at in 0..code.cosmetic.len() {
+            if code.cosmetic[at].tag != tag { continue }
+            for pair in 0..code.cosmetic[at].pairs.len() { pairs.push((code.cosmetic[at].pairs[pair].0.clone(), code.cosmetic[at].pairs[pair].1.clone())) }
+        }
+        junior_push_feature(mut out, tag, mut pairs)
+    }
+    for tag in junior_sorted(code.isolated_sets) {
+        let pairs: Vec<(str, str)> = []
+        for at in 0..code.letters.len() { if code.letters[at].0 != code.letters[at].1 { pairs.push((code.letters[at].0.clone(), code.letters[at].1.clone())) } }
+        junior_push_feature(mut out, tag, mut pairs)
+    }
+    let shorts: Set<str> = Set.new()
+    for rune in code.shorts { shorts.insert(rune.clone()) }
+    let followers: Vec<str> = []
+    for at in 0..code.letters.len() { if shorts.contains(code.letters[at].1) { followers.push(code.letters[at].0.clone()) } }
+    if followers.is_empty() { return out }
+    let lookup = namer_dot_lookup(JUNIOR_NAMER_DOT, JUNIOR_LOWERED_DOT, followers, midword, "")
+    if !out.is_empty() { out.push("\n\n") }
+    out.push("${std.text.join(lookup.lines, "\n")}\nfeature calt {\n    lookup ${lookup.name};\n} calt;")
+    out
+}
+
+/// Whether a code point is an ASCII or Latin letter or digit.
+pub fn is_orthodox_letter_or_digit(codepoint: u32) -> bool {
+    if codepoint < 0x80 { return (codepoint >= 0x30 && codepoint <= 0x39) || (codepoint >= 0x41 && codepoint <= 0x5A) || (codepoint >= 0x61 && codepoint <= 0x7A) }
+    // Between U+00C0 and U+024F every character but the multiplication and division signs is a letter.
+    codepoint >= 0xC0 && codepoint <= 0x24F && codepoint != 0xD7 && codepoint != 0xF7
+}
+
+/// The glyphs after which a `·` is a mid-word middot and keeps its height: each glyph name the proportional fonts take from the glyph files whose code point is an ASCII or Latin letter or digit, sorted.
+pub fn midword_glyphs(sources: FontSources, names: Map<str, u32>) -> Vec<str> {
+    let found: Vec<str> = []
+    for named in compiled_names(sources.glyphs) {
+        if resolve_codepoint(named.name, names) is .Some(codepoint) && is_orthodox_letter_or_digit(codepoint) { found.push(named.name.clone()) }
+    }
+    found.sort()
+    found.dedup()
+    found
+}

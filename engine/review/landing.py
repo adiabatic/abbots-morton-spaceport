@@ -1,6 +1,6 @@
 """The land's command line, and what the review server and the artifact cycle read of the land protocol.
 
-The land moves a pass's corpus into place and carries the verdict store onto it, beside a running review server, in one short section under the store's lock (`engine.review.store_lock`). It runs in the sweep binary, `ams-sweep land`, whose module doc (`engine/sweep-rs/src/land.rs`) specifies it; the artifact cycle runs it as its land step (`artifact_cycle._do_land`), with the arguments `land_argv` writes, in a session of its own that no stop signal reaches, and reads the report it writes into the run directory (`REPORT_NAME`). The tree a land swaps out waits under a discard name beside the served corpus (`discard_paths`) until the cycle deletes it.
+The land moves a pass's corpus into place and carries the verdict store onto it, beside a running review server, in one short section under the store's lock (`engine.review.store_lock`). It runs in the sweep binary, `ams-sweep land`, which the head of `engine/sweep-blood/land.blood` describes; the artifact cycle runs it as its land step (`artifact_cycle._do_land`), with the arguments `land_argv` writes, in a session of its own that no stop signal reaches, and reads the report it writes into the run directory (`REPORT_NAME`). The tree a land swaps out waits under a discard name beside the served corpus (`discard_paths`) until the cycle deletes it.
 
 `LAND_PROTOCOL` and `code_digest` are what the review server advertises on /capabilities, and what the artifact cycle compares with the working tree before it keeps a listening server running through a pass. The digest covers the code on both sides of the protocol: the server's modules and this one, the crate modules that decide the store's bytes, its lock and the land's steps (`CRATE_PROTOCOL_FILES`), the modules the server answers its other routes from, and the ones its /status runs.
 
@@ -15,7 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from engine.tools import sweep_binary
+from engine.tools import blood_build, sweep_binary
 
 LAND_PROTOCOL = 2
 PROTOCOL_MODULES = (
@@ -32,14 +32,21 @@ CRATE_PROTOCOL_FILES = (
     "sweep-rs/src/pyform.rs",
     "sweep-rs/src/store_lock.rs",
 )
-# The modules the server's /status runs beside `status.py`, under `review_dir`'s parent: the table-diff components' computation (`status.table_diff_inputs`: the fingerprint, the current snapshot's record and the accept sweep's record), what git says of the pointer (`snapshot.git_facts`), and the sweep binary's staleness check and spawn (`sweep_binary.require_current`, which hashes the binary and its sources through `crate_build` and the HarfBuzz pin through `harfbuzz_source`, and `snapshot_exec.run`, which reads the answer). The rows themselves are the sweep binary's, which /status spawns afresh each time, so the digest leaves the crate to the binary's own staleness check. `STATUS_TOOL_MODULES` names those under `review_dir`'s parent's `tools/`. engine/test_landing.py walks `status.py`'s imports and keeps the two lists and their reasoned exceptions exact.
+# The modules the server's /status runs beside `status.py`, under `review_dir`'s parent: the table-diff components' computation (`status.table_diff_inputs`: the fingerprint, the current snapshot's record and the accept sweep's record), what git says of the pointer (`snapshot.git_facts`), and the sweep binary's staleness check and spawn (`sweep_binary.require_current`, which hashes the binary and its sources through `blood_build` or `crate_build` and the HarfBuzz pin through `harfbuzz_source`, and `snapshot_exec.run`, which reads the answer). The rows themselves are the sweep binary's, which /status spawns afresh each time, after the staleness check, so the digest need not cover the binary for them. `STATUS_TOOL_MODULES` names those under `review_dir`'s parent's `tools/`. engine/test_landing.py walks `status.py`'s imports and keeps the two lists and their reasoned exceptions exact.
 STATUS_MODULES = (
     "pipeline/fingerprint.py",
     "review/snapshot.py",
     "review/snapshot_exec.py",
     "review/sweep_record.py",
 )
-STATUS_TOOL_MODULES = ("crate_build.py", "harfbuzz_source.py", "sweep_binary.py")
+STATUS_TOOL_MODULES = (
+    "blood_build.py",
+    "blood_harfbuzz.py",
+    "crate_build.py",
+    "harfbuzz_source.py",
+    "programs.py",
+    "sweep_binary.py",
+)
 # The modules the server answers its other routes from, under `review_dir`: the kerning view's routes and the block writer they write through. They take no part in the land, but a server running an older copy of one, or of a module one runs, would answer the app with it until the cycle restarted it, so the digest covers them and the trees they run (`served_paths`).
 SERVED_MODULES = ("kern_routes.py", "kern_writer.py")
 REPORT_NAME = "land-report.json"
@@ -78,7 +85,7 @@ def land_argv(
 
 
 def served_paths(review_dir: Path) -> list[Path]:
-    """Return the files the server's other routes run, as the code digest covers them: `SERVED_MODULES` under `review_dir`, and every module of the pipeline and validation trees beside it (`review_dir`'s parent's `pipeline/` and `validation/`). The kerning routes run the kern stage, the spec loader, the table reader, the inventory's Manual digest and the build driver's minting, and those import across both trees, so the trees are named whole, as `fingerprint.pipeline_code_paths` names them for the corpus, without the crate and the font compile. The routes run the crates as the binaries a build left, spawned afresh for each kern resolution (`kernel_exec.resolve_kern`) and each live kern preview (`compile_exec.with_kern`), so a restart would not change which crate answers. The modules of engine/tools the trees import are width and telemetry code or reached only through functions the routes never call (`engine/test_landing.py` walks the routes' imports to check it), so an edit there cannot change an answer. Globbing the two trees costs a fraction of what walking their imports would at every boot and every pass's probe."""
+    """Return the files the server's other routes run, as the code digest covers them: `SERVED_MODULES` under `review_dir`, and every module of the pipeline and validation trees beside it (`review_dir`'s parent's `pipeline/` and `validation/`). The kerning routes run the kern stage, the spec loader, the table reader, the inventory's Manual digest and the build driver's minting, and those import across both trees, so the trees are named whole, as `fingerprint.pipeline_code_paths` names them for the corpus, without the kernel and the font compile. The routes run the programs as the binaries a build left, spawned afresh for each kern resolution (`kernel_exec.resolve_kern`) and each live kern preview (`compile_exec.with_kern`), so a restart would not change which binary answers. The modules of engine/tools the trees import are width and telemetry code or reached only through functions the routes never call (`engine/test_landing.py` walks the routes' imports to check it), so an edit there cannot change an answer. Globbing the two trees costs a fraction of what walking their imports would at every boot and every pass's probe."""
     review_dir = Path(review_dir)
     paths = [review_dir / name for name in SERVED_MODULES]
     for tree in ("pipeline", "validation"):
@@ -101,11 +108,13 @@ def code_digest(review_dir: Path) -> str:
         except OSError:
             data = b""
         digest.update(f"{name}\t{hashlib.sha256(data).hexdigest()}\n".encode())
+    for line in blood_build.key_lines(review_dir.parent.parent):
+        digest.update(f"{line}\n".encode())
     return digest.hexdigest()
 
 
 def discard_path_for(live: Path) -> Path:
-    """Return where a swapped-out tree waits to be deleted: `<live>.discard` beside the served corpus, or `<live>.discard-<n>` while a leftover holds that name, as the land names it (`move_to_discard` in `engine/sweep-rs/src/land.rs`). A delete cut short leaves the tree under that name, which no pass takes for a corpus it could land, and the next pass deletes it."""
+    """Return where a swapped-out tree waits to be deleted: `<live>.discard` beside the served corpus, or `<live>.discard-<n>` while a leftover holds that name, as the land names it (`move_to_discard` in `engine/sweep-blood/land.blood`). A delete cut short leaves the tree under that name, which no pass takes for a corpus it could land, and the next pass deletes it."""
     live = Path(live)
     return live.with_name(f"{live.name}.discard")
 

@@ -1,0 +1,467 @@
+// The loader's rules pinned case by case. Each folder under `fixtures/cases/` holds a small rune store (`runes/`, `script.yaml`, and a `punctuation.yaml` and a `ligature-omissions.yaml` where the case reads them), `case.json` (the test that wrote the store, and in `omissions` whether the store is held to its ledger) and `expected.json`, the whole answer the store gets: the warnings, then either the error with each issue's file, path, line and message, or all three of the spec, kern payload and extras the load writes. `{case}` stands for the case's folder, which file labels are relative to. A case is named for the test that wrote its store, for a raise site of the loader (`crafted_site_NNNN_…`), or for characters a message quotes with an escape (`crafted_quoting_…`).
+//
+// After a change that is meant to change an answer, or for a new case, `uv run python -m engine.tools.spec_cases` writes the answers from this package's loader, for every case or for the ones it is given by name, and lists a new case in [`CASE_NAMES`]. Then read the diff, and keep only what the change means to move.
+namespace ams_spec
+
+priv const CASES: str = "../spec-blood/fixtures/cases"
+/// The variable that names the cases whose `expected.json` is written, one a line. `engine/tools/spec_cases.py` sets it.
+priv const WRITTEN_VARIABLE: str = "AMS_SPEC_WRITE_CASES"
+/// The name of every case, one a line.
+priv const CASE_NAMES: str = """
+    cosmetic_testtheloader_test_a_condition_cannot_name_a_cosmetic_set
+    cosmetic_testtheloader_test_a_cosmetic_record_loads_with_its_drawing_and_provenance
+    cosmetic_testtheloader_test_an_unlock_cannot_name_a_cosmetic_set
+    cosmetic_testtheloader_test_only_a_cosmetic_set_can_redraw
+    cosmetic_testtheloader_test_the_drawing_keeps_its_stance_size
+    cosmetic_testtheloader_test_the_drawing_keeps_its_stance_size_2
+    cosmetic_testtheloader_test_the_spec_dump_leaves_the_block_out
+    cosmetic_testtheloader_test_the_stance_must_exist
+    crafted_quoting_a_no_break_space_in_an_order
+    crafted_quoting_a_quikscript_letter_in_a_key
+    crafted_quoting_a_soft_hyphen_in_a_stance_id
+    crafted_quoting_a_zero_width_space_in_a_key
+    crafted_site_0646_a_resolve_reads_no_self
+    crafted_site_0936_an_unlock_s_right_chain_is_capped
+    crafted_site_0948_a_cosmetic_feature_is_registered
+    crafted_site_0960_a_stance_is_redrawn_once
+    crafted_site_0974_a_cosmetic_drawing_keeps_its_y_offset
+    crafted_site_1011_a_rune_is_in_the_registry
+    crafted_site_1021_a_sequence_matches_the_registry
+    crafted_site_1062_a_when_feature_is_registered
+    crafted_site_1076_a_joined_binding_names_a_sibling
+    crafted_site_1084_an_unjoined_binding_names_a_sibling
+    crafted_site_1096_a_vacuous_pairing_warns
+    crafted_site_1104_a_cell_binding_names_a_sibling
+    crafted_site_1112_a_cell_binding_names_declared_rows
+    crafted_site_1120_an_unlock_feature_is_registered
+    crafted_site_1132_an_unlock_pairing_names_declared_rows
+    crafted_site_1146_an_order_names_a_stance
+    crafted_site_1160_a_resolve_needs_its_why
+    crafted_site_1168_a_group_does_not_shadow_a_class
+    crafted_site_1176_a_group_atom_class_is_a_predicate_class
+    crafted_site_1225_a_record_s_stance_declares_its_row
+    crafted_site_1230_some_stance_declares_a_record_s_row
+    crafted_site_1244_a_bind_names_a_sibling
+    crafted_site_1251_a_pad_left_names_its_stance_among_several
+    crafted_site_1275_a_pad_left_stance_sets_no_anchor_keys
+    crafted_site_1564_a_listed_mark_s_glyph_file_exists
+    crafted_site_1572_the_glyph_file_holds_glyphs
+    crafted_site_1721_a_group_holds_a_mark
+    crafted_site_2136_outgoing_inheritance_is_not_cyclic
+    crafted_site_2150_outgoing_is_for_a_ligature_stance
+    crafted_site_2329_a_qualified_minus_atom_warns
+    crafted_site_2467_a_variation_sequence_names_a_font_once
+    crafted_site_2542_the_registry_is_a_mapping
+    crafted_site_2581_an_interaction_names_registered_features
+    crafted_site_2587_a_ligature_sequence_names_families
+    crafted_site_2639_a_resolve_names_a_loaded_rune
+    defects_testanchorconvention_test_unselectable_entry_row_is_checked_against_the_base_drawi
+    defects_testanchorconvention_test_unselectable_entry_row_is_checked_against_the_base_drawi_2
+    defects_testanchorconvention_test_x_off_convention_exempts_only_its_own_side
+    defects_testanchorconvention_test_x_off_convention_exempts_only_its_own_side_2
+    kern_glyphs_testthegroups_test_a_group_loads_with_its_marks_in_the_registry_s_order_and_it
+    kern_glyphs_testthegroups_test_a_group_s_record_no_member_meets_is_unmatched
+    kern_glyphs_testthegroups_test_a_group_the_stage_cannot_use_is_refused_both_n_glyphs_perio
+    kern_glyphs_testthegroups_test_a_group_the_stage_cannot_use_is_refused_both_n_glyphs_perio_2
+    kern_glyphs_testthegroups_test_a_group_the_stage_cannot_use_is_refused_both_n_glyphs_perio_3
+    kern_glyphs_testthegroups_test_a_group_the_stage_cannot_use_is_refused_both_n_glyphs_perio_4
+    kern_glyphs_testthegroups_test_a_group_the_stage_cannot_use_is_refused_both_n_glyphs_perio_5
+    kern_glyphs_testthegroups_test_a_group_the_stage_cannot_use_is_refused_both_n_glyphs_perio_6
+    kern_glyphs_testthegroups_test_a_group_the_stage_cannot_use_is_refused_both_n_kern_n_right
+    kern_glyphs_testthegroups_test_a_group_the_stage_cannot_use_is_refused_period_n_glyphs_per
+    kern_glyphs_testthegroups_test_a_mark_s_own_record_outranks_its_group_s_however_narrow
+    kern_glyphs_testthegroups_test_a_narrower_group_s_record_outranks_a_broader_group_s
+    kern_glyphs_testthegroups_test_every_mark_of_a_group_takes_its_records
+    kern_glyphs_testtheloader_test_a_glyph_file_the_stage_cannot_use_is_refused_glyphs_n_space
+    kern_glyphs_testtheloader_test_a_glyph_file_the_stage_cannot_use_is_refused_glyphs_n_space_2
+    kern_glyphs_testtheloader_test_a_glyph_file_the_stage_cannot_use_is_refused_glyphs_n_space_3
+    kern_glyphs_testtheloader_test_a_glyph_file_the_stage_cannot_use_is_refused_glyphs_n_space_4
+    kern_glyphs_testtheloader_test_a_glyph_file_the_stage_cannot_use_is_refused_glyphs_n_space_5
+    kern_glyphs_testtheloader_test_a_glyph_file_the_stage_cannot_use_is_refused_glyphs_n_space_6
+    kern_glyphs_testtheloader_test_a_glyph_file_the_stage_cannot_use_is_refused_glyphs_n_space_7
+    kern_glyphs_testtheloader_test_a_glyph_file_the_stage_cannot_use_is_refused_glyphs_n_space_8
+    kern_glyphs_testtheloader_test_a_list_the_stage_cannot_use_is_refused_marks0_lists_period_
+    kern_glyphs_testtheloader_test_a_list_the_stage_cannot_use_is_refused_marks1_is_a_rune
+    kern_glyphs_testtheloader_test_a_list_the_stage_cannot_use_is_refused_marks2_is_no_glyph_o
+    kern_glyphs_testtheloader_test_a_list_the_stage_cannot_use_is_refused_marks3_needs_a_drawi
+    kern_glyphs_testtheloader_test_a_list_the_stage_cannot_use_is_refused_marks4_the_two_are_k
+    kern_glyphs_testtheloader_test_a_listed_mark_loads_with_its_drawing_and_the_advance_the_fo
+    kern_glyphs_testtheloader_test_a_mark_s_kern_list_loads_as_its_records
+    kern_glyphs_testtheloader_test_a_mark_s_record_names_another_mark_with_glyph
+    kern_glyphs_testtheloader_test_a_registry_that_lists_no_mark_never_opens_the_glyph_file
+    kern_glyphs_testtheloader_test_a_rune_s_glyph_follower_names_listed_marks_and_stands_alone
+    kern_glyphs_testtheloader_test_a_rune_s_glyph_follower_names_listed_marks_and_stands_alone_2
+    kern_glyphs_testtheloader_test_a_rune_s_glyph_follower_names_listed_marks_and_stands_alone_3
+    kern_glyphs_testtheloader_test_a_rune_s_record_names_a_mark_with_glyph
+    kern_testkerningstaysoutofthekernel_test_a_kern_block_leaves_the_spec_dump_byte_for_byte
+    kern_testkerningstaysoutofthekernel_test_the_stage_writes_kern_tsv_alone_under_its_directo
+    kern_testrecordsbuiltbyhand_test_deciders_sort_by_their_text
+    ligature_outgoing_test_a_declared_replacement_may_wait_for_a_letter
+    ligature_outgoing_test_a_kind_alone_names_no_replacement
+    ligature_outgoing_test_a_local_record_that_moves_an_inherited_join_only_after_a_letter_is_refused
+    ligature_outgoing_test_a_local_record_that_moves_an_inherited_join_only_after_a_letter_is_refused_2
+    ligature_outgoing_test_a_local_record_the_check_sees_or_that_moves_no_exit_loads
+    ligature_outgoing_test_a_non_ascii_index_in_a_replacement_is_refused_at_load
+    ligature_outgoing_test_a_record_added_above_a_named_one_moves_no_exception_or_replacement
+    ligature_outgoing_test_a_record_is_not_held_to_a_stance_that_lacks_its_entry
+    ligature_outgoing_test_a_record_is_not_held_to_a_stance_that_lacks_its_entry_2
+    ligature_outgoing_test_a_refusal_naming_neither_side_inherits_as_an_outgoing_veto
+    ligature_outgoing_test_a_refusal_naming_neither_side_inherits_as_an_outgoing_veto_2
+    ligature_outgoing_test_a_replacement_that_names_a_record_by_its_place_is_refused
+    ligature_outgoing_test_a_resolve_for_the_letter_before_the_ligature_loads
+    ligature_outgoing_test_a_resolve_for_the_letter_before_the_ligature_loads_2
+    ligature_outgoing_test_an_absent_trailing_component_requires_a_full_stance_exception
+    ligature_outgoing_test_an_absent_trailing_component_requires_a_full_stance_exception_2
+    ligature_outgoing_test_an_exception_that_names_a_record_by_its_place_is_refused
+    ligature_outgoing_test_bitmap_policy_requires_exception_and_local_binding
+    ligature_outgoing_test_bitmap_policy_requires_exception_and_local_binding_2
+    ligature_outgoing_test_bitmap_policy_requires_exception_and_local_binding_3
+    ligature_outgoing_test_every_ligature_stance_inherits_the_exit_yield_scoped_to_itself
+    ligature_outgoing_test_exception_cannot_name_a_policy_that_does_not_apply_to_the_outgoing_
+    ligature_outgoing_test_exit_policy_keeps_feature_and_adjustment_terms_contract
+    ligature_outgoing_test_exit_policy_keeps_feature_and_adjustment_terms_extend
+    ligature_outgoing_test_exit_policy_keeps_feature_and_adjustment_terms_refuse
+    ligature_outgoing_test_exit_yield_inherits_its_right_chain_and_mode
+    ligature_outgoing_test_explicit_policy_replacement_can_change_the_follower_condition
+    ligature_outgoing_test_full_stance_exception_keeps_local_policy_and_scope
+    ligature_outgoing_test_implicit_single_stance_inherits_scope_and_tracks_component_edits
+    ligature_outgoing_test_implicit_single_stance_inherits_scope_and_tracks_component_edits_2
+    ligature_outgoing_test_incoming_and_placement_policy_does_not_inherit_extend_record7
+    ligature_outgoing_test_incoming_and_placement_policy_does_not_inherit_prefer_record4
+    ligature_outgoing_test_incoming_and_placement_policy_does_not_inherit_prefer_record5
+    ligature_outgoing_test_incoming_and_placement_policy_does_not_inherit_prefer_record6
+    ligature_outgoing_test_incoming_and_placement_policy_does_not_inherit_refuse_record0
+    ligature_outgoing_test_incoming_and_placement_policy_does_not_inherit_refuse_record1
+    ligature_outgoing_test_incoming_and_placement_policy_does_not_inherit_refuse_record2
+    ligature_outgoing_test_incoming_and_placement_policy_does_not_inherit_refuse_record3
+    ligature_outgoing_test_invalid_or_stale_outgoing_declaration_is_rejected_declaration0
+    ligature_outgoing_test_invalid_or_stale_outgoing_declaration_is_rejected_declaration1
+    ligature_outgoing_test_invalid_or_stale_outgoing_declaration_is_rejected_declaration2
+    ligature_outgoing_test_invalid_or_stale_outgoing_declaration_is_rejected_declaration3
+    ligature_outgoing_test_invalid_or_stale_outgoing_declaration_is_rejected_declaration4
+    ligature_outgoing_test_invalid_or_stale_outgoing_declaration_is_rejected_declaration5
+    ligature_outgoing_test_mapping_inherits_only_the_selected_stances_policy
+    ligature_outgoing_test_missing_exit_or_changed_scope_needs_a_named_exception_false
+    ligature_outgoing_test_missing_exit_or_changed_scope_needs_a_named_exception_false_2
+    ligature_outgoing_test_missing_exit_or_changed_scope_needs_a_named_exception_true
+    ligature_outgoing_test_missing_exit_or_changed_scope_needs_a_named_exception_true_2
+    ligature_outgoing_test_multiple_component_stances_require_an_explicit_mapping
+    ligature_outgoing_test_named_unlock_exception_drops_only_that_grant
+    ligature_outgoing_test_only_exit_unlocks_without_incoming_context_inherit
+    ligature_outgoing_test_outgoing_inheritance_preserves_ligature_geometry_and_incoming_state
+    ligature_outgoing_test_policy_replacement_must_name_an_existing_local_record_of_the_same_k
+    ligature_outgoing_test_policy_replacement_must_name_an_existing_local_record_of_the_same_k_2
+    ligature_outgoing_test_policy_replacement_requires_a_source_exception
+    ligature_outgoing_test_source_groups_keep_membership_despite_a_local_name_collision
+    ligature_outgoing_test_the_refusal_says_what_an_exception_drops
+    ligature_outgoing_test_trailing_dependencies_are_transitive
+    spec_load_test_a_changed_record_is_reported_under_its_new_line
+    spec_load_test_a_drawing_outside_the_height_classes_is_refused_12_3
+    spec_load_test_a_drawing_outside_the_height_classes_is_refused_5_0
+    spec_load_test_a_drawing_outside_the_height_classes_is_refused_6_3
+    spec_load_test_a_drawing_outside_the_height_classes_is_refused_7_0
+    spec_load_test_a_drawing_outside_the_height_classes_is_refused_9_2
+    spec_load_test_a_family_list_out_of_code_point_order_is_refused_family_qsday_qsit_qsday_po
+    spec_load_test_a_family_list_out_of_code_point_order_is_refused_family_qsit_except_family_
+    spec_load_test_a_family_list_out_of_code_point_order_is_refused_family_qsit_qsday_qsit_pol
+    spec_load_test_a_family_list_out_of_code_point_order_is_refused_family_qsit_then_family_qs
+    spec_load_test_a_family_list_out_of_code_point_order_is_refused_family_qsmay_qsday_policy_
+    spec_load_test_a_kern_record_may_name_a_padded_copy_a_pad_left_record_makes
+    spec_load_test_a_kern_record_must_name_what_the_runes_hold_bitmap_wide_right_family_qsit_b
+    spec_load_test_a_kern_record_must_name_what_the_runes_hold_right_class_never_defined_by_1_
+    spec_load_test_a_kern_record_must_name_what_the_runes_hold_right_family_qsit_bitmap_wide_b
+    spec_load_test_a_kern_record_must_name_what_the_runes_hold_right_family_qsit_except_stance
+    spec_load_test_a_kern_record_must_name_what_the_runes_hold_right_family_qsit_stance_half_b
+    spec_load_test_a_kern_record_must_name_what_the_runes_hold_right_family_qsmay_by_1_kern_0_
+    spec_load_test_a_kern_record_must_name_what_the_runes_hold_stance_loop_right_family_qsit_b
+    spec_load_test_a_ledger_entry_that_matches_no_omission_is_refused_rune_qsit_lead_qsday_lig
+    spec_load_test_a_ledger_entry_that_matches_no_omission_is_refused_rune_qsit_n_is_a_yaml_li
+    spec_load_test_a_ledger_entry_that_matches_no_omission_is_refused_rune_qsit_record_kind_co
+    spec_load_test_a_ligature_any_alternative_reaches_is_not_left_out_family_qsday_class_can_e
+    spec_load_test_a_ligature_any_alternative_reaches_is_not_left_out_family_qsday_family_qsda
+    spec_load_test_a_ligature_sequence_keeps_its_letters_order
+    spec_load_test_a_mono_drawing_outside_the_height_classes_is_refused
+    spec_load_test_a_record_that_repeats_another_but_for_one_family_list_is_refused_contract_e
+    spec_load_test_a_record_that_repeats_another_but_for_one_family_list_is_refused_extend_ent
+    spec_load_test_a_record_that_repeats_another_but_for_one_family_list_is_refused_extend_exi
+    spec_load_test_a_record_that_repeats_another_is_refused
+    spec_load_test_a_repeated_ledger_entry_is_refused
+    spec_load_test_a_right_facing_list_that_leaves_out_a_ligature_of_its_letter_is_refused
+    spec_load_test_a_right_facing_list_that_leaves_out_a_ligature_of_its_letter_is_refused_2
+    spec_load_test_a_right_facing_list_that_leaves_out_a_ligature_of_its_letter_is_refused_3
+    spec_load_test_a_sibling_drawing_keeps_its_stances_rows_and_y_offset
+    spec_load_test_a_word_position_record_with_a_why_loads_policy_contract_0_policy_n_contract
+    spec_load_test_a_word_position_record_with_a_why_loads_policy_prefer_0_policy_n_prefer_n_s
+    spec_load_test_a_word_position_record_with_a_why_loads_policy_refuse_0_policy_n_refuse_n_e
+    spec_load_test_a_word_position_record_with_a_why_loads_stances_sole_surface_unlocks_0_unlo
+    spec_load_test_a_word_position_record_without_the_users_why_is_refused_policy_contract_0_p
+    spec_load_test_a_word_position_record_without_the_users_why_is_refused_policy_prefer_0_pol
+    spec_load_test_a_word_position_record_without_the_users_why_is_refused_policy_refuse_0_pol
+    spec_load_test_a_word_position_record_without_the_users_why_is_refused_stances_sole_surfac
+    spec_load_test_absolute_prefer_requires_why
+    spec_load_test_ambiguous_extend_target
+    spec_load_test_an_except_that_drops_a_letter_but_not_its_ligature_is_refused
+    spec_load_test_an_except_that_drops_a_letter_but_not_its_ligature_is_refused_2
+    spec_load_test_an_extend_split_is_not_in_the_grammar
+    spec_load_test_closed_when_vocabulary
+    spec_load_test_codepoint_must_match_registry
+    spec_load_test_complex_yaml_keys_collect_source_locations_across_malformed_files
+    spec_load_test_complex_yaml_keys_collect_source_locations_across_malformed_files_2
+    spec_load_test_dangling_motion
+    spec_load_test_ductus_prose_survives_loading
+    spec_load_test_duplicate_groups_flagged_across_files
+    spec_load_test_each_height_class_loads_6_0
+    spec_load_test_each_height_class_loads_9_0
+    spec_load_test_each_height_class_loads_9_3
+    spec_load_test_entry_scopes_and_groups_keep_families_in_code_point_order
+    spec_load_test_errors_carry_lines_and_collect
+    spec_load_test_every_right_facing_selector_is_held_to_the_ledger_rune_qsit_ncodepoint_0xe6
+    spec_load_test_every_right_facing_selector_is_held_to_the_ledger_rune_qsit_ncodepoint_0xe6_2
+    spec_load_test_every_right_facing_selector_is_held_to_the_ledger_rune_qsit_ncodepoint_0xe6_3
+    spec_load_test_every_right_facing_selector_is_held_to_the_ledger_rune_qsit_ncodepoint_0xe6_4
+    spec_load_test_every_right_facing_selector_is_held_to_the_ledger_rune_qsit_ncodepoint_0xe6_5
+    spec_load_test_every_right_facing_selector_is_held_to_the_ledger_rune_qsit_ncodepoint_0xe6_6
+    spec_load_test_every_right_facing_selector_is_held_to_the_ledger_rune_qsit_ncodepoint_0xe6_7
+    spec_load_test_every_right_facing_selector_is_held_to_the_ledger_rune_qsit_ncodepoint_0xe6_8
+    spec_load_test_family_lists_in_code_point_order_load_family_qsday_qsday_qsit_qsmay_qsit
+    spec_load_test_family_lists_in_code_point_order_load_family_qsday_qsit_then_family_qsmay_q
+    spec_load_test_family_lists_in_code_point_order_load_family_qsmay_except_family_qsday_fami
+    spec_load_test_forbidden_stance_id
+    spec_load_test_group_qualifier_warning
+    spec_load_test_kern_is_the_last_key_of_a_rune_file
+    spec_load_test_kern_records_load_with_their_rune_and_provenance
+    spec_load_test_left_bitmap_refuses_a_stance_with_sibling_drawings
+    spec_load_test_left_bitmap_refuses_what_the_settled_left_cannot_carry_class_can_enter_at_b
+    spec_load_test_left_bitmap_refuses_what_the_settled_left_cannot_carry_family_qsit_bitmap_s
+    spec_load_test_left_bitmap_refuses_what_the_settled_left_cannot_carry_family_qsit_stance_l
+    spec_load_test_left_bitmap_refuses_what_the_settled_left_cannot_carry_family_qsmay_bitmap_
+    spec_load_test_left_bitmap_resolves_to_the_stance_whose_sole_drawing_it_is
+    spec_load_test_left_bitmap_resolves_to_the_stance_whose_sole_drawing_it_is_2
+    spec_load_test_lone_motion_must_be_sole
+    spec_load_test_lone_stance_must_be_sole
+    spec_load_test_non_string_yaml_keys_are_structured_errors_at_the_source_line_1
+    spec_load_test_non_string_yaml_keys_are_structured_errors_at_the_source_line_17
+    spec_load_test_non_string_yaml_keys_are_structured_errors_at_the_source_line_1_5
+    spec_load_test_non_string_yaml_keys_are_structured_errors_at_the_source_line_true
+    spec_load_test_non_string_yaml_keys_do_not_reach_the_shallow_linter_ductus_17
+    spec_load_test_non_string_yaml_keys_do_not_reach_the_shallow_linter_ductus_true
+    spec_load_test_non_string_yaml_keys_do_not_reach_the_shallow_linter_root_17
+    spec_load_test_non_string_yaml_keys_do_not_reach_the_shallow_linter_root_true
+    spec_load_test_non_string_yaml_keys_do_not_reach_the_shallow_linter_stances_17
+    spec_load_test_non_string_yaml_keys_do_not_reach_the_shallow_linter_stances_true
+    spec_load_test_only_a_ligature_that_can_join_into_that_place_counts_contract_n_exit_baseli
+    spec_load_test_only_a_ligature_that_can_join_into_that_place_counts_prefer_n_stance_sole_w
+    spec_load_test_only_a_ligature_that_can_join_into_that_place_counts_refuse_n_entry_baselin
+    spec_load_test_only_a_ligature_that_can_join_into_that_place_counts_refuse_n_entry_baselin_2
+    spec_load_test_only_the_checkouts_own_store_is_held_to_a_ledger_by_default
+    spec_load_test_pad_left_binds_a_padded_copy_of_the_stance_bitmap_on_its_exit
+    spec_load_test_pad_left_refuses_a_stance_it_cannot_shift_exactly_baseline_x_1_unjoined_saf
+    spec_load_test_pad_left_refuses_a_stance_it_cannot_shift_exactly_surface_n_bitmaps_n_wide_
+    spec_load_test_prefer_over_requires_a_cell_over_exit_baseline
+    spec_load_test_prefer_over_requires_a_cell_stance_sole_over
+    spec_load_test_prefer_over_requires_a_cell_stance_sole_over_exit_baseline
+    spec_load_test_realized_motion_without_stance
+    spec_load_test_records_that_differ_beyond_one_family_list_load_contract_exit_baseline_by_1
+    spec_load_test_records_that_differ_beyond_one_family_list_load_contract_exit_baseline_by_1_2
+    spec_load_test_records_that_differ_beyond_one_family_list_load_contract_exit_baseline_by_1_3
+    spec_load_test_records_that_differ_beyond_one_family_list_load_contract_exit_baseline_by_1_4
+    spec_load_test_records_that_differ_beyond_one_family_list_load_contract_exit_baseline_by_1_5
+    spec_load_test_records_that_differ_beyond_one_family_list_load_extend_exit_baseline_by_1_w
+    spec_load_test_records_that_differ_beyond_one_family_list_load_extend_exit_baseline_by_1_w_2
+    spec_load_test_refuse_right_then_rejected
+    spec_load_test_resolve_record_slice_validation
+    spec_load_test_resolve_record_slice_validation_2
+    spec_load_test_resolve_record_slice_validation_3
+    spec_load_test_resolve_tiebreak_form_still_rejected
+    spec_load_test_resolve_when_references_are_checked
+    spec_load_test_right_chain_cap_tracks_the_window_constant
+    spec_load_test_right_chain_cap_tracks_the_window_constant_2
+    spec_load_test_right_chain_four_hops_rejected
+    spec_load_test_right_chain_hops_carried_by_except_count_toward_the_cap
+    spec_load_test_right_chain_hops_carried_by_except_count_toward_the_cap_2
+    spec_load_test_right_chain_three_hops_accepted
+    spec_load_test_right_chain_two_hops_accepted
+    spec_load_test_run_splitting_boundaries_not_addressable_in_when
+    spec_load_test_run_splitting_boundaries_not_addressable_in_when_2
+    spec_load_test_rune_name_must_match_file_stem
+    spec_load_test_schema_errors_collect_registry_and_rune_locations
+    spec_load_test_schema_missing_required_key_names_the_child
+    spec_load_test_schema_property_name_error_names_the_child_and_its_line
+    spec_load_test_sole_motion_reserved_for_single_motion_ductus
+    spec_load_test_sole_stance_reserved_for_single_stance_rune
+    spec_load_test_trait_qualified_except_atom_rejected
+    spec_load_test_unknown_class
+    spec_load_test_unknown_family
+    spec_load_test_unlock_requires_exactly_one_grant
+    spec_load_test_yaml_value_tag_key_reports_a_closed_vocabulary_error
+    spec_load_testvariationsequences_test_a_selector_is_a_variation_selector_with_one_record
+    spec_load_testvariationsequences_test_a_selector_is_a_variation_selector_with_one_record_2
+    spec_load_testvariationsequences_test_a_sequence_names_a_stance_its_rune_declares
+    spec_load_testvariationsequences_test_a_sequence_starts_from_a_letter_with_a_code_point
+    spec_load_testvariationsequences_test_the_records_load_into_the_registry_and_stay_out_of_t
+    surface_test_cell_binding_watchdog_warns_on_dead_rows
+    surface_test_explicit_cells_row_settles_the_disagreement
+    surface_test_side_binding_disagreement_is_a_build_error
+    """
+
+/// The loader's answer for the case in `dir`, as the text of its `expected.json`: Python's `json.dumps(answer, indent=1, ensure_ascii=False)` and a newline.
+priv fn case_answer(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let case = std.json.Value.parse(std.sys.Fs.read_text("$dir/case.json")?)?
+    let omissions: Option<str> = .None
+    if case.get_view("omissions") is .Some(flag) && (flag.as_bool() ?? false) { omissions = .Some("$dir/ligature-omissions.yaml") }
+    let loaded = load_spec(Inputs {
+        runes_dir: "$dir/runes",
+        registry: "$dir/script.yaml",
+        schema_dir: "../schema",
+        glyphs: "$dir/punctuation.yaml",
+        omissions,
+        whole: false,
+        root: dir.clone(),
+    })
+    let w = Writer.new()
+    w.begin_object()
+    w.key("warnings")
+    w.begin_array()
+    for warning in loaded.warnings { w.str(warning.replace(dir, "{case}")) }
+    w.end_array()
+    let answer: Result<Documents, LoadError> = match move loaded.result {
+        .Ok(spec) => try { Result<Documents, LoadError>.Ok(documents(spec)?) } catch { PyErr { kind, message } => .Err(.Py(PyErr { kind, message })) },
+        .Err(error) => .Err(error),
+    }
+    match answer {
+        .Ok(written) => {
+            w.key("spec")
+            w.str(written.spec.trim_end())
+            w.key("kern")
+            w.str(written.kern.trim_end())
+            w.key("extras")
+            w.str(written.extras.trim_end())
+        }
+        .Err(error) => {
+            w.key("error")
+            w.begin_object()
+            w.key("kind")
+            w.str(error.kind())
+            w.key("message")
+            w.str(error.message().replace(dir, "{case}"))
+            w.key("issues")
+            match error {
+                .Spec(issues) => {
+                    w.begin_array()
+                    for issue in issues {
+                        w.begin_object()
+                        w.key("file")
+                        w.str(issue.file.replace(dir, "{case}"))
+                        w.key("path")
+                        w.str(issue.path)
+                        w.key("line")
+                        w.opt_int(issue.line)
+                        w.key("message")
+                        w.str(issue.message.replace(dir, "{case}"))
+                        w.end_object()
+                    }
+                    w.end_array()
+                }
+                .Py(_) => w.null(),
+            }
+            w.end_object()
+        }
+    }
+    w.end_object()
+    // The writer escapes every character past ASCII, and `encode` writes each as it is.
+    let answered = std.json.Value.parse(w.out)?.encode()
+    "${std.json.format_pretty_with(answered, std.json.PrettyOptions { indent: 1 })?}\n"
+}
+
+/// Writes the `expected.json` of each of `names`, folders of `cases`.
+priv fn write_answers(cases: str, names: [str]) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    for name in names { std.sys.write_text("$cases/$name/expected.json", case_answer("$cases/$name")?)? }
+}
+
+/// The names of the cases, in order: everything among them but a dotfile (`.DS_Store`), so whatever holds no case fails as one.
+priv fn case_names() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(CASES)? {
+        if !entry.name.starts_with(".") { names.push(entry.name.clone()) }
+    }
+    names.sort()
+    names
+}
+
+/// `text` from a little before byte `at` to a little after it, on one line.
+priv fn around(text: str, at: u64) -> str {
+    let from = text.floor_char_boundary(if at > 60 { at - 60 } else { 0 })
+    let to = text.floor_char_boundary(std.num.min(at + 100, text.len()))
+    text[from..to].clone().replace("\n", "\\n")
+}
+
+/// What `got` and `want` each hold where they first differ. A spec is one long line, so a line would be too much.
+priv fn first_difference(got: str, want: str) -> str {
+    let at: u64 = 0
+    while at < got.len() && at < want.len() && got.byte(at) == want.byte(at) { at += 1 }
+    "    got:    ${around(got, at)}\n    pinned: ${around(want, at)}"
+}
+
+/// What is wrong with the answer of the case `name`, or nothing. `shown` asks for the place where an answer differs too.
+priv fn case_problem(name: str, shown: bool) -> Option<str> needs { std.sys.Fs } {
+    let dir = "$CASES/$name"
+    let answer = case_answer(dir) catch {
+        std.sys.IoError { path, .. } => return .Some("$name: $path does not read"),
+        std.Malformed { .. } => return .Some("$name: case.json is not UTF-8"),
+        std.json.Bad { .. } => return .Some("$name: case.json is not JSON"),
+    }
+    let .Some(pinned) = (try std.sys.Fs.read_text("$dir/expected.json")).ok() else { return .Some("$name: expected.json does not read") }
+    if answer == pinned { return .None }
+    .Some(if shown { "$name: another answer\n${first_difference(answer, pinned)}" } else { "$name: another answer" })
+}
+
+/// Checks every fourth case from `first` on, so the cases run as four tests at once, and names each that fails. Blood cuts a long message off, so only the first few show where they differ.
+priv fn check_cases(first: u64) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError } {
+    let names = case_names()?
+    let problems: Vec<str> = []
+    let at = first
+    while at < names.len() {
+        if case_problem(names[at], problems.len() < 5) is .Some(problem) { problems.push(problem) }
+        at += 4
+    }
+    std.test.assert_msg(problems.is_empty(), "these cases fail; if the change is meant, run `uv run python -m engine.tools.spec_cases CASE` with their names, and read the diff\n${std.text.join(problems, "\n")}")
+}
+
+test "the cases are the ones listed" {
+    provide { std.sys.Host } {
+        let held = case_names()?
+        let listed = CASE_NAMES.trim().split("\n")
+        let extra = held.filter { name => !listed.contains(name) }
+        let missing = listed.filter { name => !held.contains(name) }
+        std.test.assert_msg(extra.is_empty() && missing.is_empty(), "not listed in CASE_NAMES: [${std.text.join(extra, ", ")}]; listed there but not a case: [${std.text.join(missing, ", ")}]")
+    }
+}
+test "every case gets its pinned answer (1 of 4)" { provide { std.sys.Host } { check_cases(0)? } }
+test "every case gets its pinned answer (2 of 4)" { provide { std.sys.Host } { check_cases(1)? } }
+test "every case gets its pinned answer (3 of 4)" { provide { std.sys.Host } { check_cases(2)? } }
+test "every case gets its pinned answer (4 of 4)" { provide { std.sys.Host } { check_cases(3)? } }
+test "the answers of the named cases are written" {
+    provide { std.sys.Host } {
+        let .Some(names) = std.sys.Env.var(WRITTEN_VARIABLE) else { return }
+        write_answers(CASES, names.split("\n"))?
+    }
+}
+test "a written answer is the checked-in one, and no other case's is touched" {
+    provide { std.sys.Host } {
+        // One that is refused, one that loads, and one that has no answer and is not asked for.
+        let written: [str; 2] = [REFUSED, LOADS]
+        let made = std.r#test.TempDir.with_prefix("ams-spec-cases")?
+        defer std.r#test.TempDir.close_quiet(move made)
+        let root = made.path()
+        for name in [REFUSED, LOADS, SEVERAL_RUNES] {
+            let to: str = "$root/$name"
+            std.sys.Fs.make_dir_all("$to/runes")?
+            for file in ["case.json", "script.yaml"] { std.sys.write_text("$to/$file", std.sys.Fs.read_text("$CASES/$name/$file")?)? }
+            for entry in std.sys.Fs.list("$CASES/$name/runes")? { std.sys.write_text("$to/runes/${entry.name}", std.sys.Fs.read_text("$CASES/$name/runes/${entry.name}")?)? }
+        }
+        std.sys.write_text("$root/$LOADS/expected.json", "another answer\n")?
+        write_answers(root, written)?
+        for name in written { std.test.assert_eq_str(name, std.sys.Fs.read_text("$root/$name/expected.json")?, std.sys.Fs.read_text("$CASES/$name/expected.json")?) }
+        assert !std.sys.Fs.exists("$root/$SEVERAL_RUNES/expected.json")?
+    }
+}

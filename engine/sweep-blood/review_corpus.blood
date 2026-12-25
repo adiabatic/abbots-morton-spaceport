@@ -1,0 +1,496 @@
+// The review corpus build, `ams-sweep review-corpus <request> [--threads=N] [--lifeline=<path>]`: the whole directory that the review app reads, from one request. `engine/review/review_corpus.py` writes the request and reads the answer.
+//
+// Request: one JSON object with exactly the fields of [`CORPUS_REQUEST_FIELDS`]. `format` is [`CORPUS_REQUEST_FORMAT`]. `out` is the output directory; `snapshot`, the accepted snapshot's directory, or null; `new`, the build's directory; `after_font`, the new font; `spec`, the spec dump that certificates are spelled over, or null; `repo_root`, which the manifest's paths are relative to; `static_dir`, the app's files; `sweep_record`, where the accept's sweep leaves its record, or null, and `accept_method`, the method that a record must name; `context`, how many letters the candidate scan puts around a changed one; `batch_size`, a positive count; `alphabet`, the build's code points, each once; `repo_head`; `commit`, the one the snapshot stands for, or null; `inputs_fingerprint`, the three components that hash Python sources and the rune store; and `resolved`, the paths the manifest names, as the caller resolved them. Nothing here resolves a path, since the spelling this file system gives one need not be the one the caller keeps.
+//
+// Build: the table diff runs one configuration at a time, and its changes are kept in the book (`review_rows.blood`). Then come the candidate scan, the only part that `--threads` widens; the units of the glyphs that differ, of what else in the fonts does (`review_rest.blood`) and of the kern values that moved; the merge; and the corpus itself (`corpus_manifest.blood`).
+//
+// Answer: one JSON line, `{"format", "state": "unspelled"}` where a configuration changed and the request names no spec, after which nothing is written and the caller asks again with one, and else `"state": "built"` and the corpus's totals: `units`, `rows` and `batches`; `snapshot`, the snapshot's digest or null; `texts` and `scan_ms`, how many texts the scan shaped and how long it took; `threads`; `sweep_texts`, how many texts the accept's sweep gave it; `pruned`, the shards deleted because their classes have no unit; and `unshown`, the lines of the differences that no unit shows.
+//
+// With `--lifeline` the build stops at once when its caller ends (`lifeline.blood`). The manifest is its last file, so a build that is stopped leaves none.
+namespace ams_sweep
+
+/// The value of every request's `format` key, and of every answer's.
+pub const CORPUS_REQUEST_FORMAT: str = "ams-review-corpus-request/1"
+pub const CORPUS_ANSWER_FORMAT: str = "ams-review-corpus-answer/1"
+
+priv const CORPUS_REQUEST_FIELDS: [str; 17] = ["format", "out", "snapshot", "new", "after_font", "spec", "repo_root", "static_dir", "sweep_record", "accept_method", "context", "batch_size", "alphabet", "repo_head", "commit", "inputs_fingerprint", "resolved"]
+priv const RESOLVED_FIELDS: [str; 4] = ["snapshot", "new", "before_font", "after_font"]
+priv const FINGERPRINT_FIELDS: [str; 3] = ["font_inputs", "review_code", "static"]
+
+/// What the command line asks for.
+@derive(Eq, Show)
+pub struct CorpusPlan {
+    /// The request's path, or `-` for standard input.
+    pub request: str,
+    pub threads: Option<u64>,
+    pub lifeline: Option<str>,
+}
+
+/// Reads the command's arguments, or answers none for a usage error.
+pub fn plan_corpus(rest: [str]) -> Option<CorpusPlan> {
+    let request: Option<str> = .None
+    let threads: Option<u64> = .None
+    let lifeline: Option<str> = .None
+    for argument in rest {
+        if argument.starts_with("--lifeline=") {
+            if argument.len() == 11 || lifeline.is_some() { return .None }
+            lifeline = .Some(argument[11..].clone())
+        } else if argument.starts_with("--threads=") {
+            let value = argument[10..].clone()
+            if value.is_empty() || threads.is_some() { return .None }
+            for at in 0..value.len() { if value.byte(at) < '0' || value.byte(at) > '9' { return .None } }
+            let count: Option<u64> = try std.num.parse_u64(value)
+            if (count ?? 0) == 0 { return .None }
+            threads = count
+        } else if argument.starts_with("--") || request.is_some() {
+            return .None
+        } else {
+            request = .Some(argument.clone())
+        }
+    }
+    let .Some(path) = request else { return .None }
+    .Some(CorpusPlan { request: path, threads, lifeline })
+}
+
+/// Runs the command, or answers none for a usage error.
+pub fn review_corpus(rest: [str]) -> Option<u8> needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix } fails { SweepError } {
+    let .Some(plan) = plan_corpus(rest) else { return .None }
+    let life = Lifeline.open(plan.lifeline, StopWords { command: "review-corpus", before: "stopping before the manifest is written", after: "stopping with the manifest written" })?
+    defer life.close()
+    scope {
+        let watcher = fork { life.keep_watch() }
+        defer std.tasks.Task.cancel(move watcher)
+        life.wait_for_watch()
+        run_corpus(plan, life)?
+    }
+    .Some(0)
+}
+
+priv fn run_corpus(plan: CorpusPlan, life: Lifeline) needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix } fails { SweepError } {
+    let text = read_text_input(plan.request)?
+    let request = parse_corpus_request(text) catch { SweepError { message } => fail sweep_failure("${plan.request}: $message") }
+    let threads = plan.threads ?? 1
+    let answer = build_corpus(request, life, ams_kernel.worker_count(threads, threads))?
+    write_answer("${answer.dumps(COMPACT)}\n")?
+}
+
+// The request.
+
+/// One parsed request.
+pub struct CorpusRequest {
+    pub out: str,
+    pub snapshot: Option<str>,
+    pub new: str,
+    pub after_font: str,
+    pub spec: Option<str>,
+    pub repo_root: str,
+    pub static_dir: str,
+    pub sweep_record: Option<str>,
+    pub accept_method: str,
+    pub context: u64,
+    pub batch_size: u64,
+    pub alphabet: Vec<u32>,
+    pub repo_head: str,
+    pub commit: Option<str>,
+    pub font_inputs: str,
+    pub review_code: str,
+    pub static_digest: str,
+    /// The paths the manifest names, as the caller resolved them.
+    pub resolved_snapshot: Option<str>,
+    pub resolved_new: str,
+    pub resolved_before: str,
+    pub resolved_after: str,
+}
+
+/// Refuses a value that is no object with exactly some fields.
+priv fn check_fields(doc: ams_kernel.Json, node: u32, what: str, names: [str]) fails { SweepError } {
+    if doc.kind(node) != .Object { fail sweep_failure("$what is not an object") }
+    for at in 0..doc.len(node) { if !is_one_of(doc.key(node, at).to_owned(), names) { fail sweep_failure("$what holds ${ams_kernel.debug_str(doc.key(node, at))}, which is not one of its fields") } }
+    for name in names { if doc.field(node, name).is_none() { fail sweep_failure("$what has no ${ams_kernel.debug_str(name)}") } }
+}
+
+priv fn request_text(doc: ams_kernel.Json, node: u32, name: str) -> str fails { SweepError } {
+    let held = field_of(doc, node, name)
+    if doc.kind(held) != .String || doc.text(held).is_empty() { fail sweep_failure("$name is not a non-empty string") }
+    doc.text(held).to_owned()
+}
+
+priv fn request_optional(doc: ams_kernel.Json, node: u32, name: str) -> Option<str> fails { SweepError } { if doc.kind(field_of(doc, node, name)) == .Null { .None } else { .Some(request_text(doc, node, name)?) } }
+
+priv fn request_count(doc: ams_kernel.Json, node: u32, name: str) -> u64 fails { SweepError } {
+    let .Some(count) = as_count(doc, field_of(doc, node, name)) else { fail sweep_failure("$name is not a count") }
+    count
+}
+
+/// Reads the build's code points.
+priv fn request_alphabet(doc: ams_kernel.Json, node: u32) -> Vec<u32> fails { SweepError } {
+    if doc.kind(node) != .Array { fail sweep_failure("alphabet is not a list") }
+    let out: Vec<u32> = []
+    let seen: Set<u32> = Set.new()
+    for at in 0..doc.len(node) {
+        let point = as_count(doc, doc.item(node, at)) ?? std.u64.MAX
+        if !is_scalar(point) { fail sweep_failure("alphabet holds something other than a code point") }
+        if !seen.insert(point.to_u32()) { fail sweep_failure("alphabet lists U+${std.text.fmt_hex_u64_upper(point, 4)} twice") }
+        out.push(point.to_u32())
+    }
+    out
+}
+
+pub fn parse_corpus_request(text: str) -> CorpusRequest fails { SweepError } {
+    let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail sweep_failure("not JSON: $message") }
+    let root = doc.root
+    check_fields(doc, root, "the request", CORPUS_REQUEST_FIELDS)?
+    if !is_the_text(doc, field_of(doc, root, "format"), CORPUS_REQUEST_FORMAT) { fail sweep_failure("the request is not an $CORPUS_REQUEST_FORMAT document") }
+    let resolved = field_of(doc, root, "resolved")
+    check_fields(doc, resolved, "resolved", RESOLVED_FIELDS)?
+    let resolved_snapshot = request_optional(doc, resolved, "snapshot")?
+    let resolved_new = request_text(doc, resolved, "new")?
+    let resolved_before = request_text(doc, resolved, "before_font")?
+    let resolved_after = request_text(doc, resolved, "after_font")?
+    let snapshot = doc.kind(field_of(doc, root, "snapshot"))
+    if resolved_snapshot.is_some() != (snapshot == .String) { fail sweep_failure("resolved.snapshot is not null exactly when snapshot is") }
+    if snapshot == .Null && doc.kind(field_of(doc, root, "commit")) != .Null { fail sweep_failure("commit names a commit for no snapshot") }
+    let components = field_of(doc, root, "inputs_fingerprint")
+    check_fields(doc, components, "inputs_fingerprint", FINGERPRINT_FIELDS)?
+    let batch_size = request_count(doc, root, "batch_size")?
+    if batch_size == 0 { fail sweep_failure("batch_size is not a positive count") }
+    let alphabet = request_alphabet(doc, field_of(doc, root, "alphabet"))?
+    CorpusRequest {
+        out: request_text(doc, root, "out")?,
+        snapshot: request_optional(doc, root, "snapshot")?,
+        new: request_text(doc, root, "new")?,
+        after_font: request_text(doc, root, "after_font")?,
+        spec: request_optional(doc, root, "spec")?,
+        repo_root: request_text(doc, root, "repo_root")?,
+        static_dir: request_text(doc, root, "static_dir")?,
+        sweep_record: request_optional(doc, root, "sweep_record")?,
+        accept_method: request_text(doc, root, "accept_method")?,
+        context: request_count(doc, root, "context")?,
+        batch_size,
+        alphabet,
+        repo_head: request_text(doc, root, "repo_head")?,
+        commit: request_optional(doc, root, "commit")?,
+        font_inputs: request_text(doc, components, "font_inputs")?,
+        review_code: request_text(doc, components, "review_code")?,
+        static_digest: request_text(doc, components, "static")?,
+        resolved_snapshot,
+        resolved_new,
+        resolved_before,
+        resolved_after,
+    }
+}
+
+// The snapshot and the build's stamp.
+
+/// The outcome of each accepted rule of a configuration whose certificate has a text, with the text, in rule order.
+pub fn Snapshot.add_outcomes(s: Snapshot, mut book: ReviewBook, config: str, mut out: Vec<OutcomeText>) needs { std.sys.Fs } fails { SweepError } {
+    let table_path = path_in(s.directory, settlement_name(config))
+    let table = utf8_text(table_path, unpacked(table_path)?)?
+    let outcomes: Vec<u32> = []
+    let start: u64 = 0
+    while start < table.len() {
+        let end = std.bytes.find_byte(table, start, table.len(), '\n')
+        let line = table[start..end]
+        start = end + 1
+        if line.starts_with("#") || line.starts_with("input\t") || (line.is_empty() || line.byte(0) <= ' ' || line.byte(0) >= 0x80) && line.trim().is_empty() { continue }
+        // The outcome is the third field from the end.
+        let last = tab_before(line, line.len())
+        let before = tab_before(line, last ?? 0)
+        if before is .Some(at) {
+            let from = if tab_before(line, at) is .Some(tab) { tab + 1 } else { 0 }
+            outcomes.push(book.id(line[from..at].clone()))
+        } else {
+            fail sweep_failure("$table_path: a rule of fewer than three fields")
+        }
+    }
+    let path = path_in(s.directory, certificates_name(config))
+    let text = utf8_text(path, unpacked(path)?)?
+    let texts: Vec<u32> = Vec.with_capacity(outcomes.len())
+    start = 0
+    while start < text.len() {
+        let end = std.bytes.find_byte(text, start, text.len(), '\n')
+        texts.push(certificate_text(mut book, path, text[start..end].clone())?)
+        start = end + 1
+    }
+    if texts.len() != outcomes.len() { fail sweep_failure("$path holds ${texts.len()} certificates for ${outcomes.len()} rules; take the snapshot again") }
+    let name = book.id(config)
+    for at in 0..texts.len() { if texts[at] != 0 { out.push(OutcomeText { outcome: outcomes[at], text: texts[at], config: name, is_new: false }) } }
+}
+
+/// Where the last tab before a place of a line is.
+priv fn tab_before(line: str, end: u64) -> Option<u64> {
+    let at = end
+    while at > 0 {
+        at -= 1
+        if line.byte(at) == '\t' { return .Some(at) }
+    }
+    .None
+}
+
+/// The text of a certificate's line, or 0 for one with none.
+priv fn certificate_text(mut book: ReviewBook, path: str, line: str) -> u32 fails { SweepError } {
+    let doc = ams_kernel.parse_json(line) catch { ams_kernel.JsonError { message } => fail sweep_failure("$path: not JSON: $message") }
+    if doc.kind(doc.root) != .Object { return 0 }
+    let .Some(list) = doc.field(doc.root, "text") else { return 0 }
+    if doc.kind(list) == .Null { return 0 }
+    if doc.kind(list) != .Array { fail sweep_failure("$path: a certificate's text is not a list") }
+    let points: Vec<u32> = Vec.with_capacity(doc.len(list))
+    for at in 0..doc.len(list) {
+        let point = as_count(doc, doc.item(list, at)) ?? std.u64.MAX
+        if point > std.u32.MAX.to_u64() { fail sweep_failure("$path: a certificate's text holds no code point") }
+        points.push(point.to_u32())
+    }
+    book.texts.intern(points)
+}
+
+/// The stamp of a build's tables: the `inputs` that every settled configuration's windows head records, and the head of the table for every combination of the stylistic sets where there is one. There is none where a settled configuration's head is missing or not of the head file it stands beside, as after a table build that was stopped, where two heads differ, and where the stamp is that of sources without a name. A head that does not read is refused.
+pub fn tables_stamp(build: str) -> Option<str> needs { std.sys.Fs } fails { SweepError } {
+    let found: Option<str> = .None
+    let differ = false
+    let tables: Vec<str> = SETTLED_CONFIGS.to_vec()
+    if leads_somewhere(path_in(build, windows_head_name(ams_kernel.EVERY_SET))) { tables.push(ams_kernel.EVERY_SET.clone()) }
+    for config in tables {
+        let path = path_in(build, windows_head_name(config))
+        if !leads_somewhere(path) { return .None }
+        let head = read_windows_head(path)?
+        let checked: Option<Vec<u8>> = try read_head_file(build, config, head)
+        if checked.is_none() { return .None }
+        let inputs = head.stamp(INPUTS_STAMP)
+        differ = differ || (found.is_some() && found != inputs)
+        found = inputs
+    }
+    if differ || found == .Some(UNNAMED_INPUTS) { .None } else { found }
+}
+
+// The units.
+
+/// What the build found beside the units' own book.
+pub struct CorpusFinds {
+    pub units: Vec<ReviewUnit>,
+    /// The combinations of the stylistic sets with no table of their own, none where they are not compared.
+    pub combinations: Vec<str>,
+    /// How many glyphs differ, by what differs, and how many kern values moved, by how.
+    pub glyphs: Map<str, u64>,
+    pub kern: Map<str, u64>,
+    /// A line for each difference that no unit shows.
+    pub unshown: Vec<str>,
+    /// The sets that settle nothing and that a unit is shown under, with their labels.
+    pub sets: Vec<(str, str)>,
+    /// How many texts the scan shaped, and for how many milliseconds.
+    pub texts: u64,
+    pub scan_ms: u64,
+}
+
+pub fn CorpusFinds.new() -> CorpusFinds { CorpusFinds { units: [], combinations: [], glyphs: Map.new(), kern: Map.new(), unshown: [], sets: [], texts: 0, scan_ms: 0 } }
+
+priv fn count_kind(mut counts: Map<str, u64>, kind: str) { counts.insert(kind.clone(), (counts.lookup(kind) ?? 0) + 1) }
+
+/// The next configuration's diff, where a refusal says what mends it.
+priv fn next_change(mut diff: TableDiff, snapshot: Snapshot, build: str) -> Option<TableChange> needs { std.sys.Host } fails { SweepError } { diff.next() catch { SweepError { message } => fail sweep_failure(remedied(message, .Some(snapshot.directory.clone()), build)) } }
+
+/// The texts that the accept's sweep found under a configuration.
+priv fn swept_texts(sweep: Option<SweepRecord>, mut book: ReviewBook, config: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if sweep is .Some(record) { for text in record.found_under(config) { out.push(book.texts.intern(record.text(text))) } }
+    out
+}
+
+/// Adds the diff of every changed configuration to the finder, with the texts that the accept's sweep found under it. The diff of the table for every combination of the stylistic sets comes last and is added where they are compared.
+priv fn add_changes(request: CorpusRequest, snapshot: Snapshot, sweep: Option<SweepRecord>, spec: SpecView, compared: ComparedSets, mut finder: UnitFinder, mut book: ReviewBook, inventory: [KernText]) needs { std.sys.Host } fails { SweepError } {
+    let diff = TableDiff.new(snapshot.directory, snapshot.configs(), request.new, diffed_configs(snapshot.configs(), request.new), request.spec)
+    while next_change(mut diff, snapshot, request.new)? is .Some(change) {
+        if change.state != .Changed { continue }
+        if change.config != ams_kernel.EVERY_SET {
+            let extra = swept_texts(sweep, mut book, change.config)
+            finder.add(mut book, spec, inventory, change, extra)?
+            continue
+        }
+        finder.rows.add_outcomes(mut book, change)
+        if compared.unchecked.is_some() { continue }
+        let extras: Vec<Vec<u32>> = []
+        for combination in compared.combinations { extras.push(swept_texts(sweep, mut book, combination.config)) }
+        finder.add_combined(mut book, spec, compared, change, extras)?
+    }
+}
+
+/// The rows of a kern table, where a refusal says what mends it.
+priv fn kern_rows(mut book: ReviewBook, path: str, snapshot: Snapshot, build: str) -> Vec<KernRow> needs { std.sys.Fs } fails { SweepError } {
+    let read = try {
+        let text = utf8_text(path, unpacked(path)?)?
+        book.read_kern_table(text, path)?
+    }
+    match move read {
+        .Ok(rows) => rows,
+        .Err(error) => fail sweep_failure(remedied(error.message, .Some(snapshot.directory.clone()), build)),
+    }
+}
+
+/// Finds the units of a snapshot against a build, or answers none where a configuration changed and the request names no spec.
+priv fn find_units(request: CorpusRequest, snapshot: Snapshot, sweep: Option<SweepRecord>, workers: u64) -> Option<(CorpusFinds, UnitWriter)> needs { std.sys.Host, std.tasks.Tasks, Harfbuzz } fails { SweepError } {
+    let spec: Option<SpecView> = .None
+    let compared = ComparedSets.of([])
+    if request.spec is .Some(path) {
+        let text = read_text_input(path)?
+        let parsed = ams_kernel.parse_spec(text) catch { ams_kernel.IngestError { message } => fail sweep_failure("$path: $message") }
+        let view = SpecView.of(parsed)
+        compared = ComparedSets.between(snapshot.directory, snapshot.configs(), request.new, ams_kernel.Index.new(move parsed), view)?
+        spec = .Some(move view)
+    } else {
+        compared.unchecked = combinations_unchecked(hold_combined(snapshot.configs(), request.new))
+        let diff = TableDiff.new(snapshot.directory, snapshot.configs(), request.new, diffed_configs(snapshot.configs(), request.new), .None)
+        while next_change(mut diff, snapshot, request.new)? is .Some(change) { if change.state == .Unspelled || change.state == .Changed { return .None } }
+    }
+    let inventory_path = path_in(request.new, "kern-inventory.json")
+    let opened = try InkFonts.open(snapshot.font(), request.after_font)
+    if opened is .Err(error) {
+        // An inventory that does not read is refused before the fonts are.
+        let unread = ReviewBook.new()
+        let _ = KernInventory.load(mut unread, inventory_path)?
+        fail sweep_failure(error.message)
+    }
+    let fonts = opened?
+    let book = ReviewBook.over(fonts.names)
+    let inventory = KernInventory.load(mut book, inventory_path)?
+    let inventory_texts: Vec<KernText> = if inventory is .Some(held) { held.texts.clone() } else { [] }
+    let found = CorpusFinds.new()
+    for combination in compared.combinations { found.combinations.push(combination.config.clone()) }
+    let finder = UnitFinder.new()
+    if spec is .Some(view) {
+        add_changes(request, snapshot, sweep, view, compared, mut finder, mut book, inventory_texts)?
+        if !finder.is_empty() {
+            let started = std.sys.Clock.now()
+            finder.scan(mut book, view, fonts, request.context, workers)?
+            found.scan_ms = (std.sys.Clock.now() - started) / 1000000
+        }
+    }
+    let already = AlreadyShown.new()
+    let changes = fonts.glyph_changes()?
+    already.redrawn = !changes.is_empty()
+    for change in changes { already.anchors = already.anchors || change.differs.contains("anchors") }
+    let one_sided = fonts.one_sided()?
+    already.redrawn = already.redrawn || !one_sided.is_empty()
+    for change in changes { for kind in change.differs { count_kind(mut found.glyphs, kind) } }
+    for change in one_sided { for kind in change.differs { count_kind(mut found.glyphs, kind) } }
+    let named = finder.named(book)
+    for change in move one_sided { if !named.contains(book.id(change.name)) { changes.push(change) } }
+    let rest: Option<Rest> = if fonts.data(0) == fonts.data(1) { .None } else { .Some(Rest.open(fonts)?) }
+    let sets: Vec<str> = if rest is .Some(held) { held.sets(SETTLED_CONFIGS) } else { [] }
+    let extra: Vec<ReviewUnit> = []
+    if !changes.is_empty() {
+        let certificates: Vec<OutcomeText> = []
+        for config in snapshot.configs() { snapshot.add_outcomes(mut book, config, mut certificates)? }
+        certificates.append_copy(finder.rows.outcomes)
+        let set_ids: Vec<u32> = []
+        for set in sets { set_ids.push(book.id(set)) }
+        let combinations: Vec<u32> = []
+        for config in found.combinations { combinations.push(book.id(config)) }
+        let search = GlyphSearch.new(mut book, fonts, changes, set_ids, combinations, move certificates)?
+        let units = search.units(mut book, mut fonts, changes, inventory_texts)?
+        already.renamed = book.without_renames(mut units)
+        extra = units
+    }
+    if rest is .Some(held) {
+        let codes = code_units(mut book, fonts)?
+        already.redrawn = already.redrawn || !codes.is_empty()
+        extra.append_copy(codes)
+        extra.append_copy(held.set_units(mut book, mut fonts, sets)?)
+        extra.append_copy(held.pair_units(mut book, mut fonts, mut already)?)
+        extra.append_copy(held.context_units(mut book, mut fonts, mut already)?)
+    }
+    let new_kern = path_in(request.new, "kern.tsv")
+    let new_rows: Vec<KernRow> = if leads_to_file(new_kern) { kern_rows(mut book, new_kern, snapshot, request.new)? } else { [] }
+    let old_rows = kern_rows(mut book, path_in(snapshot.directory, "kern.tsv.gz"), snapshot, request.new)?
+    let moves = book.kern_moves(old_rows, new_rows)
+    already.kern_rows = !moves.is_empty()
+    extra.append_copy(book.kern_units(moves, inventory, new_rows))
+    for moved in moves { count_kind(mut found.kern, book.kerns[moved.at].bucket()) }
+    let units: Vec<ReviewUnit> = if finder.is_empty() { [] } else { finder.fold(mut book, mut fonts)? }
+    units.append_copy(extra)
+    found.units = book.merge(units)
+    already.rows = finder.combined_rows()
+    let every = book.id(ams_kernel.EVERY_SET)
+    for counts in finder.rows.counts {
+        found.texts += counts.texts
+        // A row of the table for every combination counts where some combination reads it.
+        if counts.config == every { continue }
+        for bucket in 0..5 { already.rows = already.rows || counts.settlement[bucket] > 0 || counts.joins[bucket] > 0 }
+    }
+    if move rest is .Some(held) {
+        note_shown_glyphs(mut already, held.book.glyphs, book, mut fonts, found.units)?
+        if compared.unchecked is .Some(line) { found.unshown.push(line.clone()) }
+        if finder.unseen(book, found.units) is .Some(line) { found.unshown.push(line) }
+        for line in held.lines(fonts, already, SETTLED_CONFIGS)? { found.unshown.push(line.clone()) }
+        for set in sets {
+            let id = book.id(set)
+            let used = false
+            for unit in found.units { used = used || holds_id(book.lists.get(unit.configs), id) }
+            if used { found.sets.push((set.clone(), held.label(set).clone())) }
+        }
+    }
+    let writer = UnitWriter.new(move book, finder.into_rows(), move fonts, SETTLED_CONFIGS)
+    writer.combinations = found.combinations.clone()
+    .Some((found, move writer))
+}
+
+/// Notes the glyphs that each unit shows: each one its members name, and under each of its configurations those of its text's runs together, with, for a set that settles nothing, the ones the text has without the set and the ones of its code points.
+priv fn note_shown_glyphs(mut already: AlreadyShown, glyphs: GlyphRanks, book: ReviewBook, mut fonts: InkFonts, units: [ReviewUnit]) needs { Harfbuzz } fails { SweepError } {
+    let characters: Vec<InkCharacters> = [fonts.characters(0)?, fonts.characters(1)?]
+    for unit in units {
+        for at in 0..unit.part_count() {
+            for (name, _) in book.named_glyphs(book.part(unit, at).subject) {
+                // The fonts' names have the first ids.
+                if name.to_u64() < glyphs.of_symbol.len() { already.note([glyphs.of_symbol[name]]) }
+            }
+        }
+        if unit.text == 0 { continue }
+        let kerning = book.is_kerned(unit)
+        let text = book.texts.get(unit.text)
+        for config in book.lists.get(unit.configs) {
+            let held: Vec<u32> = []
+            note_runs(mut held, glyphs, mut fonts, text, book.name(config).to_owned(), kerning)?
+            if !settles_every_part(book.name(config).to_owned()) {
+                note_runs(mut held, glyphs, mut fonts, text, "default", kerning)?
+                for side in 0..2 { for point in text { if mapped_glyph(characters[side].points, point) is .Some(name) { held.push(glyphs.of_symbol[name.id]) } } }
+            }
+            already.note(move held)
+        }
+    }
+}
+
+/// Whether every set that a configuration turns on is one that the build settles, as in a settled configuration and in a combination of them.
+priv fn settles_every_part(config: str) -> bool {
+    for part in config.split("+") { if !is_one_of(part, SETTLED_CONFIGS) { return false } }
+    true
+}
+
+priv fn note_runs(mut held: Vec<u32>, glyphs: GlyphRanks, mut fonts: InkFonts, text: [u32], config: str, kerning: bool) needs { Harfbuzz } fails { SweepError } {
+    let runs = fonts.runs(text, config, kerning)?
+    for side in 0..2 { for glyph in fonts.run(runs, side) { held.push(glyphs.of_symbol[glyph.name.id]) } }
+}
+
+/// Builds the corpus that a request asks for, and answers the answer.
+priv fn build_corpus(request: CorpusRequest, life: Lifeline, workers: u64) -> JsonDoc needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix } fails { SweepError } {
+    make_directories(request.out) catch { std.os.Errno { code } => fail sweep_failure("${request.out}: ${errno_text(std.os.Errno { code })}") }
+    let snapshot: Option<Snapshot> = if request.snapshot is .Some(directory) { .Some(read_snapshot_record(directory)?) } else { .None }
+    let before_font = if snapshot is .Some(held) { held.font() } else { request.after_font.clone() }
+    let before_digest = file_sha256(before_font)?
+    let after_digest = file_sha256(request.after_font)?
+    let tables = tables_stamp(request.new) catch { SweepError { message } => fail sweep_failure(remedied(message, request.snapshot, request.new)) }
+    let key: Option<SweepKey> = .None
+    if snapshot is .Some(held) && tables is .Some(stamp) {
+        if !held.digest().is_empty() && !stamp.is_empty() { key = .Some(SweepKey { snapshot: held.digest(), tables: stamp.clone(), font: after_digest.clone(), context: request.context, method: request.accept_method.clone(), combinations: hold_combined(held.configs(), request.new) == [true, true] }) }
+    }
+    let sweep = SweepRecord.applicable(request.sweep_record, key)?
+    let inputs = CorpusInputs { before_font, before_digest, after_digest, tables, sweep, snapshot, workers }
+    if inputs.snapshot is .Some(held) {
+        let units = find_units(request, held, inputs.sweep, workers)?
+        if move units is .Some((found, writer)) { return write_corpus(request, life, inputs, found, .Some(move writer))? }
+        let doc = JsonDoc.new()
+        let _ = doc.begin_map()
+        doc.put_text("format", CORPUS_ANSWER_FORMAT)
+        doc.put_text("state", "unspelled")
+        doc.end_map()
+        return doc
+    }
+    write_corpus(request, life, inputs, CorpusFinds.new(), .None)?
+}

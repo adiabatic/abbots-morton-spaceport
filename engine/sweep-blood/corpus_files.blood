@@ -1,0 +1,217 @@
+// The files of a review corpus as its build reads and writes them: digests, copies that leave a file in place where it holds the right bytes already, the static files of the app, and the stamp that a corpus's inputs give it.
+//
+// Every file is staged beside its target with `.partial` added and then renamed, so a reader gets the old bytes or the new ones.
+//
+// Each copy tells the artifact cycle what it did, in the counts file that [`CORPUS_COUNTS_ENV`] names, a line of the outcome, a tab and the length. The file is never made here, so a process that outlives its pass counts nothing, and a line that cannot be written is lost.
+namespace ams_sweep
+
+/// The variable that names the artifact cycle's counts file for its pass.
+pub const CORPUS_COUNTS_ENV: str = "AMS_OUTPUT_COUNTS"
+
+/// What a copy does with its target: writes it since it is missing or holds other bytes, writes it since it is no regular file, or keeps it.
+@derive(Copy, Eq)
+pub enum CopyOutcome { Changed, Written, Kept }
+
+priv fn CopyOutcome.name(outcome: CopyOutcome) -> str {
+    match outcome {
+        .Changed => "changed",
+        .Written => "written",
+        .Kept => "kept",
+    }
+}
+
+/// The page that stands in for the app where the static files hold no `index.html`.
+priv const FALLBACK_INDEX: str = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>AMS review corpus (placeholder)</title>\n</head>\n<body>\n<main>\n<h1>AMS review corpus</h1>\n<p>This is the generator's placeholder page: the static app sources were not present under <code>engine/review/static/</code> when this directory was built. The data payload is complete \u{2014} <a href=\"manifest.json\">manifest.json</a> plus the unit shards under <code>units/</code>, and both fonts under <code>fonts/</code>.</p>\n<p>Rebuild with <code>uv run python -m engine.review.build</code>; serve with <code>uv run python -m engine.review.serve</code>.</p>\n</main>\n</body>\n</html>\n"
+
+/// What a path leads to, through links.
+pub fn stat_through(path: str) -> std.sys.Stat needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))? }
+
+/// Whether a path leads to anything.
+pub fn leads_somewhere(path: str) -> bool needs { std.sys.Fs } { (try stat_through(path)).is_ok() }
+
+/// Whether a path leads to a regular file.
+pub fn leads_to_file(path: str) -> bool needs { std.sys.Fs } { try { stat_through(path)?.kind == .File } catch { std.sys.IoError { .. } => false } }
+
+priv fn path_failure(path: str, kind: std.sys.IoKind) -> SweepError { sweep_failure("$path: ${ams_kernel.io_text(kind)}") }
+
+/// The bytes of a file, or a refusal that names it.
+pub fn file_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { SweepError } { std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail path_failure(path, kind) } }
+
+/// The SHA-256 of a file's bytes, read a piece at a time.
+pub fn file_sha256(path: str) -> str needs { std.sys.Fs } fails { SweepError } {
+    let read = try {
+        let file = std.sys.Fs.open(path, .Read)?
+        let summed = try open_file_digest(file)
+        std.sys.Fs.close(move file)?
+        summed?
+    }
+    match move read {
+        .Ok(digest) => digest,
+        .Err(error) => fail path_failure(path, error.kind),
+    }
+}
+
+priv fn open_file_digest(file: std.os.Fd) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let digest = std.crypto.Sha256.new()
+    let piece = std.bytes.Bytes.with_capacity(262144)
+    while std.sys.Fs.read_some(file, mut piece)? > 0 {
+        digest.update(piece.view_of())
+        piece.clear()
+    }
+    hex_of(digest.finish())
+}
+
+/// Where the components of a path are: its root, a leading `.`, and the names.
+priv fn path_components(path: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    if path.starts_with("/") { out.push((0, 1)) }
+    let start: u64 = 0
+    while start < path.len() {
+        let end = std.bytes.find_byte(path, start, path.len(), '/')
+        if end > start && (start == 0 || path[start..end] != ".") { out.push((start, end)) }
+        start = end + 1
+    }
+    out
+}
+
+/// A path as the manifest names it: relative to `root` where `resolved`, the path as the caller resolved it, lies under that, component by component, and else as it was given.
+pub fn relative_path(given: str, resolved: str, root: str) -> str {
+    let parts = path_components(resolved)
+    let above = path_components(root)
+    if above.len() > parts.len() { return given.clone() }
+    for at in 0..above.len() { if resolved[parts[at].0..parts[at].1] != root[above[at].0..above[at].1] { return given.clone() } }
+    if above.len() == parts.len() { return "." }
+    resolved[parts[above.len()].0..parts[parts.len() - 1].1].clone()
+}
+
+/// Tells the counts file, if there is one, what a copy did.
+priv fn count_copy(outcome: CopyOutcome, bytes: u64) needs { Posix, std.sys.Env } {
+    let path = std.sys.Env.var(CORPUS_COUNTS_ENV) ?? ""
+    if path.is_empty() { return }
+    let opened = try open_file(path, std.os.O_WRONLY | std.os.O_APPEND, 0)
+    let .Ok(fd) = opened else { return }
+    let _ = try write_whole(fd, std.bytes.of_str("${outcome.name()}\t$bytes\n"))
+    let _ = Posix.close(fd)
+}
+
+/// What a copy over a target does, as far as its kind and length tell: `Kept` for a regular file whose bytes are still to be compared.
+priv fn copy_outcome(target: str, size: Option<u64>) -> CopyOutcome needs { std.sys.Fs } fails { SweepError } {
+    let found = stat_through(target) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind == .NotFound { return .Changed }
+            fail path_failure(target, kind)
+        },
+    }
+    if found.kind != .File { return .Written }
+    if size is .Some(wanted) { if wanted != found.len { return .Changed } }
+    .Kept
+}
+
+/// Replaces a file of the corpus and answers its length.
+pub fn replace_corpus_file(path: str, bytes: [u8]) -> u64 needs { Posix, std.sys.Fs } fails { SweepError } { replace_file(path, staging_path(path, "", ".partial"), false) { file => try file.write(bytes) }? }
+
+/// Puts bytes at a target, unless it holds them already.
+priv fn write_kept(target: str, bytes: [u8]) needs { Posix, std.sys.Fs, std.sys.Env } fails { SweepError } {
+    let outcome = copy_outcome(target, .Some(bytes.len()))?
+    if outcome == .Kept && file_bytes(target)?.view_of() != bytes { outcome = .Changed }
+    if outcome != .Kept { let _ = replace_corpus_file(target, bytes)? }
+    count_copy(outcome, bytes.len())
+}
+
+/// Adds the static files under a directory, each by its path from the root, leaving out every name that starts with a dot.
+priv fn walk_static(root: str, inner: str, mut found: Vec<str>) needs { std.sys.Fs } fails { SweepError } {
+    let directory = if inner.is_empty() { root.clone() } else { path_in(root, inner) }
+    let entries = std.sys.Fs.list(directory) catch { std.sys.IoError { kind, .. } => fail path_failure(directory, kind) }
+    for entry in entries {
+        if entry.name.starts_with(".") { continue }
+        let path = path_in(inner, entry.name)
+        if entry.kind == .Dir {
+            walk_static(root, path, mut found)?
+        } else if leads_to_file(path_in(root, path)) {
+            found.push(path)
+        }
+    }
+}
+
+/// Copies the app's static files into the corpus, and a page that stands in for the app where they hold no `index.html`.
+pub fn copy_static(out: str, directory: str) needs { Posix, std.sys.Fs, std.sys.Env } fails { SweepError } {
+    let found: Vec<str> = []
+    if is_directory(directory) { walk_static(directory, "", mut found)? }
+    // The order of paths is the order of their components.
+    found.sort_by() { left, right => left.replace("/", "\0").cmp(right.replace("/", "\0")) }
+    for path in found { write_kept(path_in(out, path), file_bytes(path_in(directory, path))?)? }
+    if !found.contains("index.html") { write_kept(path_in(out, "index.html"), std.bytes.of_str(FALLBACK_INDEX))? }
+}
+
+/// One of the fonts that a corpus holds a copy of.
+pub struct FontCopy {
+    pub source: str,
+    pub name: str,
+    pub family: str,
+    /// What the manifest calls the source.
+    pub named: str,
+    /// The digest that the build took of the source before it read it.
+    pub digest: str,
+}
+
+priv fn font_units(path: str) -> u64 needs { std.sys.Fs } fails { SweepError } {
+    let data = file_bytes(path)?
+    let font = FontFile.open(move data) catch { FontFault { message } => fail sweep_failure("$path: not a font: $message") }
+    font.units_per_em() catch { FontFault { message } => fail sweep_failure("$path: the head table: $message") }
+}
+
+/// Copies a font into the corpus and answers its units per em. A source that has changed since the build read it is refused, so the units never describe another font than the one beside them.
+pub fn copy_font(out: str, font: FontCopy) -> u64 needs { Posix, std.sys.Fs, std.sys.Env } fails { SweepError } {
+    let target = path_in(path_in(out, "fonts"), font.name)
+    let outcome = copy_outcome(target, .None)?
+    if outcome == .Kept && file_sha256(target)? != font.digest { outcome = .Changed }
+    let length: u64 = 0
+    if outcome == .Kept {
+        let kept = stat_through(target) catch { std.sys.IoError { kind, .. } => fail path_failure(target, kind) }
+        length = kept.len
+    } else {
+        length = replace_file(target, staging_path(target, "", ".partial"), false) { file => try write_font(mut file, font) }?
+    }
+    count_copy(outcome, length)
+    font_units(target)?
+}
+
+priv fn write_font(mut file: StagedFile, font: FontCopy) needs { Posix, std.sys.Fs } fails { SweepError } {
+    let bytes = file_bytes(font.source)?
+    let digest = ams_kernel.sha256_hex(bytes)
+    if digest != font.digest { fail sweep_failure("${font.source} changed between this build's load (${font.digest}) and its copy ($digest), so the units would describe a font other than the one shipped beside them; rebuild the corpus") }
+    file.write(bytes)?
+}
+
+/// The second that Python's `datetime.fromtimestamp` reads a modification time as: the time as a float, rounded to microseconds.
+priv fn python_second(nanoseconds: u64) -> i64 {
+    let seconds = nanoseconds / 1000000000
+    let time = seconds.to_f64() + (nanoseconds % 1000000000).to_f64() * 1e-9
+    let whole = time.floor()
+    let second = whole.to_i64()
+    if (time - whole) * 1e6 >= 999999.5 { second + 1 } else { second }
+}
+
+priv fn modified_second(path: str) -> Option<i64> needs { std.sys.Fs } {
+    let found = try stat_through(path)
+    let .Ok(stat) = found else { return .None }
+    if stat.modified.ns < 0 { return .None }
+    .Some(python_second(stat.modified.ns.cast_unsigned()))
+}
+
+/// The stamp that is a corpus's identity: the latest modification time of the inputs that exist, to the second, and the first eight hexadecimal digits of the SHA-256 of each input's name and digest and of `code`, the digests of what the build reads and runs. Two builds of the same inputs have one stamp, and it moves whenever the content of an input does.
+pub fn generated_at(inputs: [str], code: [str]) -> str needs { std.sys.Fs } fails { SweepError } {
+    let latest: Option<i64> = .None
+    for path in inputs { if modified_second(path) is .Some(second) { if latest.is_none() || second > (latest ?? 0) { latest = .Some(second) } } }
+    let .Some(time) = latest else { fail sweep_failure("none of the corpus's inputs exists") }
+    let held = JsonPen.new(COMPACT)
+    held.begin_list()
+    for path in inputs {
+        if !leads_somewhere(path) { continue }
+        held.texts([path_name(path) ?? "", file_sha256(path)?])
+    }
+    held.texts(code)
+    held.end_list()
+    let digest = ams_kernel.sha256_hex(held.out)
+    "${to_the_second(time)}-${digest[0..8]}"
+}

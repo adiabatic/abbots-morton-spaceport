@@ -1,0 +1,37 @@
+// The tests of what read-back reads of a plan.
+namespace ams_build
+
+/// A plan of a formation of two glyphs, a settlement rule before a class, a cursive entry and a kern rule, with one part of its text replaced.
+priv fn read_plan_text(from: str, to: str) -> str {
+    let text = "{\"format\":\"ams-emit-plan/1\",\"classes\":[[\"b\"]],\"gsub\":{\"rule_count\":1,\"marker_glyphs\":{},\"locked_glyphs\":{\"a.noentry\":\"a\"},\"named_glyphs\":[\"a\"],\"ss10_input\":{},\"formation_guarded_rows\":[],\"formation_plain\":[[[\"a\",\"b\"],\"a_b\"]],\"marker_lines\":{\"ss02\":{\"a\":\"a.ss02\"}},\"settle_rules\":[[\"a\",null,[0],\"a.x\",[[\"default\",3]]]],\"namer_dot_stage\":null,\"namer_midword\":[],\"calt_stages\":[\"qs_settle\"],\"cosmetic_lines\":{}},\"cursive\":[[0,[[\"a\",[1,2],null]]]],\"kern\":[[\"@l\",[\"a\"],\"@f\",[\"b\"],-50]]}"
+    assert text.contains(from)
+    text.replace(from, to)
+}
+
+priv fn read_plan_refusal(from: str, to: str) -> str {
+    let glyphs = otf_order(["a", "b"])
+    let sets: ReadSets = ReadSets.new()
+    let _plan = read_plan(read_plan_text(from, to), mut glyphs, mut sets) catch { BuildError { message } => { return message.clone() } }
+    "it reads"
+}
+
+test "a plan reads with its glyphs in their places and its classes as sets" {
+    let glyphs = otf_order(["a", "b"])
+    let sets: ReadSets = ReadSets.new()
+    let plan = read_plan(read_plan_text("[]", "[]"), mut glyphs, mut sets)?
+    let rule = plan.settle_rules[0]
+    let slots = rule.lookahead.of(plan.items)
+    assert rule.input == 0 && glyphs.name(rule.outcome) == "a.x" && slots.len() == 1 && sets.get(slots[0]) == [1] && sets.get(rule.backtrack).is_empty()
+    let held = plan.cursive[0].registrations[0]
+    assert plan.cursive[0].y == 0 && held.glyph == 0 && held.entry == PlanAnchor { held: true, x: 1, y: 2 } && !held.exit.held
+    assert plan.kern_values() == [-50] && plan.kern_relation().get(glyph_pair(0, 1)) == .Some(-50) && plan.kern_relation().get(glyph_pair(1, 0)) == .None
+    assert plan.rule_count == 1 && plan.plain.len() == 1 && glyphs.name(plan.plain[0].ligature) == "a_b"
+}
+
+test "a plan of another shape is refused" {
+    assert read_plan_refusal("null,[0]", "null,[4]").contains("names class 4") && read_plan_refusal("null,[0]", "null,[-1]").contains("names class -1")
+    assert read_plan_refusal("\"kern\":", "\"extra\":1,\"kern\":").contains("holds the fields")
+    assert read_plan_refusal("\"named_glyphs\":[\"a\"]", "\"named_glyphs\":[\"\u{3b1}\"]").contains("past U+00FF")
+    assert read_plan_refusal("ams-emit-plan/1", "ams-emit-plan/2") != "it reads" && read_plan_refusal("\"rule_count\":1", "\"rule_count\":1.0") != "it reads"
+    assert read_plan_refusal("{\"format\"", "[\"format\"").starts_with("not an emission plan: ")
+}

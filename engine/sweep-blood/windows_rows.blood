@@ -1,0 +1,376 @@
+// The live rows of a windows output: its base and segments, unpacked as they are read and merged by key, the row of the latest part that has one living at each key unless it is a tombstone. The base, which holds nearly every row, is unpacked on a thread of its own, and the segments by the reader.
+//
+// A row is handed over where it lies in its part's buffer. Every row of every part is checked: its form, the key order, and its part's count of rows against the head's.
+namespace ams_sweep
+
+/// How many unpacked pieces the base's thread holds ready beyond the one its reader has.
+priv const AHEAD_PIECES: u64 = 2
+
+/// How large such a piece is at least, unless the file ends in it.
+priv const LEAST_PIECE: u64 = 524_288
+
+/// How much of a part's unpacked bytes are held beyond the lines in use.
+priv const LINE_ROOM: u64 = 1_048_576
+
+/// How many leading fields of a window row key it.
+priv const KEY_FIELDS: u64 = 6
+
+/// Unpacked bytes on their way between threads. The last piece has none, and says why where the file did not end but failed.
+priv struct UnpackedPiece {
+    bytes: Vec<u8>,
+    fault: str,
+}
+
+/// The pieces of an output's base, from the thread that unpacks it to the walk over its rows.
+pub struct BasePieces {
+    priv channel: std.sync.Channel<UnpackedPiece>,
+    /// Buffers that the walk has read, for the thread to fill again.
+    priv spare: std.sync.Channel<Vec<u8>>,
+}
+
+/// Unpacks the next piece of a file, and answers whether there was one, or fails with the text of what is wrong.
+priv fn next_piece(mut reader: GzipReader, file: std.os.Fd) -> bool needs { std.sys.Fs } fails { SweepError } {
+    reader.next(file) catch {
+        std.sys.IoError { kind, .. } => fail sweep_failure(ams_kernel.io_text(kind)),
+        SweepError { message } => fail sweep_failure(message),
+    }
+}
+
+/// A buffer that was handed back, emptied, or a new one with room for `room` bytes where none was.
+priv fn spare_buffer(spare: std.sync.Channel<Vec<u8>>, room: u64) -> Vec<u8> {
+    let held = spare.try_recv()
+    match move held {
+        .Ok(bytes) => {
+            bytes.clear()
+            move bytes
+        },
+        .Err(_) => Vec.with_capacity(room),
+    }
+}
+
+/// Unpacks a file into `pieces` until it ends, fails, or the channel is closed.
+priv fn unpack_ahead(file: std.os.Fd, pieces: BasePieces) needs { std.sys.Fs } {
+    let reader = GzipReader.new()
+    let fault = ""
+    loop {
+        let bytes = spare_buffer(pieces.spare, LEAST_PIECE + PIECE_BYTES)
+        let ended = false
+        while bytes.len() < LEAST_PIECE && !ended {
+            let tried = try next_piece(mut reader, file)
+            match tried {
+                .Ok(more) => { if more { bytes.push_bytes(reader.piece()) } else { ended = true } },
+                .Err(error) => {
+                    fault = error.message.clone()
+                    ended = true
+                },
+            }
+        }
+        if !bytes.is_empty() && pieces.channel.send(UnpackedPiece { bytes: move bytes, fault: "" }).is_err() { return }
+        if ended { break }
+    }
+    let _ = pieces.channel.send(UnpackedPiece { bytes: [], fault: move fault })
+}
+
+/// The lines of one part. The buffer keeps the current line and the one before it, side by side.
+priv struct PartLines {
+    /// Which segment the part is, and 0 for the base.
+    number: u64,
+    held: std.bytes.Bytes,
+    previous: u64,
+    start: u64,
+    end: u64,
+    ended: bool,
+    /// A segment's one reader, and none for the base, whose pieces come from its thread.
+    own: Vec<GzipReader>,
+}
+
+priv fn PartLines.new(number: u64) -> PartLines {
+    PartLines { number, held: std.bytes.Bytes.with_capacity(LINE_ROOM), previous: 0, start: 0, end: 0, ended: false, own: if number > 0 { [GzipReader.new()] } else { [] } }
+}
+
+/// Drops what lies before the previous line and takes the next piece in.
+priv fn PartLines.refill(mut p: PartLines, segments: Vec<std.os.Fd>, pieces: BasePieces) needs { std.sys.Fs } fails { SweepError } {
+    p.held.consume(p.previous)
+    p.start -= p.previous
+    p.end -= p.previous
+    p.previous = 0
+    if !p.own.is_empty() {
+        if next_piece(mut p.own[0], segments.view_linear()[p.number - 1])? { p.held.push_bytes(p.own[0].piece()) } else { p.ended = true }
+        return
+    }
+    let UnpackedPiece { bytes, fault } = pieces.channel.recv() catch { std.sync.ChannelClosed {} => fail sweep_failure("the inflating thread ended early") }
+    if bytes.is_empty() {
+        p.ended = true
+        if !fault.is_empty() { fail sweep_failure(fault) }
+    }
+    p.held.push_bytes(bytes)
+    let _ = pieces.spare.try_send(move bytes)
+}
+
+/// Moves to the next line and answers whether there is one.
+@inline
+priv fn PartLines.advance(mut p: PartLines, segments: Vec<std.os.Fd>, pieces: BasePieces) -> bool needs { std.sys.Fs } fails { SweepError } {
+    p.previous = p.start
+    p.start = p.end
+    let from = p.end
+    loop {
+        let length = p.held.len()
+        let at = std.bytes.find_byte(p.held, from, length, '\n')
+        if at < length {
+            p.end = at + 1
+            return true
+        }
+        if p.ended {
+            p.end = length
+            return length > p.start
+        }
+        let unread = length - p.start
+        p.refill(segments, pieces)?
+        from = p.start + unread
+    }
+}
+
+priv fn PartLines.line(p: PartLines) -> [u8] from { p } { p.held.view_range(p.start, p.end) }
+
+/// Goes past the marker and what follows it on its line, holding no more of the line than one piece.
+priv fn PartLines.skip_head_line(mut p: PartLines, segments: Vec<std.os.Fd>, pieces: BasePieces) needs { std.sys.Fs } fails { SweepError } {
+    while p.held.len() < WINDOWS_MARKER.len() {
+        if p.ended { fail sweep_failure("not an ams-windows/3 enumeration (failed to fill whole buffer)") }
+        p.refill(segments, pieces) catch { SweepError { message } => fail sweep_failure("not an ams-windows/3 enumeration ($message)") }
+    }
+    if !std.bytes.starts_with(p.held, std.bytes.of_str(WINDOWS_MARKER)) { fail sweep_failure("not an ams-windows/3 enumeration") }
+    p.end = WINDOWS_MARKER.len()
+    loop {
+        let length = p.held.len()
+        let at = std.bytes.find_byte(p.held, p.end, length, '\n')
+        if at < length {
+            p.end = at + 1
+            break
+        }
+        if p.ended { fail sweep_failure("the head line has no line end") }
+        p.previous = length
+        p.start = length
+        p.end = length
+        p.refill(segments, pieces)?
+    }
+    p.start = p.end
+}
+
+/// Goes past a base's head line and column line.
+priv fn PartLines.skip_header(mut p: PartLines, segments: Vec<std.os.Fd>, pieces: BasePieces) needs { std.sys.Fs } fails { SweepError } {
+    p.skip_head_line(segments, pieces)?
+    let _ = p.advance(segments, pieces)?
+    if p.line() != std.bytes.of_str(COLUMN_LINE) { fail sweep_failure("window columns are not (input, left, lookahead1, lookahead2, lookahead3, lookahead4, outcome)") }
+}
+
+/// Reads a segment's header line and checks that it is the segment its head lists as the one of this number.
+priv fn PartLines.check_header(mut p: PartLines, segments: Vec<std.os.Fd>, pieces: BasePieces, head: WindowsHead, number: u64) needs { std.sys.Fs } fails { SweepError } {
+    let _ = p.advance(segments, pieces) catch { SweepError { message } => fail sweep_failure("segment $number of ${head.output} is not a gzipped segment: $message") }
+    let doc = parse_json_bytes(p.line()) catch { SweepError { message } => fail sweep_failure("segment $number has no header: $message") }
+    let top = doc.root
+    let format = member(doc, top, "format")
+    if !holds_text(doc, format, SEGMENT_FORMAT) { fail sweep_failure("segment $number is not an $SEGMENT_FORMAT segment") }
+    let generation = member(doc, top, "generation")
+    let segment = member(doc, top, "segment")
+    if !holds_text(doc, member(doc, top, "output"), head.output) || !holds_count(doc, generation, head.generation) || !holds_count(doc, segment, number) {
+        fail sweep_failure("${head.output} lists segment $number of generation ${head.generation}, whose header names segment ${member_text(doc, segment)} of generation ${member_text(doc, generation)}")
+    }
+    let merge = member(doc, top, "merge")
+    if !holds_text(doc, merge, MERGE_KEY) { fail sweep_failure("${head.output} merges by $MERGE_KEY, and segment $number's header says it merges by ${member_text(doc, merge)}") }
+}
+
+/// Reads a JSON document from bytes that need not be UTF-8.
+priv fn parse_json_bytes(bytes: [u8]) -> ams_kernel.Json fails { SweepError } {
+    if !std.bytes.is_valid_utf8(bytes) { let _ = parse_py(bytes.to_vec(), .LastWins)? }
+    ams_kernel.parse_json(std.text.from_utf8_lossy(bytes)) catch { ams_kernel.JsonError { message } => fail sweep_failure(message) }
+}
+
+/// The value under a key, or none where the document is no object or lacks the key.
+priv fn member(doc: ams_kernel.Json, node: u32, key: str) -> Option<u32> { if doc.kind(node) == .Object { doc.field(node, key) } else { .None } }
+
+priv fn holds_text(doc: ams_kernel.Json, node: Option<u32>, text: str) -> bool { if node is .Some(held) { is_the_text(doc, held, text) } else { false } }
+
+priv fn holds_count(doc: ams_kernel.Json, node: Option<u32>, count: u64) -> bool { if node is .Some(held) { as_count(doc, held) == .Some(count) } else { false } }
+
+priv fn member_text(doc: ams_kernel.Json, node: Option<u32>) -> str { if node is .Some(held) { json_value_text(doc, held) } else { "null" } }
+
+/// The length of a window row's key, or none for a row with fewer than seven fields.
+@inline
+priv fn row_key_length(row: [u8]) -> Option<u64> {
+    let tabs: u64 = 0
+    for at in 0..row.len() {
+        if row[at] != '\t' { continue }
+        tabs += 1
+        if tabs == KEY_FIELDS { return .Some(at) }
+    }
+    .None
+}
+
+/// A key as a refusal writes it: its fields joined by a comma and a space.
+priv fn spelled_key(key: [u8]) -> str { std.text.from_utf8_lossy(key).replace("\t", ", ") }
+
+/// One part's rows as the merge reads them, and how many of them it has read against how many its head lists.
+priv struct RowPart {
+    lines: PartLines,
+    rows: u64,
+    read: u64,
+    /// The length of the current row's key, and of the one before it.
+    key: u64,
+    previous_key: u64,
+    done: bool,
+}
+
+/// Where a row starts in its line: a segment's follows its mark and a tab.
+@inline
+priv fn RowPart.skip(p: RowPart) -> u64 { if p.lines.number > 0 { 2 } else { 0 } }
+
+@inline
+priv fn RowPart.key_view(p: RowPart) -> [u8] from { p } {
+    let from = p.lines.start + p.skip()
+    p.lines.held.view_range(from, from + p.key)
+}
+
+priv fn RowPart.is_upsert(p: RowPart) -> bool { p.lines.number == 0 || p.lines.held.byte(p.lines.start) == ams_kernel.UPSERT }
+
+/// The length of the current line's key, or none for a line that is no row of this part.
+@inline
+priv fn RowPart.read_key(p: RowPart) -> Option<u64> {
+    let line = p.lines.line()
+    if p.lines.number == 0 { return row_key_length(line) }
+    if line.len() < 3 || line[1] != '\t' { return .None }
+    if line[0] == ams_kernel.UPSERT { return row_key_length(line[2..]) }
+    if line[0] != ams_kernel.TOMBSTONE { return .None }
+    let body = line[2..line.len() - 1]
+    if std.bytes.count_byte(body, '\t') == KEY_FIELDS - 1 { .Some(body.len()) } else { .None }
+}
+
+/// Reads the next row, checking that it is one, that its key follows the previous row's, and that the part holds no more rows than its head lists; at the end, that it held exactly that many. `label` is what a refusal calls the output.
+priv fn RowPart.advance(mut p: RowPart, label: str, segments: Vec<std.os.Fd>, pieces: BasePieces) needs { std.sys.Fs } fails { SweepError } {
+    p.previous_key = p.key
+    let more = p.lines.advance(segments, pieces) catch { SweepError { message } => fail sweep_failure("${p.name(label)}: $message") }
+    if !more {
+        if p.read != p.rows { fail sweep_failure("${p.name(label)} ends after ${p.read} rows where its head lists ${p.rows}") }
+        p.done = true
+        return
+    }
+    p.read += 1
+    if p.read > p.rows { fail sweep_failure("${p.name(label)} holds more than the ${p.rows} rows its head lists") }
+    if p.lines.held.byte(p.lines.end - 1) != '\n' { fail sweep_failure("${p.name(label)}: row ${p.read} has no line end") }
+    let .Some(key) = p.read_key() else {
+        let what = if p.lines.number > 0 { "segment row" } else { "window row" }
+        fail sweep_failure("${p.name(label)}: row ${p.read} is not a $what: ${ams_kernel.debug_str(std.text.from_utf8_lossy(p.lines.line()))}")
+    }
+    p.key = key
+    if p.read > 1 {
+        let from = p.lines.previous + p.skip()
+        let previous = p.lines.held.view_range(from, from + p.previous_key)
+        if ams_kernel.compare_keys(previous, p.key_view()) != .Less {
+            fail sweep_failure("${p.name(label)} is out of key order: row ${p.read} (${spelled_key(p.key_view())}) does not follow (${spelled_key(previous)})")
+        }
+    }
+}
+
+priv fn RowPart.name(p: RowPart, label: str) -> str { if p.lines.number == 0 { "$label: the base" } else { "$label: segment ${p.lines.number}" } }
+
+/// The live rows of a windows output, in key order.
+pub linear struct WindowsRows {
+    /// What a refusal calls the output.
+    priv label: str,
+    /// The base, and then each segment in order.
+    priv parts: Vec<RowPart>,
+    /// The segments' files, in order.
+    priv segments: Vec<std.os.Fd>,
+    /// The segment with the least current key, the latest of them when several share it, and 0 once every segment has ended.
+    priv least: u64,
+    /// The part whose previous row was answered last.
+    priv holder: u64,
+    /// The key that a segment's row was answered for.
+    priv key: std.bytes.Bytes,
+}
+
+priv fn WindowsRows.new(label: str, move segments: Vec<std.os.Fd>) -> WindowsRows { WindowsRows { label: label.clone(), parts: [], segments: move segments, least: 0, holder: 0, key: std.bytes.Bytes.new() } }
+
+priv fn WindowsRows.close(move rows: WindowsRows) needs { std.sys.Fs } {
+    let WindowsRows { segments, .. } = move rows
+    close_files(move segments)
+}
+
+/// Reads past every part's header, and to each part's first row.
+priv fn WindowsRows.start(mut rows: WindowsRows, head: WindowsHead, pieces: BasePieces) needs { std.sys.Fs } fails { SweepError } {
+    for number in 0..head.parts.len() {
+        let part = head.parts[number]
+        let lines = PartLines.new(number)
+        let checked = if number == 0 { try lines.skip_header(rows.segments, pieces) } else { try lines.check_header(rows.segments, pieces, head, number) }
+        if checked is .Err(error) { fail sweep_failure("${part.name}: ${error.message}") }
+        rows.parts.push(RowPart { lines: move lines, rows: part.rows, read: 0, key: 0, previous_key: 0, done: false })
+    }
+    for number in 0..rows.parts.len() { rows.parts[number].advance(rows.label, rows.segments, pieces)? }
+    rows.find_least()
+}
+
+priv fn WindowsRows.find_least(mut rows: WindowsRows) {
+    rows.least = 0
+    for at in 1..rows.parts.len() {
+        if rows.parts[at].done { continue }
+        if rows.least == 0 || ams_kernel.compare_keys(rows.parts[at].key_view(), rows.parts[rows.least].key_view()) != .Greater { rows.least = at }
+    }
+}
+
+/// Moves to the next live row, which [`WindowsRows.row`] then shows, and answers whether there is one. `pieces` are the ones [`WindowsOutput.with_rows`] handed over with the rows.
+pub fn WindowsRows.next(mut rows: WindowsRows, pieces: BasePieces) -> bool needs { std.sys.Fs } fails { SweepError } {
+    loop {
+        let least = rows.least
+        let order: Ordering = if rows.parts[0].done {
+            if least == 0 { return false }
+            .Greater
+        } else if least == 0 { .Less } else { ams_kernel.compare_keys(rows.parts[0].key_view(), rows.parts[least].key_view()) }
+        if order == .Less {
+            rows.parts[0].advance(rows.label, rows.segments, pieces)?
+            rows.holder = 0
+            return true
+        }
+        let upsert = rows.parts[least].is_upsert()
+        rows.key.clear()
+        rows.key.push_bytes(rows.parts[least].key_view())
+        for at in 1..rows.parts.len() {
+            if !rows.parts[at].done && std.bytes.eq(rows.parts[at].key_view(), rows.key) { rows.parts[at].advance(rows.label, rows.segments, pieces)? }
+        }
+        rows.find_least()
+        if order == .Equal { rows.parts[0].advance(rows.label, rows.segments, pieces)? }
+        if upsert {
+            rows.holder = least
+            return true
+        }
+    }
+}
+
+/// The row that [`WindowsRows.next`] moved to, its line end included.
+@inline
+pub fn WindowsRows.row(rows: WindowsRows) -> [u8] from { rows } {
+    let from = rows.parts[rows.holder].lines.previous + rows.parts[rows.holder].skip()
+    rows.parts[rows.holder].lines.held.view_range(from, rows.parts[rows.holder].lines.start)
+}
+
+/// Runs `walk` over the output's live rows, in key order, with the base unpacked ahead of it on a thread of its own, and closes the output. `walk` is handed the rows and the base's pieces, which [`WindowsRows.next`] reads on from, and need not read to their end.
+pub fn WindowsOutput.with_rows<R>(move output: WindowsOutput, walk: (mut WindowsRows, BasePieces) -> Result<R, SweepError> from { walk }) -> R needs { std.sys.Fs, std.tasks.Tasks } fails { SweepError } {
+    let WindowsOutput { directory, head, base, segments, .. } = move output
+    let pieces = BasePieces { channel: std.sync.Channel.new(AHEAD_PIECES), spare: std.sync.Channel.new(AHEAD_PIECES) }
+    let rows = WindowsRows.new(path_in(directory, head.output), move segments)
+    let walked = scope {
+        let ahead = fork { unpack_ahead(base, pieces) }
+        let opened = try rows.start(head, pieces)
+        let walked: Result<R, SweepError> = match opened {
+            .Ok(_) => walk(mut rows, pieces),
+            .Err(error) => .Err(error),
+        }
+        std.sync.Channel.close(pieces.channel)
+        std.tasks.Task.join_ok(move ahead)
+        move walked
+    }
+    std.sys.Fs.close_quiet(move base)
+    let BasePieces { channel, spare } = move pieces
+    std.sync.Channel.release(move channel)
+    std.sync.Channel.release(move spare)
+    rows.close()
+    walked?
+}

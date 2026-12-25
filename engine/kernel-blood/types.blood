@@ -1,0 +1,507 @@
+// The values settlement passes between its stages, packed so that a window, its left neighbor and a candidate are each a word or less.
+//
+// A slot's token is one small code: zero to three for the four boundaries, five for a slot outside the window, and a letter's rune-field ordinal plus five. A letter's stance, and the heights of its two sides, are codes of the index too ([`Index`]), with zero for none. So comparing two tokens, two candidates or two memo keys is one integer comparison, and a set of letters is a [`Mask`]. The index turns a code back into its symbol, and only the text of an output needs that.
+namespace ams_kernel
+
+/// What a window slot holds, apart from which letter. `Unknown` means the slot is outside the evaluated window, not something in the text.
+@derive(Copy, Eq, Ord, Hash)
+pub enum TokenKind { Edge, Space, Zwnj, NamerDot, Letter, Unknown }
+
+/// The name the spec and every artifact use for a kind.
+pub fn TokenKind.text(kind: TokenKind) -> str {
+    match kind {
+        .Edge => "edge",
+        .Space => "space",
+        .Zwnj => "zwnj",
+        .NamerDot => "namer-dot",
+        .Letter => "letter",
+        .Unknown => "unknown",
+    }
+}
+
+/// The kind a name denotes.
+pub fn kind_of_text(text: str) -> Option<TokenKind> {
+    if text == "edge" { return .Some(.Edge) }
+    if text == "space" { return .Some(.Space) }
+    if text == "zwnj" { return .Some(.Zwnj) }
+    if text == "namer-dot" { return .Some(.NamerDot) }
+    if text == "letter" { return .Some(.Letter) }
+    if text == "unknown" { return .Some(.Unknown) }
+    .None
+}
+
+/// What one raw slot holds, as its code. A grouped sweep marks the letter it varies with [`SWEPT`], which travels with the token as slots are rebuilt; no key and no comparison of two windows reads the mark.
+@derive(Copy, Eq, Ord, Hash)
+pub struct Token { pub bits: u32 }
+
+pub const SWEPT: u32 = 0x80
+pub const EDGE: Token = Token { bits: 0 }
+pub const SPACE: Token = Token { bits: 1 }
+pub const ZWNJ: Token = Token { bits: 2 }
+pub const NAMER_DOT: Token = Token { bits: 3 }
+pub const UNKNOWN: Token = Token { bits: 5 }
+/// The code a letter's rune-field ordinal is added to.
+pub const LETTER_BASE: u32 = 5
+/// The code of a left that is a letter with no settled record, which only a case line can name.
+pub const UNRECORDED_LEFT: u32 = 4
+/// How many letters, stance names, heights and stylistic sets the packed forms name. An index of a spec with more says which in [`Index.fault`], and nothing settles under it.
+pub const MAX_RUNES: u64 = 122
+pub const MAX_STANCES: u64 = 511
+/// The most stances and names one letter's order can have, which is what a [`Candidate`] has room to rank.
+pub const MAX_RANKED: u64 = 1023
+/// The most cells one letter can have in a window, which is how many a set of them holds ([`Mask`]).
+pub const MAX_CELLS: u64 = 128
+/// The most pixels one record can move a connector by, so that a record that lengthens and one that shortens the same side add up to what a settled record holds.
+pub const MAX_PIXELS: i64 = 0x3FFF_FFFF
+pub const MAX_HEIGHTS: u64 = 30
+pub const MAX_SETS: u64 = 1023
+
+/// The code without the sweep's mark.
+@inline
+pub fn Token.code(t: Token) -> u32 { t.bits & 0x7F }
+
+@inline
+pub fn Token.is_letter(t: Token) -> bool { t.code() > LETTER_BASE }
+
+@inline
+pub fn Token.is_swept(t: Token) -> bool { (t.bits & SWEPT) != 0 }
+
+@inline
+pub fn Token.is_boundary(t: Token) -> bool { t.code() < 4 }
+
+pub fn Token.kind(t: Token) -> TokenKind {
+    match t.code() {
+        0 => .Edge,
+        1 => .Space,
+        2 => .Zwnj,
+        3 => .NamerDot,
+        5 => .Unknown,
+        _ => .Letter,
+    }
+}
+
+/// The token of a kind other than a letter.
+pub fn token_of_kind(kind: TokenKind) -> Option<Token> {
+    match kind {
+        .Edge => .Some(EDGE),
+        .Space => .Some(SPACE),
+        .Zwnj => .Some(ZWNJ),
+        .NamerDot => .Some(NAMER_DOT),
+        .Unknown => .Some(UNKNOWN),
+        .Letter => .None,
+    }
+}
+
+/// The four raw slots one window is read against, eight bits each, the nearest lowest. Every slot past a boundary holds the edge, whatever the text has there, so no condition reads a letter past a boundary, and two texts alike up to a boundary settle alike before it.
+@derive(Copy, Eq, Hash)
+pub struct Slots { pub bits: u32 }
+
+pub fn Slots.new(right1: Token, right2: Token, right3: Token, right4: Token) -> Slots {
+    if right1.is_boundary() { return Slots { bits: right1.bits } }
+    if right2.is_boundary() { return Slots { bits: right1.bits | (right2.bits << 8) } }
+    let three = right1.bits | (right2.bits << 8) | (right3.bits << 16)
+    if right3.is_boundary() { return Slots { bits: three } }
+    Slots { bits: three | (right4.bits << 24) }
+}
+
+/// The two-slot window every capability and refusal is read against, with the deeper slots outside it.
+pub fn Slots.pair(right1: Token, right2: Token) -> Slots { Slots.new(right1, right2, UNKNOWN, UNKNOWN) }
+
+/// The slot at a position from zero to three.
+@inline
+pub fn Slots.at(s: Slots, slot: u32) -> Token { Token { bits: (s.bits >> (slot * 8)) & 0xFF } }
+
+/// The window one position over, as the follower reads it, with nothing known of its last slot.
+@inline
+pub fn Slots.shifted(s: Slots) -> Slots {
+    let rest = s.bits >> 8
+    // A window that ends in a boundary's edge keeps ending there.
+    if s.at(1).is_boundary() || s.at(2).is_boundary() || s.at(3).is_boundary() { return Slots { bits: rest } }
+    Slots { bits: rest | (UNKNOWN.bits << 24) }
+}
+
+@inline
+pub fn Slots.is_swept(s: Slots) -> bool { (s.bits & 0x8080_8080) != 0 }
+
+/// These slots with each swept letter replaced by `with`.
+pub fn Slots.sweep_to(s: Slots, with: Token) -> Slots {
+    Slots.new(s.at(0).sweep_to(with), s.at(1).sweep_to(with), s.at(2).sweep_to(with), s.at(3).sweep_to(with))
+}
+
+pub fn Token.sweep_to(t: Token, with: Token) -> Token { if t.is_swept() { with } else { t } }
+
+/// The slots' codes in twenty-eight bits, for a memo key.
+@inline
+pub fn Slots.packed(s: Slots) -> u64 {
+    let b = s.bits
+    ((b & 0x7F) | ((b >> 1) & 0x3F80) | ((b >> 2) & 0x1F_C000) | ((b >> 3) & 0xFE0_0000)).to_u64()
+}
+
+/// The resolved left neighbor as settlement reads it: its kind and rune as one code, its stance, the junction it committed, and the connector pixels its exit carries. The kernel reads nothing else of it, so two lefts that differ only in their entry or adjustments are one left.
+@derive(Copy, Eq, Hash)
+pub struct Left {
+    /// From the low bit: the code in seven bits, the junction's height in five, the stance ordinal in ten, and one bit for a record, of a letter or not, that committed some junction. All but the last are where a [`Candidate`] has them.
+    pub bits: u32,
+    pub extension: i32,
+}
+
+/// The bits of a left a memo key holds: its code, its junction and its stance, whose tenth bit no spec within [`MAX_STANCES`] sets.
+pub const LEFT_KEY: u32 = 0x1F_FFFF
+priv const LEFT_JOINED: u32 = 0x40_0000
+
+/// A boundary left.
+pub fn Left.boundary(kind: TokenKind) -> Left {
+    let code: u32 = if kind == .Letter { UNRECORDED_LEFT } else { (token_of_kind(kind) ?? UNKNOWN).bits }
+    Left { bits: code, extension: 0 }
+}
+
+/// A letter left from its settled record.
+@inline
+pub fn Left.of(settled: Settled) -> Left {
+    let head = settled.head
+    let junction = head_junction(head)
+    Left {
+        bits: (head & 0x3F_F07F).to_u32() | (junction << 7) | (if junction != 0 { LEFT_JOINED } else { 0 }),
+        extension: settled.extension(),
+    }
+}
+
+/// A boundary left whose case line gives it a record: settlement reads only whether the record joins, and its pixels.
+pub fn Left.recorded_boundary(kind: TokenKind, joined: bool, extension: i32) -> Left {
+    let left = Left.boundary(kind)
+    if joined { left.bits |= LEFT_JOINED }
+    left.extension = extension
+    left
+}
+
+@inline
+pub fn Left.code(l: Left) -> u32 { l.bits & 0x7F }
+@inline
+pub fn Left.stance(l: Left) -> u32 { (l.bits >> 12) & 0x3FF }
+/// The height a letter left joins at, or zero.
+@inline
+pub fn Left.junction(l: Left) -> u32 { (l.bits >> 7) & 31 }
+@inline
+pub fn Left.record_joins(l: Left) -> bool { (l.bits & LEFT_JOINED) != 0 }
+@inline
+pub fn Left.is_letter(l: Left) -> bool { l.code() > LETTER_BASE || l.code() == UNRECORDED_LEFT }
+
+/// One pair candidate: a cell of a rune with the junction it offers toward the next position. From the low bit: the rune's code in seven bits, the junction's height in five, the stance's ordinal in ten, the entry's height in five, the stance's position in its rune and its rank in the rune's order in ten each, and the exit row's declaration index in sixteen. The low twenty-seven bits are the cell, which the memo keys hold, and the low twenty-two what the next letter reads of it.
+@derive(Copy, Eq, Hash)
+pub struct Candidate { pub bits: u64 }
+
+pub const NO_CANDIDATE: Candidate = Candidate { bits: 0 }
+/// The bits of a candidate that name its cell.
+pub const CELL_KEY: u64 = 0x7FF_FFFF
+/// How many bits a cell takes in a key.
+pub const CELL_BITS: u64 = 27
+/// The exit index of a non-joining candidate, after every real one.
+pub const NO_EXIT_INDEX: u32 = 9999
+
+/// A cell's bits: its rune's code, its stance's ordinal, and the heights of its entry and of its junction or exit.
+@inline
+pub fn cell_bits(code: u32, stance: u32, entry: u32, junction: u32) -> u64 {
+    code.to_u64() | (junction.to_u64() << 7) | (stance.to_u64() << 12) | (entry.to_u64() << 22)
+}
+
+/// A candidate whose cell is `cell` ([`cell_bits`]): its stance's position and order, and its exit row's index.
+@inline
+pub fn Candidate.of(cell: u64, position: u64, order: u64, exit_index: u64) -> Candidate {
+    Candidate { bits: cell | (position << CELL_BITS) | (order << 37) | (exit_index << 47) }
+}
+
+/// This candidate, which has no junction and no exit row yet, leaving at a height by the exit row at an index.
+@inline
+pub fn Candidate.leaving(c: Candidate, junction: u64, exit_index: u64) -> Candidate { Candidate { bits: c.bits | (junction << 7) | (exit_index << 47) } }
+
+@inline
+pub fn Candidate.rune(c: Candidate) -> u32 { (c.bits & 0x7F).to_u32() }
+@inline
+pub fn Candidate.stance(c: Candidate) -> u32 { ((c.bits >> 12) & 0x3FF).to_u32() }
+@inline
+pub fn Candidate.entry(c: Candidate) -> u32 { ((c.bits >> 22) & 31).to_u32() }
+@inline
+pub fn Candidate.junction(c: Candidate) -> u32 { ((c.bits >> 7) & 31).to_u32() }
+@inline
+pub fn Candidate.position(c: Candidate) -> u32 { ((c.bits >> 27) & 0x3FF).to_u32() }
+@inline
+pub fn Candidate.order(c: Candidate) -> u32 { ((c.bits >> 37) & 0x3FF).to_u32() }
+@inline
+pub fn Candidate.exit_index(c: Candidate) -> u32 { ((c.bits >> 47) & 0xFFFF).to_u32() }
+
+impl Word for Candidate {
+    fn word(v: Candidate) -> u64 { v.bits }
+}
+
+/// The left a follower settles against if this candidate wins: its cell at its junction, with no pixels.
+@inline
+pub fn Candidate.as_left(c: Candidate) -> Left {
+    Left { bits: (c.bits & LEFT_KEY.to_u64()).to_u32() | (if c.junction() != 0 { LEFT_JOINED } else { 0 }), extension: 0 }
+}
+
+/// Which side of a cell an adjustment names.
+@derive(Copy, Eq, Ord, Hash)
+pub enum Side { Entry, Exit }
+
+/// What an adjustment does: `Locked` severs the entry of the copy after a ZWNJ, `Extend` and `Contract` move a side's connector by some pixels, `Trim` blanks receiver-side ink and leaves the anchor, and `Bind` draws a side with a named sibling bitmap.
+@derive(Copy, Eq, Ord, Hash)
+pub enum AdjustmentForm { Locked, Extend, Contract, Trim, Bind }
+
+/// One generated token of a cell's adjustments, packed: the form above the side above a count of pixels, or a bitmap's symbol.
+@derive(Copy, Eq, Ord, Hash)
+pub struct Adjustment { pub bits: u64 }
+
+pub fn Adjustment.of(form: AdjustmentForm, side: Side, value: i64) -> Adjustment {
+    let forms: u64 = match form { .Locked => 0, .Extend => 1, .Contract => 2, .Trim => 3, .Bind => 4 }
+    let sides: u64 = if side == .Entry { 0 } else { 1 }
+    assert value.to_i32().to_i64() == value
+    Adjustment { bits: (forms << 40) | (sides << 36) | value.to_u32().to_u64() }
+}
+
+pub fn Adjustment.form(a: Adjustment) -> AdjustmentForm {
+    match a.bits >> 40 {
+        0 => .Locked,
+        1 => .Extend,
+        2 => .Contract,
+        3 => .Trim,
+        _ => .Bind,
+    }
+}
+
+pub fn Adjustment.side(a: Adjustment) -> Side { if ((a.bits >> 36) & 1) == 0 { .Entry } else { .Exit } }
+pub fn Adjustment.value(a: Adjustment) -> i64 { a.bits.to_u32().to_i32().to_i64() }
+
+/// What one position settled into: the cell, the junction it commits toward the next position, and the connector pixels its exit carries on that junction. `head` packs all of it but the adjustments. From the low bit: the cell as a [`Candidate`] has it, with its exit's height where that has its junction's, and with a boundary's own code and no stance for a boundary; the junction's height in five bits; and the extension in thirty-two, signed.
+@derive(Eq, Hash)
+pub struct Settled {
+    pub head: u64,
+    pub adjustments: Vec<u64>,
+}
+
+/// A settled record from its pooled form, the head and then the adjustments.
+pub fn settled_of(words: [u64]) -> Settled {
+    let adjustments: Vec<u64> = []
+    for word in words[1..words.len()] { adjustments.push(word) }
+    Settled { head: words[0], adjustments }
+}
+
+/// The height a packed head's record joins at, or zero.
+@inline
+pub fn head_junction(head: u64) -> u32 { ((head >> 27) & 31).to_u32() }
+
+/// The packed head of a settled record.
+pub fn settled_head(cell: u64, junction: u32, extension: i64) -> u64 {
+    assert extension.to_i32().to_i64() == extension
+    (cell & CELL_KEY) | (junction.to_u64() << 27) | (extension.to_u32().to_u64() << 32)
+}
+
+/// The record a boundary settles into, which offers no junction.
+pub fn Settled.boundary(token: Token) -> Settled { Settled { head: token.code().to_u64(), adjustments: [] } }
+
+@inline
+pub fn Settled.code(s: Settled) -> u32 { (s.head & 0x7F).to_u32() }
+@inline
+pub fn Settled.stance(s: Settled) -> u32 { ((s.head >> 12) & 0x3FF).to_u32() }
+@inline
+pub fn Settled.entry(s: Settled) -> u32 { ((s.head >> 22) & 31).to_u32() }
+@inline
+pub fn Settled.exit(s: Settled) -> u32 { ((s.head >> 7) & 31).to_u32() }
+@inline
+pub fn Settled.junction(s: Settled) -> u32 { head_junction(s.head) }
+@inline
+pub fn Settled.extension(s: Settled) -> i32 { (s.head >> 32).to_u32().to_i32() }
+@inline
+pub fn Settled.is_boundary(s: Settled) -> bool { s.code() < 4 }
+
+/// Which enumeration test eliminated a candidate.
+@derive(Copy, Eq, Ord, Hash)
+pub enum EliminationStage { EntryBinding, Require, Pairings, RowScope, LookaheadClosure, Refuse }
+
+pub fn EliminationStage.text(stage: EliminationStage) -> str {
+    match stage {
+        .EntryBinding => "entry-binding",
+        .Require => "require",
+        .Pairings => "pairings",
+        .RowScope => "row-scope",
+        .LookaheadClosure => "lookahead-closure",
+        .Refuse => "refuse",
+    }
+}
+
+/// One candidate that did not survive enumeration. `pointer` is the authored record that eliminated it, zero for none. The rest is what its description says ([`Elimination.text`]), which an engine that records no rankings leaves zero, so that more of its lists are alike.
+@derive(Copy, Eq, Hash)
+pub struct Elimination {
+    pub stage: EliminationStage,
+    pub rune: u8,
+    pub stance: u16,
+    /// The entry's state, eight bits above the exit's height.
+    pub heights: u16,
+    pub right: u8,
+    /// Whether an exit that was eliminated is a declared row.
+    pub declared: bool,
+    pub pointer: u32,
+    /// The refusal's record id plus one, or zero.
+    pub record: u32,
+}
+
+impl Word for Elimination {
+    fn word(v: Elimination) -> u64 {
+        let stage: u64 = match v.stage { .EntryBinding => 1, .Require => 2, .Pairings => 3, .RowScope => 4, .LookaheadClosure => 5, .Refuse => 6 }
+        let window = v.rune.to_u64() | (v.right.to_u64() << 7) | (v.stance.to_u64() << 14) | (v.heights.to_u64() << 24)
+        window ^ (stage << 37) ^ (v.pointer.to_u64() << 40) ^ (v.record.to_u64() << 52)
+    }
+}
+
+/// Which stage of the ranking decided the window, in the order the ranking runs them; `Boundary` is a non-letter input's.
+@derive(Copy, Eq, Ord, Hash)
+pub enum DecidedStage { Boundary, OnlyCandidate, AbsolutePrefer, JoinCount, YieldingPrefer, Order, Tiebreak }
+
+pub fn DecidedStage.ordinal(stage: DecidedStage) -> u64 {
+    match stage {
+        .Boundary => 0,
+        .OnlyCandidate => 1,
+        .AbsolutePrefer => 2,
+        .JoinCount => 3,
+        .YieldingPrefer => 4,
+        .Order => 5,
+        .Tiebreak => 6,
+    }
+}
+
+pub fn stage_at(ordinal: u64) -> DecidedStage {
+    match ordinal {
+        0 => .Boundary,
+        1 => .OnlyCandidate,
+        2 => .AbsolutePrefer,
+        3 => .JoinCount,
+        4 => .YieldingPrefer,
+        5 => .Order,
+        _ => .Tiebreak,
+    }
+}
+
+pub fn DecidedStage.text(stage: DecidedStage) -> str {
+    match stage {
+        .Boundary => "boundary",
+        .OnlyCandidate => "only-candidate",
+        .AbsolutePrefer => "absolute-prefer",
+        .JoinCount => "join-count",
+        .YieldingPrefer => "yielding-prefer",
+        .Order => "order",
+        .Tiebreak => "tiebreak",
+    }
+}
+
+/// A survivor with the two scores the ranking reads.
+@derive(Copy, Eq)
+pub struct Ranked {
+    pub candidate: Candidate,
+    pub join_count: u8,
+    pub prospect: u8,
+}
+
+/// How a window was decided: every survivor ranked with its scores, the id of the list of eliminated candidates, and the runner-up ([`NO_CANDIDATE`] for none). The explain report and the review corpus read it; building the font does not.
+@derive(Eq)
+pub struct Ranking {
+    pub ranked: Vec<Ranked>,
+    pub eliminated: u32,
+    pub runner_up: Candidate,
+}
+
+/// What a note of a trace says of its pointer.
+@derive(Copy, Eq)
+pub enum NoteKind { Pointer, UnlockedBy, PreferApplied, PreferAppliedByFollower, PreferOverridden, PreferOverriddenByFollower, ResolveApplied, Suppressed }
+
+/// One note of a trace: its kind above a pointer, or for an unlock its feature's symbol.
+@derive(Copy, Eq, Hash)
+pub struct Note { pub bits: u32 }
+
+pub fn Note.of(kind: NoteKind, value: u32) -> Note {
+    let code: u32 = match kind {
+        .Pointer => 0,
+        .UnlockedBy => 1,
+        .PreferApplied => 2,
+        .PreferAppliedByFollower => 3,
+        .PreferOverridden => 4,
+        .PreferOverriddenByFollower => 5,
+        .ResolveApplied => 6,
+        .Suppressed => 7,
+    }
+    assert value < 0x1000_0000
+    Note { bits: (code << 28) | value }
+}
+
+impl Word for Note {
+    fn word(v: Note) -> u64 { v.bits.to_u64() }
+}
+
+/// The settlement of one window in one word, as the trace memo holds it: from the low bit, the settled record's id and the notes' in sixteen bits each, then what the junction past this one was worth, whether the tiebreak chose between joining and not, the deciding stage in three bits, and the id of what the evaluation fired and read.
+@derive(Copy, Eq)
+pub struct Trace { pub bits: u64 }
+
+pub fn Trace.new(settled: u32, notes: u32, prospect: u32, joint: bool, stage: DecidedStage, effects: u32) -> Trace {
+    assert settled <= 0xFFFF && notes <= 0xFFFF && prospect <= 1 && effects < 0x800_0000
+    let joints: u64 = if joint { 1 } else { 0 }
+    Trace {
+        bits: settled.to_u64() | (notes.to_u64() << 16) | (prospect.to_u64() << 32) | (joints << 33) | (stage.ordinal() << 34) | (effects.to_u64() << 37),
+    }
+}
+
+@inline
+pub fn Trace.settled(t: Trace) -> u32 { (t.bits & 0xFFFF).to_u32() }
+@inline
+pub fn Trace.notes(t: Trace) -> u32 { ((t.bits >> 16) & 0xFFFF).to_u32() }
+@inline
+pub fn Trace.prospect(t: Trace) -> u32 { ((t.bits >> 32) & 1).to_u32() }
+@inline
+pub fn Trace.joint_tiebreak(t: Trace) -> bool { ((t.bits >> 33) & 1) == 1 }
+@inline
+pub fn Trace.stage(t: Trace) -> DecidedStage { stage_at((t.bits >> 34) & 7) }
+@inline
+pub fn Trace.effects(t: Trace) -> u32 { (t.bits >> 37).to_u32() }
+
+/// How a window fails to settle. `Incomparable` and `Ambiguous` are conflicts between records; `UnacceptedExit` is an exit the left committed that this letter has no cell for; `NoCandidate` is a letter every record refuses; `Plain` is a defect of the spec.
+@derive(Copy, Eq, Ord, Hash)
+pub enum SettleErrorKind { Incomparable, Ambiguous, UnacceptedExit, NoCandidate, Plain }
+
+/// Where an unaccepted exit's message names the left cell. Settlement reads no adjustments of a left, so the caller, which has the whole record, fills it in ([`SettleError.naming`]).
+pub const LEFT_CELL: str = "\u{1}"
+
+/// The error of a window that does not settle, which callers record as a value.
+@derive(Eq)
+pub struct SettleError {
+    pub kind: SettleErrorKind,
+    pub message: str,
+}
+
+test "slots past a boundary hold the edge and a shift keeps them there" {
+    let a = Token { bits: 9 }
+    let s = Slots.new(a, SPACE, a, a)
+    assert s.at(1) == SPACE && s.at(2) == EDGE && s.at(3) == EDGE
+    assert s.shifted() == Slots.new(SPACE, EDGE, EDGE, UNKNOWN)
+    let t = Slots.new(a, a, a, UNKNOWN)
+    assert t.shifted() == Slots.new(a, a, UNKNOWN, UNKNOWN)
+    assert Slots.new(a, a, a, EDGE).shifted() == Slots.new(a, a, EDGE, UNKNOWN)
+    assert Slots.new(a, a, a, a).packed() == 9 | (9 << 7) | (9 << 14) | (9 << 21)
+}
+
+test "an adjustment and a settled head give back what they pack" {
+    let a = Adjustment.of(.Contract, .Exit, -3)
+    assert a.form() == .Contract && a.side() == .Exit && a.value() == -3
+    let s = Settled { head: settled_head(cell_bits(9, 4, 2, 3), 3, -2), adjustments: [] }
+    assert s.code() == 9 && s.stance() == 4 && s.entry() == 2 && s.exit() == 3 && s.junction() == 3 && s.extension() == -2
+    assert Left.of(s).junction() == 3 && Left.of(s).extension == -2 && Left.of(s).is_letter()
+}
+
+test "the last stance name and height a spec may have survive every packed form" {
+    let stance = MAX_STANCES.to_u32()
+    let height = MAX_HEIGHTS.to_u32()
+    let cell = Candidate.of(cell_bits(127, stance, height, height), MAX_RANKED - 1, MAX_RANKED, NO_EXIT_INDEX.to_u64())
+    assert cell.rune() == 127 && cell.stance() == stance && cell.entry() == height && cell.junction() == height
+    assert cell.position().to_u64() == MAX_RANKED - 1 && cell.order().to_u64() == MAX_RANKED && cell.exit_index() == NO_EXIT_INDEX
+    let s = Settled { head: settled_head(cell.bits, height, -7), adjustments: [] }
+    assert s.code() == 127 && s.stance() == stance && s.entry() == height && s.exit() == height && s.junction() == height && s.extension() == -7
+    let left = Left.of(s)
+    assert left.code() == 127 && left.stance() == stance && left.junction() == height && left.record_joins()
+    assert left.bits == cell.as_left().bits
+}
