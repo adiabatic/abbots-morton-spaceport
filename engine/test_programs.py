@@ -136,46 +136,76 @@ print(json.dumps([[str(m.BINARY.relative_to(m.REPO_ROOT)), str(m.LOCK_PATH.relat
         assert json.loads(ran.stdout) == places
 
 
-def test_a_program_is_built_from_the_packages_its_manifest_names():
-    """`PROGRAMS` holds each package's dependencies on the others, as the packages' own manifests give them, so a source of a package a program links counts for that program."""
+def dependencies(manifest: str) -> list[tuple[str, str | None]]:
+    """Each `Dep` of a package's manifest, by its name, with the source it states, or None where it states none: Blood then takes the workspace's package of that name."""
+    code = re.sub(r"//[^\n]*", "", manifest)
+    bodies = re.findall(r'\bDep\s*\{((?:[^{}"]|"[^"]*"|\{[^}]*\})*)\}', code)
+    assert len(bodies) == len(re.findall(r"\bDep\b", code))
+    found: list[tuple[str, str | None]] = []
+    for body in bodies:
+        name = re.search(r'\bname:\s*"([^"]*)"', body)
+        source = re.search(r"\bsource:\s*([^\s,{]*(?:\s*\{[^}]*\})?)", body)
+        assert name is not None, body
+        found.append((name[1], None if source is None else source[1]))
+    return found
 
-    def linked(package: str) -> set[str]:
-        text = (REPO_ROOT / "engine" / package / "package.blood").read_text(encoding="utf-8")
-        found = set(re.findall(r'path: "\.\./([^"]+)"', text))
-        return found.union({package}, *(linked(name) for name in found))
+
+def test_a_program_is_built_from_the_packages_its_manifest_names():
+    """`PROGRAMS` holds the packages each program is compiled from, as the workspace's manifest and the packages' own give them, so a source of any of them counts for that program. A dependency on a package of the workspace is found by its name, as Blood finds one that states no source."""
+    engine = REPO_ROOT / "engine"
+    members = re.search(r"members:\s*\[([^\]]*)\]", (engine / "workspace.blood").read_text(encoding="utf-8"))
+    assert members is not None
+    homes = re.findall(r'"([^"]*)"', members[1])
+    assert sorted(homes) == sorted(blood_build.PACKAGES)
+    manifests = {home: (engine / home / "package.blood").read_text(encoding="utf-8") for home in homes}
+    named = {}
+    for home, text in manifests.items():
+        name = re.search(r'^\s+name:\s*"([^"]*)"', text, re.MULTILINE)
+        assert name is not None, home
+        named[name[1]] = home
+
+    def linked(home: str) -> set[str]:
+        found = {home}
+        for name, source in dependencies(manifests[home]):
+            if name in named:
+                found |= linked(named[name])
+            else:
+                assert source == ".Blood", (home, name)
+        return found
 
     for name, program in blood_build.PROGRAMS.items():
-        package = f"{name.removeprefix('ams-')}-blood"
-        manifest = (REPO_ROOT / "engine" / package / "package.blood").read_text(encoding="utf-8")
-        assert f'entry: "{program.entry}"' in manifest
-        assert set(program.packages) == linked(package)
+        home = f"{name.removeprefix('ams-')}-blood"
+        assert f'entry: "{program.entry}"' in manifests[home]
+        assert set(program.packages) == linked(home)
         assert program.harfbuzz is ("sweep-blood" in program.packages)
     assert set(blood_build.PROGRAMS) == set(MODULES) == {module.PACKAGE for module in MODULES.values()}
 
 
-def test_the_sources_are_the_packages_files_without_their_tests(tmp_path):
-    package = tmp_path / "engine" / "kernel-blood"
-    for name in (
-        "main.blood",
-        "package.blood",
-        "main_tests.blood",
-        "below/part.blood",
-        ".blood/kept.blood",
-        "notes.txt",
-    ):
-        path = package / name
+@pytest.mark.parametrize(
+    ("program", "files", "counted"),
+    [
+        (
+            "ams-kernel",
+            ("main_tests.blood", ".blood/kept.blood", "notes.txt"),
+            ("below/part.blood", "harfbuzz/part.blood", "main.blood", "package.blood"),
+        ),
+        ("ams-sweep", ("harfbuzz/src/part.blood",), ("harfbuzz/part.blood", "main.blood", "package.blood")),
+    ],
+    ids=["the kernel", "the sweep"],
+)
+def test_the_sources_are_the_packages_files_without_their_tests(program, files, counted, tmp_path):
+    """The HarfBuzz source, which its pin names, is left out where the sweep package holds it, and nowhere else."""
+    home = tmp_path / "engine" / blood_build.PROGRAMS[program].packages[0]
+    for name in (*files, *counted):
+        path = home / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(name, encoding="utf-8")
-    read = [
-        path.relative_to(tmp_path).as_posix() for path in blood_build.source_paths(tmp_path, "ams-kernel")
+    read = blood_build.source_paths(tmp_path, program)
+    assert [path for path in read if home not in path.parents][:2] == [
+        tmp_path / "engine" / "workspace.blood",
+        tmp_path / "engine" / "package.lock",
     ]
-    assert read == [
-        "engine/workspace.blood",
-        "engine/package.lock",
-        "engine/kernel-blood/below/part.blood",
-        "engine/kernel-blood/main.blood",
-        "engine/kernel-blood/package.blood",
-    ]
+    assert [path.relative_to(home).as_posix() for path in read if home in path.parents] == list(counted)
 
 
 def keys(root: Path = REPO_ROOT) -> dict[str, Any]:
@@ -268,6 +298,8 @@ pub struct Pair {
 
 # The seconds a test waits before it edits a source that a build is reading. Linux stamps a file with the time of its last clock tick, so an edit within the same few milliseconds as the write before it leaves the times a build compares as they were.
 CLOCK_TICK = 0.02
+# A modification time before any build here, as a file put back with its own time has.
+LONG_AGO = 1_600_000_000
 
 
 def write_kernel_source(root: Path, text: str) -> None:
@@ -629,6 +661,72 @@ def test_a_compile_the_sources_moved_under_is_made_again(name, checkout):
     assert not crate_build.record_path(module.BINARY).exists()
 
 
+@pytest.mark.parametrize("always", [False, True], ids=["once", "during every compile"])
+def test_an_edit_made_and_undone_while_the_compiler_ran_is_built_again(always, checkout):
+    """The compiler may have read the edit, though the source has the content and the modification time it had before. The build sees that the file was written and compiles again, and fails when that goes on."""
+    source = checkout / "engine" / "kernel-blood" / "main.blood"
+    os.utime(source, (LONG_AGO, LONG_AGO))
+    before = source.stat()
+    during = checkout / "during"
+    during.write_text(
+        f"""#!/bin/sh
+[ -e "{checkout}/once" ] && exit
+{"" if always else f'touch "{checkout}/once"'}
+sleep {CLOCK_TICK}
+cp -p "{source}" "{checkout}/kept"
+echo edited > "{source}"
+cat "{checkout}/kept" > "{source}"
+touch -r "{checkout}/kept" "{source}"
+""",
+        encoding="utf-8",
+    )
+    during.chmod(0o755)
+    if always:
+        with pytest.raises(RuntimeError, match=f"changed during each of {crate_build.ATTEMPTS} builds"):
+            kernel_exec.cargo_build()
+        assert not crate_build.record_path(kernel_exec.BINARY).exists()
+    else:
+        kernel_exec.cargo_build()
+        assert len(compiles(checkout)) == 2
+    after = source.stat()
+    assert (after.st_ino, after.st_mtime_ns, after.st_size) == (
+        before.st_ino,
+        before.st_mtime_ns,
+        before.st_size,
+    )
+
+
+def test_a_program_that_something_else_replaced_is_compiled_again(checkout):
+    kernel_exec.cargo_build()
+    built = kernel_exec.BINARY.read_text(encoding="utf-8")
+    kernel_exec.BINARY.write_text("another program", encoding="utf-8")
+    kernel_exec.cargo_build()
+    assert len(compiles(checkout)) == 2
+    assert kernel_exec.BINARY.read_text(encoding="utf-8") == built
+
+
+def test_a_source_under_another_name_or_gone_is_compiled(checkout):
+    """The digest of a program's sources holds each one's path with its content, so it moves when one is renamed or missing."""
+    source = checkout / "engine" / "kernel-blood" / "main.blood"
+    digests = [blood_build.sources_digest(checkout, "ams-kernel")]
+    source.rename(source.with_name("other.blood"))
+    digests.append(blood_build.sources_digest(checkout, "ams-kernel"))
+    (checkout / blood_build.LOCK_FILE).unlink()
+    digests.append(blood_build.sources_digest(checkout, "ams-kernel"))
+    assert len(set(digests)) == len(digests)
+
+
+def test_other_compiler_arguments_compile_a_program_again(checkout, monkeypatch):
+    """The record beside the program holds them, and no key does, so a caller that builds nothing goes on running the program."""
+    kernel_exec.cargo_build()
+    monkeypatch.setattr(blood_build, "_arguments", lambda _name, output: ["build", "other", "-o", output])
+    assert not kernel_exec.runs_other_code()
+    kernel_exec.cargo_build()
+    assert [line.split()[0] for line in compiles(checkout)] == ["ams_kernel.main", "other"]
+    kernel_exec.cargo_build()
+    assert len(compiles(checkout)) == 2
+
+
 def test_the_sweep_build_watches_the_lock_that_pins_harfbuzz(checkout):
     assert checkout / "uv.lock" in sweep_binary._watched_paths()
 
@@ -689,26 +787,26 @@ def test_an_incomplete_harfbuzz_tree_is_copied_again(tmp_path):
     (tmp_path / "uv.lock").write_text(
         f'[[package]]\nname = "uharfbuzz"\nversion = "1.0"\nsdist = {{ url = "{pin.url}", hash = "sha256:{pin.sha256}" }}\n'
     )
-    crate = source.source_dir(tmp_path, pin)
-    (crate / "below").mkdir(parents=True)
+    kept = source.source_dir(tmp_path, pin)
+    (kept / "below").mkdir(parents=True)
     for name in (source.AMALGAMATION, "hb.hh", "below/part.hh"):
-        (crate / name).write_text(name, encoding="utf-8")
-    (crate.parent / source.STAMP_NAME).write_text(pin.sha256 + "\n")
+        (kept / name).write_text(name, encoding="utf-8")
+    (kept.parent / source.STAMP_NAME).write_text(pin.sha256 + "\n")
     (tmp_path / "engine" / "sweep-blood").mkdir(parents=True)
 
     def names(tree: Path) -> list[str]:
         return sorted(path.relative_to(tree).as_posix() for path in tree.rglob("*") if path.is_file())
 
     tree = blood_harfbuzz.ensure_package_source(tmp_path)
-    assert names(tree) == names(crate)
+    assert names(tree) == names(kept)
     held = tree.stat().st_ino
     assert blood_harfbuzz.ensure_package_source(tmp_path).stat().st_ino == held
     (tree / "hb.hh").unlink()
-    assert names(blood_harfbuzz.ensure_package_source(tmp_path)) == names(crate)
+    assert names(blood_harfbuzz.ensure_package_source(tmp_path)) == names(kept)
     (tree / "below" / "part.hh").unlink()
     (tree.parent / source.STAMP_NAME).write_text(pin.sha256 + "\n")
-    assert names(blood_harfbuzz.ensure_package_source(tmp_path)) == names(crate)
-    assert [path.name for path in (tmp_path / source.STORE).iterdir()] == [crate.parent.name]
+    assert names(blood_harfbuzz.ensure_package_source(tmp_path)) == names(kept)
+    assert [path.name for path in (tmp_path / source.STORE).iterdir()] == [kept.parent.name]
 
 
 @pytest.mark.parametrize("name", MODULES)

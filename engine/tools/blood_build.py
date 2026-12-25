@@ -93,11 +93,11 @@ def relink_lock(name: str, crate_lock: Path) -> Path:
 
 
 def _package_sources(home: Path) -> list[Path]:
-    """Every Blood source and manifest under the package directory `home` that a build of a program compiles, sorted. The directories left out are the compiler's stores and the HarfBuzz tree, which the pin names."""
-    skipped = blood_harfbuzz.PACKAGE_HOME.name
+    """Every Blood source and manifest under the package directory `home` that a build of a program compiles, sorted. The directories left out are the compiler's stores and the HarfBuzz source, which the pin names (`_harfbuzz_line`). The compiler reads a Blood source that stands beside the HarfBuzz one, so it counts."""
+    vendored = home.parents[1] / blood_harfbuzz.PACKAGE_HOME / "src"
     found: list[Path] = []
     for directory, below, files in os.walk(home):
-        below[:] = [name for name in below if name != skipped and not name.startswith(".")]
+        below[:] = [name for name in below if not name.startswith(".") and Path(directory) / name != vendored]
         found += [
             Path(directory) / name
             for name in files
@@ -231,13 +231,19 @@ def _extra_lines(root: Path, name: str) -> tuple[str, ...]:
     return (_harfbuzz_line(root),) if PROGRAMS[name].harfbuzz else ()
 
 
+def _arguments(name: str, output: str) -> list[str]:
+    """What the compiler is given to build the program `name` at `output`."""
+    return ["build", PROGRAMS[name].entry, "-o", output]
+
+
 def sources_digest(root: Path, name: str) -> str:
-    """The digest of what the program `name` is built from: `source_paths`, and the HarfBuzz pin where it compiles HarfBuzz."""
-    return crate_build.digest(root, source_paths(root, name), extra=_extra_lines(root, name))
+    """The digest of what the program `name` is built from: `source_paths`, the HarfBuzz pin where it compiles HarfBuzz, and the compiler's arguments."""
+    arguments = f"arguments\t{' '.join(_arguments(name, name))}"
+    return crate_build.digest(root, source_paths(root, name), extra=(*_extra_lines(root, name), arguments))
 
 
 def code_digest(root: Path, name: str) -> str:
-    """`sources_digest` without the sources' whole-line comments, which `key_lines` leaves out: what `crate_build.same_code` compares."""
+    """`sources_digest` without what `key_lines` leaves out, the sources' whole-line comments and the compiler's arguments: what `crate_build.same_code` compares."""
     lines = _code_lines(root, source_paths(root, name))
     return crate_build.digest(root, (), extra=(*lines, *_extra_lines(root, name)))
 
@@ -437,7 +443,7 @@ def build(
         for left in binary.parent.glob(f".{binary.name}.*new"):
             left.unlink(missing_ok=True)
         staged = binary.with_name(f".{binary.name}.{os.getpid()}.new")
-        arguments = [command, "build", program.entry, "-o", str(staged)]
+        arguments = [command, *_arguments(package, str(staged))]
         with store_lock(REPO_ROOT):
             _ensure_packages(command, REPO_ROOT)
             if program.harfbuzz:
