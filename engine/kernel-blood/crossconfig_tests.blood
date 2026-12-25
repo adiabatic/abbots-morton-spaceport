@@ -758,3 +758,120 @@ test "an imported window the rules answer otherwise is named with the configurat
     }
     assert message == "1 first-match-wins replay mismatches on imported windows: ('qsPea', 'qsMay.x', 'a', '#NA', '#NA', '#NA'): live in ss03, which settles it to qsPea.y, rules say qsPea.x"
 }
+
+/// The rows of `default` and of `ss03` over the lefts `qsMay.x` and `qsTea.y` before `a` and then `b` or `c`. `ss03` has both lefts before both letters, and `default` has only `lending` before `c`.
+priv fn lefts_before_two(lending: str) -> Vec<Vec<Vec<str>>> {
+    let out: Vec<Vec<Vec<str>>> = [boundary_block("qsPea", "a", "qsPea.n"), boundary_block("qsPea", "a", "qsPea.n")]
+    for left in ["qsMay.x", "qsTea.y"] {
+        for config in 0u64..2 {
+            out[config].push(window("qsPea $left a b -> qsPea.x"))
+            if config == 1 || left == lending { out[config].push(window("qsPea $left a c -> qsPea.y")) }
+        }
+    }
+    out
+}
+
+test "a block an imported window merges has its rule from another left's own row" {
+    provide { std.tasks.PoolTasks } {
+        let index = may_index()
+        let s = Spellings.new(index, under(index, ["default", "ss03"]))
+        let rows = lefts_before_two("qsTea.y")
+        let foldings: Vec<Folding> = [hand_folding(index, "default", rows[0])?, hand_folding(index, "ss03", rows[1])?]
+        exchange(index, s, mut foldings, 1)?
+        assert foldings[0].taken() == ["qsPea qsMay.x a c -> qsPea.y from 1"]
+        let table = foldings[0].table()
+        let answer = answering(table, ["qsPea", "qsMay.x", "a", "c", "", ""])
+        assert answer.starts_with("qsMay.x qsTea.y,") && answer.ends_with("-> qsPea.y")
+        for rule in table.rules {
+            if shown_rule(table, rule) != answer { continue }
+            for note in rule.provenance { assert !note.starts_with("window live in") }
+        }
+        // The left that lends its row is replayed, and that row is one the rule matches first.
+        let g: view Grain = foldings[0].grain
+        let .Some(lender) = table.labels.find("qsTea.y") else { assert false }
+        let replayed = false
+        for fold in foldings[0].folds { replayed = replayed || fold.replay_lefts.contains(lender) }
+        assert replayed
+        let reached = false
+        for row in 0u32..g.len().to_u32() {
+            if g.key(row).left != lender { continue }
+            if plain_match(table, g.key(row)) is .Some(at) { reached = reached || shown_rule(table, table.rules[at]) == answer }
+        }
+        assert reached
+    }
+}
+
+/// The rows of two configurations of which one lookup made of their tables would answer some wrongly.
+priv fn parted_rows() -> Vec<Vec<Vec<Vec<str>>>> {
+    let near: Vec<Vec<Vec<str>>> = [[], []]
+    let keyed: Vec<Vec<Vec<str>>> = [boundary_block("qsPea", "z", "qsPea.z"), boundary_block("qsPea", "z", "qsPea.z")]
+    for left in BOUNDARY_LEFTS {
+        add_rows(mut near[0], pea_rows(left, "qsPea.m"))
+        add_rows(mut near[1], pea_rows(left, "qsPea.k"))
+        keyed[0].push(window("qsPea $left b qsMay x -> qsPea.n"))
+        keyed[0].push(window("qsPea $left b qsMay y -> qsPea.m"))
+        add_rows(mut keyed[0], at_the_edge("qsPea", left, ["b", "qsMay"], "qsPea.m"))
+        keyed[0].push(window("qsPea $left b c -> qsPea.m"))
+        for pair in [("b", "qsMay"), ("b", "c"), ("qsMay", "qsMay"), ("qsMay", "c")] { keyed[1].push(window("qsPea $left ${pair.0} ${pair.1} -> qsPea.m")) }
+    }
+    add_rows(mut near[0], pea_rows("qsTea.y", "qsPea.m"))
+    add_rows(mut near[1], pea_rows("qsTea.y", ""))
+    let split: Vec<Vec<Vec<str>>> = [boundary_block("qsPea", "a", "qsPea.n"), boundary_block("qsPea", "a", "qsPea.n")]
+    for left in ["qsMay.x", "qsTea.y"] { split[0].push(window("qsPea $left a b -> qsPea.x")) }
+    split[1].push(window("qsPea qsMay.x a b -> qsPea.x"))
+    split[1].push(window("qsPea qsMay.x a c -> qsPea.y"))
+    [near, split, lefts_before_two("qsTea.y"), keyed]
+}
+
+test "one lookup made of two tables answers every row once they exchange, and not before" {
+    provide { std.tasks.PoolTasks } {
+        let index = may_index()
+        let s = Spellings.new(index, under(index, ["default", "ss03"]))
+        for rows in parted_rows() {
+            let foldings: Vec<Folding> = [hand_folding(index, "default", rows[0])?, hand_folding(index, "ss03", rows[1])?]
+            assert !shipped_misses(s, foldings).is_empty()
+            exchange(index, s, mut foldings, 1)?
+            assert shipped_misses(s, foldings) == []
+        }
+    }
+}
+
+test "a row two configurations send in one round is held as live in both" {
+    let f = four_sets([window("qsIt L c -> Y")], [])?
+    let held = Imports.new()
+    held.absorb(f.index, f.s, f.labels, f.from, RECEIVER, [[], [], [0], [0]])?
+    assert held.rows.len() == 1
+    assert held.rows[0].source == 2 && held.rows[0].live == 0b1100
+}
+
+test "an imported row's joint flag reaches no rule of a block with a row of its own" {
+    provide { std.tasks.PoolTasks } {
+        let index = may_index()
+        let s = Spellings.new(index, under(index, ["default", "ss03"]))
+        for item in [("a c", true), ("a b", false)] {
+            // Only the row before these two letters has the flag.
+            let foldings: Vec<Folding> = []
+            for config in 0u64..2 {
+                let rows = boundary_block("qsPea", "c", "qsPea.y")
+                rows.push(window("qsPea qsMay.x a b -> qsPea.x"))
+                if config == 1 { rows.push(window("qsPea qsMay.x a c -> qsPea.y")) }
+                let product = hand_product(s.tokens[config], rows, [])
+                for base in product.bases.clone() {
+                    for at in base.from..base.to {
+                        let texts = product.labels.spelled([base.left, base.right1, product.rows[at.to_u64()].right2])
+                        if texts[0] == "qsMay.x" && "${texts[1]} ${texts[2]}" == item.0 { product.rows[at.to_u64()].flags |= 2 }
+                    }
+                }
+                foldings.push(Folding.of(index, Enumeration { product: move product, options: Options.new(index)?, unsettled: [] })?)
+            }
+            exchange(index, s, mut foldings, 1)?
+            assert foldings[0].taken() == ["qsPea qsMay.x a c -> qsPea.y from 1"]
+            assert foldings[0].imports.rows[0].joint == item.1
+            let table = foldings[0].table()
+            let shown: Vec<str> = []
+            for rule in table.rules { shown.push("${shown_rule(table, rule)} ${rule.joint}") }
+            let own = !item.1
+            assert shown == ["qsMay.x, a, b, -, - -> qsPea.x $own", "qsMay.x, a, c, -, - -> qsPea.y $own", "-, c, -, -, - -> qsPea.y false"]
+        }
+    }
+}

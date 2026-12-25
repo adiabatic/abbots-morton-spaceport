@@ -1,0 +1,151 @@
+// Tests of which of the ways through a letter's follower opens a deep slot, which are not even asked, and which lefts stand for the others.
+namespace ams_kernel
+
+/// The letters of a window by their names.
+priv fn letters_named(index: Index, names: [str]) -> Vec<Token> {
+    let out: Vec<Token> = []
+    for name in names { out.push(letter_named(index, name)) }
+    out
+}
+
+/// Whether the third slot of ·Pea before ·Tea and ·May is live in each of the four modes: with the follower settled and its prefers read, with one of the two alone, and with neither.
+priv fn third_by_mode(index: Index) -> Vec<bool> fails { SettleError } {
+    let tokens = (Options.new(index)?).order.clone()
+    let window = letters_named(index, ["qsPea", "qsTea", "qsMay"])
+    let out: Vec<bool> = []
+    for (simulated, follower_slots) in [(true, true), (true, false), (false, true), (false, false)] {
+        let modes = PLAIN_MODES
+        modes.simulated = simulated
+        modes.follower_slots = follower_slots
+        let e = Engine.new(index, [], modes)
+        let live = Liveness.new(index, modes)
+        out.push(live.third(mut e, Cx { index }, tokens, window[0], window[1], window[2])?)
+    }
+    out
+}
+
+/// No record of ·Pea reads past the letter after it. In the first spec the third letter takes ·Tea's join onward away, and in the second, whose ·Tea never exits, a prefer of ·Tea's reads it.
+test "a slot no condition reaches opens by the follower's join or by its prefer, each only where the engine reads it" {
+    assert third_by_mode(index_of_dump(prospect_dump()))? == [true, true, false, false]
+    assert third_by_mode(index_of_dump(follower_prefer_dump()))? == [true, false, true, false]
+}
+
+/// A prefer that is asked fires, and what fired is part of the table, so the order of the two questions and the end of the search are too.
+test "a slot the follower's join opens leaves the follower's prefers unasked" {
+    let index = index_of_dump(prospect_dump())
+    let tokens = Options.new(index)?.order.clone()
+    let window = letters_named(index, ["qsPea", "qsTea", "qsMay"])
+    let form = index.form(window[1].code())
+    assert form.prefer != form.extend
+    let e = Engine.new(index, [], PLAIN_MODES)
+    let live = Liveness.new(index, PLAIN_MODES)
+    assert live.third(mut e, Cx { index }, tokens, window[0], window[1], window[2])?
+    assert live.prospects.len() > 0 && live.prefers.len() == 0
+}
+
+/// Nothing in the third slot moves ·Pea's cell before a fourth letter stands behind it, so the third slot is live only for the live fourth one behind ·It.
+test "a third slot opens for a live fourth one alone, and then its own letter is not settled again" {
+    let index = index_of_dump(fallback_dump(false))
+    let cx = Cx { index }
+    let tokens = Options.new(index)?.order.clone()
+    let window = letters_named(index, ["qsPea", "qsTea", "qsMay"])
+    let e = Engine.new(index, [], PLAIN_MODES)
+    let live = Liveness.new(index, PLAIN_MODES)
+    assert live.third(mut e, cx, tokens, window[0], window[1], window[2])?
+    assert live.replays.get(window_key(window[0], window[1], window[2], UNKNOWN)).is_none()
+    for name in ["qsPea", "qsTea", "qsMay", "qsIt"] { assert live.fourth(mut e, cx, tokens, window[0], window[1], window[2], letter_named(index, name))? == (name == "qsIt") }
+}
+
+/// The lefts kept for a letter: the boundaries' kinds, then the letters with their stances.
+priv fn kept_lefts(index: Index, name: str) -> Vec<str> fails { SettleError } {
+    let e = Engine.new(index, [], PLAIN_MODES)
+    let live = Liveness.new(index, PLAIN_MODES)
+    let family = letter_named(index, name)
+    live.find_lefts(mut e, Cx { index }, family)?
+    let out: Vec<str> = []
+    for left in live.lefts_of(family) {
+        let kind = (Token { bits: left.code() }).kind()
+        out.push(if left.is_letter() { "${index.rune_text(left.code())}.${index.stance_text(left.stance())}" } else { kind.text() })
+    }
+    out
+}
+
+/// The spec has ·Tea before ·Pea, and by name ·Pea is first.
+test "of letters that no condition tells apart, the first in the spec's order stands for both" {
+    let twins = [inclined("qsTea", [shape("half", ["baseline"], [], [])], []), inclined("qsPea", [shape("half", ["baseline"], [], [])], [])]
+    assert kept_lefts(index_of_dump(dump_json(twins, true, [])), "qsPea")? == ["edge", "space", "zwnj", "namer-dot", "qsTea.half"]
+}
+
+/// ·Tea's resolve has a condition on the letter before, by a group that only ·Tea has. It is read in the window of the letter it is against.
+test "a left that another letter's resolve names is kept apart from the rest" {
+    for against in ["qsPea", "qsMay"] {
+        let near = condition_json([("klass", name_list(["near"]))])
+        let resolve = record_json([("kind", "\"resolve\""), ("against", list_of([json_str(against), "null"])), ("pick", mapping([("exit", "\"none\"")])), when_left(near)])
+        let policy = policy_json([("resolve", list_of([resolve])), ("groups", mapping([("near", name_list(["qsMay"]))]))])
+        let index = index_of_dump(dump_json([
+            inclined("qsPea", [shape("half", [], [], [])], []), inclined("qsMay", [shape("half", [], [], [])], []), rune_json("qsTea", [shape("half", [], [], [])], [("policy", policy)]),
+        ], true, []))
+        let kept = kept_lefts(index, "qsPea")?
+        assert std.text.join(kept[4..].to_vec(), " ") == (if against == "qsPea" { "qsPea.half qsMay.half" } else { "qsPea.half" })
+    }
+}
+
+/// ·Tea's prefer asks for ·May and two of ·It. With the end of the text after the first ·It it does not hold, and with something unknown there it can.
+test "a follower's prefer that reads past the third letter varies where the slot after it is unknown" {
+    let index = index_of_dump(follower_prefer_dump().replace(letters_after(["qsMay", "qsIt"]), letters_after(["qsMay", "qsIt", "qsIt"])))
+    let cx = Cx { index }
+    let tokens = Options.new(index)?.order.clone()
+    let window = letters_named(index, ["qsPea", "qsTea", "qsMay", "qsIt"])
+    let form = index.form(window[1].code())
+    let e = Engine.new(index, [], PLAIN_MODES)
+    let varying: u64 = 0
+    for shape in shapes_of(index, window[0].code()) {
+        let said = Vec.with_capacity(2)
+        for fourth in [EDGE, UNKNOWN] {
+            let answers: Vec<u32> = []
+            for token in tokens { answers.push(e.follower_favor(cx, index.forms.records[form.prefer.to_u64()], shape, Slots.new(window[1], window[2], token, fourth))?) }
+            answers.sort()
+            answers.dedup()
+            said.push(answers.len() > 1)
+        }
+        assert !said[0]
+        assert prefers_vary(mut e, cx, tokens, form, shape, window[1], window[2], UNKNOWN)? == said[1]
+        if said[1] {
+            varying += 1
+            // Behind a third letter that is known the prefer varies only where that letter is ·It.
+            for name in ["qsMay", "qsIt"] { assert prefers_vary(mut e, cx, tokens, form, shape, window[1], window[2], letter_named(index, name))? == (name == "qsIt") }
+        }
+    }
+    assert varying > 0
+}
+
+/// Whether the third slot of ·Pea before ·Tea and ·May is live where ·Tea's exit depends on it, and what comes of each window with nothing after ·May, for each left kept for ·Pea.
+priv fn third_behind_tea(stances: [(str, str)], prefers: [str]) -> (bool, Vec<u32>) fails { SettleError } {
+    let gives_up = exit_over("none", "baseline")
+    gives_up.push(when_right(letters_after(["qsMay", "qsIt"])))
+    let index = index_of_dump(dump_json([
+        inclined("qsPea", stances, prefers), inclined("qsTea", [shape("hook", ["baseline"], ["baseline"], [])], [prefer_json("qsTea", 0, gives_up)]),
+        inclined("qsMay", [shape("base", ["baseline"], [], [])], []), inclined("qsIt", [shape("base", ["baseline"], ["x-height"], [])], []),
+    ], true, []))
+    let cx = Cx { index }
+    let tokens = Options.new(index)?.order.clone()
+    let window = letters_named(index, ["qsPea", "qsTea", "qsMay"])
+    let e = Engine.new(index, [], PLAIN_MODES)
+    let live = Liveness.new(index, PLAIN_MODES)
+    let found = live.third(mut e, cx, tokens, window[0], window[1], window[2])?
+    // The slot is asked about by settling ·Pea behind each left, since ·Tea's join onward varies.
+    assert live.replays.get(window_key(window[0], window[1], window[2], UNKNOWN)) == .Some(if found { LIVE } else { DEAD })
+    let ends: Vec<u32> = []
+    for left in live.lefts_of(window[0]).to_vec() { ends.push(std.num.min(outcome_in(mut e, cx, left, window[0], Slots.new(window[1], window[2], EDGE, EDGE)), 2)) }
+    (found, ends)
+}
+
+test "a left no text has there opens no slot, and a conflict opens one" {
+    // ·Pea enters at the baseline alone, so it does not settle after an ·It that ends at the x-height. Its one exit joins ·Tea whatever the third letter is.
+    let unreached = third_behind_tea([shape("stroke", ["baseline"], ["baseline"], [])], [])?
+    assert !unreached.0 && unreached.1.contains(UNREACHABLE) && !unreached.1.contains(RAISED)
+    // Two prefers of ·Pea's want a stance each, in every window.
+    let torn = [prefer_json("qsPea", 0, [("stance", "\"stroke\"")]), prefer_json("qsPea", 1, [("stance", "\"flourish\"")])]
+    let conflicting = third_behind_tea([shape("stroke", [], ["baseline"], []), shape("flourish", [], ["baseline"], [])], torn)?
+    assert conflicting.0 && conflicting.1[0] == RAISED
+}

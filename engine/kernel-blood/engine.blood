@@ -1472,11 +1472,11 @@ priv fn ranked_order(a: Ranked, b: Ranked) -> std.Ordering {
 }
 
 test "the memo keys of windows that differ in one part differ, at the last code, height, stance name and pixel of each" {
-    let last = Settled { head: settled_head(cell_bits(127, MAX_STANCES.to_u32(), 1, MAX_HEIGHTS.to_u32()), MAX_HEIGHTS.to_u32(), 127), adjustments: [] }
-    let first = Settled { head: settled_head(cell_bits(127, MAX_STANCES.to_u32(), 1, MAX_HEIGHTS.to_u32()), MAX_HEIGHTS.to_u32(), -128), adjustments: [] }
+    let lefts: Vec<Left> = [Left.boundary(.Edge)]
+    for pixels in [-128i64, -127, -1, 0, 1, 127] { lefts.push(Left.of(Settled { head: settled_head(cell_bits(127, MAX_STANCES.to_u32(), 1, MAX_HEIGHTS.to_u32()), MAX_HEIGHTS.to_u32(), pixels), adjustments: [] })) }
     let whole = Token { bits: 127 }
     let keys: Vec<u64> = [0]
-    for left in [Left.of(last), Left.of(first), Left.boundary(.Edge)] {
+    for left in lefts {
         for token in [whole, UNKNOWN] {
             for slots in [Slots.new(whole, whole, whole, whole), Slots.new(EDGE, EDGE, EDGE, EDGE)] { keys.push(trace_key(left, token, slots)) }
         }
@@ -1488,3 +1488,67 @@ test "the memo keys of windows that differ in one part differ, at the last code,
 
 /// The left of the last letter in a stance, joining at a height, with the most pixels a memo key holds.
 priv fn left_at(stance: u32, height: u32) -> Left { Left.of(Settled { head: settled_head(cell_bits(127, stance, 1, height), height, 127), adjustments: [] }) }
+
+/// An engine over a spec without letters that keeps a journal of what each evaluation fires. It is made here from a dump of its own, since a build leaves out the files that hold the tests' specs.
+priv fn journaling_engine() -> Engine fails { IngestError } {
+    let spec = parse_spec("{\"format\":\"ams-spec/1\",\"runes\":{},\"registry\":{\"heights\":{},\"boundary_tokens\":{},\"features\":{},\"interactions\":[],\"predicate_classes\":{},\"families\":{}}}")?
+    let modes = PLAIN_MODES
+    modes.journal = true
+    Engine.new(Index.new(move spec), [], modes)
+}
+
+test "a record outside every evaluation is only remembered, and each evaluation has its own once in the order first fired" {
+    let e = journaling_engine()?
+    e.fire(1)
+    assert e.log.is_empty() && e.all_fired() == [1u32]
+    e.begin()
+    e.fire(1)
+    e.begin()
+    e.fire(2)
+    e.fire(1)
+    let inner = e.end()
+    assert e.delta_of(inner).to_vec() == [2u32, 1]
+    e.fire(3)
+    let outer = e.end()
+    assert e.delta_of(outer).to_vec() == [1u32, 2, 3]
+    assert e.log.is_empty() && e.captures.is_empty()
+}
+
+test "an evaluation holds what the ones inside it fired, in the order first fired" {
+    let e = journaling_engine()?
+    e.begin()
+    e.fire(3)
+    let ended: Vec<u32> = []
+    for _ in 0..2 {
+        e.begin()
+        e.fire(1)
+        e.fire(2)
+        ended.push(e.end())
+    }
+    // Two evaluations that fire the same records share one list of them.
+    assert ended[0] == ended[1] && e.delta_of(ended[0]).to_vec() == [1u32, 2]
+    e.begin()
+    e.fire(2)
+    e.fire(3)
+    let last = e.end()
+    assert e.delta_of(last).to_vec() == [2u32, 3]
+    e.fire(1)
+    let outer = e.end()
+    assert e.delta_of(outer).to_vec() == [3u32, 1, 2]
+    assert e.log.is_empty()
+}
+
+test "an evaluation that starts with one inside it holds what every later one fired too" {
+    let e = journaling_engine()?
+    e.begin()
+    e.begin()
+    e.fire(3)
+    e.fire(1)
+    let first = e.end()
+    e.fire(1)
+    e.fire(2)
+    let outer = e.end()
+    assert e.delta_of(first).to_vec() == [3u32, 1]
+    assert e.delta_of(outer).to_vec() == [3u32, 1, 2]
+    assert e.log.is_empty() && e.captures.is_empty()
+}

@@ -197,3 +197,13 @@ test "a table build's command line names its stamp and only tables it builds" {
     }
     assert plan_tables(["spec.json", "out", "--configs=ss05+ss03", "--inputs=x"]).is_none()
 }
+
+test "a configuration that fails leaves no table for every set" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("ams-stopped")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        block_table(dir.path(), "default")?
+        assert build_refusal(index_of_dump(busy_dump()), ["default"], true, plain_plan(dir.path()), 1).starts_with("default: ")
+        assert !std.sys.Fs.exists("${dir.path()}/settlement-every-set.tsv")?
+    }
+}

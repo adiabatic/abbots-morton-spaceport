@@ -196,3 +196,18 @@ test "the letters that complete a text stand under a combination of the sets wit
     }
     assert longer > 0
 }
+
+/// Of two rules for ·Tea under `ss05` the first is given a text of ·Pea alone, and the one after it a text whose two ·Tea stand under different sets.
+test "a rule of the every-set table whose certificate is another's is named without its sets" {
+    let every = busy_every_set()
+    let folded = certified_texts(every, sets_of(every))?
+    let configs: Vec<Configuration> = [Configuration { token: EVERY_SET, features: sets_of(every) }]
+    let certificates = folded.certificates.clone()
+    let place: u64 = 0
+    while !certificates[place][0].starts_with("qsTea@ss05") { place += 1 }
+    certificates[place] = ["qsPea"]
+    certificates[place + 1] = ["qsTea@ss03_ss05", "qsTea@ss05"]
+    let report = check_witnesses(every, configs, Spellings.new(every, configs), 0, PLAIN_MODES, folded.table, certificates)
+    assert report.failures.len() > 0 && report.witnessed + report.failures.len() == report.rules
+    for line in report.failures { assert line.starts_with("every-set rule ") && !line.contains("@") }
+}

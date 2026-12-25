@@ -258,3 +258,18 @@ test "a rule keeps the smallest of its rows in order, up to the cap" {
         assert kept == all
     }
 }
+
+test "a slot is open after a letter and never after a boundary" {
+    let labels = LabelPool.new()
+    let cases: Vec<([str; 6], u64)> = [
+        (["qsSee", "L", "#NA", "#NA", "#NA", "#NA"], 0), (["qsSee", "L", "qsAt", "#NA", "#NA", "#NA"], 1), (["qsSee", "L", "qsAt", "qsMay", "#NA", "#NA"], 2), (["qsSee", "L", "qsAt", "qsMay", "qsIt", "#NA"], 3),
+        (["qsSee", "L", "#EDGE", "#NA", "#NA", "#NA"], 4), (["qsSee", "L", "qsAt", "space", "#NA", "#NA"], 4), (["qsSee", "L", "qsAt", "qsMay", "uni200C", "#NA"], 4), (["qsSee", "L", "a", "b", "c", "d"], 4),
+    ]
+    for case in cases { for text in case.0 { labels.intern(text) } }
+    let order = LabelOrder.of(mut labels)
+    for case in cases {
+        let ids: Vec<u16> = []
+        for text in case.0 { ids.push(labels.intern(text)) }
+        assert open_look(order, Key { input: ids[0], left: ids[1], right1: ids[2], right2: ids[3], right3: ids[4], right4: ids[5] }) == case.1
+    }
+}

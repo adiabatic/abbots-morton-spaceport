@@ -565,3 +565,22 @@ test "canned answers stand in for the engine, and a refusal comes before a misma
         assert answer_with(spec, ["default", "ss03"], [JOINED], .Some(late)) == refusal_line(located("joined", "ss03", "space", ["qsPea", "qsMay", "edge", "edge"]), "expected", "E-AMBIGUOUS", "canned")
     }
 }
+
+/// Two prefers of `wide` that demand different outcomes before ·It under ss03 are refused there, after every check of `joined` and `wide`'s without sets come out clean. So is a canned refusal of `wide`'s own projection under ss03 alone, at the third window after a space.
+test "a refusal names a later mapping and configuration" {
+    provide { std.tasks.PoolTasks } {
+        let gated = before("qsIt", [("feature", "\"ss03\"")])
+        let wide = ("stance", "\"wide\"")
+        let torn = policy_json([("prefer", list_of([favors("none", "baseline", gated, [wide.clone()]), favors("baseline", "none", gated, [wide])]))])
+        let spec = outgoing_spec([plain_hook()], plain_policy(), [low_stance("joined"), low_stance("wide")], torn)
+        let configs = ["default", "ss03"]
+        let engines = answer(spec, configs, [JOINED, WIDE])
+        assert engines.starts_with("{\"refusal\":${located("wide", "ss03", "edge", ["qsIt", "qsPea", "edge", "edge"])},\"projection\":\"actual\",\"bucket\":\"E-AMBIGUOUS\"")
+        let clean = results_json(324, [])
+        let both = list_of([clean.clone(), clean.clone()])
+        let refusal = mapping([("raise", "\"E-INCOMPARABLE\""), ("message", "\"canned\"")])
+        let late = list_of([both.clone(), list_of([clean, results_json(324, [(9, refusal)])])])
+        let answers = mapping([("format", json_str(OUTGOING_ANSWERS_FORMAT)), ("answers", list_of([list_of([both.clone(), both]), late]))])
+        assert answer_with(spec, configs, [JOINED, WIDE], .Some(answers)) == refusal_line(located("wide", "ss03", "space", ["qsPea", "qsMay", "edge", "edge"]), "expected", "E-INCOMPARABLE", "canned")
+    }
+}

@@ -1,0 +1,177 @@
+// Tests of how a table's rows become its rules: a class as a rule's slot, rows left out after one kind of boundary, a record only a rule cites, the order rules that overlap have, and the certificate of a rule that only a window of another configuration reaches.
+namespace ams_kernel
+
+/// ·Pea's first stance goes only toward a letter the spec does not have, so its second stands, and the rule that says so cites the first one's exit.
+test "an exit that keeps its stance out never fires, and is cited once by way of the rule that names it" {
+    let scoped = row_json("baseline", [("scope", list_of([condition_json([("family", name_list(["qsOoze"]))])])), ("provenance", name_list(["qsPea.yaml", "exits.baseline"]))])
+    let pea = rune_json("qsPea", [stance_json("scoped", [("exits", mapping([scoped]))], []), stance_json("free", [("exits", exits_at(["baseline"]))], [])], [])
+    let tea = rune_json("qsTea", [stance_json("plain", [("entries", exits_at(["baseline"]))], [])], [])
+    let index = index_of_dump(dump_json([pea, tea], true, []))
+    let folded = folded_of(index)?
+    let record = "qsPea.yaml:exits.baseline"
+    for pointer in folded.grain.product.fired { assert index.pointer_text(pointer) != record }
+    let named = false
+    for rule in folded.table.rules { named = named || rule.provenance.contains(record) }
+    assert named
+    let count: u64 = 0
+    for text in folded.cited { if text == record { count += 1 } }
+    assert count == 1
+}
+
+test "a class at the third slot is a rule's slot with all of its letters" {
+    let index = mini_index()
+    let first: Vec<str> = ["D", "E"]
+    let second: Vec<str> = ["F", "G"]
+    let rows: Vec<Vec<str>> = [window("qsIt #EDGE qsMay C ${class_label(first)} -> qsIt.x"), window("qsIt #EDGE qsMay C ${class_label(second)} -> qsIt.y")]
+    add_rows(mut rows, at_the_edge("qsIt", "#EDGE", ["qsMay"], "qsIt.z"))
+    add_rows(mut rows, at_the_edge("qsIt", "#EDGE", [], "qsIt.b"))
+    let g = Grain.of(hand_product("default", rows, [(class_label(first), first), (class_label(second), second)]))
+    let table = rules_of(index, g)?.table
+    let deep: Vec<str> = []
+    for rule in table.rules { if rule.slots[3].constrained { deep.push("${class_text(table, rule.slots[3])} > ${table.labels.rule_text(rule.outcome)}") } }
+    assert deep == ["D E > qsIt.x", "F G > qsIt.y"]
+}
+
+/// A product without the rows of one base.
+priv fn without_base(p: Product, lost: u64) -> Product {
+    let out = p.clone()
+    out.bases = []
+    out.rows = []
+    for at in 0..p.bases.len() {
+        if at == lost { continue }
+        let base = p.bases[at]
+        let from = out.rows.len().to_u32()
+        for row in base.from..base.to { out.rows.push(p.rows[row.to_u64()]) }
+        base.from = from
+        base.to = out.rows.len().to_u32()
+        out.bases.push(base)
+    }
+    out
+}
+
+test "rows left out after one kind of boundary are the listing's fault where no record tells the kinds apart" {
+    let cause = "no record tells one kind of boundary on the letter's left from another, so the fault is in the crate's listing of the rows, not in the rune files"
+    let told: Vec<str> = ["qsMay", "qsIt"]
+    let cases: Vec<(Index, bool)> = [(mini_index(), false), (index_of_dump(boundary_kinds_dump()), true)]
+    for case in cases {
+        let whole = enumerated(case.0, TABLE_MODES)
+        FoldingAlone.of(case.0, whole.clone())?
+        let letters: Set<str> = Set.new()
+        for at in 0..whole.bases.len() {
+            let left = whole.labels.text(whole.bases[at].left)
+            if left != SPACE_LABEL && left != NAMER_DOT_LABEL { continue }
+            let input = whole.labels.text(whole.bases[at].input).to_owned()
+            letters.insert(input.clone())
+            let options = Options.new(case.0)?
+            let said = if (try fold_alone(case.0, "default", mut options, without_base(whole, at))).err() is .Some(error) { error.message.clone() } else { "" }
+            assert said.ends_with(cause) != (case.1 && told.contains(input))
+        }
+        assert letters.len() == 4
+    }
+}
+
+/// How many pairs of one letter's rules match a window in common. In each, one lookup that ships by [`rule_buckets`] keeps the earlier rule ahead: a rule without a backtrack never comes before one that has it, and of two that are alike in that, the earlier names every slot the later names, with the same class.
+priv fn overlapping_in_order(table: RuleTable) -> u64 {
+    let buckets = rule_buckets(Spellings.alone("default"), 0, table)
+    let pairs: u64 = 0
+    for later in 0..table.rules.len() {
+        for earlier in 0..later {
+            let a: view Rule = table.rules[earlier]
+            let b: view Rule = table.rules[later]
+            if a.input != b.input { continue }
+            let meets = true
+            for slot in 0u64..5 {
+                if !a.slots[slot].constrained || !b.slots[slot].constrained { continue }
+                let shared = false
+                for member in a.slots[slot].members { shared = shared || b.slots[slot].members.contains(member) }
+                meets = meets && shared
+            }
+            if !meets { continue }
+            pairs += 1
+            assert a.slots[0].constrained || !b.slots[0].constrained
+            if a.slots[0].constrained == b.slots[0].constrained {
+                for slot in 1u64..5 { assert !b.slots[slot].constrained || (a.slots[slot].constrained && a.slots[slot].members == b.slots[slot].members) }
+            }
+            assert buckets[earlier] <= buckets[later]
+        }
+    }
+    pairs
+}
+
+test "no rule ships ahead of an earlier one that matches a window in common" {
+    let index = mini_index()
+    let sets: Vec<Vec<Sym>> = [[], [known_sym(index, "ss03")]]
+    for features in sets {
+        let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+        let made = enumerate_settled(index, features, TABLE_MODES, stop)?
+        assert overlapping_in_order(rules_of(index, Grain.of(std.mem.replace(mut made.product, Product.empty())))?.table) > 0
+    }
+    // A left with rules of its own beside the default block, which has the ZWNJ among its lefts.
+    let rows: Vec<Vec<str>> = [window("qsIt qsMay.x qsTea qsMay -> qsIt.a"), window("qsIt qsMay.x qsTea qsOy -> qsIt.b")]
+    add_rows(mut rows, at_the_edge("qsIt", "qsMay.x", [], "qsIt.d"))
+    add_rows(mut rows, boundary_block("qsIt", "qsTea", "qsIt.e"))
+    assert overlapping_in_order(rules_of(index, Grain.of(hand_product("default", rows, [])))?.table) > 0
+    for text in folding_specs() {
+        let spec = index_of_dump(text)
+        assert overlapping_in_order(rules_of(spec, Grain.of(enumerated(spec, TABLE_MODES)))?.table) > 0
+    }
+}
+
+test "a form of a letter the spec does not have is refused by the letter's name" {
+    let g = Grain.of(product_of(mini_index(), [hand_row(["half.a", "#EDGE", "qsTea", "#NA", "#NA", "#NA", "outcome"])]))
+    assert refused(try rules_of(mini_index(), g)) == "half.a: the spec models no rune 'half'"
+}
+
+test "the certificate of a rule only an imported window reaches is under the configuration the window is live in" {
+    let index = mini_index()
+    let s = Spellings.new(index, under(index, ["default", "ss03"]))
+    let g = Grain.of(enumerated(index, TABLE_MODES))
+    let chains = Chains.over(g)?
+    let labels = g.product.labels.clone()
+    let texts = Texts.new(index, labels)
+    let done = false
+    for row in 0u32..g.len().to_u32() {
+        let key = g.spelled(row)
+        if chains.length(row) == UNREACHED || chains.length(row) == 0 || !key[1].contains(".") { continue }
+        let .Some(lead) = texts.lead(g, chains, row) else { continue }
+        // The window as `ss03` spells it, but for its left, which is its own.
+        let own: Vec<u16> = []
+        for slot in 0u64..6 { own.push(labels.intern(if slot == 1 { key[1].clone() } else { s.translate(0, 1, key[slot]) })) }
+        let imported = ImportedRow {
+            key: Key { input: own[0], left: own[1], right1: own[2], right2: own[3], right3: own[4], right4: own[5] }, outcome: labels.intern("guarded"), source: 0, live: 1, provenance: [], joint: false, chain: .Some((lead.tokens.clone(), lead.position)),
+        }
+        let slots: Vec<RuleSlot> = [RuleSlot { constrained: true, members: [rule_label(own[1])] }, NO_SLOT, NO_SLOT, NO_SLOT, NO_SLOT]
+        let table = RuleTable { labels: labels.clone(), rules: [Rule { input: rule_label(own[0]), slots, outcome: rule_label(labels.intern("guarded")), provenance: [], joint: false }] }
+        let options = Options.new(index)?
+        let found = certify(index, mut options, g, chains, table, [[]], Guards { imports: [imported.clone()], first: [[0u32]], spellings: s.clone(), receiver: 1 })?
+        assert found.len() == 1 && found[0].len() > 2 && found[0][0] == GUARD_MARKER && found[0][1] == "default"
+        imported.chain = .None
+        let said = refused(try certify(index, mut options, g, chains, table, [[]], Guards { imports: [imported], first: [[0u32]], spellings: s.clone(), receiver: 1 }))
+        assert said.contains("firing under default, where it found no letters to lead up to a window of the rule")
+        done = true
+        break
+    }
+    assert done
+}
+
+/// A letter's refusal to join a letter at the baseline.
+priv fn apart_from(name: str) -> (str, str) {
+    ("refuse", list_of([gated_json("refuse", [("right", condition_json([("family", name_list([name.clone()]))]))], [("exit", "\"baseline\"")])]))
+}
+
+/// ·It before ·Tea, which ss03 lets join at the x-height too. ·It prefers to end there, and neither letter joins itself at the baseline.
+priv fn high_after_set_dump() -> str {
+    let high = gated_json("prefer", [], [("cell", mapping([("exit", "\"x-height\"")]))])
+    dump_json([
+        sole_letter("qsTea", ["baseline"], ["baseline"], [set_unlock("ss03", "\"x-height\"", "null")], [apart_from("qsTea")]),
+        sole_letter("qsIt", ["baseline"], ["baseline", "x-height"], [], [("prefer", list_of([high])), apart_from("qsIt")]),
+    ], true, [])
+}
+
+test "the rules of the table for every set answer each row at each left" {
+    // After an ·It that ends at the x-height, a ·Tea has ss03 on, so the lefts of a block do not all stand before the same letters, and no left can be replayed for another.
+    let every = index_of_dump(high_after_set_dump()).every_set()?
+    let folded = fold_alone(every, EVERY_SET, mut (Options.new(every)?), enumerated_sets(every))?
+    assert folded.table.rules.len() == 30
+    check_answers(folded.grain, folded.table)
+}

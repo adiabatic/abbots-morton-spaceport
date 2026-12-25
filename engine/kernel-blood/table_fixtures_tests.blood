@@ -357,3 +357,31 @@ priv fn enumerated_sets(every: Index) -> Product {
     } }
     std.mem.replace(mut done.product, Product.empty())
 }
+
+/// Whether a label is one a window slot can carry that is not a letter. A deep-class id is never one.
+priv fn boundaryish(label: str) -> bool {
+    label == EDGE_LABEL || label == NA_LABEL || label == SPACE_LABEL || label == ZWNJ_LABEL || label == NAMER_DOT_LABEL
+}
+
+/// A condition that names one letter and goes on.
+priv fn hop_after(family: str, then: str) -> str { condition_json([("family", name_list([family.clone()])), ("then", then.clone())]) }
+
+/// An absolute prefer for a letter not to join on one side, under some conditions.
+priv fn unjoined_when(rune: str, at: u64, side: str, when: [(str, str)]) -> str {
+    prefer_json(rune, at, [("mode", "\"absolute\""), ("cell", mapping([(side.clone(), "\"none\"")])), ("when", when_json(when))])
+}
+
+/// Letters whose records tell one kind of boundary from another, on each side and at each right slot a record reads. ·Pea prefers no exit before one, two or three ·May with a namer dot after them, nor before ·Tea with anything but a namer dot after it. ·May prefers no exit at the start of a word, and ·It no entry at the end of one.
+priv fn boundary_kinds_dump() -> str {
+    let dot = condition_json([("is_token", "\"namer-dot\"")])
+    let one = hop_after("qsMay", dot)
+    let two = hop_after("qsMay", one)
+    let rights = [hop_after("qsTea", condition_json([("except_", list_of([dot.clone()]))])), one.clone(), two.clone(), hop_after("qsMay", two)]
+    let prefers: Vec<str> = []
+    for right in rights { prefers.push(unjoined_when("qsPea", prefers.len(), "exit", [("right", right.clone())])) }
+    dump_json([
+        inclined("qsPea", [shape("stroke", [], ["x-height"], [])], prefers), inclined("qsTea", [shape("hook", ["x-height"], [], [])], []),
+        inclined("qsMay", [shape("plain", ["x-height"], ["x-height"], [])], [unjoined_when("qsMay", 0, "exit", [("word", "\"initial\"")])]),
+        inclined("qsIt", [shape("solo", ["x-height"], [], [])], [unjoined_when("qsIt", 0, "entry", [("word", "\"final\"")])]),
+    ], true, [])
+}

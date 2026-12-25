@@ -341,6 +341,17 @@ test "a rune is typed with its code point, or with its components' for a ligatur
     assert !fault.refusal && fault.message == "qsZoo is no rune of the spec"
 }
 
+test "a kern glyph is typed with its mark's code point" {
+    let w = world_over(kern_dump(true), world_sketch([("period", 0x2E)], []))?
+    let cells = w.cells()
+    let stand = full_stand(mut cells)
+    for (point, cell) in [(IT_POINT, IT_CELL), (NO_POINT, NO_CELL), (TEA_POINT, TEA_CELL)] { stand.letters.push((point, KernSlot.cell(cell))) }
+    let found = witnesses_of(w, mut cells, mut stand)?
+    let typed: Vec<str> = []
+    for at in 0..found.texts.len() { typed.push(text_name(found.texts.points(at))) }
+    for text in ["E652:002E", "002E:E670", "002E:002E"] { assert typed.contains(text) }
+}
+
 test "a text is named by its code points" { assert text_name([0x2E, 0xE670, 0x1_F600]) == "002E:E670:1F600" }
 
 test "a batch holds each text once and sorts them by their code points" {

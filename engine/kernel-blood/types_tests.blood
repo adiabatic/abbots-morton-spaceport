@@ -1,0 +1,61 @@
+// Tests of the packed values and of the texts they are written as: the kinds of a slot, a cell's label, and a letter's place in its word.
+namespace ams_kernel
+
+test "a kind reads back from its name, and the two tests of a boundary's kind part the kinds" {
+    for (kind, boundary) in [(TokenKind.Edge, true), (.Space, true), (.Zwnj, true), (.NamerDot, true), (.Letter, false), (.Unknown, false)] {
+        assert kind_of_text(kind.text()) == .Some(kind)
+        if token_of_kind(kind) is .Some(token) {
+            assert token.kind() == kind && token.is_boundary() == boundary && !token.is_letter()
+        } else {
+            assert kind == .Letter
+        }
+    }
+    assert kind_of_text("boundary").is_none()
+}
+
+/// ·Pea is asked for each of the four places between every pair of neighbors. The edge, a space and a ZWNJ end a word, and a namer dot does not.
+test "a letter's place in its word is told by the boundaries that split it alone" {
+    let whens: Vec<str> = []
+    for word in ["initial", "medial", "final", "isolated"] { whens.push(when_json([("word", "\"$word\"")])) }
+    let index = conditions_index(whens)
+    let e = plain_engine(index, [])
+    let pea = letter_named(index, "qsPea")
+    let letter = letter_left(index, "qsPea", "half", "")
+    let cases: Vec<(Left, Token, [u32; 4])> = [
+        (edge_left(), EDGE, [NO, NO, NO, YES]), (Left.boundary(.Space), pea, [YES, NO, NO, NO]), (letter, ZWNJ, [NO, NO, YES, NO]), (letter, pea, [NO, YES, NO, NO]),
+        (Left.boundary(.NamerDot), pea, [NO, YES, NO, NO]), (letter, NAMER_DOT, [NO, YES, NO, NO]), (edge_left(), UNKNOWN, [OPEN, OPEN, OPEN, OPEN]), (letter, UNKNOWN, [OPEN, OPEN, OPEN, OPEN]),
+    ]
+    for case in cases {
+        for at in 0u32..4 { assert e.when(Cx { index }, pea_when(index, at), case.0, 0, 0, slots_of([case.1]))? == case.2[at.to_u64()] }
+    }
+}
+
+test "a boundary settles into a cell of its own name that joins nothing" {
+    let index = mini_index()
+    for (token, label) in [(ZWNJ, "uni200C"), (SPACE, "space"), (NAMER_DOT, "periodcentered")] {
+        let settled = Settled.boundary(token)
+        assert settled.is_boundary() && settled.junction() == 0 && settled.extension() == 0
+        assert cell_label(index, settled) == label
+    }
+}
+
+test "a cell's label is its letter, its stance, the heights of its live sides and its adjustments" {
+    let index = mini_index()
+    let stance = index.forms.stances[place_of_stance(index, "qsTea", "half")].ordinal.to_u32()
+    let low = index.names.height(known_sym(index, "baseline"))
+    let high = index.names.height(known_sym(index, "x-height"))
+    let pulled = known_sym(index, "pulled-back").id.to_i64()
+    let adjustments: Vec<u64> = []
+    for item in [Adjustment.of(.Locked, .Entry, 0), Adjustment.of(.Extend, .Entry, 1), Adjustment.of(.Contract, .Exit, 2), Adjustment.of(.Trim, .Entry, 3), Adjustment.of(.Bind, .Exit, pulled)] { adjustments.push(item.bits) }
+    let code = known_code(index, "qsTea")
+    let whole = Settled { head: settled_head(packed_cell(code, stance, low, high), high, 0), adjustments }
+    assert cell_label(index, whole) == "qsTea.half.en-y0.ex-y5.locked.en-ext-1.ex-con-2.en-trim-3.ex-bind-pulled-back"
+    assert cell_label(index, Settled { head: settled_head(packed_cell(code, stance, 0, 0), 0, 0), adjustments: [] }) == "qsTea.half"
+}
+
+test "a stage is written as the outputs name it" {
+    for (stage, text) in [(DecidedStage.Boundary, "boundary"), (.OnlyCandidate, "only-candidate"), (.YieldingPrefer, "yielding-prefer")] {
+        assert stage.text() == text && stage_at(stage.ordinal()) == stage
+    }
+    assert EliminationStage.text(.EntryBinding) == "entry-binding" && EliminationStage.text(.LookaheadClosure) == "lookahead-closure"
+}

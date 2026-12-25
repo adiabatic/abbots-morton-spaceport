@@ -1,0 +1,64 @@
+// The two forms of a JSON string as Python's `json.dumps` writes them, and the labels of deep classes as Python's `hashlib` gives them. Every expected value comes from Python or from the format, none from this package.
+namespace ams_kernel
+
+/// The character with this code point.
+priv fn char_text(code: u32) -> str {
+    let out: str = ""
+    std.text.push_scalar(mut out, code)
+    out
+}
+
+priv fn raw_json(text: str) -> str {
+    let out: str = ""
+    push_json_raw_str(mut out, text)
+    out
+}
+
+test "plain ASCII passes through as it is" {
+    for text in ["qsZoo", "", "a/b", " ~"] { assert json_str(text) == "\"$text\"" && raw_json(text) == "\"$text\"" }
+}
+
+test "the seven short escapes are the ones Python writes, in both forms" {
+    let text = "${char_text(8)}\t\n${char_text(12)}\rq\"w\\e"
+    assert json_str(text) == r#""\b\t\n\f\rq\"w\\e""# && raw_json(text) == r#""\b\t\n\f\rq\"w\\e""#
+}
+
+test "every other character outside printable ASCII takes four lowercase hex digits" {
+    let cases: Vec<(u32, str)> = [
+        (0, "0000"), (1, "0001"), (0xB, "000b"), (0x1F, "001f"), (0x7F, "007f"), (0x80, "0080"), (0xB7, "00b7"), (0xE9, "00e9"), (0x2014, "2014"), (0x2019, "2019"), (0x201C, "201c"), (0x201D, "201d"), (0xD7FF, "d7ff"),
+    ]
+    for case in cases {
+        let text = char_text(case.0)
+        assert json_str(text) == "\"\\u${case.1}\""
+        // The raw form escapes only what comes before the space.
+        assert raw_json(text) == if case.0 < 0x20 { "\"\\u${case.1}\"" } else { "\"$text\"" }
+    }
+}
+
+test "a character past U+FFFF becomes a surrogate pair, and stands as itself in the raw form" {
+    let cases: Vec<(u32, str)> = [(0x1D11E, "\\ud834\\udd1e"), (0x10000, "\\ud800\\udc00"), (0x10FFFF, "\\udbff\\udfff")]
+    for case in cases {
+        let text = char_text(case.0)
+        assert json_str(text) == "\"${case.1}\"" && raw_json(text) == "\"$text\""
+    }
+}
+
+test "a mixed string escapes only what needs it" {
+    let text = "The ·Zoo\u{2014}·Bay junction,\nas \"drawn\"."
+    assert json_str(text) == r#""The \u00b7Zoo\u2014\u00b7Bay junction,\nas \"drawn\".""#
+    assert raw_json(text) == "\"The ·Zoo\u{2014}·Bay junction,\\nas \\\"drawn\\\".\""
+}
+
+/// The label is the first twelve digits of the SHA-256 of the members with tabs between them, in the order they are given.
+test "a member list takes the class label Python computes" {
+    assert class_label([]) == "#Ce3b0c44298fc" && class_label(["qsPea"]) == "#C55e3af9ab7e8"
+    assert class_label(["qsPea", "qsTea"]) == "#C6bcf85c3d950" && class_label(["qsTea", "qsPea"]) == "#Cece81054052f"
+    // A list longer than one of the digest's blocks.
+    let letters = "qsPea qsTea qsKey qsBay qsDay qsGay qsFee qsThaw qsSee qsShe qsVie qsThey qsZoo qsJai qsCheer qsJay qsMay qsNo qsLow qsRoe qsWay qsYe qsHe qsIt".split(" ")
+    assert class_label(letters) == "#C28e671428535"
+}
+
+test "an empty text and an empty tuple are written as Python writes them" {
+    let none: Vec<str> = []
+    assert python_repr("") == "''" && python_tuple(none) == "()"
+}

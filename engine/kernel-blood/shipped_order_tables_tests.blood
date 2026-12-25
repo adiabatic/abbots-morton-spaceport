@@ -1,0 +1,282 @@
+// The shipped-order walk over tables folded from an enumeration: each table's own order, orders that move a row, and the one table for every set.
+namespace ams_kernel
+
+/// A folded table for some sets, with its rows as a payload and the context lines that name its deep classes.
+priv struct WalkedTable {
+    config: str,
+    table: RuleTable,
+    /// Each row's six labels and its outcome.
+    rows: Vec<Vec<str>>,
+    classes: Vec<ShippedClass>,
+}
+
+priv fn walked_table(index: Index, features: Vec<Sym>) -> WalkedTable {
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let made = try {
+        let done = enumerate_settled(index, features, TABLE_MODES, stop)?
+        let options = Options.new(index)?
+        fold_alone(index, "default", mut options, std.mem.replace(mut done.product, Product.empty()))?
+    }
+    let .Ok(folded) = made else { assert false }
+    let p: view Product = folded.grain.product
+    let rows: Vec<Vec<str>> = []
+    for base in p.bases {
+        for at in base.from..base.to {
+            let row = p.rows[at.to_u64()]
+            let words = p.key(base, row)
+            words.push(p.labels.text(p.outcomes[row.settled.to_u64()]).to_owned())
+            rows.push(words)
+        }
+    }
+    let classes: Vec<ShippedClass> = []
+    for deep in p.classes { classes.push(ShippedClass { token: p.labels.text(deep.label).to_owned(), members: p.labels.spelled(deep.members) }) }
+    WalkedTable { config: feature_config_token(index, features), table: folded.table.clone(), rows, classes }
+}
+
+/// What the walk of a table's rows against an order answers, or its message. `context` holds the renames and the foreign labels.
+priv fn walk_in(t: WalkedTable, order: RuleTable, context: ShippedContext) -> Result<ShippedReport, str> needs { std.sys.Fs, std.sys.Stdio } {
+    let text = "# $SHIPPED_WINDOWS_FORMAT\t{\"config\":\"${t.config}\"}\n$SHIPPED_WINDOWS_COLUMNS\n"
+    for row in t.rows { text.push("${std.text.join(row.clone(), "\t")}\n") }
+    let whole = context.clone()
+    whole.classes = t.classes.clone()
+    let walk = ShippedWalk.new(t.config, t.table.clone(), order.clone(), move whole)
+    let payload = Payload.of_file(LineSource.of_text(text))
+    let ports = Ports.new()
+    let tried = try walk.walk(mut payload, ports)
+    ports.close()
+    match tried {
+        .Ok(report) => .Ok(report),
+        .Err(error) => .Err(error.message.clone()),
+    }
+}
+
+priv fn no_context() -> ShippedContext { ShippedContext { renames: [], classes: [], foreign: [] } }
+
+/// The orders that swap two rules of one input with different outcomes, at most `most` of them.
+priv fn swapped_orders(table: RuleTable, most: u64) -> Vec<RuleTable> {
+    let out: Vec<RuleTable> = []
+    for first in 0..table.rules.len() {
+        for second in first + 1..table.rules.len() {
+            if table.rules[first].input != table.rules[second].input || table.rules[first].outcome == table.rules[second].outcome { continue }
+            if out.len() == most { return out }
+            let order = table.clone()
+            order.rules[first] = table.rules[second].clone()
+            order.rules[second] = table.rules[first].clone()
+            out.push(order)
+        }
+    }
+    out
+}
+
+test "a table's own order answers every row" {
+    provide { std.sys.Host } {
+        let t = walked_table(mini_index(), [])
+        let .Ok(report) = walk_in(t, t.table, no_context()) else { assert false }
+        assert report.rows == t.rows.len() && report.rows > 0
+        assert report.checked_per_member == 0 && report.open_rows > 0
+    }
+}
+
+test "a swap that moves a row names the row and both rules" {
+    provide { std.sys.Host } {
+        let t = walked_table(mini_index(), [])
+        for order in swapped_orders(t.table, std.u64.MAX) {
+            let .Err(said) = walk_in(t, order, no_context()) else { continue }
+            assert said.contains("shipped-order disagreement") && said.contains("default: row (")
+            assert said.contains("emitted rule ") && said.contains("its table's rule ")
+            return
+        }
+        // Some swap moves a row.
+        assert false
+    }
+}
+
+test "an order written in a copy's labels answers the rows only through the rename" {
+    provide { std.sys.Host } {
+        let t = walked_table(mini_index(), [])
+        let order = t.table.clone()
+        let raw = order.labels.find_rule("qsPea")
+        let copy = order.labels.intern_rule("qsPea.ss03")
+        for at in 0..order.rules.len() {
+            if order.rules[at].input == raw { order.rules[at].input = copy }
+            if order.rules[at].outcome == raw { order.rules[at].outcome = copy }
+            for slot in 0u64..5 {
+                for member in 0..order.rules[at].slots[slot].members.len() { if order.rules[at].slots[slot].members[member] == raw { order.rules[at].slots[slot].members[member] = copy } }
+            }
+        }
+        let .Err(said) = walk_in(t, order, no_context()) else { assert false }
+        assert said.contains("qsPea")
+        let context = no_context()
+        context.renames.push(("qsPea", "qsPea.ss03"))
+        let .Ok(report) = walk_in(t, order, context) else { assert false }
+        assert report.rows == t.rows.len()
+    }
+}
+
+/// The label a window's open slots are also tried at, which no order names.
+priv const NAMED_NOWHERE: str = "#OTHER"
+
+/// The first of a row's slots that is open, or six: one past a letter that the row does not read. Nothing is read past a boundary, so no slot after one is open.
+priv fn open_from(row: [str]) -> u64 {
+    let stops: Vec<str> = [EDGE_LABEL.clone(), NA_LABEL.clone(), ZWNJ_LABEL.clone(), SPACE_LABEL.clone(), NAMER_DOT_LABEL.clone()]
+    for slot in 2u64..6 { if row[slot] == NA_LABEL && (slot == 2 || !stops.contains(row[slot - 1])) { return slot } }
+    6
+}
+
+/// The outcome of the first rule of an order that reads a window, or its input where none does.
+priv fn ordered_answer(order: RuleTable, window: [u32]) -> u32 {
+    for rule in order.rules {
+        if rule.input != window[0] { continue }
+        let reads = true
+        for slot in 0u64..5 { if rule.slots[slot].constrained && !rule.slots[slot].members.contains(window[slot + 1]) { reads = false } }
+        if reads { return rule.outcome }
+    }
+    window[0]
+}
+
+/// Whether an order gives each row's outcome in every window the row stands for: each member of a deep class, and each label the order names in an open slot, or `#NA` there where `literal`.
+priv fn answers_all(t: WalkedTable, given: RuleTable, literal: bool) -> bool {
+    let order = given.clone()
+    let universe: Vec<u32> = [order.labels.intern_rule(NAMED_NOWHERE)]
+    for rule in given.rules { for slot in 1u64..5 { for member in rule.slots[slot].members { if !universe.contains(member) { universe.push(member) } } } }
+    for row in t.rows {
+        let open = if literal { 6 } else { open_from(row) }
+        let choices: Vec<Vec<u32>> = []
+        for slot in 0u64..6 {
+            let held: Vec<u32> = []
+            if slot >= open { held = universe.clone() }
+            for deep in t.classes { if slot < open && deep.token == row[slot] { for member in deep.members { held.push(order.labels.intern_rule(member)) } } }
+            if held.is_empty() { held.push(order.labels.intern_rule(row[slot])) }
+            choices.push(held)
+        }
+        let wanted = order.labels.intern_rule(row[6])
+        let windows: Vec<Vec<u32>> = [[]]
+        for held in choices {
+            let grown: Vec<Vec<u32>> = []
+            for window in windows {
+                for label in held {
+                    let next = window.clone()
+                    next.push(label)
+                    grown.push(next)
+                }
+            }
+            windows = grown
+        }
+        for window in windows { if ordered_answer(order, window) != wanted { return false } }
+    }
+    true
+}
+
+/// A table behind a rule that reads an open row's letters and one letter past them, the row's own input, at `reading`.
+priv fn behind_a_reader(table: RuleTable, row: [str], reading: u64, outcome: str) -> RuleTable {
+    let order = table.clone()
+    let slots: Vec<RuleSlot> = []
+    let input = order.labels.intern_rule(row[0])
+    for slot in 1u64..6 {
+        let members: Vec<u32> = []
+        if slot < open_from(row) { members.push(order.labels.intern_rule(row[slot])) }
+        if slot == reading { members.push(input) }
+        slots.push(RuleSlot { constrained: !members.is_empty(), members })
+    }
+    let rules: Vec<Rule> = [Rule { input, slots, outcome: order.labels.intern_rule(outcome), provenance: [], joint: false }]
+    for rule in table.rules { rules.push(rule.clone()) }
+    order.rules = rules
+    order
+}
+
+/// The walk passes an order exactly where trying every window does. The orders are the table's own, swaps of two of its rules, and the table's own behind a rule that reads an open slot, or the slot after it, of an open row.
+test "the walk agrees with the first match over every continuation" {
+    provide { std.sys.Host } {
+        let t = walked_table(mini_index(), [])
+        let orders: Vec<RuleTable> = [t.table.clone()]
+        for order in swapped_orders(t.table, 23) { orders.push(order.clone()) }
+        let read: u64 = 0
+        for row in t.rows {
+            let open = open_from(row)
+            let lettered = open < 6
+            for slot in 1..open { if row[slot].starts_with("#") { lettered = false } }
+            if !lettered || read == 6 { continue }
+            read += 1
+            let other = "${row[0]}.perturbed"
+            for item in [(open, row[6].clone()), (open, other.clone()), (open + 1, other)] { if item.0 <= 5 { orders.push(behind_a_reader(t.table, row, item.0, item.1)) } }
+        }
+        assert read > 0
+        let (failed, only_past) = (false, false)
+        for at in 0..orders.len() {
+            let walked = walk_in(t, orders[at], no_context()).is_ok()
+            assert walked == answers_all(t, orders[at], false)
+            assert walked || at > 0
+            if !walked { failed = true }
+            // An order that fails only at a continuation is one that reading `#NA` as a label passes.
+            if !walked && answers_all(t, orders[at], true) { only_past = true }
+        }
+        assert failed && only_past
+    }
+}
+
+/// The renames and the foreign labels under which one combination's rows read the letters of the table for every set: a letter that is not a copy these sets make is never in its text.
+priv fn context_under(index: Index, every: Index, features: Vec<Sym>) -> ShippedContext {
+    let context = no_context()
+    let copies = copies_under(index, features)
+    for code in LETTER_BASE + 1..=LETTER_BASE + every.rune_count().to_u32() {
+        let name = every.rune_text(code).to_owned()
+        let .Some(copy) = every.copy_of(known_sym(every, name)) else { continue }
+        let bare = every.resolve(copy.bare).to_owned()
+        let read = bare.clone()
+        for item in copies { if index.resolve(item.0) == bare { read = item.1.clone() } }
+        for suffix in ["", LOCKED_SUFFIX.clone()] {
+            if name != read { context.foreign.push("$name$suffix") } else if name != bare { context.renames.push(("$bare$suffix", "$name$suffix")) }
+        }
+    }
+    context
+}
+
+/// The rules of the table for every set answer every row of every combination of the sets. A table that lost the rows of a window some text holds is found by a combination that holds it, for each of the windows left out here: one whose letter has ss04 on, and one that `default` holds. Not every such loss shows, since the fold refuses some of these tables itself, and in some the rules that are left still answer every row.
+test "a table folded without some window a text holds is found by a combination's rows" {
+    provide { std.sys.Host } {
+        let index = index_of_dump(busy_dump())
+        let every = every_set_of(index)
+        let own: Vec<WalkedTable> = []
+        let contexts: Vec<ShippedContext> = []
+        for held in combinations(index) {
+            own.push(walked_table(index, held.sets))
+            contexts.push(context_under(index, every, held.sets))
+        }
+        assert own.len() > 1
+        let whole = enumerated_sets(every)
+        let options = Options.new(every)?
+        let rules = fold_alone(every, EVERY_SET, mut options, whole.clone())?.table
+        for at in 0..own.len() { assert walk_in(own[at], rules, contexts[at]).is_ok() }
+        let stands = LetterCombinations.new(every).of_labels(every, whole.labels)
+        let reached: Vec<u64> = []
+        for at in 0..whole.bases.len() { if (stands[whole.bases[at].input.to_u64()] & stands[whole.bases[at].right1.to_u64()]) != 0 { reached.push(at) } }
+        for (pick, holder) in [(1u64, "ss04: "), (4, "default: ")] {
+            let gone = reached[pick * reached.len() / 6]
+            let options = Options.new(every)?
+            let folded = fold_alone(every, EVERY_SET, mut options, without_base(whole, gone))?
+            let found = false
+            for at in 0..own.len() {
+                let .Err(said) = walk_in(own[at], folded.table, contexts[at]) else { continue }
+                let bare = whole.labels.text(whole.bases[gone].input).to_owned().split("@")[0].clone()
+                assert said.contains("shipped-order disagreement") && said.contains("${holder}row ($bare")
+                found = true
+                break
+            }
+            assert found
+        }
+    }
+}
+
+test "a partial class is known by its own place among more classes than a mask holds" {
+    provide { std.sys.Host } {
+        let row = ["qsPea\t#EDGE\tqsPea\tqsPea\t#Cabc\t#NA\tqsPea.whole"]
+        for ahead in [0u64, 6, 63, 64, 70] {
+            let context: str = ""
+            for at in 0..80 {
+                if at == ahead { context.push("class\t#Cabc\tqsPea qsTea\n") }
+                context.push("class\t#Cother$at\tx$at y$at\n")
+            }
+            assert walk_rows([BOTH_MEMBERS], [["-", "-", "qsPea", "-", "qsPea.whole"], BOTH_MEMBERS], context, row) == "1 1 1 0"
+        }
+    }
+}

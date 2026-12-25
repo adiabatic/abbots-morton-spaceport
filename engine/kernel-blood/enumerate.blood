@@ -147,7 +147,7 @@ priv fn Log.bytes(log: Log) -> u64 {
 }
 
 /// What a row's flags say of its left at a base: zero for the record the base was made with, and otherwise the place plus one of its own, two bits up.
-priv fn Log.left_mark(mut log: Log, group: u32, left_settled: u16) -> u16 {
+pub fn Log.left_mark(mut log: Log, group: u32, left_settled: u16) -> u16 {
     if log.groups[group.to_u64()].left_settled == left_settled { return 0 }
     for at in 0..log.other_lefts.len() { if log.other_lefts[at] == left_settled { return two_bytes((at.to_u32() + 1) << 2) } }
     log.other_lefts.push(left_settled)
@@ -155,7 +155,7 @@ priv fn Log.left_mark(mut log: Log, group: u32, left_settled: u16) -> u16 {
 }
 
 /// The left a row's flags mark.
-priv fn Log.marked_left(log: Log, group: u32, flags: u16) -> u16 { if flags < 4 { log.groups[group.to_u64()].left_settled } else { log.other_lefts[(flags >> 2).to_u64() - 1] } }
+pub fn Log.marked_left(log: Log, group: u32, flags: u16) -> u16 { if flags < 4 { log.groups[group.to_u64()].left_settled } else { log.other_lefts[(flags >> 2).to_u64() - 1] } }
 
 priv const NO_ID: u16 = 0xFFFF
 
@@ -172,7 +172,7 @@ priv struct Stay {
 priv fn row_key(right2: u16, right3: u16, right4: u16) -> u64 { right2.to_u64() | (right3.to_u64() << 16) | (right4.to_u64() << 32) | (1u64 << 48) }
 
 /// Opens an item's stay at a base, making the base if it is new and gathering what it holds if it is not.
-priv fn Log.visit(mut log: Log, input: u16, left: u16, right1: u16, left_settled: u16, chain: u32) -> Stay {
+pub fn Log.visit(mut log: Log, input: u16, left: u16, right1: u16, left_settled: u16, chain: u32) -> Stay {
     let key = input.to_u64() | (left.to_u64() << 16) | (right1.to_u64() << 32) | (1u64 << 48)
     let .Some(at) = log.group_ids.get(key) else {
         let id = log.groups.len().to_u32()
@@ -203,7 +203,7 @@ priv fn Log.visit(mut log: Log, input: u16, left: u16, right1: u16, left_settled
 }
 
 /// Adds a row to a base.
-priv fn Log.append(mut log: Log, mut stay: Stay, row: Row) {
+pub fn Log.append(mut log: Log, mut stay: Stay, row: Row) {
     let group = log.groups[stay.group.to_u64()]
     let chain = group.chain.to_u64()
     if stay.run == 0 {
@@ -250,7 +250,7 @@ pub struct Unsettled {
 }
 
 /// Takes in a window that failed, or the members of a class row that did. It is an error where a text leads to one of them, and where the spec is at fault, which no letters excuse.
-priv fn PassedOver.take(mut p: PassedOver, stands: [u32], windows: Vec<(Vec<u16>, Vec<Token>)>, error: SettleError, under: u32) fails { SettleError } {
+pub fn PassedOver.take(mut p: PassedOver, stands: [u32], windows: Vec<(Vec<u16>, Vec<Token>)>, error: SettleError, under: u32) fails { SettleError } {
     let agreeing: Vec<Unsettled> = []
     for window in windows {
         let agree: u32 = 0xFFFF_FFFF

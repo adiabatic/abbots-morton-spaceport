@@ -1,0 +1,38 @@
+// Tests of the errors that a defect of the spec, or a letter that cannot be settled, ends a window in.
+namespace ams_kernel
+
+/// What an engine says of a condition it cannot answer.
+priv fn condition_error(tried: Result<bool, SettleError>) -> str {
+    match tried {
+        .Ok(held) => { assert false },
+        .Err(error) => error.message.clone(),
+    }
+}
+
+test "a chain on the left and a settled neighbor's axis on the right are defects of the spec" {
+    let chained = conditions_index([when_json([("left", condition_json([("then", condition_json([]))]))])])
+    let e = plain_engine(chained, [])
+    assert condition_error(try e.left(Cx { index: chained }, pea_left(chained, 0), edge_left(), 0)) == "left conditions cannot carry then: (only a right condition chains, up to the window depth)"
+    for axis in [("stance", name_list(["half"])), ("joined_at", "\"baseline\"")] {
+        let settled = conditions_index([when_json([("right", condition_json([axis.clone()]))])])
+        let other = plain_engine(settled, [])
+        let tried = try { other.right(Cx { index: settled }, pea_right(settled, 0), Slots.pair(EDGE, EDGE), 0)? == YES }
+        assert condition_error(tried) == "right conditions are raw: stance/joined_at are left-only axes, so only a left condition may name them"
+    }
+}
+
+/// ·Pea's one stance needs an entry, which the edge does not give it. The registry has ·It, and the spec has no rune for it.
+test "a letter no cell of which stands and a letter the spec has no rune for are errors of their own kinds" {
+    let index = spec_of([ruled("qsPea", [faced("stroke", [], [], [("require", name_list(["entry"]))])], [])])
+    let e = plain_engine(index, [])
+    let cases: Vec<(Token, SettleErrorKind, str)> = [
+        (letter_named(index, "qsPea"), .NoCandidate, "qsPea has no candidate cells at all in this window"), (Token { bits: known_code(index, "qsIt") }, .Plain, "qsIt is not a modeled rune"),
+    ]
+    for case in cases {
+        let tried = try e.trace(Cx { index }, edge_left(), case.0, Slots.pair(EDGE, EDGE))
+        match tried {
+            .Ok(trace) => { assert false },
+            .Err(error) => { assert error.kind == case.1 && error.message == case.2 },
+        }
+    }
+}

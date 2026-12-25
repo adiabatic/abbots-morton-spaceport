@@ -1,0 +1,92 @@
+// Tests of the containers: a set of codes over its whole range, the pool of symbols, and the memo of settled windows with a limit and without one.
+namespace ams_kernel
+
+/// The codes a set holds.
+priv fn codes_in(m: Mask) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for code in 0u32..128 { if m.has(code) { out.push(code) } }
+    out
+}
+
+test "a set holds the codes of either half of its range and no others" {
+    let wanted: Vec<u32> = [0, 1, 62, 63, 64, 65, 126, 127]
+    let m = NO_BITS
+    for code in wanted { m.add(code) }
+    assert codes_in(m) == wanted && m.count() == 8 && !m.is_empty()
+    for code in 0u32..128 { assert codes_in(Mask.one(code)) == [code] }
+    let low = Mask.first(64)
+    assert codes_in(m.both(low)) == [0u32, 1, 62, 63]
+    assert codes_in(m.without(low)) == [64u32, 65, 126, 127]
+    assert Mask.either(m.both(low), m.without(low)) == m
+    for count in [0u64, 1, 63, 64, 65, 127, 128] {
+        let first = codes_in(Mask.first(count))
+        assert first.len() == count && (count == 0 || first[count - 1].to_u64() == count - 1)
+    }
+}
+
+test "one text has one symbol, which reads back as that text, and the symbols are in the order they were made" {
+    let pool = Interner.new()
+    let texts = ["top", "x-height", "baseline", "", "\u{b7}Zoo"]
+    let made: Vec<Sym> = []
+    for text in texts { made.push(pool.intern(text)) }
+    for at in 0..texts.len() {
+        assert pool.intern(texts[at]) == made[at] && pool.find(texts[at]) == .Some(made[at])
+        assert pool.resolve(made[at]) == texts[at]
+        assert at == 0 || made[at - 1].id < made[at].id
+    }
+    assert pool.len() == texts.len()
+    assert pool.find("ghost").is_none()
+}
+
+/// A window with a letter in its first slot, and past that nothing known or the text's end.
+priv fn numbered_key(n: u64, pinned: bool) -> u64 {
+    let unknown = UNKNOWN.bits.to_u64()
+    let rest = if pinned { unknown | (unknown << 7) | (unknown << 14) } else { 0 }
+    (n + 1) | (9 << TRACE_SLOTS) | (rest << (TRACE_SLOTS + 7))
+}
+
+test "a table without a limit holds each window once, evenly over its parts" {
+    let t = TraceTable.new(0)
+    let count: u64 = 0x1_0000
+    for n in 0..count {
+        assert t.get(numbered_key(n, false)).is_none()
+        assert !t.put(numbered_key(n, false), n)
+    }
+    for n in 0..count { assert t.get(numbered_key(n, false)) == .Some(n) }
+    assert t.len() == count && t.capacity() >= count
+    // A window put again keeps its place and takes the new trace.
+    t.put(numbered_key(0, false), count)
+    assert t.len() == count && t.get(numbered_key(0, false)) == .Some(count)
+    let mean = count / SHARDS
+    for shard in t.shards { assert shard.len() + mean / 8 > mean && shard.len() < mean + mean / 8 }
+    let held: Vec<u64> = []
+    for item in t.drain() {
+        assert item.0 == numbered_key(item.1 % count, false)
+        held.push(item.1)
+    }
+    held.sort()
+    assert held.len() == count
+    for at in 0..count { assert held[at] == at + 1 }
+    assert t.len() == 0
+}
+
+/// Under the smallest limit a part has room for seven windows. The windows that only their first slot narrows stay while they are fewer than half of that, here two a part. Where every window is such a one, a full part drops them all.
+test "a table at its limit never outgrows it, and keeps the windows every enumeration asks for while they are few" {
+    let count: u64 = 4096
+    for every in [false, true] {
+        let t = TraceTable.new(128)
+        let pinned: Vec<bool> = []
+        let in_part: Vec<u64> = []
+        for _ in 0..SHARDS { in_part.push(0) }
+        let emptied: u64 = 0
+        for n in 0..count {
+            let part = scramble(numbered_key(n, true)) & (SHARDS - 1)
+            in_part[part] += 1
+            pinned.push(every || in_part[part] <= 2)
+            if t.put(numbered_key(n, pinned[n]), n * 3) { emptied += 1 }
+            for shard in t.shards { assert shard.capacity() <= 7 && shard.len() <= 7 }
+        }
+        assert emptied > 100 && t.capacity() == 112
+        for n in 0..count { if t.get(numbered_key(n, pinned[n])) is .Some(value) { assert value == n * 3 } else { assert every || !pinned[n] } }
+    }
+}

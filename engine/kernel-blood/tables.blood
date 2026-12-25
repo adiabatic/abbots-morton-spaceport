@@ -12,11 +12,6 @@ pub const NAMER_DOT_LABEL: str = "periodcentered"
 /// The lookahead class every boundary-outcome rule carries, in the order it is written.
 pub const BOUNDARY_LOOKAHEAD: [str; 3] = [ZWNJ_LABEL, SPACE_LABEL, NAMER_DOT_LABEL]
 
-/// Whether a label is one a window slot can carry that is not a letter. A deep-class id is never one.
-pub fn boundaryish(label: str) -> bool {
-    label == EDGE_LABEL || label == NA_LABEL || label == SPACE_LABEL || label == ZWNJ_LABEL || label == NAMER_DOT_LABEL
-}
-
 /// Window labels interned for one product or table. An id is the place its text was first interned at; within one pool two ids are equal exactly when their texts are, and nothing reads id order. Ids of different pools are unrelated.
 pub struct LabelPool {
     priv ids: Map<str, u32>,
@@ -70,14 +65,6 @@ pub fn LabelPool.ranks(p: LabelPool) -> Vec<u32> {
 
 /// The slots of a window's key and of a rule: the input, the left, and the four right slots.
 pub const KEY_SLOTS: u64 = 6
-
-/// The first right slot (2 to 5 in key order) a key leaves open after a letter, where `#NA` stands for every label; None when the key carries every slot up to a boundary or its end. A `#NA` after a boundary stands for nothing, since no window reads past a boundary.
-pub fn open_slot(key: [str]) -> Option<u64> {
-    for slot in 2..KEY_SLOTS {
-        if key[slot] == NA_LABEL && (slot == 2 || !boundaryish(key[slot - 1])) { return .Some(slot) }
-    }
-    .None
-}
 
 /// One rule's class at one slot: the labels it admits, in the order it lists them, or no constraint at all.
 pub struct RuleSlot {

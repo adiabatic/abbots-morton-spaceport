@@ -120,20 +120,19 @@ test "a table's sizes come before the time of the step they were taken in, and l
     }
 }
 
-test "a build counts how often each memo was emptied at its limit, and none passes the room it has there" {
+test "a build counts how often each memo was emptied at the limit its flag gives, and none passes the room it has there" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("ams-stats")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let plan = stats_plan(dir.path(), false, true)
-        plan.modes.prospect_entries = 7
-        plan.modes.candidate_entries = 7
-        plan.modes.trace_buckets = 128
+        let .Some(flags) = plan_tables(["spec", "out", "--configs=default", "--inputs=stamp", "--prospect-memo-buckets=8", "--candidates-memo-buckets=16", "--trace-memo-buckets=128"]) else { assert false }
+        plan.modes = table_modes(flags)
         let told = stats_told(mini_index(), plan, 2)?
         for place in 0..3 {
             let start = "[c] ${["default", "ss03", EVERY_SET][place]}"
             for memo in ["prospect", "candidates", "trace"] { assert stat_figure(told[place], "$start memo_clears ", memo) > 0 }
-            for memo in ["prospect_cache", "candidates_cache"] { assert stat_figure(told[place], "$start $memo ", "cap") == 7 }
-            assert stat_figure(told[place], "$start trace_cache ", "cap") == 112
+            // Each memo is seven eighths full before it is emptied.
+            for (memo, room) in [("prospect_cache", 7u64), ("candidates_cache", 14), ("trace_cache", 112)] { assert stat_figure(told[place], "$start $memo ", "cap") == room }
         }
     }
 }
@@ -149,4 +148,24 @@ test "a resident size the system does not tell has no line" {
     assert lines.is_empty()
     push_resident(mut lines, "ss03", "resident_parked", 12)
     assert lines == ["[c] ss03 resident_parked kb=12"]
+}
+
+priv fn memo_limits(modes: TableModes) -> [u64; 3] { [modes.prospect_entries, modes.candidate_entries, modes.trace_buckets] }
+
+test "a limit on a memo is that memo's alone, and the others keep theirs" {
+    for (at, flag, wanted) in [(0u64, "prospect-memo-buckets", 224u64), (1, "candidates-memo-buckets", 224), (2, "trace-memo-buckets", 256)] {
+        let .Some(flags) = plan_tables(["spec", "out", "--configs=default", "--inputs=stamp", "--$flag=256"]) else { assert false }
+        let held = memo_limits(TABLE_MODES)
+        held[at] = wanted
+        assert memo_limits(table_modes(flags)) == held
+    }
+}
+
+test "a phase is timed to a tenth of a second and a stage of a fold to the millisecond" {
+    assert timing_line("spec_parse", 1_234_000_000) == "[t] spec_parse 1.2s"
+    assert timing_line("enumerate[ss03+ss05]", 90_100_000_000) == "[t] enumerate[ss03+ss05] 90.1s"
+    assert timing_line("fold[default]", 4_000_000) == "[t] fold[default] 0.0s"
+    assert timing_line("tables_total", 75_000_000_000) == "[t] tables_total 75.0s"
+    assert fold_timing_line("fold.partition[default]", 1_234_000) == "[t] fold.partition[default] 0.001s"
+    assert fold_timing_line("fold.windows[default]", 12_034_000_000) == "[t] fold.windows[default] 12.034s"
 }

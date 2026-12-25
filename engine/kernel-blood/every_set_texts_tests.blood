@@ -1,0 +1,425 @@
+// The table for every set held to the letters as they are written: under each combination of the sets, every short text settles over the copies, and over the table folded from them, as it does under the sets themselves.
+namespace ams_kernel
+
+/// The letters of a spec with ·No beside the ones every dump registers.
+priv fn set_letters(runes: [(str, str)]) -> Index { index_of_dump(dump_json(runes, true, [("qsNo", "{\"codepoint\":58982,\"sequence\":null}")])) }
+
+priv fn every_set_of(index: Index) -> Index {
+    index.every_set() catch { SettleError { message, .. } => {
+        dbg(message.clone())
+        assert false
+    } }
+}
+
+/// The letters a text is typed with, which no ligature is.
+priv fn typed_letters(index: Index) -> Vec<Token> {
+    let out: Vec<Token> = []
+    for code in 0..index.rune_count().to_u32() {
+        let token = Token { bits: LETTER_BASE + 1 + code }
+        if index.rune_at(token.code()).sequence.is_none() { out.push(token) }
+    }
+    out
+}
+
+/// The settled record of each letter of the text a walk is given, in words, or nothing where the text does not settle.
+priv fn settled_words_of(mut w: Walk, index: Index, text: [Token]) -> Option<str> {
+    let formed: Vec<Token> = []
+    let tried = try w.walk_text(index, text, mut formed)
+    if tried.is_err() { return .None }
+    let out = ""
+    for id in w.stream {
+        if id == 0 { out.push("-") } else { push_settled(mut out, index, w.settled(id)) }
+        out.push("\n")
+    }
+    .Some(out)
+}
+
+/// A text with each letter as its copy for the sets that are on.
+priv fn renamed_text(index: Index, every: Index, copies: [(Sym, str)], text: [Token]) -> Vec<Token> {
+    let out: Vec<Token> = []
+    for token in text {
+        if !token.is_letter() {
+            out.push(token)
+            continue
+        }
+        let name = index.rune_text(token.code()).to_owned()
+        for copy in copies { if index.resolve(copy.0) == name { name = copy.1.clone() } }
+        out.push(letter_named(every, name))
+    }
+    out
+}
+
+/// Settles texts under each combination of the sets, over the copies and over the letters as they are written, and checks that the two agree on each, a text that neither settles among them. Answers how many those are.
+priv fn settles_alike(index: Index, texts: Vec<Vec<Token>>) -> u64 {
+    let every = every_set_of(index)
+    let over = Walk.new(every, sets_of(every), PLAIN_MODES)
+    let refused: u64 = 0
+    for held in combinations(index) {
+        let copies = copies_under(index, held.sets)
+        let written = Walk.new(index, held.sets.clone(), PLAIN_MODES)
+        for text in texts {
+            let wanted = settled_words_of(mut written, index, text)
+            if wanted.is_none() { refused += 1 }
+            let got = settled_words_of(mut over, every, renamed_text(index, every, copies, text))
+            if got != wanted { dbg("${held.token}: ${spell_text(index, text)}") }
+            assert got == wanted
+        }
+    }
+    refused
+}
+
+/// Every text of up to `longest` of a spec's letters or a space.
+priv fn short_texts(index: Index, longest: u64) -> Vec<Vec<Token>> {
+    let symbols = typed_letters(index)
+    symbols.push(SPACE)
+    texts_to(symbols, longest)
+}
+
+/// Texts of one to seven tokens, one in eight of them a boundary, the same ones each time for a `seed`.
+priv fn drawn_texts(letters: [Token], count: u64, seed: u64) -> Vec<Vec<Token>> {
+    let word = seed
+    let below = [SPACE, ZWNJ, NAMER_DOT]
+    let out: Vec<Vec<Token>> = []
+    for _ in 0..count {
+        word = word * 48271 % 2147483647
+        let length = 1 + (word >> 8) % 7
+        let text: Vec<Token> = []
+        for _ in 0..length {
+            word = word * 48271 % 2147483647
+            let drawn = word >> 8
+            text.push(if drawn % 8 == 0 { below[(drawn >> 3) % 3] } else { letters[(drawn >> 3) % letters.len()] })
+        }
+        out.push(text)
+    }
+    out
+}
+
+/// Whether the letters of a window stand together under some combination of the sets. Its left has settled, and names no set.
+priv fn stands_together(stands: [u32], window: [u64]) -> bool {
+    let under = stands[window[0]]
+    for slot in 2..6 { under &= stands[window[slot]] }
+    under != 0
+}
+
+/// The text the replay of one configuration against the table for every set fails with, or nothing.
+priv fn replay_finding(index: Index, held: Combination, table: RuleTable, longest: u64) -> str needs { std.sys.Process } {
+    let r = Replay.new(index, held.sets.clone(), PLAIN_MODES, table.clone())
+    r.against_every_set(index, copies_under(index, held.sets))
+    match replayed(mut r, index, TextSet.all(longest)) {
+        .Ok(report) => "",
+        .Err(message) => message.clone(),
+    }
+}
+
+/// Folds the table for every set and answers how many windows it passed over: none of them is a text's, every rule fires in the text its certificate gives, and under each combination of the sets every text of up to `longest` symbols settles to what the rules answer.
+priv fn tabled(index: Index, longest: u64) -> u64 needs { std.sys.Process } {
+    let every = every_set_of(index)
+    let folded = certified_texts(every, sets_of(every)) catch { SettleError { message, .. } => {
+        dbg(message.clone())
+        assert false
+    } }
+    let p: view Product = folded.grain.product
+    let stands = LetterCombinations.new(every).of_labels(every, p.labels)
+    for window in p.passed_over { assert !stands_together(stands, window_ids(window)) }
+    for held in combinations(index) { assert replay_finding(index, held, folded.table, longest) == "" }
+    p.passed_over.len()
+}
+
+/// The six labels of a window a table passed over.
+priv fn window_ids(window: (u64, u64)) -> Vec<u64> {
+    [window.0 & 0xFFFF, (window.0 >> 16) & 0xFFFF, (window.0 >> 32) & 0xFFFF, window.0 >> 48, window.1 & 0xFFFF, (window.1 >> 16) & 0xFFFF]
+}
+
+/// What the table for every set of a spec is refused with.
+priv fn table_refusal(index: Index) -> str {
+    let every = every_set_of(index)
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    refused(try enumerate_settled(every, sets_of(every), TABLE_MODES, stop))
+}
+
+priv const BOTH_HEIGHTS: [str; 2] = ["baseline", "x-height"]
+
+/// An absolute prefer of a name, under some conditions.
+priv fn demands(id: str, when: [(str, str)], given: [(str, str)]) -> str {
+    let all: Vec<(str, str)> = [("id", json_str(id)), ("mode", "\"absolute\"")]
+    for item in given { all.push(item.clone()) }
+    gated_json("prefer", when, all)
+}
+
+test "a text settles over the copies as it does under its sets" {
+    let index = index_of_dump(busy_dump())
+    assert settles_alike(index, drawn_texts(typed_letters(index), 600, 1)) == 0
+}
+
+test "a text with no letter of a set settles as it does without the set" {
+    let index = index_of_dump(busy_dump())
+    let compared: u64 = 0
+    for held in combinations(index) {
+        for set in held.sets {
+            let groups = text_groups(index, [set])?
+            let less: Vec<Sym> = []
+            for other in held.sets { if other != set { less.push(other) } }
+            let one = Walk.new(index, held.sets.clone(), PLAIN_MODES)
+            let other = Walk.new(index, less, PLAIN_MODES)
+            for text in drawn_texts(typed_letters(index), 200, 3) {
+                let names = false
+                for token in text { if token.is_letter() && groups[0].contains(known_sym(index, index.rune_text(token.code()).to_owned())) { names = true } }
+                if names { continue }
+                compared += 1
+                assert settled_words_of(mut one, index, text) == settled_words_of(mut other, index, text)
+            }
+        }
+    }
+    assert compared > 500
+}
+
+test "a text whose letters disagree on a set is refused, and a cell names no set" {
+    let every = busy_every_set()
+    let held = LetterCombinations.new(every)
+    let w = Walk.new(every, sets_of(every), PLAIN_MODES)
+    let formed: Vec<Token> = []
+    let refused: u64 = 0
+    for text in drawn_texts(typed_letters(every), 3000, 2) {
+        let tried = try w.walk_text(every, text, mut formed)
+        assert tried.is_ok() == (held.of_all(formed) != 0)
+        if tried is .Err(error) {
+            assert error.message.contains("disagree on a set")
+            refused += 1
+            continue
+        }
+        for id in w.stream { if id != 0 { assert !cell_label(every, w.settled(id)).contains("@") } }
+    }
+    assert refused > 300 && refused < 2700
+}
+
+/// ·It, which ss04 gives an exit at the x-height.
+priv fn raising_it(entries: [str], policy: [(str, str)]) -> (str, str) { sole_letter("qsIt", entries, ["baseline"], [set_unlock("ss04", "null", "\"x-height\"")], policy) }
+
+/// Two of ·It's prefers conflict between one ·It and the next once ss04 is on, and its own resolve settles them under ss04. They conflict too between one ·It with the set on and one with it off, and the resolve holds there as well, so nothing is passed over.
+test "a letter's own gated resolve settles the windows that mix its copies" {
+    provide { std.sys.Host } {
+        let it = letters_after(["qsIt"])
+        let resolve = gated_json("resolve", [("right", it.clone()), ("feature", "\"ss04\"")], [("against", name_list(["qsIt", "theirs"])), sided("pick", "exit", "x-height")])
+        let policy = [
+            ("prefer", list_of([demands("mine", [("right", it.clone())], [sided("cell", "exit", "x-height")]), demands("theirs", [("left", it)], [sided("cell", "entry", "baseline")])])),
+            ("resolve", list_of([resolve])),
+        ]
+        let index = set_letters([raising_it(BOTH_HEIGHTS, policy), sole_letter("qsNo", ["baseline"], ["baseline"], [], [])])
+        settles_alike(index, short_texts(index, 4))
+        assert tabled(index, 5) == 0
+    }
+}
+
+/// ·Pea's prefers and ·It's, all under ss04, which changes ·It alone, disagree on ·Pea before ·It, and which two of them meet at ·Pea's resolves depends on how the four rank. However ·It's own right side lists ·It, it ranks inside ·Pea's.
+test "prefers of two letters gated on one set rank as they are written" {
+    let it = letters_after(["qsIt"])
+    let no = letters_after(["qsNo"])
+    let gate = ("feature", "\"ss04\"")
+    let twice = list_of([condition_json([("except_", list_of([it.clone()]))])])
+    let then_it = condition_json([("family", name_list(["qsIt"])), ("then", it.clone())])
+    let deeper = condition_json([("family", name_list(["qsIt"])), ("then", condition_json([("family", name_list(["qsIt"])), ("then", no.clone())]))])
+    // What ·Pea's second prefer reads after ·It, whether ·It's own reads the letter after it, and how many of ·Pea's resolves there are.
+    let initial = [("right", it.clone()), ("word", "\"initial\"")].to_vec()
+    let cases: Vec<(Vec<(str, str)>, bool, u64)> = [(initial.clone(), false, 2), (initial, false, 1), ([("right", then_it.clone())], false, 2), ([("right", then_it)], false, 1), ([("right", deeper)], true, 2)]
+    for case in cases {
+        for listed in [("family", name_list(["qsIt"])), ("except_", list_of([family_json(["qsPea", "qsNo"])])), ("except_", twice.clone())] {
+            let wide = case.0.clone()
+            wide.push(gate.clone())
+            let resolves: Vec<str> = []
+            for pick in [("a", "x-height"), ("b", "baseline")] { resolves.push(gated_json("resolve", [("right", it.clone())], [("against", name_list(["qsIt", pick.0.clone()])), sided("pick", "exit", pick.1)])) }
+            resolves.truncate(case.2)
+            let pea = sole_letter("qsPea", BOTH_HEIGHTS, BOTH_HEIGHTS, [], [
+                ("prefer", list_of([
+                    demands("r1", [("right", it.clone()), gate.clone()], [sided("cell", "exit", "baseline"), sided("over", "exit", "x-height")]),
+                    demands("r4", wide, [sided("cell", "exit", "none"), sided("over", "exit", "baseline")]),
+                ])),
+                ("resolve", list_of(resolves)),
+            ])
+            let right: Vec<(str, str)> = [listed.clone()]
+            if case.1 { right.push(("then", no.clone())) }
+            let gates = [("left", letters_after(["qsPea"])), ("right", condition_json(right)), gate.clone()]
+            let own = sole_letter("qsIt", BOTH_HEIGHTS, BOTH_HEIGHTS, [set_unlock("ss04", "null", "\"x-height\"")], [("prefer", list_of([
+                demands("b", gates, [sided("cell", "entry", "x-height"), sided("over", "entry", "none")]), demands("a", gates, [sided("cell", "entry", "x-height")]),
+            ]))])
+            let index = set_letters([pea, own, sole_letter("qsNo", BOTH_HEIGHTS, BOTH_HEIGHTS, [], [])])
+            settles_alike(index, short_texts(index, 4))
+        }
+    }
+}
+
+/// A condition that excepts every letter is met by a boundary, so its record acts at an end of a word, and one that another letter's set gates acts there under that set alone.
+test "a gate holds at the ends of a word" {
+    let it = letters_after(["qsIt"])
+    let gate = ("feature", "\"ss04\"")
+    let low = ("exit", "\"baseline\"")
+    for listed in [family_json(["qsPea", "qsIt", "qsNo"]), "${condition_json([("klass", name_list(["shorts"]))])},${family_json(["qsPea", "qsNo"])}"] {
+        let none = condition_json([("except_", "[$listed]")])
+        for gates in [[("left", none.clone()), ("right", it.clone()), gate.clone()].to_vec(), [("right", condition_json([("family", name_list(["qsIt"])), ("then", none.clone())])), gate.clone()].to_vec()] {
+            for kind in ["refuse", "extend", "contract", "prefer"] {
+                let given: Vec<(str, str)> = match kind {
+                    "refuse" => [low.clone()],
+                    "prefer" => [("mode", "\"absolute\""), sided("cell", "exit", "none")],
+                    _ => [low.clone(), ("by", "1")],
+                }
+                let pea = sole_letter("qsPea", BOTH_HEIGHTS, BOTH_HEIGHTS, [], [(kind.clone(), list_of([gated_json(kind, gates, given)]))])
+                let own = sole_letter("qsIt", BOTH_HEIGHTS, BOTH_HEIGHTS, [set_unlock("ss04", "null", "\"x-height\"")], [])
+                let dump = dump_json([pea, own, sole_letter("qsNo", BOTH_HEIGHTS, BOTH_HEIGHTS, [], [])], true, [("qsNo", "{\"codepoint\":58982,\"sequence\":null}")])
+                let index = index_of_dump(dump.replace("\"predicate_classes\":{}", "\"predicate_classes\":{\"shorts\":[\"qsIt\"]}"))
+                settles_alike(index, short_texts(index, 4))
+            }
+        }
+    }
+}
+
+/// ·May and ·Tea demand different joins of ·May before ·Tea, and ·May's resolve settles it under ss05 alone.
+test "a gated resolve settles the conflict under its set and no other" {
+    let tea = letters_after(["qsTea"])
+    let mine = demands("mine", [("right", tea.clone())], [sided("cell", "exit", "none")])
+    let resolve = gated_json("resolve", [("right", tea), ("feature", "\"ss05\"")], [("against", name_list(["qsTea", "theirs"])), sided("pick", "exit", "none")])
+    let theirs = demands("theirs", [("left", letters_after(["qsMay"]))], [sided("cell", "entry", "baseline")])
+    let refused: Vec<u64> = []
+    for with in [false, true] {
+        let policy: Vec<(str, str)> = [("prefer", list_of([mine.clone()]))]
+        if with { policy.push(("resolve", list_of([resolve.clone()]))) }
+        let index = set_letters([
+            sole_letter("qsPea", ["baseline"], ["x-height"], [], []),
+            sole_letter("qsTea", ["baseline"], ["baseline"], [set_unlock("ss03", "\"x-height\"", "null"), set_unlock("ss05", "null", "\"x-height\"")], [("prefer", list_of([theirs.clone()]))]),
+            sole_letter("qsMay", ["x-height"], ["baseline", "x-height"], [], policy), raising_it(BOTH_HEIGHTS, []),
+        ])
+        refused.push(settles_alike(index, drawn_texts(typed_letters(index), 300, 1)))
+        if !with { continue }
+        let every = every_set_of(index)
+        assert every.rune_at(letter_named(every, "qsMay").code()).policy.resolve.len() == 4
+        for record in every.rune_at(letter_named(every, "qsMay").code()).policy.resolve {
+            assert record.when.feature.is_none()
+            let .Some(right) = record.when.right else { assert false }
+            let named: Vec<str> = []
+            for name in right.family { named.push(every.resolve(name).to_owned()) }
+            assert named == ["qsTea@ss05", "qsTea@ss03_ss05"]
+        }
+    }
+    assert 0 < refused[1] && refused[1] < refused[0]
+}
+
+test "the table for every set answers what each combination of the sets settles" {
+    provide { std.sys.Host } { assert tabled(index_of_dump(busy_dump()), 3) == 0 }
+}
+
+/// ·It and ·No, with two of ·It's prefers that conflict between one ·It and the next once ss04 is on: `mine` asks the first ·It for the x-height before `right`, and `theirs` the second for the baseline. A third, under ss04, settles them where `settled` is true.
+priv fn doubled_it(right: str, settled: bool) -> Index {
+    let it = letters_after(["qsIt"])
+    let prefers: Vec<str> = [
+        demands("mine", [("left", it.clone()), ("right", right.clone())], [sided("cell", "exit", "x-height")]), demands("theirs", [("left", it.clone())], [sided("cell", "entry", "baseline")]),
+    ]
+    if settled { prefers.push(demands("settles", [("left", it), ("right", right.clone()), ("feature", "\"ss04\"")], [sided("cell", "exit", "baseline")])) }
+    set_letters([raising_it(BOTH_HEIGHTS, [("prefer", list_of(prefers))]), sole_letter("qsNo", ["baseline"], ["baseline"], [], [])])
+}
+
+test "a conflict in windows no text holds is passed over and counted, and one a text holds stops the build" {
+    provide { std.sys.Host } { assert tabled(doubled_it(letters_after(["qsIt"]), true), 6) > 0 }
+    let said = table_refusal(doubled_it(letters_after(["qsIt"]), false))
+    assert said.contains("E-INCOMPARABLE") && said.contains("ss04 on") && !said.contains("No text holds")
+}
+
+/// Where a record reads the letter three on, the letters that settle alike there share one window, and it is passed over only where none of them stands with the others in a text.
+test "a window several letters share is passed over only where none of them stands with the others" {
+    let third = condition_json([("family", name_list(["qsIt"])), ("then", family_json(["qsIt", "qsNo"]))])
+    let deep = condition_json([("family", name_list(["qsIt"])), ("then", third)])
+    let index = doubled_it(deep, true)
+    let p = enumerated_sets(every_set_of(index))
+    let thirds: Set<str> = Set.new()
+    for window in p.passed_over { thirds.insert(p.labels.text(window_ids(window)[4].to_u16()).to_owned()) }
+    for name in ["qsIt", "qsIt@ss04", "qsNo"] { assert thirds.contains(name) }
+    provide { std.sys.Host } { assert tabled(index, 6) > 0 }
+    let said = table_refusal(doubled_it(deep, false))
+    assert said.starts_with("E-INCOMPARABLE") && !said.contains("No text holds")
+}
+
+/// ·No reads two ·It in the third and the fourth place after it, and settles alike before any two. Only those with ss04 on both or on neither stand in a text, and each such pair has a row of its own.
+test "a row whose letters stand together only in pairs is kept as one row a pair" {
+    let far = letters_after(["qsNo", "qsNo", "qsIt", "qsIt"])
+    let own = sole_letter("qsNo", ["baseline"], ["baseline"], [], [("prefer", list_of([demands("far", [("right", far)], [sided("cell", "exit", "none")])]))])
+    let index = set_letters([own, raising_it(["baseline"], [])])
+    let every = every_set_of(index)
+    let g = Grain.of(enumerated_sets(every))
+    assert pairs_before_two_no(g.product) == ["qsIt qsIt@ss04 | qsIt qsIt@ss04"]
+    let _ = g.keep_held(every)?
+    assert pairs_before_two_no(g.product) == ["qsIt | qsIt", "qsIt@ss04 | qsIt@ss04"]
+    provide { std.sys.Host } { assert tabled(index, 6) == 0 }
+}
+
+/// The third and fourth slots, class by class, of the rows for a ·No that starts a text before two more and then an ·It.
+priv fn pairs_before_two_no(p: Product) -> Vec<str> {
+    let out: Vec<str> = []
+    for base in p.bases {
+        for at in base.from.to_u64()..base.to.to_u64() {
+            let key = p.key(base, p.rows[at])
+            if key[0..4].to_vec() != ["qsNo", "#EDGE", "qsNo", "qsNo"] { continue }
+            let slots: Vec<str> = []
+            for slot in 4u64..6 {
+                let spelled = key[slot].clone()
+                for class in p.classes { if p.labels.text(class.label) == key[slot] { spelled = std.text.join(p.labels.spelled(class.members), " ") } }
+                slots.push(spelled)
+            }
+            if slots[0].starts_with("qsIt") && slots[1].starts_with("qsIt") { out.push("${slots[0]} | ${slots[1]}") }
+        }
+    }
+    out.sort()
+    out
+}
+
+/// ·It with ss04 on joins no ·It after it and refuses a join from its left before an ·It and a ·No, so in a text one ·It never joins the next under ss04. One with the set off beside one with it on does, and leaves an exit the other refuses.
+test "a join only a mixed window leaves without a taker is passed over" {
+    let gate = ("feature", "\"ss04\"")
+    let policy = [
+        ("refuse", list_of([gated_json("refuse", [("right", letters_after(["qsIt", "qsNo"])), gate.clone()], [("entry", "\"baseline\"")])])),
+        ("prefer", list_of([demands("parts", [("right", letters_after(["qsIt"])), gate], [sided("cell", "exit", "none")])])),
+    ]
+    let index = set_letters([sole_letter("qsIt", ["baseline"], ["baseline"], [], policy), sole_letter("qsNo", ["baseline"], [], [], [])])
+    provide { std.sys.Host } { assert tabled(index, 6) > 0 }
+}
+
+/// ·Tea and ·It, where an ·It after a ·Tea that exits at the x-height, as it does only with ss05 on, conflicts with the ·Tea after it. ·It's resolve holds under ss05 alone where `gated` is true.
+priv fn raised_tea(gated: bool) -> Index {
+    let tea = letters_after(["qsTea"])
+    let it = letters_after(["qsIt"])
+    let tea_policy = [("prefer", list_of([
+        demands("theirs", [("left", it.clone())], [sided("cell", "entry", "baseline")]), demands("raises", [("right", it), ("feature", "\"ss05\"")], [sided("cell", "exit", "x-height")]),
+    ]))]
+    let raised = condition_json([("family", name_list(["qsTea"])), ("joined_at", "\"x-height\"")])
+    let when: Vec<(str, str)> = [("right", tea.clone())]
+    if gated { when.push(("feature", "\"ss05\"")) }
+    let it_policy = [
+        ("prefer", list_of([demands("mine", [("left", raised), ("right", tea)], [sided("cell", "exit", "x-height")])])),
+        ("resolve", list_of([gated_json("resolve", when, [("against", name_list(["qsTea", "theirs"])), sided("pick", "exit", "x-height")])])),
+    ]
+    set_letters([sole_letter("qsTea", BOTH_HEIGHTS, ["baseline"], [set_unlock("ss05", "null", "\"x-height\"")], tea_policy), sole_letter("qsIt", BOTH_HEIGHTS, BOTH_HEIGHTS, [], it_policy)])
+}
+
+/// Each combination has its table. The one for every set also meets the raised ·Tea before an ·It and a ·Tea with ss05 off, whose letters stand together, so it stops there and says that no text holds the window.
+test "a conflict only the settled letter on the left mixes stops the build" {
+    let index = raised_tea(true)
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    for held in combinations(index) { assert enumerate_settled(index, held.sets, TABLE_MODES, stop)?.product.rows.len() > 0 }
+    let said = table_refusal(index)
+    assert said.starts_with("E-INCOMPARABLE") && said.contains("  example window: qsTea qsIt qsTea (with ss05 off)\n")
+    assert said.ends_with("\n  No text holds this window: its first letter is qsTea.sole.en-y0.ex-y5, a form it takes here only with ss05 on, and the letters after it stand with ss05 off. The build stops at it all the same. The resolve above, without a `feature:`, settles it.")
+    assert enumerated_sets(every_set_of(raised_tea(false))).rows.len() > 0
+}
+
+/// Of two windows that do not settle, the later one's error is told as it is, since only that one is in a text. ·Pea's one row leads to ·May, and none leads to ·Tea.
+test "a window a text holds is reported before one none does" {
+    let every = busy_every_set()
+    let under = LetterCombinations.new(every).every()
+    let unsettled: Vec<Unsettled> = []
+    let p = product_of(every, [hand_row(["qsPea", "#EDGE", "qsMay", "qsMay", "qsMay", "qsIt", "qsPea.x"])])
+    for item in [("qsTea", "first"), ("qsMay", "second")] {
+        let window: Vec<u16> = []
+        for label in [item.0.clone(), "qsPea.x", "qsMay", "qsMay", "qsIt", "#NA"] { window.push(p.labels.intern(label)) }
+        unsettled.push(Unsettled { window, under, error: SettleError { kind: .Incomparable, message: item.1.clone() } })
+    }
+    let g = Grain.of(move p)
+    assert stopped(every, g, unsettled)? == "second"
+    let alone = stopped(every, g, [unsettled[0].clone()])?
+    assert alone.starts_with("first\n  example window: ") && alone.contains("\n  No text holds this window: ")
+}
