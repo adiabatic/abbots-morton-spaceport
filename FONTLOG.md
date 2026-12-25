@@ -4,7 +4,9 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 ## Changelog
 
-### Unreleased
+### 18.000
+
+You shouldn’t notice the build system was rewritten in Blood edition
 
 - Quikscript Senior joins letters properly when two or more of the stylistic sets ss03, ss04, ss05, and ss07 are on at once. Text with only one of them on, or with ss03 and ss05 alone, is unchanged. For example:
   - With ss04 and ss05 on, ·Tea joins ·It: `·Tea.half ~x~ ·It`, not `·Tea | ·It`.
