@@ -30,6 +30,20 @@ test "a batch settles each text as it settles alone" {
     for at in 0..requests.len() { assert batch_lines(index, [requests[at].clone()]) == [together[at].clone()] }
 }
 
+test "a letter after a boundary settles with nothing before it, whatever else is in the batch" {
+    let index = overlay_index(false)
+    let requests: Vec<SettleRequest> = [settle_request([0xE674, 0xE670, 0x20, 0xE670], []), settle_request([0xE674, 0x200C, 0xE670], ["ss03"]), settle_request([0xE670], [])]
+    let together = batch_lines(index, requests)
+    assert together == ["qsOy.sole.ex-y0 qsIt.sole.en-y0 space qsIt.sole", "qsOy.sole uni200C qsIt.sole.locked", "qsIt.sole"]
+    for at in 0..requests.len() { assert batch_lines(index, [requests[at].clone()]) == [together[at].clone()] }
+}
+
+test "a refused window fails a batch with the engine's message" {
+    let index = refused_window_index(false)
+    let said = batch_lines(index, [settle_request([0xE665, 0xE670], []), settle_request([0xE670, 0xE665], [])])
+    assert said.len() == 1 && said[0].starts_with("E-AMBIGUOUS: ") && said[0].contains("qsIt.yaml:policy.prefer[0]") && said[0].contains("qsIt.yaml:policy.prefer[1]")
+}
+
 test "an isolated overlay settles nothing and forms no ligature" {
     let index = overlay_index(true)
     assert batch_lines(index, [settle_request([0xE670, 0xB7, 0xE652, 0xE674], ["ss10", "ss99"])]) == ["qsIt.sole periodcentered qsTea.full qsOy.sole"]

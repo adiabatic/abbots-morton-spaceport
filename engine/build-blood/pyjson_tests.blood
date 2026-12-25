@@ -25,3 +25,15 @@ test "a name that a message would have to escape is refused" {
     check_name("it's", "a rune") catch { BuildError { message } => { told = message.clone() } }
     assert told == "a rune \"it's\" holds a character outside printable ASCII, a quotation mark or a backslash, which no rune file writes"
 }
+
+test "a text that mixes both quotation marks with a middle dot is quoted as Python quotes it" {
+    assert repr_text("ignore sub \u{b7}Tea \"q\" x'") == "'ignore sub \u{b7}Tea \"q\" x\\''"
+}
+
+test "a document's text escapes the characters json.dumps escapes" {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.INDENTED)
+    pen.text("\r\u{8}f\u{c} \u{b7}Zoo a/b")
+    assert pen.take() == "\"\\r\\bf\\f \\u00b7Zoo a/b\""
+    pen.int(3)
+    assert pen.take() == "3"
+}

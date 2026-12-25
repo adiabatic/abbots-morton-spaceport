@@ -208,3 +208,83 @@ test "subsets are described by the sets that decide them" {
     assert subset_words([0, 1, 2, 3, 4], sets) == "with no set, ss03, ss04, ss03+ss04 and ss05 on"
     assert subset_words([0, 1, 2, 3, 4, 5], sets) == "with no set, ss03, ss04, ss03+ss04 and 2 other combinations on"
 }
+
+/// The code points of ·It, ·No, ·May and ·Oy in `original.json`. In the derived spec ·It's own is the copy with ss04 off.
+priv const PROJECTED_IT: i64 = 0xE670
+priv const PROJECTED_NO: i64 = 0xE666
+priv const PROJECTED_MAY: i64 = 0xE665
+priv const PROJECTED_OY: i64 = 0xE679
+
+/// The height that each letter of a text exits at under these sets, as its place in the registry, and 0 where it has no exit.
+priv fn exits_told(index: ams_kernel.Index, sets: [str], text: [i64]) -> Vec<u32> fails { BuildError } {
+    let settler = Settler.new(index, "spec.json", SHIPPED_MODES, false)
+    let out: Vec<u32> = []
+    for outcome in settler.settle(index, [settle_request(text, sets)])?[0] { out.push(outcome.settled.exit()) }
+    out
+}
+
+/// For each case under `name`, whether its text's first letter exits by the derived spec with every set on as it does by the original one with none on. No text holds a letter that a set changes but ·It.
+priv fn first_exits_agree(name: str, texts: [[i64; 5]]) -> Vec<bool> needs { std.sys.Fs } fails { ams_kernel.IngestError, BuildError } {
+    let doc = read_fixture("../check-sets/altered.json")
+    let cases = at_key(doc, doc.root, name)
+    assert doc.len(cases) == texts.len()
+    let out: Vec<bool> = []
+    for at in 0..texts.len() {
+        let should = exits_told(altered_spec(doc, doc.item(cases, at), "original")?, [], texts[at])?
+        let does = exits_told(altered_spec(doc, doc.item(cases, at), "derived")?, ["ss03", "ss04", "ss05", "ss07"], texts[at])?
+        assert should.len() == 5
+        out.push(should[0] == does[0])
+    }
+    out
+}
+
+test "a gated prefer that asks about more than the exit settles a text otherwise with its set off" {
+    provide { std.sys.Host } {
+        let may = [PROJECTED_IT, PROJECTED_NO, PROJECTED_NO, PROJECTED_IT, PROJECTED_MAY]
+        let oy = [PROJECTED_IT, PROJECTED_NO, PROJECTED_NO, PROJECTED_NO, PROJECTED_OY]
+        // The last two cases are the prefers that pass.
+        let agree = first_exits_agree("a gated prefer that asks about more than the exit applies with its set off", [may, may, may, may, may, oy, may, may, oy, may, oy])?
+        assert agree == [false, false, false, false, false, false, false, false, false, true, true]
+        // Four more are refused though they change nothing here.
+        assert first_exits_agree("a gated prefer is refused for some fields that change nothing", [may, may, may, may])? == [true, true, true, true]
+    }
+}
+
+test "a gated prefer settles a text otherwise where no stance of its letter stands unjoined" {
+    provide { std.sys.Host } {
+        let may = [PROJECTED_IT, PROJECTED_NO, PROJECTED_NO, PROJECTED_IT, PROJECTED_MAY]
+        let agree = first_exits_agree("a gated prefer needs a stance that stands unjoined", [may, may, may, may, may, may, may, may, may, may])?
+        assert agree == [true, true, true, true, true, true, false, false, false, false]
+    }
+}
+
+/// The code points of these letters and copies in a spec.
+priv fn copies_text(index: ams_kernel.Index, names: [str]) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for name in names {
+        let .Some(rune) = rune_named(index, name) else { assert false }
+        out.push(rune.codepoint ?? 0)
+    }
+    out
+}
+
+test "a derived spec whose records rank as the rune files' settles a text as they do" {
+    provide { std.sys.Host } {
+        let doc = read_fixture("../check-sets/altered.json")
+        let cases = at_key(doc, doc.root, "records rank as in the rune files")
+        // Every second case is the derived spec that passes.
+        let texts: [([str], [str], [str]); 3] = [
+            (["ss04"], ["qsPea", "qsIt", "qsIt"], ["qsPea", "qsIt@ss04", "qsIt@ss04"]),
+            (["ss04"], ["qsPea", "qsIt", "qsIt", "qsNo"], ["qsPea", "qsIt@ss04", "qsIt@ss04", "qsNo"]),
+            (["ss03", "ss04"], ["qsNo", "qsPea", "qsIt", "qsIt", "qsNo"], ["qsNo", "qsPea@ss03", "qsIt@ss04", "qsIt@ss04", "qsNo"]),
+        ]
+        assert doc.len(cases) == 2 * texts.len()
+        for at in 0..texts.len() {
+            let case = doc.item(cases, 2 * at + 1)
+            let original = altered_spec(doc, case, "original")?
+            let derived = altered_spec(doc, case, "derived")?
+            let should = exits_told(original, texts[at].0, copies_text(original, texts[at].1))?
+            assert should.len() == texts[at].1.len() && exits_told(derived, ["ss03", "ss04", "ss05"], copies_text(derived, texts[at].2))? == should
+        }
+    }
+}

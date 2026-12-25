@@ -1,0 +1,408 @@
+{
+ "format": "ams-kern-request/1",
+ "kern": {
+  "narrowed": false,
+  "runes": {
+   "qsDay": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsDay_qsUtter": {
+    "records": [],
+    "inherits": {
+     "full": "sole"
+    }
+   },
+   "qsIt": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsNo": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsTea": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsUtter": {
+    "records": [],
+    "inherits": {}
+   }
+  },
+  "kern_glyphs": {},
+  "kern_groups": {}
+ },
+ "cells": [
+  {
+   "cell": [
+    "qsIt",
+    "sole",
+    null,
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsIt.sole",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsIt', stance='sole', entry=None, exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsIt",
+    "sole",
+    null,
+    "baseline",
+    []
+   ],
+   "record": {
+    "name": "qsIt.sole.ex-y0",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": [
+     1,
+     0
+    ],
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsIt', stance='sole', entry=None, exit='baseline', adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsNo",
+    "flipped",
+    "baseline",
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsNo.flipped.en-y0",
+    "bitmap": [
+     "###",
+     "#  ",
+     "#  ",
+     "#  ",
+     "#  ",
+     "#  "
+    ],
+    "y_offset": 0,
+    "entry": [
+     0,
+     0
+    ],
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "x-height"
+     ]
+    ],
+    "provenance": "CellId(rune='qsNo', stance='flipped', entry='baseline', exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsNo",
+    "loop",
+    null,
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsNo.loop",
+    "bitmap": [
+     "###",
+     "  #",
+     "  #",
+     "  #",
+     "  #",
+     "  #"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsNo', stance='loop', entry=None, exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsNo",
+    "loop",
+    "baseline",
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsNo.loop.en-y0",
+    "bitmap": [
+     "###",
+     "  #",
+     "  #",
+     "  #",
+     "  #",
+     "  #"
+    ],
+    "y_offset": 0,
+    "entry": [
+     2,
+     0
+    ],
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsNo', stance='loop', entry='baseline', exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsTea",
+    "full",
+    null,
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsTea.full",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsTea', stance='full', entry=None, exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsTea",
+    "half",
+    null,
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsTea.half",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     " ",
+     " "
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "x-height"
+     ]
+    ],
+    "provenance": "CellId(rune='qsTea', stance='half', entry=None, exit=None, adjustments=())"
+   }
+  }
+ ],
+ "realized": [
+  {
+   "cell": [
+    "qsDay",
+    "sole",
+    null,
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsDay.sole",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsDay', stance='sole', entry=None, exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsUtter",
+    "sole",
+    null,
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsUtter.sole",
+    "bitmap": [
+     "###",
+     "#  ",
+     "#  ",
+     "#  ",
+     "#  ",
+     "###"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsUtter', stance='sole', entry=None, exit=None, adjustments=())"
+   }
+  }
+ ],
+ "tables": [
+  {
+   "config": "default",
+   "joins": "default",
+   "beside": {
+    "zwnj_before": [
+     "qsTea.full"
+    ],
+    "zwnj_after": [
+     "qsIt.sole"
+    ],
+    "edge_before": null,
+    "edge_after": null,
+    "namer_dot_before": null,
+    "namer_dot_after": null
+   }
+  }
+ ],
+ "ss10": [
+  [
+   "qsDay.ss10",
+   7
+  ],
+  [
+   "qsIt.ss10",
+   0
+  ],
+  [
+   "qsNo.ss10",
+   3
+  ],
+  [
+   "qsTea.ss10",
+   5
+  ],
+  [
+   "qsUtter.ss10",
+   8
+  ]
+ ],
+ "inventory": {
+  "words": [
+   [
+    58982
+   ],
+   [
+    58992
+   ],
+   [
+    58992,
+    58982,
+    58962
+   ]
+  ],
+  "marks": {},
+  "stamp": {
+   "tables": "kern-inventory-cli",
+   "manual": "b66cce69bae9b2ba9e99494e061322698c90b484d734d3ea2246c568448afba5"
+  }
+ }
+}

@@ -24,3 +24,34 @@ test "a report of an overlaid text says why nothing settled" {
 test "an empty text reports its header alone" {
     assert told_report(overlay_index(false), settle_request([], [])) == "sequence    config default\nsettled: "
 }
+
+test "an explain line without a text is a usage mistake, and every argument that starts with a hyphen is a flag" {
+    provide { std.sys.Host } {
+        assert command_told("explain", ["no-spec.json"]) == "usage" && command_told("explain", []) == "usage"
+        for stray in ["-E650", "-1x", "--help"] { assert command_told("explain", ["no-spec.json", "E650", stray.clone()]) == "unknown flag $stray" }
+        assert command_told("explain", ["no-spec.json", "E650", "--features", "--bogus"]) == "--features takes a list of feature names after it"
+    }
+}
+
+test "a report shows the ranking, each elimination with its record, the runner-up, the tiebreak and the notes" {
+    let index = chain_index()
+    let request = settle_request([0xE666, 0xE665], ["ss04"])
+    let settler = Settler.new(index, "spec.json", SHIPPED_MODES, true)
+    let answers = settler.settle(index, [request.clone()])?
+    let won = answers[0][0].settled.clone()
+    let chosen = ams_kernel.Candidate { bits: won.head & 0x7FFFFFF }
+    let other = ams_kernel.Candidate { bits: (won.head & 0x7F) | (won.head & (0x3FF << 12)) }
+    assert chosen.stance() == won.stance() && chosen.junction() == won.junction() && other.junction() == 0
+    let pointer: u32 = 1
+    while index.pointer_text(pointer) != "unit-fixture.yaml:unlocks[0]" { pointer += 1 }
+    let gone = ams_kernel.Elimination { stage: .Require, rune: won.code().to_u8(), stance: won.stance().to_u16(), heights: 0, right: 0, declared: false, pointer: 0, record: 0 }
+    let pointed = ams_kernel.Elimination { stage: .RowScope, heights: won.junction().to_u16(), right: answers[0][1].settled.code().to_u8(), pointer, ..gone }
+    answers[0][0].account[0] = Account {
+        stage: .Tiebreak, joint: true, notes: [ams_kernel.Note.of(.PreferApplied, pointer)],
+        ranked: [ams_kernel.Ranked { candidate: chosen, join_count: 2, prospect: 1 }, ams_kernel.Ranked { candidate: other, join_count: 1, prospect: 0 }],
+        eliminated: [pointed, gone], runner_up: other,
+    }
+    let out = ""
+    push_report(mut out, index, request, answers[0])
+    assert out.contains("\n\nposition 0: qsNo\n  candidates (join-count = left junction + own junction + optimistic prospect):\n  -> bare             entry=none       junction=x-height   join-count=2 prospect=1\n     bare             entry=none       junction=none       join-count=1 prospect=0\n  eliminated before ranking:\n    - (row-scope) qsNo.bare: exit x-height unlock does not admit qsMay  [unit-fixture.yaml:unlocks[0]]\n    - (require) qsNo.bare: requires a live entry\n  decided by: tiebreak (over bare entry=none junction=none)\n  joint: the final tiebreak broke a realization tie \u{2014} routed to the expensive test tier\n  note: prefer applied: unit-fixture.yaml:unlocks[0]\n  settled: qsNo.bare.ex-y5   junction=x-height   extension=0\n\nposition 1: qsMay\n")
+}

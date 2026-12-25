@@ -186,6 +186,8 @@ test "a combination with a witness is scanned though no rule of its own changed,
     }
 }
 
+priv fn certified(input: str, move text: Option<Vec<u32>>) -> RuleCertificate { RuleCertificate { input: input.clone(), outcome: "", text } }
+
 test "the scan's letters are the ones whose settlement changes, with the certificates of both tables" {
     let value = SettlementValue { outcome: "o", joint: false, provenance: "p" }
     let change = TableChange { config: "ss03", state: .Changed, settlement: [], joins: [], old: [], new: [] }
@@ -193,6 +195,15 @@ test "the scan's letters are the ones whose settlement changes, with the certifi
         change.settlement.push(SettlementEntry { bucket, key: SettlementKey { input: input.clone(), slots: [] }, old: .None, new: .Some(value.clone()), paired: [] })
     }
     assert changed_runes(change) == ["qsTea", "qsIt"]
+    change.old = [certified("qsTea.noentry", .Some([0xE665, 0xE652])), certified("qsTea", .Some([0xE652])), certified("qsIt", .None), certified("qsIt", .Some([])), certified("qsOy", .Some([0xE679]))]
+    change.new = [certified("qsTea", .Some([0xE650, 0xE652])), certified("qsTea.noentry", .Some([0xE665, 0xE652])), certified("qsIt@ss04", .Some([0xE670, 0x20])), certified("qsNone", .Some([0xE670]))]
+    let said: Vec<str> = []
+    for letter in sweep_letters(combined_view(), ["qsTea", "qsIt", "qsNone"], change)? {
+        let texts: Vec<str> = []
+        for text in letter.certificates { texts.push(spelled_points(text)) }
+        said.push("${letter.rune} ${spelled_points(letter.word)}: ${std.text.join(texts, ", ")}")
+    }
+    assert said == ["qsTea E652: E652, E650 E652, E665 E652", "qsIt E670: E670 0020", "qsNone : E670"]
 }
 
 test "a sweep's request holds exactly its fields, each of its kind" {

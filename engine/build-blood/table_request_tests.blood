@@ -73,7 +73,14 @@ test "every field of a build's request is held to its form" {
         ("\"spec\": \"$HASH\"", "\"spec\": \"ab\"", "reuse.lines.spec is \"ab\", not a SHA-256"), ("\"spec\": \"$HASH\"", "\"spec\": \"g${HASH[1..]}\"", "not a SHA-256"), ("\"spec\": \"$HASH\"", "\"spec\": \"/${HASH[1..]}\"", "not a SHA-256"),
         ("\"spec\": \"$HASH\"", "\"spec\": 7", "reuse.lines.spec is not a string"), ("\"driver\": \"$HASH\", ", "", "reuse.lines has no driver"), ("\"driver\": \"$HASH\", ", "\"driver\": \"$HASH\", \"more\": \"\", ", "reuse.lines holds \"more\""),
         ("ams-table-reuse/1", "ams-table-reuse/2", "reuse.lines is not an ams-table-reuse/1 key"),
+        ("[\"default\", \"ss03+ss05\"],", "[\"-x\"],", "configs names \"-x\", which is no configuration"), ("\"threads\": 3", "\"threads\": 1.0", "threads is 1.0, not an integer"), ("\"fp\"", "\"two words\"", "inputs is \"two words\""),
+        ("\"threads\": 3", "\"threads\": 18446744073709551615", "threads is 18446744073709551615, not an integer"), ("\"threads\": 3", "\"threads\": 99999999999999999999", "threads is "),
+        ("\"threads\": 3", "\"threads\": 3, \"threads\": 3", "an object holds \"threads\" twice"), ("\"force\": false", "\"force\": true, \"force\": false", "an object holds \"force\" twice"),
+        ("\"grace\": 1e-3", "\"grace\": -1", "seconds.grace is -1"), ("\"binary\": \"$HASH\"", "\"binary\": \"${"A".repeat(64)}\"", "reuse.lines.binary is \"AAAA"),
+        ("\"default,ss03+ss05\"", "\"default\"", "reuse.lines.configs is \"default\", where the request's own is \"default,ss03+ss05\""),
     ] { assert build_refusal(from, to).contains(why) }
+    let after = try parse_table_build(std.bytes.of_str("${build_request_text("d", "d")} {}"))
+    assert after is .Err(error) && error.message.starts_with("not an ams-table-build-request/1 request: ")
     let bare = build_request_text("\"reuse\"", "\"reuse\": null}|")
     let request = parse_table_build(std.bytes.of_str(bare[..bare.find("|")?]))?
     assert request.reuse.is_none() && request.record.is_some()
@@ -92,11 +99,19 @@ test "a settle's request names each configuration once in its key and its digest
     let pending = text.find("\"pending\"")?
     for (from, to, why) in [
         ("{\"format\": \"ams-table-reuse/1\", \"lines\"", "{\"format\": \"x\", \"lines\"", "pending is not an ams-table-reuse/1 record"), ("\"files\": {}", "\"files\": []", "pending.files is not an object"), ("\"files\": {}", "\"files\": {}, \"more\": 1", "pending holds \"more\""),
-        ("{\"default\": \"$HASH\"}", "{\"default\": 3}", "pending.digests.default is not a string"),
+        ("{\"default\": \"$HASH\"}", "{\"default\": 3}", "pending.digests.default is not a string"), (text[pending + 11..text.len() - 1].clone(), "null", "pending is not an object"),
     ] {
         let changed = try parse_table_settle(std.bytes.of_str("${text[..pending]}${text[pending..].clone().replace(from, to)}"))
         assert changed is .Err(error) && error.message.contains(why)
     }
+    let keyless = try parse_table_settle(std.bytes.of_str(text.replace("\"lines\": $key, \"pending\"", "\"pending\"")))
+    assert keyless is .Err(error) && error.message == "the request has no lines"
+}
+
+test "a record is written over lines of its own, with its keys in the order they came in" {
+    let lines: Vec<NamedText> = [NamedText { name: "format", value: TABLE_REUSE_FORMAT }, NamedText { name: "configs", value: "default" }]
+    let record = PendingRecord { lines, digests: [NamedText { name: "default", value: "1" }], files: [NamedText { name: "joins-default.tsv", value: "2" }, NamedText { name: "a", value: "3" }] }
+    assert record.document() == "{\n \"format\": \"ams-table-reuse/1\",\n \"lines\": {\n  \"format\": \"ams-table-reuse/1\",\n  \"configs\": \"default\"\n },\n \"digests\": {\n  \"default\": \"1\"\n },\n \"files\": {\n  \"joins-default.tsv\": \"2\",\n  \"a\": \"3\"\n }\n}\n"
 }
 
 test "a span of time is said in seconds" {

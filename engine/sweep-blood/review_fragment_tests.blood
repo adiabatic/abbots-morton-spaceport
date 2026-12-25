@@ -104,6 +104,30 @@ test "an identity with no text holds its glyphs' facts" {
     }
 }
 
+/// The identities of a join row with no text in two pairs of fonts, whose after fonts draw ·Tea with these widths.
+priv fn textless_ids(row: str, widths: [i64; 2]) -> [str; 2] needs { std.sys.Host, Harfbuzz } fails { SweepError } {
+    let out: [str; 2] = ["", ""]
+    for at in 0..2 {
+        let fonts = open_ink_fonts(ink_font(["qsTea.full 100 0-50", "qsPea.full 100 0-50"], []), ink_font(["qsTea.full 100 0-${widths[at]}", "qsPea.full 100 0-50"], []))?
+        let w = UnitWriter.new(ReviewBook.over(fonts.names), ChangedRows.new(), move fonts, SETTLED_CONFIGS)
+        let unit = test_unit(mut w.book, .Join, test_join(mut w.book, row), ["default"], [], "added")
+        out[at] = w.identity(unit, [])?
+        let UnitWriter { fonts: opened, .. } = move w
+        opened.close()
+    }
+    out
+}
+
+test "an identity with no text moves with a glyph it names, in the font whose side names it" {
+    provide { std.sys.Host, Harfbuzz } {
+        // The after font alone draws ·Tea otherwise, so a row that the old table alone holds stays as it is.
+        for (row, moves) in [("qsTea.full qsPea.full - x-height:0", true), ("qsTea.full qsPea.full x-height:0 -", false), ("qsPea.full qsPea.full - x-height:0", false)] {
+            let ids = textless_ids(row, [30, 20])?
+            assert (ids[0] != ids[1]) == moves
+        }
+    }
+}
+
 test "subsets come in the order of `itertools.combinations`" {
     assert subsets(4, 2) == [0b0011, 0b0101, 0b1001, 0b0110, 0b1010, 0b1100] && subsets(3, 0) == [0] && subsets(2, 3).is_empty()
 }
@@ -120,4 +144,15 @@ test "only a unit under a combination has its badge over the combinations" {
         let UnitWriter { fonts, .. } = move w
         fonts.close()
     }
+}
+
+test "a badge's clauses each have their own words, and its note is theirs joined" {
+    let badge = config_badge(["ss03"], SETTLED_CONFIGS)
+    let said: Vec<str> = []
+    let texts: Vec<str> = []
+    for at in 0..badge.gate.len() {
+        texts.push(badge.gate[at].text(at == 0))
+        said.push("${badge.gate[at].feature} ${badge.gate[at].state()}: ${texts[at]}")
+    }
+    assert said == ["ss03 on: only when ss03 is on", "ss05 off: and ss05 is off"] && badge.note == .Some(std.text.join(texts, " "))
 }

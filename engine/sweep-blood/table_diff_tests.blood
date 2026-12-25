@@ -75,12 +75,52 @@ test "a table that is not in the kernel's form is refused" {
     assert other.is_err()
 }
 
+/// Why a text is no table of `default`, or nothing where it reads.
+priv fn text_refusal(text: str, settles: bool) -> str {
+    let read = try read_table("t", .Some(text.replace("|", "\t")), "default", settles)
+    match move read { .Ok(_) => "", .Err(error) => error.message.clone() }
+}
+
+test "each way a table can leave the kernel's form is refused at its line" {
+    let row = "qsIt|-|-|-|-|-|qsIt.a|-|\n"
+    let whole = "$TABLE_HEAD$row"
+    let cases: Vec<(str, str)> = [
+        (row.clone(), "t: line 1 is not `# settlement table, config default`"),
+        (whole.replace("config default", "config ss03"), "t: line 1 is not `# settlement table, config default`"),
+        (whole.replace("input\t", "inputs\t"), "t: line 2 is not the column line"),
+        ("$whole\n$row", "t: line 4 is blank"),
+        ("$TABLE_HEAD# a note\n$row", "t: line 3 is a comment below the column line"),
+        ("${whole}input|x\n", "t: line 4 repeats the column line's first field"),
+        (whole.replace("qsIt.a|-|", "qsIt.a|yes|"), "t: line 3: the joint flag is \"yes\", not joint or -"),
+        (whole.replace("qsIt|-|-", "qsIt|-"), "t: line 3: a settlement row has 8 fields, not 9"),
+        (whole.replace("qsIt|-", "qsIt|a  b"), "t: line 3: the slot \"a  b\" has an empty member"),
+        (whole.replace("qsIt|-", "qsIt|"), "t: line 3: the slot \"\" has an empty member"),
+        (whole.replace("qsIt|-", "qsIt|a b a"), "t: line 3: the slot \"a b a\" names a twice"),
+        (whole.replace("qsIt|", "|"), "t: line 3: a settlement row has an empty input or outcome"),
+        (whole.replace("\n", "\r\n"), "t: a line holds a carriage return"),
+    ]
+    for case in cases { assert text_refusal(case.0, true) == case.1 }
+    // The last line may lack its end, and a table may have no rows.
+    let unended = read_table("t", .Some("$TABLE_HEAD${row[0..row.len() - 1]}".replace("|", "\t")), "default", true)?
+    assert unended.rows.len() == 1 && read_table("t", .Some(TABLE_HEAD), "default", true)?.rows.is_empty()
+    // One set in two orders is one key.
+    assert table_refusal("qsIt|a b|-|-|-|-|x|-|\nqsIt|b a|-|-|-|-|y|-|\n", true) == "t: line 4 holds the key of line 3"
+    assert text_refusal("${JOIN_HEAD}left|x|y|0\n", false) == "t: line 3 repeats the column line's first field"
+    for extension in ["+1", "01", "-0", "1.0", " 1", "1_0", "", "x"] { assert table_refusal("a|b|y0|$extension\n", false) == "t: line 3: the extension \"$extension\" is not an integer as Python writes one" }
+    for (extension, value) in [("0", 0i64), ("12", 12), ("-3", -3)] {
+        let entries = diff_joins(table_of("a|b|y0|$extension\n", false)?, table_of("", false)?)
+        assert entries.len() == 1 && entries[0].old == .Some(JoinValue { junction: "y0", extension: value })
+    }
+}
+
 test "a certificates file holds one record for each rule, in rule order" {
     let texts = read_certificates("{\"rule\":0,\"text\":[58998,32],\"under\":null}\n{\"rule\":1,\"text\":null,\"under\":\"ss03\"}\n")?
     assert texts.len() == 2 && texts[0] == .Some([58998, 32]) && texts[1].is_none() && read_certificates("")?.is_empty()
     let cases: Vec<(str, str)> = [
         ("{\"rule\":1,\"text\":null,\"under\":null}", "not rule 0"),
         ("{\"rule\":0,\"text\":null}", "has no \"under\""),
+        ("{\"rule\":0,\"text\":null,\"under\":null,\"extra\":1}", "not one of its fields"),
+        ("{\"rule\":0,\"text\":[-1],\"under\":null}", "not a code point"),
         ("{\"rule\":0,\"text\":[1114112],\"under\":null}", "not a code point"),
         ("{\"rule\":0,\"text\":\"ab\",\"under\":null}", "not a list"),
         ("{\"rule\":0,\"text\":null,\"under\":3}", "not a string"),
@@ -98,6 +138,7 @@ test "a refusal is told with what mends it" {
     assert remedied("home/s/joins.tsv.gz: bad", .Some("home/s"), "home/b") == "home/s/joins.tsv.gz: bad; take the snapshot again"
     assert remedied("home/b/s/x: bad", .Some("home/b/s"), "home/b") == "home/b/s/x: bad; take the snapshot again"
     assert remedied("spec.json: bad", .Some("home/s"), "home/b") == "spec.json: bad"
+    for mended in ["home/b/x: bad; run `uv run python -m engine.pipeline.run_build`", "home/s/x: bad; take the snapshot again"] { assert remedied(mended, .Some("home/s"), "home/b") == mended }
 }
 
 /// A spec dump of ·Ah, ·Bay and their ligature.
@@ -179,5 +220,92 @@ test "the table for every combination is diffed where both sides hold it" {
         assert hold_combined(held, build) == [true, true] && hold_combined(["default"], build) == [false, true]
         let configs = diffed_configs(held, build)
         assert configs.len() == SETTLED_CONFIGS.len() + 1 && configs[configs.len() - 1] == ams_kernel.EVERY_SET && diffed_configs(["default"], build).len() == SETTLED_CONFIGS.len()
+    }
+}
+
+/// Writes a snapshot's and a build's tables of a configuration, ·Ah's rule and the ligature's, once their rows and joins are the ones given, with the snapshot's certificates and the build's windows output.
+priv fn write_sides(at: str, config: str, old_rows: str, old_joins: str, new_rows: str, new_joins: str) needs { std.sys.Fs, Posix } fails { SweepError } {
+    write_tables("$at/old", config, old_rows, old_joins, true)?
+    write_file("$at/old/${certificates_name(config)}", pack(b"{\"rule\":0,\"text\":[58998],\"under\":null}\n{\"rule\":1,\"text\":null,\"under\":\"ss03\"}\n"))?
+    write_tables("$at/new", config, new_rows, new_joins, false)?
+    write_config_windows("$at/new", config, TWO_RULES.replace("\"default\"", "\"$config\""), "a|b|c|d|e|f|1\n", "")?
+}
+
+priv const PLAIN_ROWS: str = "qsAh|-|-|-|-|-|qsAh.b|-|p\nqsBay_qsAh|-|-|-|-|-|lig|-|\n"
+priv const PLAIN_JOINS: str = "a|b|y0|0\n"
+
+/// What a diff of some configurations finds, a line for each, and why it ends where it fails.
+priv fn answers_said(at: str, configs: [str], spec: Option<str>) -> Vec<str> needs { std.sys.Host } {
+    let diff = TableDiff.new("$at/old", configs, "$at/new", configs, spec)
+    let out: Vec<str> = []
+    loop {
+        let read = try diff.next()
+        match move read {
+            .Ok(.None) => { return out },
+            .Ok(.Some(change)) => {
+                let state: str = match change.state { .Absent => "absent", .Same => "same", .Unchanged => "unchanged", .Unspelled => "unspelled", .Changed => "changed" }
+                let line = "${change.config} $state"
+                for entry in change.settlement { push_summary(mut line, entry, " ") }
+                for entry in change.joins { line.push(" ${entry.left}+${entry.right} ${if entry.old is .Some(value) { "${value.junction}${value.extension}" } else { "-" }}>${if entry.new is .Some(value) { "${value.junction}${value.extension}" } else { "-" }}") }
+                for list in 0..2 { for rule in if list == 0 { change.old } else { change.new } { line.push(" [${rule.input} ${rule.outcome} ${if rule.text is .Some(points) { spelled_points(points) } else { "-" }}]") } }
+                out.push(line.replace("\n", ""))
+            },
+            .Err(error) => {
+                out.push(error.message.replace("$at/", ""))
+                return out
+            },
+        }
+    }
+}
+
+test "a spec is read only where a settlement row changed" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-table-spec")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        make_directories("$at/old")?
+        make_directories("$at/new")?
+        write_file("$at/spec.json", std.bytes.of_str(small_spec()))?
+        write_sides(at, "default", PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS, PLAIN_JOINS)?
+        write_sides(at, "ss03", PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS, "a|b|y0|-1\n")?
+        write_sides(at, "ss04", PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS.replace("|p", "|q"), PLAIN_JOINS)?
+        write_sides(at, "ss05", PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS, PLAIN_JOINS)?
+        let configs: [str; 4] = ["default", "ss03", "ss04", "ss05"]
+        let joined_only = "ss03 changed a+b y00>y0-1 [qsAh  E676] [qsBay_qsAh  -]"
+        assert answers_said(at, configs, .None) == ["default same", joined_only.clone(), "ss04 unspelled"]
+        assert answers_said(at, configs, .Some("$at/spec.json")) == ["default same", joined_only.clone(), "ss04 changed provenance-only qsAh qsAh.b>qsAh.b [qsAh  E676] [qsBay_qsAh  -] [qsAh qsAh.b E676 0020] [qsBay_qsAh lig E677 E676]", "ss05 same"]
+        assert answers_said(at, configs, .Some("$at/gone.json")) == ["default same", joined_only, "gone.json: No such file or directory (os error 2)"]
+    }
+}
+
+test "a configuration that is refused ends the answer after the ones before it" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-table-refused")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        make_directories("$at/old")?
+        make_directories("$at/new")?
+        write_file("$at/spec.json", std.bytes.of_str(small_spec()))?
+        let changed = PLAIN_ROWS.replace("|p", "|q")
+        let mended = "; run `uv run python -m engine.pipeline.run_build`"
+        write_sides(at, "default", PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS, PLAIN_JOINS)?
+        write_sides(at, "ss03", PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS.replace("|-|p", "|yes|p"), PLAIN_JOINS)?
+        assert answers_said(at, ["default", "ss03"], .None) == ["default same", "new/settlement-ss03.tsv: line 3: the joint flag is \"yes\", not joint or -"]
+        // The build's rules are not the windows head's: another input, a rule fewer and a rule more.
+        for rows in [changed.replace("qsBay_qsAh", "qsBay"), "qsAh|-|-|-|-|-|qsAh.b|-|q\n", "${changed}qsBay|-|-|-|-|-|x|-|\n"] {
+            write_sides(at, "ss04", PLAIN_ROWS, PLAIN_JOINS, rows, PLAIN_JOINS)?
+            assert answers_said(at, ["default", "ss04"], .Some("$at/spec.json")) == ["default same", "${at}/new's ss04 settlement table and windows head hold different rules$mended".replace("$at/", "")]
+        }
+        // Two certificates for one rule.
+        write_sides(at, "ss05", "qsAh|-|-|-|-|-|qsAh.b|-|p\n", PLAIN_JOINS, PLAIN_ROWS, PLAIN_JOINS)?
+        assert answers_said(at, ["ss05"], .Some("$at/spec.json")) == ["old/certificates-ss05.ndjson.gz holds 2 ss05 certificates for 1 rules; take the snapshot again"]
+        for name in [certificates_name("ss05"), joins_name("ss05"), settlement_name("ss05")] {
+            std.sys.Fs.remove("$at/old/$name")?
+            assert answers_said(at, ["default", "ss05"], .None) == ["default same", if name.starts_with("certificates") { "ss05 unspelled" } else { "old/$name: No such file or directory (os error 2)" }]
+        }
+        // A change to the joins alone reads the snapshot's certificates.
+        write_sides(at, "ss07", PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS, "a|b|x|0\n")?
+        std.sys.Fs.remove("$at/old/${certificates_name("ss07")}")?
+        assert answers_said(at, ["ss07"], .None) == ["old/certificates-ss07.ndjson.gz: No such file or directory (os error 2)"]
     }
 }

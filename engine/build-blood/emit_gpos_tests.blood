@@ -174,3 +174,11 @@ test "leading sides whose rows say the same in another order share a group, whic
 }
 
 test "a pair listed twice has its last value" { assert kern_rules_told([("p", "n", 1), ("p", "n", 2)])? == ["@qs_kern_lead_0 p.a,p.b @qs_kern_follow_0_0 n.a,n.b 100"] }
+
+test "a locked glyph is registered at the height of an entry that only the curs lookups cover, and at none its letter lacks" {
+    let c = chain()
+    let locked = c.cell("qsNo", "bare", "-", "-", ["locked"])
+    let cells: Vec<ChainGlyph> = [placed_glyph(mut c.pool, locked, "locked", .None, .None, .None)]
+    let minted = minted_of(cells, [])
+    assert emit_curs(c.pool, cursive_registrations(c.index, c.pool, minted)?) == "feature curs {\n    lookup qs_cursive_y0 {\n        pos cursive locked <anchor NULL> <anchor NULL>;\n    } qs_cursive_y0;\n} curs;\n"
+}

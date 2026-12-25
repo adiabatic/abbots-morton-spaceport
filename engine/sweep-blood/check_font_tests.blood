@@ -112,6 +112,9 @@ test "each modifier reads the glyph's name or the sidecar, and any other is unkn
             ("qsDay.full.en-y0.en-ext-1", "en-ext-1", true), ("qsDay.full.en-y0.en-ext-1", "ex-ext-1", false),
             ("qsTea.full.ex-y0.locked", "locked", true), ("qsTea.noentry", "locked", true), ("qsTea.full", "locked", false),
             ("qsTea.full.en-y5", "reaches-way-back", true), ("qsPea.half.ex-y5", "reaches-way-back", false),
+            ("qsDay.full.en-y0.en-con-1", "en-con-1", true), ("qsDay.full.en-y0.en-trim-2", "en-trim-2", true), ("qsDay.full.ex-y0.ex-con-1", "ex-con-1", true), ("qsDay.full.ex-y0.ex-con-1", "en-con-1", false),
+            // The sidecar has nothing on this glyph.
+            ("qsDay.full", "exit", false), ("qsDay.full", "half", false), ("qsDay.full", "reaches-way-back", false),
         ]
         for case in cases { assert font.modifier_holds(GlyphName.parse(case.0)?, case.1)? == case.2 }
         for modifier in ["noentry", "baseline", "wide", "ex-dips"] {
@@ -139,6 +142,10 @@ test "a shaped text's junctions are the heights its glyphs share, and no joins a
         assert font.junction_text(junctions[0]) == "y5" && font.junction_text(junctions[1]) == "break"
         assert font.joins_at(junctions[0], .Some(5)) && !font.joins_at(junctions[0], .Some(0)) && !font.joins_at(junctions[1], .None)
         assert font.junction_text(font.junctions([slot_down(0, 0)], 2)?[0]) == "lig"
+        // The small font joins at the heights 0, 5, 6 and 8, a bit each.
+        assert font.junction_text(0b11) == "y0+y5" && font.junction_text(0b1010) == "y5+y8"
+        assert font.joins_at(0b11, .Some(0)) && font.joins_at(0b11, .Some(5)) && font.joins_at(0b11, .None) && !font.joins_at(0b11, .Some(6)) && !font.joins_at(0b11, .Some(7))
+        assert !font.joins_at(LIGATURE_JUNCTION, .None) && !font.joins_at(LIGATURE_JUNCTION, .Some(0))
         assert font.same_outline(2, 4)? && !font.same_outline(2, 3)?
         CheckFont.close(move font)
         let plain = CheckFont.open(path, .None, false)?

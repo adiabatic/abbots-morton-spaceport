@@ -157,3 +157,16 @@ test "a font of runes alone classes nothing" {
     let drawn = runes_alone([drawn_rune("space", "#")])?
     assert advances_shown(drawn) == ".notdef:350 uni200C:0 " && cmap_shown(drawn).starts_with("U+0020:space ")
 }
+
+test "a base named by its proportional key is adjusted under the name it takes" {
+    let held = senior_of("  o.prop: {bitmap: ['###', '# #', '###'], top_mark_y: 3}\n  acute: {bitmap: &ACUTE [' #', '# ']}\n  uni0301: {bitmap: *ACUTE, is_mark: true, base_y_adjust: {o: -6}}\n  okeyed: {base: o.prop, top: acute}\n", [], [])?.held
+    assert held.composed(held.glyphs[held.find("okeyed") ?? 0].record, held.adjusting_marks(false)) == .Some((6, 3))
+}
+
+test "the glyph-name map gives no code point to a name that is still proportional" {
+    let files = files_of([("store.yaml", "${FIFTY}glyphs:\n  w.prop.prop: {bitmap: ['###']}\n  w.prop: {bitmap: ['#']}\n  x.prop.sc: {bitmap: ['#']}\n")])?
+    let records = std.mem.take(mut files.records)
+    let held = senior_intent([], .Some(files), move records, parse_name_map("w.prop: 0xF010\nx.sc: 0xF011\n")?, Map.new(), "/checkout")?
+    assert advances_shown(held) == ".notdef:350 w.prop:250 w:150 x.sc:150 space:350 uni200C:0 "
+    assert cmap_shown(held) == "U+0020:space U+0077:w U+200C:uni200C U+F011:x.sc "
+}

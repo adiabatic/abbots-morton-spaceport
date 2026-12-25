@@ -19,6 +19,12 @@ test "the arguments of a land read in either form, with paths as Python writes t
         arguments.push(extra.clone())
         assert plan_land(arguments).is_none()
     }
+    for left_out in 0..3 {
+        let arguments: Vec<str> = []
+        for at in 0..LAND_BASE.len() { if at / 2 != left_out { arguments.push(LAND_BASE[at].clone()) } }
+        assert plan_land(arguments).is_none()
+    }
+    assert plan_land(["--autosave=a", "--run-dir=r", "--corpus=c", "--staged=s", "--now=2026-12-17T11:53:22Z"]).is_none()
     assert py_path("//a/./b//") == "//a/b" && py_path("///a") == "/a" && py_path("./") == "."
 }
 
@@ -93,9 +99,45 @@ test "a manifest that is no mapping names no corpus" {
             std.sys.write_text(path, text)?
             assert refusal_of(try read_new_corpus(at)) == "$path names no `generated_at` string, so no store can be stamped for it"
         }
+        for ids in ["", r#", "human_unit_ids": "u-1""#, r#", "human_unit_ids": ["u-1", 5]"#] {
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(r#"{"generated_at": "B"IDS}"#.replace("IDS", ids)))?
+            assert refusal_of(try read_new_corpus(at)) == "$path's `human_unit_ids` is not a list of strings, so the land cannot tell which verdicts stay"
+        }
         std.sys.write_text(path, r#"{"generated_at": "B", "human_unit_ids": ["u-1", "u-2"]}"#)?
         let corpus = read_new_corpus(at)?
         assert corpus.stamp == "B" && corpus.human == ["u-1", "u-2"]
+    }
+}
+
+/// Makes a checkout in a folder: a corpus stamped `A`, a staged one stamped `B` without the unit `u-2`, and a store of verdicts on `u-1` and `u-2`. Answers its land.
+priv fn land_places(at: str) -> LandPlan needs { Posix, std.sys.Fs } fails { std.sys.IoError, std.os.Errno, SweepError } {
+    let swap = two_trees(at)?
+    std.sys.Fs.write_atomic("${swap.staged}/manifest.json", b"{\"generated_at\": \"B\", \"human_unit_ids\": [\"u-1\"]}")?
+    std.sys.Fs.write_atomic("${swap.live}/manifest.json", b"{\"generated_at\": \"A\"}")?
+    let store = "$at/verdicts-autosave.json"
+    std.sys.Fs.write_atomic(store, std.bytes.of_str(r#"{"format": "ams-review-verdicts/1", "manifest_generated_at": "A", "verdicts": [{"unit": "u-1", "verdict": "approve", "at": "1"}, {"unit": "u-2", "verdict": "reject", "at": "2"}]}"#))?
+    let .Some(plan) = plan_land(["--autosave=$store", "--run-dir=$at/run", "--corpus=${swap.staged}", "--staged=${swap.staged}", "--live=${swap.live}", "--now=2026-12-17T12:00:00Z"]) else { fail sweep_failure("a usage error") }
+    plan
+}
+
+test "a land that cannot keep the verdicts it sets aside leaves the store as it was" {
+    provide { std.sys.Host, Posix } {
+        for (blocks, moved) in [("A.json", false), ("A.json.tmp", true)] {
+            let scratch = std.r#test.TempDir.with_prefix("ams-sweep-land")?
+            defer scratch.close()?
+            let at = scratch.path().clone()
+            let plan = land_places(at)?
+            let before = std.sys.Fs.read_text(plan.autosave)?
+            let blocker = "$at/var/verdict-orphans/$blocks"
+            make_directories("$at/var/verdict-orphans")?
+            // An orphan document that does not read stops the land before anything moves. One that cannot be written, as a folder stands where its text is staged, stops it before the store is.
+            if moved { make_directories(blocker)? } else { std.sys.Fs.write_atomic(blocker, b"{}")? }
+            let ended = try land_corpus(plan)
+            assert (ended is .Err(_)) == moved
+            if ended is .Ok(refused) { assert !refused.landed && refused.reason.ends_with("; the land refuses to add to it, so that it never drops a record kept there") && std.sys.Fs.read_text(blocker)? == "{}" }
+            assert std.sys.Fs.read_text("$at/review/mark")? == (if moved { "new" } else { "old" })
+            assert std.sys.Fs.read_text(plan.autosave)? == before
+        }
     }
 }
 
@@ -104,16 +146,15 @@ test "a land carries the store onto the corpus it swaps in, and refuses one it d
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-land")?
         defer scratch.close()?
         let at = scratch.path().clone()
-        let swap = two_trees(at)?
-        std.sys.write_text("${swap.staged}/manifest.json", r#"{"generated_at": "B", "human_unit_ids": ["u-1"]}"#)?
-        std.sys.write_text("${swap.live}/manifest.json", r#"{"generated_at": "A"}"#)?
-        let store = "$at/verdicts-autosave.json"
-        std.sys.write_text(store, "{}")?
-        let .Some(plan) = plan_land(["--autosave=$store", "--run-dir=$at/run", "--corpus=${swap.staged}", "--staged=${swap.staged}", "--live=${swap.live}", "--now=2026-12-17T12:00:00Z"]) else { fail sweep_failure("a usage error") }
+        let plan = land_places(at)?
+        let .Some(swap) = plan.swap else { fail sweep_failure("nothing to swap") }
+        let store = plan.autosave.clone()
+        let verdicts = std.sys.Fs.read(store)?
+        std.sys.Fs.write_atomic(store, b"{}")?
         let refused = land_corpus(plan)?
         assert !refused.landed && refused.reason.contains("never carries one onto a new corpus")
         assert std.sys.Fs.read_text(store)? == "{}" && tree_marks(swap)? == "old new"
-        std.sys.write_text(store, r#"{"format": "ams-review-verdicts/1", "manifest_generated_at": "A", "verdicts": [{"unit": "u-1", "verdict": "approve", "at": "1"}, {"unit": "u-2", "verdict": "reject", "at": "2"}]}"#)?
+        std.sys.Fs.write_atomic(store, verdicts)?
         let landed = land_corpus(plan)?
         assert landed.landed && landed.carried && landed.records == 1 && landed.orphaned == 1 && landed.discard.is_none()
         assert std.sys.Fs.read_text("${swap.live}/mark")? == "new" && !std.sys.Fs.exists(swap.staged)? && !std.sys.Fs.exists("${swap.live}.discard")?

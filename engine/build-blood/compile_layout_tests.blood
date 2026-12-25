@@ -15,12 +15,14 @@ priv fn layout_said(glyphs: [str], text: str) -> str {
     }
 }
 
-/// Whether a text over the letters is refused at a place for a reason that starts so.
-priv fn layout_refuses(text: str, place: str, reason: str) -> bool {
-    let said = layout_said(LAYOUT_LATIN, text)
-    let wanted = "the feature text does not compile: $place: $reason"
-    said.starts_with(wanted)
-}
+/// Whether a text over the letters is refused at a place for this reason.
+priv fn layout_refuses(text: str, place: str, reason: str) -> bool { layout_said(LAYOUT_LATIN, text) == "the feature text does not compile: $place: $reason" }
+
+/// Why a lookup reference beside an open lookup is refused.
+priv const LAYOUT_REFERENCE: str = "a lookup reference after a rule of this block whose lookup is still open, which fea-rs registers ahead of that lookup and keeps it open past the reference, where feaLib registers it after that lookup and closes it, so the two compilers build different lookups"
+
+/// How the refusal of a second definition ends.
+priv const LAYOUT_DEFINED: str = "which feaLib refuses as already defined and fea-rs takes in place of the first"
 
 /// Whether a text over the letters compiles.
 priv fn layout_takes(text: str) -> bool { !layout_said(LAYOUT_LATIN, text).starts_with("the feature text") }
@@ -91,26 +93,27 @@ test "a statement the compiler does not take is refused by its name" {
 }
 
 test "a break in a pair-positioning lookup is refused" {
-    assert layout_refuses("feature kern {\n    pos [T Y] [o u] -30;\n    subtable;\n    pos Y o 15;\n} kern;", "line 3, column 5 (`subtable;`)", "a `subtable;` break in a pair-positioning lookup, which fea-rs keeps")
-    assert layout_refuses("feature kern {\n    lookup EN {\n        pos [T Y] [o u] -30;\n        subtable;\n        enum pos Y [o e] 15;\n    } EN;\n} kern;", "line 4, column 9 (`subtable;`)", "a `subtable;` break")
+    let parted = "a `subtable;` break in a pair-positioning lookup, which fea-rs keeps in its place where feaLib writes every glyph pair ahead of every class pair, so the two compilers kern differently"
+    assert layout_refuses("feature kern {\n    pos [T Y] [o u] -30;\n    subtable;\n    pos Y o 15;\n} kern;", "line 3, column 5 (`subtable;`)", parted)
+    assert layout_refuses("feature kern {\n    lookup EN {\n        pos [T Y] [o u] -30;\n        subtable;\n        enum pos Y [o e] 15;\n    } EN;\n} kern;", "line 4, column 9 (`subtable;`)", parted)
 }
 
 test "a glyph a lookup defines a second time in another way is refused" {
-    let substituted = "is substituted a second time in one lookup, by another replacement, which feaLib refuses"
+    let substituted = "is substituted a second time in one lookup, by another replacement, $LAYOUT_DEFINED"
     assert layout_refuses("feature ss17 {\n    sub a by b;\n    sub a by c;\n} ss17;", "line 3, column 5 (`sub a by c;`)", "`a` $substituted")
     assert layout_refuses("feature ss17 {\n    sub ae by a e;\n    sub ae by e a;\n} ss17;", "line 3, column 5 (`sub ae by e a;`)", "`ae` $substituted")
     assert layout_refuses("feature ss15 {\n    sub a by b;\n    lookupflag 0;\n    sub a by c;\n} ss15;", "line 4, column 5 (`sub a by c;`)", "`a` $substituted")
     assert layout_refuses("feature ss15 {\n    sub [a b] by [c d];\n    sub b by e;\n} ss15;", "line 3, column 5 (`sub b by e;`)", "`b` $substituted")
     assert layout_refuses("feature ss15 {\n    sub a by b;\n    sub a by c d;\n} ss15;", "line 3, column 5 (`sub a by c d;`)", "`a` $substituted")
     assert layout_refuses("feature liga {\n    lookup SG {\n        sub [a b c] by d;\n        subtable;\n        sub a by e;\n    } SG;\n} liga;", "line 5, column 9 (`sub a by e;`)", "`a` $substituted")
-    assert layout_refuses("feature ss01 {\nsub a from [b c];\nsub a from [d e]; } ss01;", "line 3, column 1, at `sub a from [d e];` (`sub a from [d e]; } ss01;`)", "`a` is given alternates a second time in one lookup")
-    assert layout_refuses("feature ss01 {\npos a 10;\npos a 20;\n} ss01;", "line 3, column 1 (`pos a 20;`)", "`a` is positioned a second time in one lookup, by another value")
-    assert layout_refuses("feature ss15 {\n    pos [a b] 10;\n    subtable;\n    pos a <0 0 30 0>;\n} ss15;", "line 4, column 5 (`pos a <0 0 30 0>;`)", "`a` is positioned a second time")
-    assert layout_refuses("markClass [uni0300] <anchor 0 500> @TOPR;\nmarkClass [uni0300] <anchor 0 700> @TOPR;", "line 2, column 1 (`markClass [uni0300] <anchor 0 700> @TOPR;`)", "`uni0300` is put in the mark class `@TOPR` a second time")
+    assert layout_refuses("feature ss01 {\nsub a from [b c];\nsub a from [d e]; } ss01;", "line 3, column 1, at `sub a from [d e];` (`sub a from [d e]; } ss01;`)", "`a` is given alternates a second time in one lookup, $LAYOUT_DEFINED")
+    assert layout_refuses("feature ss01 {\npos a 10;\npos a 20;\n} ss01;", "line 3, column 1 (`pos a 20;`)", "`a` is positioned a second time in one lookup, by another value, $LAYOUT_DEFINED")
+    assert layout_refuses("feature ss15 {\n    pos [a b] 10;\n    subtable;\n    pos a <0 0 30 0>;\n} ss15;", "line 4, column 5 (`pos a <0 0 30 0>;`)", "`a` is positioned a second time in one lookup, by another value, $LAYOUT_DEFINED")
+    assert layout_refuses("markClass [uni0300] <anchor 0 500> @TOPR;\nmarkClass [uni0300] <anchor 0 700> @TOPR;", "line 2, column 1 (`markClass [uni0300] <anchor 0 700> @TOPR;`)", "`uni0300` is put in the mark class `@TOPR` a second time, $LAYOUT_DEFINED")
 }
 
 test "a deletion beside a rule of another type is refused" {
-    let deletion = "a deletion (`by NULL`) beside a rule of another type"
+    let deletion = "a deletion (`by NULL`) beside a rule of another type, with no `language` statement or `script` statement of another language system between them, whose lookups feaLib and fea-rs register differently"
     assert layout_refuses("feature ss15 {\n    sub a by b;\n    sub f by NULL;\n} ss15;", "line 3, column 5 (`sub f by NULL;`)", deletion)
     assert layout_refuses("feature ss15 {\n    sub f by NULL;\n    sub g h by i;\n} ss15;", "line 2, column 5 (`sub f by NULL;`)", deletion)
     assert layout_refuses("lookup L {\n    sub a by b;\n    sub f by NULL;\n} L;", "line 3, column 5 (`sub f by NULL;`)", deletion)
@@ -120,23 +123,22 @@ test "a deletion beside a rule of another type is refused" {
 }
 
 test "a lookup reference beside an open lookup is refused" {
-    let reference = "a lookup reference after a rule of this block whose lookup is still open"
     let lookup = "lookup L {\n    sub k by j;\n} L;\n"
-    assert layout_refuses("${lookup}feature ss18 {\n    sub a by b;\n    lookup L;\n    sub b by c;\n} ss18;", "line 6, column 5 (`lookup L;`)", reference)
-    assert layout_refuses("${lookup}feature ss18 {\n    sub a by b;\n    lookup L;\n} ss18;", "line 6, column 5 (`lookup L;`)", reference)
+    assert layout_refuses("${lookup}feature ss18 {\n    sub a by b;\n    lookup L;\n    sub b by c;\n} ss18;", "line 6, column 5 (`lookup L;`)", LAYOUT_REFERENCE)
+    assert layout_refuses("${lookup}feature ss18 {\n    sub a by b;\n    lookup L;\n} ss18;", "line 6, column 5 (`lookup L;`)", LAYOUT_REFERENCE)
     assert layout_takes("${lookup}feature ss18 {\n    lookup L;\n    sub a by b;\n    sub b by c;\n} ss18;")
     assert layout_takes("${lookup}feature ss18 {\n    sub a by b;\n    language dflt;\n    lookup L;\n    sub b by c;\n} ss18;")
 }
 
 test "a rule that a repeated script parts from its lookup is refused" {
-    let again = "a rule after a `script` statement that names the language system already in force"
+    let again = "a rule after a `script` statement that names the language system already in force, which fea-rs starts another lookup at where feaLib adds the rule to the lookup before the statement, so the two compilers build different lookups"
     assert layout_refuses("feature ss18 {\n    sub a by b;\n    script DFLT;\n    sub b by c;\n} ss18;", "line 4, column 5 (`sub b by c;`)", again)
     assert layout_refuses("feature ss18 {\n    sub a by b;\n    script DFLT; script DFLT;\n    sub b by c;\n} ss18;", "line 4, column 5 (`sub b by c;`)", again)
     assert layout_takes("feature ss18 {\n    sub a by b;\n    script latn;\n    sub b by c;\n} ss18;")
 }
 
 test "flags are compared as they resolve" {
-    let substituted = "`a` is substituted a second time"
+    let substituted = "`a` is substituted a second time in one lookup, by another replacement, $LAYOUT_DEFINED"
     assert layout_refuses("feature ss18 {\n    lookupflag IgnoreMarks;\n    sub a by b;\n    lookupflag 8;\n    sub a by c;\n} ss18;", "line 5, column 5 (`sub a by c;`)", substituted)
     assert layout_refuses("feature ss18 {\n    lookupflag RightToLeft IgnoreMarks;\n    sub a by b;\n    lookupflag IgnoreMarks RightToLeft;\n    sub a by c;\n} ss18;", "line 5, column 5 (`sub a by c;`)", substituted)
     assert layout_refuses("feature ss18 {\n    lookupflag UseMarkFilteringSet [uni0300 e];\n    sub a by b;\n    lookupflag UseMarkFilteringSet [e uni0300];\n    sub a by c;\n} ss18;", "line 5, column 5 (`sub a by c;`)", substituted)
@@ -145,16 +147,17 @@ test "flags are compared as they resolve" {
 
 test "two mark attachment classes that share a glyph are refused" {
     let text = "feature liga {\n    lookupflag MarkAttachmentType [uni0300];\n    sub a b by c;\n    lookupflag MarkAttachmentType"
-    assert layout_refuses("$text [a uni0300];\n    sub b c by a;\n} liga;", "line 4, column 5 (`lookupflag MarkAttachmentType [a uni0300];`)", "`uni0300` is in this mark attachment class and in another of other glyphs")
+    assert layout_refuses("$text [a uni0300];\n    sub b c by a;\n} liga;", "line 4, column 5 (`lookupflag MarkAttachmentType [a uni0300];`)", "`uni0300` is in this mark attachment class and in another of other glyphs, where GDEF gives a glyph one, which feaLib refuses and fea-rs settles by an order that changes from run to run")
     assert layout_takes("$text [uni0300 uni0300];\n    sub b c by a;\n} liga;")
     assert layout_takes("$text [a];\n    sub b c by a;\n} liga;")
 }
 
 test "a language that inherits its feature's first rules is refused" {
+    let inherits = "a `language` statement that inherits the rules before this feature's first `script` or `language` statement, which feaLib gives the language and fea-rs can leave out of it: write the rules again under the language, with `exclude_dflt`"
     let head = "languagesystem DFLT dflt;\nlanguagesystem latn dflt;\nlookup L { sub e by f; } L;\nfeature locl {\n"
     for first in ["sub a by b;", "lookup L;", "lookup M { sub a by b; } M;"] {
         for script in ["script latn; ", ""] {
-            assert layout_refuses("$head    $first\n    $script\n    language TRK;\n    sub c by d;\n} locl;", "line 7, column 5 (`language TRK;`)", "a `language` statement that inherits the rules")
+            assert layout_refuses("$head    $first\n    $script\n    language TRK;\n    sub c by d;\n} locl;", "line 7, column 5 (`language TRK;`)", inherits)
             assert layout_takes("$head    $first\n    $script\n    language TRK exclude_dflt;\n    sub c by d;\n} locl;")
             assert layout_takes("$head    $first\n    $script\n    language dflt;\n    sub c by d;\n} locl;")
         }
@@ -164,19 +167,20 @@ test "a language that inherits its feature's first rules is refused" {
 
 test "a script or a language in a lookup block is refused" {
     for statement in ["script latn;", "language TRK;", "language TRK exclude_dflt;"] {
-        assert layout_refuses("feature locl {\n    sub a by b;\n    lookup K {\n        $statement\n        sub c by d;\n    } K;\n} locl;", "line 4, column 9 (`$statement`)", "a `script` or `language` statement in a lookup block")
+        assert layout_refuses("feature locl {\n    sub a by b;\n    lookup K {\n        $statement\n        sub c by d;\n    } K;\n} locl;", "line 4, column 9 (`$statement`)", "a `script` or `language` statement in a lookup block, whose language can inherit the rules before the block, which feaLib gives it and fea-rs can leave out of it: write the statement in the feature, outside its lookup blocks")
     }
 }
 
 test "a language named a second time under one script is refused" {
-    assert layout_refuses("feature locl {\n    language TRK;\n    language dflt;\n    sub a by b;\n    language TRK;\n    sub c by d;\n} locl;", "line 5, column 5 (`language TRK;`)", "the feature names the language `TRK` a second time under the script `DFLT`, where")
-    assert layout_refuses("feature locl {\n    script latn;\n    language TRK;\n    script DFLT;\n    script latn;\n    language TRK;\n    sub c by d;\n} locl;", "line 6, column 5 (`language TRK;`)", "the feature names the language `TRK` a second time under the script `latn`, where")
+    let where = "where feaLib can give the language the rules the script's default language holds by then in place of those it had, and fea-rs keeps what the first statement gave it: write the language's rules under one statement"
+    assert layout_refuses("feature locl {\n    language TRK;\n    language dflt;\n    sub a by b;\n    language TRK;\n    sub c by d;\n} locl;", "line 5, column 5 (`language TRK;`)", "the feature names the language `TRK` a second time under the script `DFLT`, $where")
+    assert layout_refuses("feature locl {\n    script latn;\n    language TRK;\n    script DFLT;\n    script latn;\n    language TRK;\n    sub c by d;\n} locl;", "line 6, column 5 (`language TRK;`)", "the feature names the language `TRK` a second time under the script `latn`, $where")
     assert layout_takes("feature locl {\n    script latn;\n    language TRK;\n    sub a by b;\n    language dflt;\n    sub b by c;\n    language dflt;\n    sub e by f;\n    script cyrl;\n    language TRK;\n    sub c by d;\n} locl;\nfeature locl {\n    script latn;\n    language TRK;\n    sub d by e;\n} locl;")
 }
 
 test "a bare number in a named lookup of a vertical feature is refused" {
     for rule in ["pos a b -50;", "pos a -50;", "pos a' -50 b;"] {
-        assert layout_refuses("feature vkrn {\n    lookup K {\n        $rule\n    } K;\n} vkrn;", "line 3, column 9 (`$rule`)", "a bare number as a value record in a named lookup of a vertical feature")
+        assert layout_refuses("feature vkrn {\n    lookup K {\n        $rule\n    } K;\n} vkrn;", "line 3, column 9 (`$rule`)", "a bare number as a value record in a named lookup of a vertical feature, which feaLib reads as a y advance and fea-rs as an x advance: write the whole record, `<0 0 0 y>`")
         assert layout_takes("feature vkrn {\n    lookup K {\n        ${rule.replace("-50", "<0 0 0 -50>")}\n    } K;\n} vkrn;")
         assert layout_takes("feature kern {\n    lookup K {\n        $rule\n    } K;\n} kern;")
         assert layout_takes("feature vkrn {\n    $rule\n} vkrn;")
@@ -185,28 +189,29 @@ test "a bare number in a named lookup of a vertical feature is refused" {
 
 test "a number that does not fit its field is refused" {
     assert layout_refuses("feature kern {\n    pos a b 32768;\n} kern;", "line 2, column 13, at `32768` (`pos a b 32768;`)", "the number 32768 does not fit its 16-bit field, -32,768 to 32,767")
-    assert layout_refuses("feature kern {\n    pos a <0 0 -32769 0>;\n} kern;", "line 2, column 16, at `-32769` (`pos a <0 0 -32769 0>;`)", "the number -32769 does not fit")
+    assert layout_refuses("feature kern {\n    pos a <0 0 -32769 0>;\n} kern;", "line 2, column 16, at `-32769` (`pos a <0 0 -32769 0>;`)", "the number -32769 does not fit its 16-bit field, -32,768 to 32,767")
     assert layout_takes("feature kern {\n    lookupflag 32768;\n    pos a b 5;\n} kern;")
     assert layout_takes("feature kern {\n    pos a <0 0 32767 -32768>;\n} kern;")
 }
 
 test "compiled lookups the check does not expect are refused by their owner" {
+    let reading = "this compile's reading of the feature text and fea-rs's disagree, so the text is refused rather than compiled to lookups feaLib might not build"
     let warnings: Vec<str> = []
     let tables = layout_front_end(LAYOUT_LATIN, "feature ss18 {\n    sub a by b;\n} ss18;", false, mut warnings)?
-    let cases: Vec<(u16, u16, str)> = [(FEA_SINGLE, 0, ""), (FEA_SINGLE, 8, "fea-rs built GSUB lookup 0 for `ss18` as type 1 with flag 0x0000, where the check expects SingleSub with flag 0x0008: "), (FEA_PAIR_POS, 0, "fea-rs built GSUB lookup 0, type 1 with flag 0x0000, which the check does not expect after no lookup: ")]
+    let cases: Vec<(u16, u16, str)> = [(FEA_SINGLE, 0, ""), (FEA_SINGLE, 8, "fea-rs built GSUB lookup 0 for `ss18` as type 1 with flag 0x0000, where the check expects SingleSub with flag 0x0008: $reading"), (FEA_PAIR_POS, 0, "fea-rs built GSUB lookup 0, type 1 with flag 0x0000, which the check does not expect after no lookup: $reading")]
     for (kind, flag, said) in cases {
         let expected = FeaExpected { kind, flags: FeaFlags { value: flag, filter: FEA_NOTHING }, owner: "ss18" }
         let model = if kind == FEA_PAIR_POS { FeaModel { gsub: [], gpos: [expected] } } else { FeaModel { gsub: [expected], gpos: [] } }
         let got = ""
         fea_cross_check(model, tables) catch { BuildError { message } => { got = message } }
-        assert got.starts_with(said) && (said != "" || got == "")
+        assert got == said
     }
     let missing = ""
     fea_cross_check(FeaModel { gsub: [], gpos: [] }, FeaTables { gdef: .None, gsub: .None, gpos: .None, foreign: [] }) catch { BuildError { message } => { missing = message } }
     assert missing == ""
     let expected = FeaExpected { kind: FEA_CURSIVE, flags: FeaFlags.none(), owner: "curs" }
     fea_cross_check(FeaModel { gsub: [], gpos: [expected] }, FeaTables { gdef: .None, gsub: .None, gpos: .None, foreign: [] }) catch { BuildError { message } => { missing = message } }
-    assert missing.starts_with("the check expects a GPOS lookup of `curs` that fea-rs did not build: ")
+    assert missing == "the check expects a GPOS lookup of `curs` that fea-rs did not build: $reading"
 }
 
 test "a kern text compiled alone holds nothing the splice leaves out" {
@@ -306,4 +311,12 @@ test "every glyph a font can have can be positioned alone and in a pair" {
     let said = layout_said(glyphs, "feature kern {\n$pairs} kern;")
     assert said.starts_with("GPOS does not serialize: 3 validation errors: #1 \"array exceeds max length\" in: ")
     assert said.contains("#3 \"class2_records length must match number of class2 classes \" in: ") && said.contains("PairPosFormat2.class1_records[0]   ")
+}
+
+test "a number past its field in an anchor is refused, and the lookup reference in each place it stands beside an open lookup" {
+    assert layout_said(LAYOUT_LATIN, "feature kern {\n    pos cursive a <anchor 40000 0> <anchor NULL>;\n} kern;").ends_with(": the number 40000 does not fit its 16-bit field, -32,768 to 32,767")
+    let lookup = "lookup L {\n    sub k by j;\n} L;\nfeature ss18 {\n    sub a by b;\n    lookup L;\n"
+    for rest in ["    sub a by c;\n} ss18;", "    language dflt;\n    sub b by c;\n} ss18;"] { assert layout_refuses("$lookup$rest", "line 6, column 5 (`lookup L;`)", LAYOUT_REFERENCE) }
+    assert layout_takes("feature ss15 {\n    sub a by b;\n    script latn;\n    sub a by e;\n} ss15;")
+    assert layout_takes("feature ss15 {\n    lookup L {\n        sub g h by i;\n    } L;\n    sub f by NULL;\n} ss15;")
 }

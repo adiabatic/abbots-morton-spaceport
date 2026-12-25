@@ -105,7 +105,7 @@ priv fn described_file(name: str, bytes: [u8]) -> str {
 priv fn make_change(doc: ams_kernel.Json, change: u32, tables: str, cycle: str, run: str, counts: OutputCounts) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, PartsError } {
     let op = text_at(doc, change, "op")
     if op == "write" {
-        std.sys.Fs.write("$tables/${text_at(doc, change, "name")}", from_base64(text_at(doc, change, "base64")))?
+        std.sys.Fs.write_atomic("$tables/${text_at(doc, change, "name")}", from_base64(text_at(doc, change, "base64")))?
     } else if op == "corrupt" {
         let path = "$tables/${text_at(doc, change, "name")}"
         let how = text_at(doc, change, "how")
@@ -119,11 +119,11 @@ priv fn make_change(doc: ams_kernel.Json, change: u32, tables: str, cycle: str, 
         if how == "truncate" { bytes.truncate(last) }
         if how == "append" { bytes.push(0) }
         if how == "retime" { bytes[4] = bytes[4] ^ 1 }
-        std.sys.Fs.write(path, bytes)?
+        std.sys.Fs.write_atomic(path, bytes)?
     } else if op == "replace_part" {
         let name = text_at(doc, change, "name")
         let data = from_base64(text_at(doc, change, "base64"))
-        std.sys.Fs.write("$tables/$name", data)?
+        std.sys.Fs.write_atomic("$tables/$name", data)?
         let head = windows_head(tables, text_at(doc, change, "config"))?
         if head.base.name == name {
             head.base.size = data.len()
@@ -135,9 +135,9 @@ priv fn make_change(doc: ams_kernel.Json, change: u32, tables: str, cycle: str, 
                 head.segments[at].sha256 = ams_kernel.sha256_hex(data)
             }
         }
-        std.sys.write_text(windows_head_path(tables, text_at(doc, change, "config")), head.document()?)?
+        put_text(windows_head_path(tables, text_at(doc, change, "config")), head.document()?)?
     } else if op == "head_text" {
-        std.sys.write_text(windows_head_path(tables, text_at(doc, change, "config")), text_at(doc, change, "text"))?
+        put_text(windows_head_path(tables, text_at(doc, change, "config")), text_at(doc, change, "text"))?
     } else {
         assert op == "claim"
         let claims = FoldClaims.new(cycle, .Some(run.clone()))
@@ -319,7 +319,7 @@ priv fn run_sequence(directory: str, name: str) -> u64 needs { std.sys.Host, ams
     let doc = read_fixture("$name.json")
     let tables = "$root/tables"
     std.sys.Fs.make_dir_all(tables)?
-    std.sys.write_text("$root/counts", "")?
+    put_text("$root/counts", "")?
     let counts = OutputCounts.at("$root/counts")
     let configs: Vec<str> = []
     let listed = at_key(doc, doc.root, "configs")
@@ -498,8 +498,112 @@ test "the names and the texts are as recorded" {
             assert output == text_at(doc, case, "output") && head_name(output) == text_at(doc, case, "head") && base_name(output, generation) == text_at(doc, case, "base")
             assert segment_name(output, generation, number) == text_at(doc, case, "segment") && head_file_name(config) == text_at(doc, case, "head_file")
             assert head_file_staging("d", config) == "d/${text_at(doc, case, "head_file_staging")}"
-            assert segment_header(output, generation, number)? == text_at(doc, case, "segment_header") && claim_text(text_at(doc, case, "run"), output) == text_at(doc, case, "claim")
+            assert segment_header(output, generation, number)? == text_at(doc, case, "segment_header")
+            // A segment's own header passes its check.
+            check_segment_header(std.bytes.of_str(segment_header(output, generation, number)?), output, generation, number)?
+            assert claim_text(text_at(doc, case, "run"), output) == text_at(doc, case, "claim")
         }
         assert doc.len(cases) > 1
+    }
+}
+
+/// The items of a recorded list of texts, one a line.
+priv fn lines_of(doc: ams_kernel.Json, node: u32) -> str {
+    let out = ""
+    for at in 0..doc.len(node) { out.push("${doc.text(doc.item(node, at))}\n") }
+    out
+}
+
+test "the constants are as recorded, and every recorded sequence is run" {
+    provide { std.sys.Host } {
+        let doc = read_fixture("refusals.json")
+        let constants = at_key(doc, doc.root, "constants")
+        let texts = [
+            ("HEAD_FORMAT", WINDOWS_HEAD_FORMAT), ("SEGMENT_FORMAT", SEGMENT_FORMAT), ("MERGE_KEY", MERGE_KEY), ("CYCLE_RUN_ENV", CYCLE_RUN_ENV), ("OUTPUT_COUNTS_ENV", OUTPUT_COUNTS_ENV), ("STAGING_SUFFIX", STAGING_SUFFIX), ("FOLD_CLAIM_NAME", FOLD_CLAIM_NAME),
+            ("WINDOWS_COLUMN_LINE", WINDOWS_COLUMN_LINE), ("WINDOWS_MARKER", WINDOWS_LINE_MARKER), ("INPUTS_STAMP", WINDOWS_INPUTS_STAMP), ("TABLE_DIGEST_STAMP", TABLE_DIGEST_STAMP), ("HEAD_FILE_STAMP", WINDOWS_HEAD_FILE_STAMP), ("HEAD_FILE_STAGING_SUFFIX", HEAD_FILE_STAGING_SUFFIX),
+        ]
+        for (key, value) in texts { assert text_at(doc, constants, key) == value }
+        assert number_at(doc, constants, "SEGMENT_CAP") == SEGMENT_CAP && number_at(doc, constants, "FOLD_OVERRUN") == FOLD_OVERRUN
+        assert WINDOWS_LINE_MARKER == "# ${text_at(doc, constants, "WINDOWS_FORMAT")}\t" && lines_of(doc, at_key(doc, constants, "WINDOWS_COLUMNS")) == WINDOWS_COLUMN_LINE.replace("\t", "\n")
+        assert lines_of(doc, at_key(doc, constants, "routes")) == "${RouteKind.Segment.name()}\n${RouteKind.Base.name()}\n" && lines_of(doc, at_key(doc, constants, "outcomes")) == "changed\nwritten\nkept\nrewritten\n"
+        assert doc.len(constants) == texts.len() + 6
+        // The tests above run each of these by its name.
+        let found: Vec<str> = []
+        for entry in std.sys.Fs.list(package_file(WINDOWS_FIXTURES))? { if entry.name.ends_with(".json") { found.push(entry.name.clone()) } }
+        found.sort()
+        assert found == ["first-build.json", "fold-due.json", "given-up.json", "leftovers.json", "most-segments.json", "overrun.json", "refusals.json", "restamp.json", "segments.json", "unusable.json"]
+    }
+}
+
+/// A head's text at these counts, each as it is written.
+priv fn head_text(generation: str, content: str, size: str) -> str { "{\"format\": \"$WINDOWS_HEAD_FORMAT\", \"output\": \"rows\", \"generation\": $generation, \"content\": $content, \"stamps\": {}, \"base\": {\"name\": \"rows.$generation.base\", \"size\": $size, \"sha256\": \"\", \"rows\": 1, \"rows_bytes\": 1}, \"segments\": [], \"merge\": \"key\"}" }
+
+/// The message a head's text is refused with, whose fault is the head's.
+priv fn head_refusal(text: str) -> str {
+    let read = try parse_head(std.bytes.of_str(text), "rows")
+    let .Err(error) = read else { return "" }
+    assert error.fault == .Head
+    error.message.clone()
+}
+
+test "a count past the last a head records is refused where it is read and where it is written" {
+    let last = "9223372036854775807"
+    let head = parse_head(std.bytes.of_str(head_text(last, last, last)), "rows")?
+    assert head.generation == LAST_COUNT && head.content == LAST_COUNT && head.base.size == LAST_COUNT
+    for past in ["9223372036854775808", "18446744073709551615"] {
+        assert head_refusal(head_text(past, "0", "1")) == "rows.head names the generation $past, past the last a head records"
+        assert head_refusal(head_text("0", past, "1")) == "rows.head names the content $past, past the last a head records"
+        assert head_refusal(head_text("0", "0", past)) == "a head lists a part whose size is $past"
+    }
+    let past = head.clone()
+    past.base.rows_bytes = LAST_COUNT + 1
+    assert refused_with(try past.document()) == "9223372036854775808 is past what a head records"
+    // The sum of the segments does not wrap, nor does the bound a fold is forced at.
+    for name in ["a", "b"] { head.segments.push(Part { name: name.clone(), size: 1, sha256: "", rows: 1, rows_bytes: std.u64.MAX }) }
+    assert segment_rows_bytes(head) == std.u64.MAX && fold_due(head, std.u64.MAX - FOLD_OVERRUN) && !fold_forced(head, std.u64.MAX - FOLD_OVERRUN)
+}
+
+test "a head's stamps that hold a fraction are not written" {
+    let part = Part { name: "rows.0.base", size: 1, sha256: "", rows: 1, rows_bytes: 1 }
+    let head = Head { output: "rows", generation: 0, content: 0, stamps: "{\"ratio\":0.5}", base: part, segments: [] }
+    let written = try head.document()
+    let .Err(error) = written else { assert false }
+    assert error.fault == .Value && error.message == "a head's stamps hold the number 0.5, which no writer writes"
+}
+
+test "a part is whole under its name, or leaves nothing, and is named in its header where that is asked" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-parts")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let given_up = start_part(root, "rows.0.base", "")?
+        given_up.write(std.bytes.of_str("half a row"))?
+        assert names_in(root)? == ["rows.0.base.partial"]
+        given_up.abandon()
+        assert names_in(root)?.is_empty()
+        // One that its writer never ends is a staging file, for the next writer to delete.
+        let stopped = start_part(root, "rows.0.base", "")?
+        stopped.write(std.bytes.of_str("a row\n"))?
+        assert remove_staging(root, "rows")? == ["rows.0.base.partial"] && names_in(root)?.is_empty()
+        close_file(stopped.fd)
+        put_text("$root/counts", "")?
+        let counts = OutputCounts.at("$root/counts")
+        let sizes: Vec<u64> = []
+        for name in ["", "rows.0.base"] {
+            let staged = start_part(root, "rows.0.base", name)?
+            staged.write(std.bytes.of_str("a row\n"))?
+            let (part, file) = staged.place(1, 6, counts)?
+            let path = "$root/rows.0.base"
+            assert part.name == "rows.0.base" && part.rows == 1 && part.rows_bytes == 6 && part.sha256 == parts_file_sha256(path)? && FileId.at(path)? == .Some(file) && file.size == part.size
+            assert unpacked_part(path)? == "a row\n" && names_in_order(root)? == ["counts", "rows.0.base"]
+            sizes.push(part.size)
+        }
+        // The named header holds the name and a zero byte more.
+        assert sizes[1] == sizes[0] + 12 && whole_text("$root/counts") == "written\t${sizes[0]}\nwritten\t${sizes[1]}\n"
+        let part = Part { name: "rows.0.base", size: sizes[1], sha256: parts_file_sha256("$root/rows.0.base")?, rows: 1, rows_bytes: 6 }
+        let head = Head { output: "rows", generation: 0, content: 1, stamps: "{}", base: move part, segments: [Part { name: "rows.0.1.delta", size: 1, sha256: "", rows: 1, rows_bytes: 6 }] }
+        let opened = try open_parts(root, head, false)
+        let .Err(error) = opened else { assert false }
+        assert error.fault == .Head && error.message == "rows.0.1.delta is missing"
     }
 }

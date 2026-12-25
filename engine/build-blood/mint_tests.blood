@@ -71,3 +71,29 @@ test "a variation sequence names a settled cell or draws its base" {
     assert made.glyphs.len() == 1 && made.glyphs[0].cell == no && made.glyphs[0].record.bitmap.len() == 6
     assert made.glyphs[0].record.entry_curs_only.is_none() && made.glyphs[0].record.safety_checks.is_empty()
 }
+
+test "a cosmetic copy's key names its set and its glyph, and its source is the cell it copies" {
+    let c = chain()
+    let extras = no_extras()
+    extras.cosmetic.push((c.pool.intern("qsMay"), [c.cosmetic_of("ss09", "loop", "#")]))
+    let cells: Vec<ChainGlyph> = [c.plain_glyph("loop", "baseline", "qsMay.loop.en-y0"), c.plain_glyph("loop", "-", "qsMay.loop")]
+    let made = mint_cosmetic(c.index, mut c.pool, extras, cells)
+    assert made.glyphs.len() == 1 && repr_cell(c.pool, made.glyphs[0].cell) == "CellId(rune='qsMay', stance='cmap', entry=None, exit=None, adjustments=('ss09', 'qsMay.loop.ss09'))"
+    assert made.sources.len() == 1 && c.pool.resolve(made.sources[0].0) == "qsMay.loop.ss09" && made.sources[0].1 == cells[1].cell
+}
+
+test "a stance drawn for a variation sequence alone has its cell's label and no anchor" {
+    let c = chain()
+    let may = c.cell("qsMay", "loop", "-", "-", [])
+    let no = c.cell("qsNo", "bare", "-", "-", [])
+    let extras = no_extras()
+    extras.variation_sequences.push(VariationSelector { selector: 0xFE01, fonts: ["senior"], runes: [(may.rune, may.stance), (no.rune, no.stance)] })
+    let cells: Vec<ChainGlyph> = [c.plain_glyph("loop", "-", "qsMay.loop")]
+    let made = mint_variation(c.index, mut c.pool, extras, cells)?
+    let named: Vec<str> = []
+    for pair in made.sequences[0].1 { named.push("${pair.0}=${c.pool.resolve(pair.1)}") }
+    assert named == ["58981=qsMay.loop", "58982=qsNo.bare"]
+    let record: view ams_kernel.GlyphRecord = made.glyphs[0].record
+    assert c.pool.resolve(record.name) == "qsNo.bare" && pool_texts(c.pool, record.bitmap) == ["   ", "   ", "   ", "   ", "   ", "###"]
+    assert record.entry.is_none() && record.exit.is_none()
+}

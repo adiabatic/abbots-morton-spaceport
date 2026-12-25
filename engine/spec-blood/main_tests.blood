@@ -56,7 +56,9 @@ test "every input is named, or the command line is a usage mistake" {
         }
         let both = full.clone()
         both.push("--omissions=x.yaml")
-        assert ran(both, "")?.err.starts_with("ams-spec: dump needs exactly one of --omissions= and --no-omissions\nusage: ")
+        let twice = ran(both, "")?
+        assert twice.status == 2 && twice.out.is_empty()
+        assert twice.err.starts_with("ams-spec: dump needs exactly one of --omissions= and --no-omissions\nusage: ")
         assert ran(["dump", "a", "b"], "")?.err.starts_with("ams-spec: dump takes a runes directory, a registry and a schema directory\nusage: ")
         let unknown = full.clone()
         unknown.push("--bogus")
@@ -94,7 +96,11 @@ test "a refused store is one document holding each issue" {
         for key in ["spec", "kern", "extras"] { assert document.get(key)?.is_null() }
         let error = document.get("error")?
         assert error.get("kind")?.as_str() == .Some("SpecError")
-        let issue = error.get("issues")?.at(0)?
+        let issues = error.get("issues")?
+        let named: bool = false
+        for i in 0..issues.len() { if issues.at(i)?.get("path")?.as_str() == .Some("stances.before-day") { named = true } }
+        assert named
+        let issue = issues.at(0)?
         assert issue.get("file")?.as_str() == .Some("runes/qsIt.yaml")
         let refused = ran(case_arguments("dump", REFUSED), "")?
         assert refused.status == 1
@@ -112,6 +118,13 @@ test "a store without rune files is refused" {
         let answer = ran(arguments, "")?
         assert answer.status == 1
         assert answer.err == "no-such-directory: no rune files found under no-such-directory\n"
+        let made = std.r#test.TempDir.with_prefix("ams-spec-empty")?
+        defer std.r#test.TempDir.close_quiet(move made)
+        let empty = made.path()
+        arguments[1] = empty.clone()
+        let bare = ran(arguments, "")?
+        assert bare.status == 1 && bare.out.is_empty()
+        assert bare.err == "$empty: no rune files found under $empty\n"
     }
 }
 
@@ -151,17 +164,20 @@ test "read-yaml answers each text in one document" {
 
 test "read-glyph-files answers each text in one document" {
     provide { std.sys.Host } {
-        let answer = ran(["read-glyph-files"], "[\"metadata: {version: 17.100}\\n\", \"a: 1\\na: 2\\n\"]")?
+        let shared: str = "glyphs:\\n  acute: {bitmap: &A ['#']}\\n  uni0301: {bitmap: *A}\\n"
+        let answer = ran(["read-glyph-files"], "[\"$shared\", \"metadata: {version: 17.100}\\n\", \"a: 1\\na: 2\\n\"]")?
         assert answer.status == 0
         assert answer.err.is_empty()
-        assert answer.out == "{\"format\":\"ams-spec-glyph-files/1\",\"texts\":[{\"documents\":[{\"metadata\":{\"version\":[17.1,\"17.100\"]}}],\"shared_bitmaps\":[[]]},{\"error\":\"the key 'a' is already in this mapping, at line 1\",\"line\":2}]}\n"
+        assert answer.out == "{\"format\":\"ams-spec-glyph-files/1\",\"texts\":[{\"documents\":[{\"glyphs\":{\"acute\":{\"bitmap\":[\"#\"]},\"uni0301\":{\"bitmap\":[\"#\"]}}}],\"shared_bitmaps\":[[[\"acute\",\"uni0301\"]]]},{\"documents\":[{\"metadata\":{\"version\":[17.1,\"17.100\"]}}],\"shared_bitmaps\":[[]]},{\"error\":\"the key 'a' is already in this mapping, at line 1\",\"line\":2}]}\n"
     }
 }
 
 test "the readers refuse arguments and input that is not an array of texts" {
     provide { std.sys.Host } {
         for command in ["read-yaml", "read-glyph-files"] {
-            assert ran([command.clone(), "extra"], "[]")?.status == 2
+            let extra = ran([command.clone(), "extra"], "[]")?
+            assert extra.status == 2 && extra.out.is_empty()
+            assert extra.err.starts_with("ams-spec: $command takes no arguments\nusage: ")
             for stdin in ["{}", "[1]", "not json"] {
                 let answer = ran([command.clone()], stdin)?
                 assert answer.status == 2

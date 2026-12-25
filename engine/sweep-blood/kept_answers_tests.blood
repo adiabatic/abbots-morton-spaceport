@@ -138,7 +138,10 @@ priv fn kept_list(doc: ams_kernel.Json, list: u32) -> Vec<str> {
 }
 
 /// Runs every kept run of a case and compares its status, what it prints and what it leaves in its folder.
-priv fn assert_answers(name: str) needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix, std.test.Asserts } fails { SweepError, std.sys.IoError, std.os.Errno, std.Malformed, ams_kernel.JsonError } {
+priv fn assert_answers(name: str) needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix, std.test.Asserts } fails { SweepError, std.sys.IoError, std.os.Errno, std.Malformed, ams_kernel.JsonError } { assert_some_answers(name, 0, 1)? }
+
+/// Runs one of `parts` parts of a case's kept runs so. A part starts with a run that goes on from none.
+priv fn assert_some_answers(name: str, part: u64, parts: u64) needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix, std.test.Asserts } fails { SweepError, std.sys.IoError, std.os.Errno, std.Malformed, ams_kernel.JsonError } {
     let packed = std.sys.Fs.read(sweep_package_file("fixtures/kept/$name.json.gz"))?
     let doc = ams_kernel.parse_json(std.text.from_utf8(gunzip(packed)?)?)?
     let runs = field_of(doc, doc.root, "runs")
@@ -146,8 +149,11 @@ priv fn assert_answers(name: str) needs { std.sys.Host, std.tasks.Tasks, Harfbuz
     defer scratch.close()?
     let masks = kept_list(doc, field_of(doc, doc.root, "masks"))
     let at = ""
+    let current: u64 = 0
     for place in 0..doc.len(runs) {
         let run = doc.item(runs, place)
+        if doc.kind(field_of(doc, run, "goes_on")) != .True { current = place * parts / doc.len(runs) }
+        if current != part { continue }
         let label = "$name, ${doc.text(field_of(doc, run, "name"))}"
         // A run that goes on from the one before it finds the files that one left.
         if doc.kind(field_of(doc, run, "goes_on")) != .True {
@@ -197,7 +203,13 @@ test "whole sweeps and their plans are as they are kept" { provide { std.sys.Hos
 
 test "a snapshot is taken, swept against, accepted and installed as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("snapshots")? } }
 
-test "each state of a review is told as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("status")? } }
+test "each state of a review is told as it is kept, first part" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_some_answers("status", 0, 4)? } }
+
+test "each state of a review is told as it is kept, second part" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_some_answers("status", 1, 4)? } }
+
+test "each state of a review is told as it is kept, third part" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_some_answers("status", 2, 4)? } }
+
+test "each state of a review is told as it is kept, fourth part" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_some_answers("status", 3, 4)? } }
 
 test "each landing leaves the corpus and the store as they are kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("land")? } }
 
@@ -206,3 +218,7 @@ test "pins, texts, names and an inventory are checked as it is kept" { provide {
 test "a corpus over glyphs of the shipped font, whose rules, marks and sets change, is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-rules")? } }
 
 test "a change that only two stylistic sets on together show is swept, reviewed and accepted as it is kept, and a snapshot without their table says so" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("combinations")? } }
+
+test "each outcome of a pin and each refusal of a page, a sidecar, a font, a request and an inventory is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("pins")? } }
+
+test "a request for a corpus that does not read is refused as it is kept, and one that names a commit replaces an older corpus" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-refused")? } }

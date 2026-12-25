@@ -1,6 +1,6 @@
 #!/bin/sh
 # A stand-in for `ams-kernel build-tables`, which the tests copy beside the files it serves: it reads every input it is given, puts each table's settlement and join tables in place and writes its window payload from those files, and answers as the kernel does. Asked for the derived spec instead, it answers with the file `derived`. A file `at.<point>` beside it is run at that point, in this shell, for a kernel that goes wrong there.
-here=$(dirname "$0")
+here=${0%/*}
 at() { if [ -f "$here/at.$1" ]; then . "$here/at.$1"; fi; }
 if [ "$1" = derive-spec ]; then
     at derive
@@ -40,7 +40,8 @@ for argument; do
         mv -f "$out/joins-$config.tsv.partial" "$out/joins-$config.tsv"
         cat "$payload" >"${rest#*=}"
         bytes=$(($(wc -c <"$payload")))
-        printf '{"config":"%s","digest":"%s","windows_bytes":%s}\n' "$config" "$(cat "$here/$config.digest")" "$bytes" >>"$here/answer.new"
+        read -r digest <"$here/$config.digest"
+        printf '{"config":"%s","digest":"%s","windows_bytes":%s}\n' "$config" "$digest" "$bytes" >>"$here/answer.new"
         ;;
     esac
 done

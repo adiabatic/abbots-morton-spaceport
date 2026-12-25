@@ -197,3 +197,33 @@ test "a code point past 32 bits is refused" {
         assert told == "the minted code point $value is no code point"
     }
 }
+
+/// A request that fills every field of the glyph chain's.
+priv fn full_chain_ask() -> str {
+    let named = chain_ask_text(BARE_KERN, "").replace("\"cosmetic\":{}", "\"cosmetic\":{\"qsIt\":[{\"feature\":\"ss06\",\"stance\":\"sole\",\"bitmap\":[\"#\"],\"y_offset\":0}]}")
+    named.replace("\"variation_sequences\":[]", "\"variation_sequences\":[{\"selector\":65024,\"fonts\":[\"senior\"],\"runes\":{\"qsTea\":\"half\"}}]").replace("\"allow\":[]", "\"allow\":[\"a\",\"b\"]")
+}
+
+test "a glyph chain's request reads into its fields" {
+    let read = parse_chain_ask(full_chain_ask())?.chain
+    assert read.inputs == "stamp" && read.tables.len() == 1 && read.tables[0].head == "h" && read.tables[0].head_file == "f" && read.tables[0].joins == "j"
+    assert read.extras.cosmetic.len() == 1 && read.extras.cosmetic[0].0 == "qsIt" && read.extras.cosmetic[0].1[0].feature == "ss06"
+    assert read.extras.variation_sequences.len() == 1 && read.extras.variation_sequences[0].selector == 65_024 && read.extras.variation_sequences[0].runes == [("qsTea", "half")]
+    assert read.extras.namer_dots[1].y_offset == 2 && read.allow == ["a", "b"] && read.outputs.kern_tsv == .Some("k") && read.outputs.summary.is_none()
+}
+
+test "a glyph chain's request with a field of another shape is refused by the field" {
+    let table = "{\"config\":\"default\",\"head\":\"h\",\"head_file\":\"f\",\"joins\":\"j\"}"
+    for (from, to, said) in [
+        ("ams-glyph-chain-request/1", "ams-glyph-chain-request/0", "its format is \"ams-glyph-chain-request/0\""), ("\"stamp\"", "\"\"", "inputs is empty"), ("[$table]", "[$table,$table]", "tables[1] lists the configuration default a second time"),
+        ("\"narrowed\":false", "\"narrowed\":1", "kern: "), ("[{\"feature\":\"ss06\",\"stance\":\"sole\",\"bitmap\":[\"#\"],\"y_offset\":0}]", "[]", "cosmetic.qsIt lists no record"), ("65024", "true", "variation_sequences[0].selector is a boolean, not an integer"),
+        ("\"periodcentered\"", "\"periodcentered.lowered\"", "namer_dots[0] is periodcentered.lowered, where it is periodcentered"), ("[\"a\",\"b\"]", "[\"a\",\"a\"]", "allow[1] is not after allow[0]"), (",\"kern_classes\":null,\"glyph_facts\":null,\"summary\":null", "", "outputs holds the fields"),
+    ] {
+        let told = ""
+        let _ = parse_chain_ask(edited_once(full_chain_ask(), from, to)) catch { BuildError { message } => {
+            told = message.clone()
+            parse_chain_ask(full_chain_ask())?
+        } }
+        assert told.contains(said)
+    }
+}

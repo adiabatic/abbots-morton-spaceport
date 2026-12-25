@@ -42,6 +42,7 @@ priv fn usage_mistake(more: [str]) -> str {
 test "a line names its spec, its request and its flags" {
     let plan = plan_inventory(["spec.json", "--settle-answers=a", "--follower-prefer-slots-off", "request.json", "--timings", "--timings"])?
     assert plan == InventoryPlan { spec: "spec.json", request: "request.json", answers: .Some("a"), modes: SettleModes { simulated: true, follower_slots: false }, timings: true, echo: false }
+    assert (try plan_inventory(["spec.json"])) is .Err(BadUsage { line: .None })
     assert usage_mistake(["--settle-answers="]) == "--settle-answers= takes one path, once"
     assert usage_mistake(["--settle-answers=a", "--settle-answers=b"]) == "--settle-answers= takes one path, once"
     assert usage_mistake(["--help"]) == "unknown flag --help" && usage_mistake(["-"]) == "unknown flag -"
@@ -59,7 +60,7 @@ test "the digest names each page and the glyph-name map" {
 priv fn is_kept(document: str, facing: [(str, str)]) -> bool {
     let sources = InventorySources { pages: [], glyph_names: .None, stamp_tables: "t", stamp_manual: "m" }
     provide { std.sys.MemFs } {
-        let written = (try std.sys.write_text("/k", document)).ok().is_some()
+        let written = (try put_text("/k", document)).ok().is_some()
         written && sources.kept("/k", facing)
     }
 }
@@ -78,4 +79,49 @@ test "only a document with this stamp, the shape and the facing pairs is kept" {
     assert !is_kept("$SMALL_INVENTORY{", facing) && !is_kept(SMALL_INVENTORY[0..SMALL_INVENTORY.len() - 1], facing)
     assert !is_kept(SMALL_INVENTORY.replace("\"zwnj\":[],", ""), facing)
     assert !is_kept(SMALL_INVENTORY, []) && !is_kept(SMALL_INVENTORY, [("qsTea", "qsNo")]) && !is_kept(SMALL_INVENTORY, [("qsNo", "qsTea"), ("qsNo", "qsTea")])
+}
+
+test "a key held twice is refused as the glyph chain refuses it" {
+    for doubled in [("\"inputs\":\"stamp\"", "\"inputs\":\"stamp\",\"inputs\":\"x\""), ("\"narrowed\":false", "\"narrowed\":false,\"narrowed\":true"), ("\"y_offset\":3", "\"y_offset\":3,\"y_offset\":3")] {
+        let own = request_refusal(doubled.0, doubled.1)
+        let .Ok(section) = try SMALL_REQUEST.find(",\"inventory\":") else { assert false }
+        let chain = "${SMALL_REQUEST[..section]}}".replace("ams-kern-inventory-request/1", "ams-glyph-chain-request/1")
+        let read = try parse_chain_ask(chain.replace(doubled.0, doubled.1))
+        let .Err(error) = read else { assert false }
+        assert own.contains(" twice at line 1 column ")
+        assert own.split("request: ")[1].split(" at line ")[0] == error.message.split("request: ")[1].split(" at line ")[0]
+    }
+}
+
+priv fn a_page(text: str) -> ManualPage { ManualPage { name: "p", bytes: .Some(std.bytes.of_str(text)) } }
+
+test "an edit to a page or to the glyph-name map, or either gone, moves the digest" {
+    let digests: Set<str> = Set.new()
+    let _ = digests.insert(sources_digest([a_page("x")], .Some(std.bytes.of_str("period: 0x2E\n"))))
+    let _ = digests.insert(sources_digest([a_page("y")], .Some(std.bytes.of_str("period: 0x2E\n"))))
+    let _ = digests.insert(sources_digest([a_page("x")], .Some(std.bytes.of_str("period: 0x2F\n"))))
+    let _ = digests.insert(sources_digest([a_page("x")], .None))
+    let _ = digests.insert(sources_digest([ManualPage { name: "p", bytes: .None }], .Some(std.bytes.of_str("period: 0x2E\n"))))
+    assert digests.len() == 5
+}
+
+test "a target that is missing, unparsed or of another format is not kept, and an emptied one only over no pairs" {
+    let facing: Vec<(str, str)> = [("qsNo", "qsTea")]
+    let sources = InventorySources { pages: [], glyph_names: .None, stamp_tables: "t", stamp_manual: "m" }
+    provide { std.sys.MemFs } { assert !sources.kept("/k", facing) }
+    assert !is_kept("[1]", facing) && !is_kept("{", facing)
+    assert !is_kept(SMALL_INVENTORY.replace("inventory/1", "inventory/2"), facing)
+    assert is_kept(SMALL_INVENTORY.replace("{\"format\"", "{\"format\":\"x\",\"format\""), facing)
+    assert !is_kept("${SMALL_INVENTORY[..SMALL_INVENTORY.len() - 1]},\"format\":\"x\"}", facing)
+    assert !is_kept(SMALL_INVENTORY.replace("·Tea\"}", "\\ud800\"}"), facing)
+    assert !is_kept(SMALL_INVENTORY.replace("\"glyphs\":[0,1,0]", "\"glyphs\":[]"), facing)
+    let .Ok(pairs) = try SMALL_INVENTORY.find("\"pairs\":[{") else { assert false }
+    let emptied = "${SMALL_INVENTORY[..pairs]}\"pairs\":[],\"joined\":[],\"texts\":[],\"rune_pairs\":[]}"
+    assert check_inventory_shape(parsed(emptied)).is_empty()
+    assert !is_kept(emptied, facing) && is_kept(emptied, [])
+    // Damage that the check does not find: the rune pairs gone, or a configuration of a pair.
+    let .Ok(rune_pairs) = try SMALL_INVENTORY.find("\"rune_pairs\":") else { assert false }
+    assert is_kept("${SMALL_INVENTORY[..rune_pairs]}\"rune_pairs\":[]}", facing)
+    let two = SMALL_INVENTORY.replace("\"configs\":[\"default\"]", "\"configs\":[\"default\",\"ss03\"]")
+    assert is_kept(two.replace("\"configs\":[0]", "\"configs\":[0,1]"), facing) && is_kept(two, facing)
 }

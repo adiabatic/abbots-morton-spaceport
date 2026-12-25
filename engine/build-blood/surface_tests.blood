@@ -40,6 +40,7 @@ test "a plan binds what its sides name" {
     assert c.plan_told("loop", "-", "-", []) == "base -1 -1 baseline" && c.plan_told("loop", "x", "-", []) == "open 1 -1 baseline"
     assert c.plan_told("loop", "-", "-", ["ex-bind-cut"]) == "cut -1 -1 baseline" && c.plan_told("loop", "b", "x", []) == "base 0 3 baseline"
     assert c.plan_told("flat", "x", "-", []) == "base 0 -1 baseline,x-height" && c.plan_told("flat", "x", "x", []) == "base 0 2 baseline"
+    assert c.plan_told("loop", "x", "x", []) == "open 1 3 baseline"
     let plan = resolve_cell(c.index, c.pool, c.cell("qsMay", "flat", "b", "b", []))?
     assert plan.exit_stub == .Some(StubPlan { cols: [3], joined: true }) && plan.entry_stub.is_none()
 }

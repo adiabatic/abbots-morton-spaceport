@@ -154,6 +154,18 @@ test "an outline has the repr of what the recording pen records" {
     let out: str = ""
     shapes.push_outline_repr(PlacedShape { shape: key.shape, x: 0, y: -7 }, mut out)
     assert out == "(('moveTo', ((0, -7),)), ('lineTo', ((50, -7),)), ('curveTo', ((1, -5), (3, -3), (5, -1))), ('closePath', ()))"
+    let bare = shapes.place([DRAW_CLOSE], [])
+    let short: str = ""
+    shapes.push_outline_repr(PlacedShape { shape: 0, x: 0, y: 0 }, mut short)
+    short.push(" ")
+    shapes.push_outline_repr(PlacedShape { shape: bare.shape, x: 0, y: 0 }, mut short)
+    assert short == "() (('closePath', ()),)"
+}
+
+test "a cell moves left of the origin and below the baseline" {
+    let moved = moved_cell(cell_word(0, 1), cell_move(-1, -3))
+    assert moved == cell_word(-1, -2) && cell_column(moved) == -1 && cell_row(moved) == -2
+    assert moved_cell(moved, cell_move(3, 2)) == cell_word(2, 0)
 }
 
 /// The delta of two runs, each its pieces' cells on row 0 by column.
@@ -175,6 +187,7 @@ test "a tail that slid is put back, and a lost pixel before it stays" {
     assert column_delta([[0, 1], [3]], [[0], [4]]) == "(((0, 0),), (), 1)"
     assert column_delta([[0], [3]], [[0], [5]]) == "((), (), 2)"
     assert column_delta([[0], [-3]], [[0], [-4]]) == "((), (), -1)"
+    assert column_delta([[0], [3]], [[0, 1], [3]]) == "((), ((0, 0),), 0)"
     // A cell that two pieces draw is one cell.
     assert column_delta([[0, 1], [1, 2]], [[0, 1], [2]]) == "((), (), 0)"
     assert column_delta([[4], [7]], [[5, 6], [7]]) == "(((0, 0),), ((1, 0), (2, 0)), 0)"
@@ -186,6 +199,8 @@ test "the identity delta and its digest are fixed" {
     assert InkDelta.identity().digest() == "d-f923c43ec75a"
     let slid = InkDelta { lost: "()", gained: "()", shift: 1 }
     assert !slid.is_identity() && slid.digest() != "d-f923c43ec75a"
+    assert slid.digest().len() == 14 && slid.digest().starts_with("d-")
+    for c in slid.digest()[2..14].chars() { assert c >= '0' && c <= '9' || c >= 'a' && c <= 'f' }
 }
 
 test "a configuration turns on each of its features once" {
@@ -246,6 +261,10 @@ test "an overlap taken away changes the ink and not the picture, unless the run 
         let wider = open_ink_fonts(before, ink_font(["qsA 100 0-100", "qsB 100 0-50"], []))?
         assert ink_reading(mut wider, text)? == "false false 50 ((), (), 0)"
         wider.close()
+        // The last glyph is wider and every piece is where it was.
+        let advanced = open_ink_fonts(ink_font(["qsA 100 0-100", "qsB 50 0-50"], []), ink_font(["qsA 100 0-100", "qsB 100 0-50"], []))?
+        assert ink_reading(mut advanced, text)? == "false false 50 ((), (), 0)"
+        advanced.close()
     }
 }
 
@@ -308,6 +327,11 @@ test "a glyph's facts leave out the lookup its anchors are in" {
         assert changes_text(f.glyph_changes()?) == ["qsB anchors 64 64"]
         assert f.facts_digest(0, "qsA")? == f.facts_digest(1, "qsA")?
         assert f.facts_digest(0, "qsC")?.is_none()
+        for side in 0..2 {
+            let anchors: Vec<AnchorPair> = []
+            if f.sides[side].facts is .Some(facts) { for at in facts.anchor_ends[0]..facts.anchor_ends[1] { anchors.push(facts.anchors[at]) } }
+            assert anchors == [AnchorPair { entry: .Some(FontAnchor { x: 9, y: 100 }), exit: .None }, AnchorPair { entry: .None, exit: .Some(FontAnchor { x: 9, y: 250 }) }]
+        }
     }
 }
 
@@ -317,7 +341,11 @@ test "a glyph whose anchors alone move draws alike" {
         let f = open_ink_fonts(ink_font(glyphs, [cursive_at(250, [2], [1])]), ink_font(glyphs, [cursive_at(300, [2], [1])]))?
         defer f.close()
         assert changes_text(f.glyph_changes()?) == ["qsA anchors 64 64", "qsB anchors 64 64"]
+        for change in f.glyph_changes()? { assert change.old != change.new }
         assert f.unlike().is_empty()
+        let text: [u32; 2] = [0xE001, 0xE002]
+        let (before, after) = f.shape(text, "default", false)?
+        assert before == after && ink_reading(mut f, text)? == "true true 0 ((), (), 0)"
     }
 }
 
@@ -434,5 +462,111 @@ test "two files with the same bytes have no changed glyph, whatever their facts 
         assert same.glyph_changes()?.is_empty()
         let read = try same.one_sided()
         assert read is .Err(error) && error.message.ends_with("before.otf: a cursive coverage lists glyph 9, past the glyph order")
+    }
+}
+
+/// The review fixtures' two builds of the font: the one before, and the mini bundle's.
+priv const REAL_FONTS: [str; 2] = ["../review/fixtures/ink/before.otf", "../review/fixtures/mini/Senior-Regular.otf"]
+
+priv fn open_real_fonts(before: u64, after: u64) -> InkFonts needs { std.sys.Host, Harfbuzz } fails { SweepError } { InkFonts.open(sweep_package_file(REAL_FONTS[before]), sweep_package_file(REAL_FONTS[after]))? }
+
+/// Whether two runs have the same glyphs, and whether each stands where it did.
+priv fn runs_alike(one: [InkGlyph], other: [InkGlyph]) -> (bool, bool) { (same_glyphs(one, other), one == other) }
+
+test "kerning moves a run of a real font only where it is on" {
+    provide { std.sys.Host, Harfbuzz } {
+        let f = open_real_fonts(0, 1)?
+        // ◊ZWNJ ·May·Oy·Pea, and ␣·Pea·Pea.
+        let text: [u32; 4] = [0x200C, 0xE665, 0xE679, 0xE650]
+        assert f.ink_identical(text, ["default"], false)? && f.ink_identical([0x20, 0xE650, 0xE650], ["default"], false)?
+        let kerned = f.shape(text, "default", true)?.0
+        let neutral = f.shape(text, "default", false)?.0
+        assert runs_alike(kerned, neutral) == (true, false)
+        let day_pea: [u32; 2] = [0xE653, 0xE650]
+        let on = f.shape(day_pea, "ss03", true)?.0
+        let off = f.shape(day_pea, "ss03", false)?.0
+        assert runs_alike(on, off) == (true, false)
+        assert f.shape(day_pea, "ss03+kern", true)?.0 == on && f.shape(day_pea, "ss03+kern", false)?.0 == off
+        f.close()
+    }
+}
+
+// ·Pea·May has a pixel less in the second font, and what comes after it only moves.
+test "the delta of a real change stays the same whatever comes after it" {
+    provide { std.sys.Host, Harfbuzz } {
+        let f = open_real_fonts(0, 1)?
+        let pair = f.config_diff([0xE650, 0xE665], "default", false)?
+        let one = f.config_diff([0xE650, 0xE665, 0xE667], "default", false)?
+        let two = f.config_diff([0xE650, 0xE665, 0xE667, 0xE658], "default", false)?
+        assert two == one && two.lost == pair.lost && two.gained == pair.gained
+        assert two.lost != "()" && two.gained != "()" && pair.shift == 0 && two.shift == -1
+        // ·Pea·Tea·Eight·Roe differs by one pixel that no neighbor draws.
+        assert !f.picture_identical([0xE650, 0xE652, 0xE673, 0xE668], ["default"], false)?
+        f.close()
+    }
+}
+
+/// The cells that one side's run of a text fills, or none where a piece has no picture.
+priv fn run_cells(mut f: InkFonts, side: u64, text: [u32], config: str) -> Option<Vec<u64>> needs { Harfbuzz } fails { SweepError } {
+    let pair = f.runs(text, config, false)?
+    let cells: Vec<u64> = []
+    for piece in f.run_ink(side, f.run(pair, side)) {
+        if !f.shapes.pictured[piece.shape] || piece.x % INK_PIXEL != 0 || piece.y % INK_PIXEL != 0 { return .None }
+        let start: u64 = if piece.shape == 0 { 0 } else { f.shapes.cell_ends[piece.shape - 1] }
+        for cell in f.shapes.cells[start..f.shapes.cell_ends[piece.shape]] { cells.push(moved_cell(cell, cell_move(piece.x / INK_PIXEL, piece.y / INK_PIXEL))) }
+    }
+    cells.sort_unstable()
+    cells.dedup()
+    .Some(cells)
+}
+
+/// Texts of two to four of ·Pea, ·Tea, ·Day, ·Roe, the space, ZWNJ and the namer dot, every one after `step` others, less those with no letter.
+priv fn real_texts(step: u64) -> Vec<Vec<u32>> {
+    let symbols: [u32; 7] = [0xE650, 0xE652, 0xE653, 0xE668, 0x20, 0x200C, 0xB7]
+    let out: Vec<Vec<u32>> = []
+    let met: u64 = 0
+    for length in 2u64..5 {
+        let count: u64 = 1
+        for _ in 0..length { count *= 7 }
+        for number in 0..count {
+            let text: Vec<u32> = Vec.filled(length, 0)
+            let rest = number
+            let has_letter = false
+            for place in 0..length {
+                text[length - 1 - place] = symbols[rest % 7]
+                has_letter = has_letter || rest % 7 < 4
+                rest /= 7
+            }
+            if !has_letter { continue }
+            if met % step == 0 { out.push(move text) }
+            met += 1
+        }
+    }
+    out
+}
+
+test "a real text has the identity delta exactly where both fonts fill the same cells, whichever fonts are open" {
+    provide { std.sys.Host, Harfbuzz } {
+        let f = open_real_fonts(0, 1)?
+        let again = open_real_fonts(0, 1)?
+        let configs: [str; 9] = ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07", "ss10", "ss06", "ss06+ss07"]
+        let texts = real_texts(5)
+        let identities: u64 = 0
+        let changes: u64 = 0
+        for at in 0..texts.len() {
+            let text = texts[at].clone()
+            for place in 0..2 {
+                let config = configs[if place == 0 { 0 } else { at % 8 + 1 }]
+                let same = f.ink_identical(text, [config.clone()], false)?
+                let before = run_cells(mut f, 0, text, config)?
+                let identity = f.config_diff(text, config, false)?.is_identity()
+                assert identity == (same || before.is_some() && before == run_cells(mut f, 1, text, config)?)
+                if at % 5 == 0 { assert again.ink_identical(text, [config.clone()], false)? == same }
+                if identity { identities += 1 } else { changes += 1 }
+            }
+        }
+        assert identities > 0 && changes > 0
+        f.close()
+        again.close()
     }
 }

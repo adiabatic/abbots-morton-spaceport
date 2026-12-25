@@ -56,6 +56,10 @@ test "a file that is no record counts for nothing" {
     }
 }
 
+test "a build with no record has the component of no finds" {
+    assert sweep_component(.None)? == "9e14762eeb3bdcf52df5a9ba5f31013088f5638e4583bd193facecb0dada3e3d"
+}
+
 test "a record's values are written compact with sorted keys, and a float is refused" {
     let doc = ams_kernel.parse_json(r#"{"b":[1,"·"],"a":{"d":null,"c":true}}"#)?
     let out: str = ""

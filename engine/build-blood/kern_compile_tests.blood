@@ -88,13 +88,19 @@ test "what a recompile cannot splice is refused" {
         assert recompile_refusal(recompiled_fonts("$RECOMPILED_LATIN\n\n$RECOMPILED_KERN")?, RECOMPILED_KERN) == "the source font's GPOS has no `curs` feature, after whose lookups the rune kern lookups sit"
         assert recompile_refusal([base[0].clone(), recompiled_whole(RECOMPILED_EDITED)?[1].clone()], RECOMPILED_KERN) == "source font 1 does not hold the first's glyph order and GPOS, and a kern recompile splices one GPOS into every font"
         assert recompile_refusal(base, "feature dist {\n    pos qsPea 10;\n} dist;\n") == "the kern text registers the feature `dist`, and a kern recompile splices the `kern` feature alone"
-        assert recompile_refusal(base, "@marks = [qsOy];\nlookup qs_kern {\n    lookupflag UseMarkFilteringSet @marks;\n    pos qsPea qsTea -10;\n} qs_kern;\nfeature kern {\n    lookup qs_kern;\n} kern;\n").starts_with("the kern text compiles to a lookup that uses a mark filtering set or a mark attachment class")
+        assert recompile_refusal(base, "@marks = [qsOy];\nlookup qs_kern {\n    lookupflag UseMarkFilteringSet @marks;\n    pos qsPea qsTea -10;\n} qs_kern;\nfeature kern {\n    lookup qs_kern;\n} kern;\n") == "the kern text compiles to a lookup that uses a mark filtering set or a mark attachment class, which name GDEF's as the whole feature text numbers them"
         for (text, place) in [("feature ss01 {\n    sub qsPea by qsTea;\n} ss01;\n", "line 2, column 5 (`sub qsPea by qsTea;`)"), ("feature kern {\n    script latn;\n    pos qsPea qsOy -50;\n} kern;\n", "line 2, column 5 (`script latn;`)"), ("feature kern {\n    language TRK;\n    pos qsPea qsOy -50;\n} kern;\n", "line 2, column 5 (`language TRK;`)"), ("languagesystem latn dflt;\nfeature kern {\n    pos qsPea qsOy -50;\n} kern;\n", "line 1, column 1 (`languagesystem latn dflt;`)"), ("lookup x {\n    pos cursive qsPea <anchor NULL> <anchor 0 0>;\n} x;\n", "line 2, column 5 (`pos cursive qsPea <anchor NULL> <anchor 0 0>;`)")] {
             assert recompile_refusal(base, text) == "the feature text does not compile: $place: a rune kern text holds glyph classes, and lookups of single, pair and chained positioning rules in the `kern` feature, and a kern recompile would leave this statement out of the font"
         }
         assert recompile_refusal(base, "feature kern {\n    pos qsPea zed -10;\n} kern;\n") == "the feature text does not validate: line 2, column 15, at `zed` (`pos qsPea zed -10;`): glyph not in font"
+        assert recompile_refusal(recompiled_fonts(RECOMPILED_CURSIVE)?, RECOMPILED_KERN) == "the source font's GPOS has no `kern` feature for the rune kern lookups to join"
+        // The value of a chained rule is a lookup of its own, after every other of the feature's.
+        assert recompile_refusal(recompiled_fonts("$RECOMPILED_LATIN\n\n${RECOMPILED_CURSIVE.replace("} curs;", "    pos qsTea' -20 qsPea;\n} curs;")}\n$RECOMPILED_KERN")?, RECOMPILED_EDITED) == "the source font's GPOS lookup 2 names a lookup after the `curs` lookups, where only the rune kern lookups sit"
+        let aged = base[0].clone()
+        aged[ams_sweep.FontFile.open(base[0].clone())?.table("OS/2", 96)?.start + 1] = 1
+        assert recompile_refusal([aged], RECOMPILED_KERN) == "the source font's OS/2 has no usMaxContext"
         assert recompile_refusal(recompiled_fonts("$RECOMPILED_CURSIVE\n$RECOMPILED_KERN")?, "") == "the recompile would leave the `kern` feature with no lookup, which a whole compile leaves out"
-        assert recompile_refusal(recompiled_fonts("$RECOMPILED_LATIN\n\n$RECOMPILED_CURSIVE\nlookup stray {\n    pos qsOy 7;\n} stray;\n$RECOMPILED_KERN")?, RECOMPILED_EDITED).starts_with("the source font's GPOS lookup 2 sits after the `curs` lookups")
+        assert recompile_refusal(recompiled_fonts("$RECOMPILED_LATIN\n\n$RECOMPILED_CURSIVE\nlookup stray {\n    pos qsOy 7;\n} stray;\n$RECOMPILED_KERN")?, RECOMPILED_EDITED) == "the source font's GPOS lookup 2 sits after the `curs` lookups, where only the rune kern lookups sit, and neither the `kern` feature nor a kern lookup names it"
         assert recompile_refusal(recompiled_fonts("$RECOMPILED_LATIN\n\n$RECOMPILED_CURSIVE\nfeature dist {\n    pos qsOy 7;\n} dist;\n$RECOMPILED_KERN")?, RECOMPILED_EDITED).starts_with("the source font's `dist` feature names a lookup after the `curs` lookups")
     }
 }
@@ -180,3 +186,21 @@ test "a lookup of extensions is refused, as no kind a recompile splices" {
         assert recompile_refusal(base, "lookup x {\n    pos qsPea qsTea -5;\n} x;\nfeature kern {\n    lookup x;\n} kern;\n") == ""
     }
 }
+
+test "a recompile leaves every table but the layout, the context and the checksum as it was" {
+    provide { std.sys.Clock = std.sys.Clock.Fixed } {
+        let base = recompiled_whole(RECOMPILED_KERN)?
+        let before = ams_sweep.FontFile.open(base[0].clone())?
+        let after = ams_sweep.FontFile.open(recompiled(base, RECOMPILED_EDITED)?[0].clone())?
+        let changed: Vec<str> = []
+        for tag in ["CFF ", "GDEF", "GPOS", "GSUB", "OS/2", "cmap", "gasp", "head", "hhea", "hmtx", "maxp", "name", "post"] {
+            let was = before.find_table(tag)
+            let is = after.find_table(tag)
+            assert was.is_some() == is.is_some()
+            if was is .Some(old) && is is .Some(new) { if before.data.view_of()[old.start..old.end] != after.data.view_of()[new.start..new.end] { changed.push(tag.clone()) } }
+        }
+        assert changed == ["GPOS", "OS/2", "head"]
+    }
+}
+
+test "a kern request without a Regular is refused" { assert requested_kern(recompile_request("null").replace("{\"source\":\"R.otf\",\"output\":\"r.otf\"}", "null")).starts_with("fonts.regular is") }

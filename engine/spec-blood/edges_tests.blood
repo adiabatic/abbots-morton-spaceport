@@ -78,3 +78,21 @@ test "a decimal number needs a digit on one side of its point only" {
     }
     for text in [".", "1.e", "5e"] { assert plain_scalar(text).kind == .Str }
 }
+
+test "a name is forbidden for two s and an ASCII digit" {
+    for name in ["ss0", "ss9", "sss5", "s-ss1x"] { std.test.assert_msg(is_forbidden(name), name) }
+    for name in ["ss", "s5", "ss/", "ss:", "SS1", "s1s", "ss-1", "as1", "sa1", "ss\u{663}"] { std.test.assert_msg(!is_forbidden(name), name) }
+}
+
+/// What flow YAML needs no quotes for, tried with every ASCII character in the first place and in the second.
+test "a plain word is a letter and then word characters, dots and hyphens" {
+    let letters: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    for c in 0u32..0x80 {
+        let one: str = ""
+        one.push_scalar(c)
+        std.test.assert_msg(is_plain_word(one) == letters.contains(one), "U+${hex4(c.to_i64())} alone")
+        let held = "${letters}0123456789_.-".contains(one)
+        for tail in ["", "é"] { std.test.assert_msg(is_plain_word("a$one$tail") == held, "U+${hex4(c.to_i64())} after a letter, then '$tail'") }
+    }
+    for text in ["", "é", "éa", "a\u{B7}", "a\u{80}"] { std.test.assert_msg(!is_plain_word(text), str_repr(text)) }
+}

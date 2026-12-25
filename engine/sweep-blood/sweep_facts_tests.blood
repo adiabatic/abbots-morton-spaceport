@@ -32,6 +32,7 @@ test "facts may have no anchors, kern or overlay" {
     let bare = SMALL_FACTS.replace("[[null,null],[null,[300,0]],[[0,-50],null]]", "null").replace(r#"{"leading":{"a":"L","zzz":"L"},"following":{"b":"F"},"values":[["L","F",-50]]}"#, "null")
     let facts = read_facts(bare.replace(r#"{"features":["ss10"],"labels":["space","a.ss10","b.ss10"]}"#, "null"))?
     assert facts.anchors.is_none() && facts.kern.is_none() && facts.overlay.is_none()
+    assert read_facts(SMALL_FACTS.replace(r#"[[["ss06"],[["a","a.ss06"]]],[["ss07","ss06","ss07"],[]]]"#, "[]"))?.cosmetic.is_empty()
 }
 
 test "malformed facts are refused by what is wrong with them" {
@@ -40,6 +41,7 @@ test "malformed facts are refused by what is wrong with them" {
     assert facts_refusal(r#""space","a","b"],"adv"#, r#""space","a","a"],"adv"#) == r#"the facts name the glyph "a" twice"#
     assert facts_refusal("facts/2", "facts/1") == r#"the facts are "ams-sweep-facts/1", not "ams-sweep-facts/2""#
     assert facts_refusal(r#""kern":"#, r#""kerning":"#) == r#"the facts have no "kern""#
+    assert facts_refusal(r#","cosmetic":"#, r#","cosmetics":"#) == r#"the facts have no "cosmetic""#
     assert facts_refusal(r#","b.ss10"]"#, "]") == "the facts' overlay labels hold 2 entries for 3 symbols"
     assert facts_refusal(r#"["ss07","ss06","ss07"]"#, r#"["ss06"]"#) == r#"the facts give the cosmetic features {"ss06"} twice"#
     assert facts_refusal("[null,[300,0]]", "[null,[300]]") == "the facts' anchors holds [300], which is not an [x, y] point"

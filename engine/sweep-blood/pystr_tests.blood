@@ -8,3 +8,10 @@ test "text is quoted as Python's `repr` quotes it" {
     assert repr("\t\n\r\\a") == r"'\t\n\r\\a'"
     assert repr("it's") == r#""it's""# && repr("say \"it's\"") == r#"'say "it\'s"'"#
 }
+
+test "a value in a message is written as Python's `repr` writes it" {
+    assert repr("") == "''" && repr("\0") == r"'\x00'" && repr("\u{E650}\u{FE00}\u{FE01}") == "'\\ue650\u{FE00}\u{FE01}'" && repr("\u{100000}") == r"'\U00100000'"
+    assert repr_int_tuple([]) == "()" && repr_int_tuple([0]) == "(0,)" && repr_int_tuple([0, -50, 350]) == "(0, -50, 350)"
+    assert repr_list([]) == "[]" && repr_list(["a", "b'"]) == r#"['a', "b'"]"#
+    assert repr_option(.None) == "None" && repr_option(.Some("a")) == "'a'" && repr_bool(true) == "True" && repr_bool(false) == "False"
+}

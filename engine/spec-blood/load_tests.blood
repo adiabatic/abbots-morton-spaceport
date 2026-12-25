@@ -78,6 +78,11 @@ test "every reference resolves against the registry" {
         assert it(family).issue("unknown family 'qsBogus'")?.path.ends_with(".family")
         let class = with_policy("  refuse:\n  - {exit: baseline, when: {right: {class: nope}}}\n")
         assert it(class).issue("unknown class 'nope'")?.message.contains("not a rune-local group")
+        let stance = it(with_policy("  refuse:\n  - {stance: bogus, exit: baseline, when: {right: {family: qsDay}}}\n")).only_issue()?
+        assert stance.path == "policy.refuse[0].stance" && stance.message == "record names unknown stance 'bogus'"
+        let trait_named = it(with_policy("  refuse:\n  - {exit: baseline, when: {left: {except: [{trait: half}]}}}\n")).only_issue()?
+        assert trait_named.path == "policy.refuse[0].when.left.except[0].trait"
+        assert trait_named.message == "trait qualifiers in conditions are not representable in the frozen model contract (Condition has no trait axis); use a predicate class or a rune-local group"
     }
 }
 
@@ -243,6 +248,14 @@ test "pad_left binds a padded copy on the stance's exit" {
         assert records[0].bind == .Some("padded-left-2")
         assert records[0].exit == .Some("baseline")
         assert records[0].provenance.path == "policy.pad_left[0]"
+    }
+}
+
+test "pad_left pads at most the most columns" {
+    provide { std.sys.Host } {
+        let padding: str = with_policy("  pad_left:\n  - {by: BY, when: {right: {family: qsDay}}}\n")
+        it(padding.replace("BY", "4096")).loads()?
+        check_refused(padding.replace("BY", "4097"), "policy.pad_left[0].by", "pad_left by 4097 pads more than 4096 columns")?
     }
 }
 

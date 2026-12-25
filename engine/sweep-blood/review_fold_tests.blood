@@ -97,3 +97,191 @@ test "a text that holds a lone surrogate is refused before the scan" {
     let refused = try write_scan_text(mut pen, "ss05", [0xD800, 0xE650])
     assert (move refused).err() is .Some(error) && error.message == "ss05: the text D800 E650 holds a lone surrogate, which no review-scan request can carry"
 }
+
+/// A spec view of some letters, and of ligatures of them, each written as its letters' names with an underscore between two.
+priv fn view_of_letters(letters: [(str, i64)], ligatures: [str]) -> SpecView {
+    let v = SpecView { places: Map.new(), points: [], sequences: [], boundary: [0x20] }
+    for (rune, point) in letters {
+        v.places.insert(rune.clone(), v.points.len().to_u32())
+        v.points.push(.Some(point))
+        v.sequences.push([])
+    }
+    for ligature in ligatures {
+        v.places.insert(ligature.clone(), v.points.len().to_u32())
+        v.points.push(.None)
+        v.sequences.push(ligature.split("_"))
+    }
+    v
+}
+
+priv fn rule_text(input: str, outcome: str, text: [u32]) -> RuleCertificate { RuleCertificate { input: input.clone(), outcome: outcome.clone(), text: .Some(text.to_vec()) } }
+
+/// A join row that the old table holds at the x-height, the new one at the baseline, or both.
+priv fn held_join(left: str, right: str, old: bool, new: bool) -> JoinEntry {
+    let bucket: DiffBucket = if old && new { .Changed } else if old { .Removed } else { .Added }
+    let entry = JoinEntry { bucket, left: left.clone(), right: right.clone(), old: .None, new: .None }
+    if old { entry.old = .Some(JoinValue { junction: "x-height", extension: 0 }) }
+    if new { entry.new = .Some(JoinValue { junction: "baseline", extension: 1 }) }
+    entry
+}
+
+test "a configuration's request has its changed letters, its texts the shortest first, and its join rows with the inventory's text" {
+    let book = ReviewBook.new()
+    let v = view_of_letters([("qsA", 0x61), ("qsB", 0x62), ("qsC", 0x63)], ["qsA_qsB"])
+    let finder = UnitFinder.new()
+    let inventory: Vec<KernText> = []
+    let extra: Vec<u32> = []
+    // The second text is the shortest that holds the pair, the third holds only a pair that the new table lacks, and the last is of another configuration.
+    for (config, text, glyphs) in [("default", "abc", "qsB.x qsA.x"), ("default", "ab", "qsC.x qsB.x qsA.x"), ("default", "a", "qsA.x qsB.x"), ("ss04", "b", "qsB.x qsA.x")] {
+        inventory.push(KernText { text: book.texts.intern(points_in(text)), config: book.id(config), glyphs: book.name_list(split_words(glyphs)) })
+    }
+    for text in ["ccccc", "ba", "ab", "ba"] { extra.push(book.texts.intern(points_in(text))) }
+    let change = TableChange {
+        config: "default", state: .Changed, settlement: [test_entry("qsB.x", .Changed, "a", "b"), test_entry("qsNothing", .Added, "a", "b"), test_entry("qsC", .ProvenanceOnly, "a", "a"), test_entry("qsB.y", .Removed, "a", "b")],
+        joins: [held_join("qsB.x", "qsA.x", true, true), held_join("qsA_qsB.x", "qsC.x", false, true), held_join("qsA.x", "qsB.x", true, false)],
+        old: [rule_text("qsB.x", "", points_in("cab")), rule_text("qsB.y", "", []), RuleCertificate { input: "qsB.x", outcome: "", text: .None }],
+        new: [rule_text("qsB.x.ex", "b", points_in("cb")), rule_text("qsC", "a", points_in("ca")), rule_text("qsC", "a", points_in("c")), rule_text("qsB.x", "b", points_in("cab"))],
+    }
+    finder.add(mut book, v, inventory, change, extra)?
+    finder.add(mut book, v, inventory, TableChange { config: "ss04", state: .Changed, settlement: [test_entry("qsC", .ProvenanceOnly, "a", "a")], joins: [held_join("qsB.x", "qsA.x", false, true)], old: [], new: [] }, [])?
+    finder.requests.end_list()
+    let first = "{\"config\":\"default\",\"features\":[],\"groups\":[],\"beneath\":[],\"letters\":[${letter_json("qsB", "b", "cb cab", "")},${letter_json("qsNothing", "-", "", "")}],\"extra_texts\":[\"ab\",\"ba\",\"ccccc\"],\"joins\":[${row_json("qsB.x qsA.x both b a ab")},${row_json("qsA_qsB.x qsC.x new ab c -")},${row_json("qsA.x qsB.x old a b -")}]}"
+    let second = "{\"config\":\"ss04\",\"features\":[\"ss04\"],\"groups\":[],\"beneath\":[],\"letters\":[],\"extra_texts\":[],\"joins\":[${row_json("qsB.x qsA.x new b a b")}]}"
+    assert finder.requests.out == "[$first,$second]"
+    assert finder.rows.counts[0].letters == 2 && finder.rows.counts[0].texts == 0
+    for rune in ["qsB", "qsNothing", "qsC"] { assert finder.rows.span(book.id("default"), book.id(rune)).is_some() }
+}
+
+/// The letters that a configuration's queued request has, each its rune, its spelling and its certificates.
+priv fn queued_letters(mut finder: UnitFinder) -> Vec<str> fails { SweepError, ams_kernel.JsonError } {
+    finder.requests.end_list()
+    let doc = ams_kernel.parse_json(finder.requests.out)?
+    let letters = field_of(doc, doc.item(doc.root, 0), "letters")
+    let out: Vec<str> = []
+    for at in 0..doc.len(letters) {
+        let letter = doc.item(letters, at)
+        let word = field_of(doc, letter, "word")
+        let line = "${doc.text(field_of(doc, letter, "rune"))} ${if doc.kind(word) == .Null { "-" } else { spelled_points(points_in(doc.text(word).to_owned())) }}:"
+        let texts = field_of(doc, letter, "certificates")
+        for place in 0..doc.len(texts) { line.push(" (${spelled_points(points_in(doc.text(doc.item(texts, place)).to_owned()))})") }
+        out.push(line)
+    }
+    out
+}
+
+/// The letters that the accept's sweep scans for a change, in the same words.
+priv fn swept_letters(v: SpecView, change: TableChange) -> Vec<str> fails { SweepError } {
+    let out: Vec<str> = []
+    for letter in sweep_letters(v, changed_runes(change), change)? {
+        let line = "${letter.rune} ${if letter.word.is_empty() { "-" } else { spelled_points(letter.word) }}:"
+        for text in letter.certificates { line.push(" (${spelled_points(text)})") }
+        out.push(line)
+    }
+    out
+}
+
+test "the corpus and the accept's sweep scan the same letters of a change" {
+    let v = view_of_letters([("qsPea", 0xE650), ("qsTea", 0xE652), ("qsDay", 0xE653), ("qsSee", 0xE65A), ("qsMay", 0xE665), ("qsLow", 0xE667), ("qsOy", 0xE679), ("qsUtter", 0xE67A)], ["qsDay_qsUtter"])
+    let regrouped = test_entry("qsDay_qsUtter", .Regrouped, "a", "b")
+    regrouped.paired = [test_entry("qsDay_qsUtter", .Removed, "a", "b"), test_entry("qsDay_qsUtter", .Added, "a", "b")]
+    let no_text = RuleCertificate { input: "qsMay", outcome: "", text: .None }
+    let change = TableChange {
+        config: "default", state: .Changed, joins: [held_join("qsDay_qsUtter.full", "qsTea.half", true, true)],
+        settlement: [
+            test_entry("qsTea.noentry", .Changed, "a", "b"), test_entry("qsOy", .ProvenanceOnly, "a", "a"), test_entry("qsMay", .Changed, "a", "b"), test_entry("qsMay", .ProvenanceOnly, "a", "a"),
+            regrouped, test_entry("qsPea", .Removed, "a", "b"), test_entry("qsNothing", .Added, "a", "b"), test_entry("qsTea", .Added, "a", "b"),
+        ],
+        old: [
+            rule_text("qsTea.noentry", "", [0xE653, 0xE652]), rule_text("qsTea", "", [0xE652]), rule_text("qsMay", "", [0xE652, 0xE665, 0xE652]), no_text.clone(), rule_text("qsMay", "", []),
+            rule_text("qsOy", "", [0xE679, 0xE650]), rule_text("qsDay_qsUtter", "", [0xE653, 0xE67A]), rule_text("qsPea", "", [0x20, 0xE650]), rule_text("qsSee", "", [0xE65A]),
+        ],
+        new: [
+            rule_text("qsTea.noentry", "b", [0xE653, 0xE652]), rule_text("qsTea", "b", [0xE650, 0xE652]), rule_text("qsMay", "b", [0xE665, 0xE652]), rule_text("qsMay", "b", [0xE650, 0xE665]), rule_text("qsOy", "b", [0xE679]),
+            rule_text("qsDay_qsUtter", "b", [0xE653, 0xE67A, 0xE652]), no_text.clone(), rule_text("qsNothing", "b", [0xE650, 0xE650]), rule_text("qsPea", "b", [0xE650]), rule_text("qsSee", "b", [0xE65A, 0xE652]), rule_text("qsLow", "b", [0xE667]),
+        ],
+    }
+    let book = ReviewBook.new()
+    let finder = UnitFinder.new()
+    finder.add(mut book, v, [], change, [])?
+    let queued = queued_letters(mut finder)?
+    assert queued == [
+        "qsTea E652: (E652) (E650 E652) (E653 E652)",
+        "qsMay E665: (E650 E665) (E665 E652) (E652 E665 E652)",
+        "qsDay_qsUtter E653 E67A: (E653 E67A) (E653 E67A E652)",
+        "qsPea E650: (E650) (0020 E650)",
+        "qsNothing -: (E650 E650)",
+    ]
+    assert swept_letters(v, change)? == queued
+}
+
+/// A scan's answer with nothing found.
+priv fn empty_answer(config: str) -> ConfigAnswer { ConfigAnswer { config: config.clone(), texts: 41, substitutions: [], quiet: [], joins: [], witness_cells: [], witness_quiet: [] } }
+
+// `cd` shows the change under `default` too, though the scan found it there by `ab`, so `ab` is not taken, and `abc` is left for ss05.
+test "a change's units take the text that shows it under the most configurations first" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz } {
+        let font = ink_font(["qsTea 100 0-50"], [])
+        let fonts = open_ink_fonts(font, font)?
+        let book = ReviewBook.over(fonts.names)
+        let v = view_of_letters([("qsTea", 0xE652)], [])
+        let finder = UnitFinder.new()
+        let answers: Vec<ConfigAnswer> = []
+        for (config, text) in [("default", "ab"), ("ss03", "cd"), ("ss04", "cd"), ("ss05", "abc")] {
+            finder.add(mut book, v, [], TableChange { config: config.clone(), state: .Changed, settlement: [test_entry("qsTea", .Changed, "qsTea.x", "qsTea.y")], joins: [], old: [], new: [] }, [])?
+            let answer = empty_answer(config)
+            answer.substitutions.push(CellAnswer { rune: "qsTea", old: "qsTea.x", new: "qsTea.y", length: text.len(), texts: [points_in(text)], lefts: [("#EDGE", "#EDGE")] })
+            answers.push(answer)
+            for (shown, under) in [("ab", "default ss05"), ("cd", "default ss03 ss04"), ("abc", "ss05")] { put_runs(mut fonts, mut book, points_in(shown), config, "qsTea.x@0", if split_words(under).contains(config) { "qsTea.y@0" } else { "qsTea.x@0" })? }
+        }
+        finder.take_answers(mut book, v, answers)?
+        let said: Vec<str> = []
+        for unit in finder.fold(mut book, mut fonts)? { said.push("${unit.kind.name()} ${plain_text(book.texts.get(unit.text))} ${book.joined(unit.configs, ",")}") }
+        assert said == ["settlement cd default,ss03,ss04", "settlement abc ss05"]
+        fonts.close()
+    }
+}
+
+test "an answer's texts and sources reach the units in the corpus's words" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz } {
+        let font = ink_font(["qsA 100 0-50"], [])
+        let fonts = open_ink_fonts(font, font)?
+        let book = ReviewBook.over(fonts.names)
+        let v = view_of_letters([("qsA", 0x61), ("qsB", 0x62), ("qsC", 0x63)], [])
+        let finder = UnitFinder.new()
+        let sources: Vec<(str, JoinSource)> = [("ab", .Candidate), ("abc", .Extended), ("-", .Candidate), ("aa", .Search), ("bb", .Inventory)]
+        let rows: Vec<JoinEntry> = []
+        let answer = empty_answer("default")
+        for at in 0..sources.len() {
+            rows.push(held_join("qsA.$at", "qsB", false, true))
+            answer.joins.push(JoinAnswer { text: if sources[at].0 == "-" { .None } else { .Some(points_in(sources[at].0)) }, source: sources[at].1 })
+        }
+        let letters: Vec<SettlementEntry> = [test_entry("qsQuiet1", .Changed, "a", "b"), test_entry("qsQuiet2", .Changed, "a", "b"), test_entry("qsQuiet3", .Changed, "a", "b"), test_entry("qsQuiet4", .Changed, "a", "b"), test_entry("qsB", .Changed, "a", "b"), test_entry("qsC", .ProvenanceOnly, "a", "a")]
+        finder.add(mut book, v, [], TableChange { config: "default", state: .Changed, settlement: letters, joins: rows, old: [], new: [rule_text("qsC.x", "a", points_in("cab")), rule_text("qsC", "a", points_in("c"))] }, [])?
+        // Under ss04 no new rule of ·C has a certificate, so its letter stands for it.
+        finder.add(mut book, v, [], TableChange { config: "ss04", state: .Changed, settlement: [test_entry("qsC", .ProvenanceOnly, "a", "a")], joins: [], old: [rule_text("qsC", "a", points_in("cc"))], new: [] }, [])?
+        // Each letter has one text less than the one before it, and the last has none.
+        let texts: Vec<Option<Vec<u32>>> = [.Some(points_in("a")), .Some(points_in("ba")), .Some(points_in("ca")), .Some(points_in("da"))]
+        for at in 0..5 {
+            answer.quiet.push(QuietAnswer { rune: if at < 4 { "qsQuiet${at + 1}" } else { "qsB" }, unattributed: if at < 1 { texts[0].clone() } else { .None }, quiet_certificate: if at < 2 { texts[1].clone() } else { .None }, quiet: if at < 3 { texts[2].clone() } else { .None }, certificate: if at < 4 { texts[3].clone() } else { .None } })
+        }
+        finder.take_answers(mut book, v, [answer, empty_answer("ss04")])?
+        let said: Vec<str> = []
+        for unit in finder.fold(mut book, mut fonts)? { said.push("${book.label(unit)} | ${book.joined(unit.configs, ",")} | ${if unit.text == 0 { "none" } else { plain_text(book.texts.get(unit.text)) }} | ${if unit.unattributed { "unattributed" } else { "-" }} | ${book.name(unit.found_by)}") }
+        let alike = "the shortest candidate that draws alike in both fonts"
+        assert std.text.join(said, "\n") == std.text.join([
+            "quiet qsB | default | b | - | $alike",
+            "quiet qsQuiet1 | default | a | unattributed | the shortest text whose ink differs with every glyph name alike",
+            "quiet qsQuiet2 | default | ba | - | $alike",
+            "quiet qsQuiet3 | default | ca | - | $alike",
+            "quiet qsQuiet4 | default | da | - | $alike",
+            "provenance qsC | default,ss04 | c | - | the shortest certificate of its new rules",
+            "join qsA.0 + qsB: none -> baseline+1 | default | ab | - | a candidate text",
+            "join qsA.1 + qsB: none -> baseline+1 | default | abc | - | a text that settles the left cell, then the right letter",
+            "join qsA.2 + qsB: none -> baseline+1 | default | none | - | no text: neither a candidate nor the bounded search holds the pair",
+            "join qsA.3 + qsB: none -> baseline+1 | default | aa | - | the bounded pair search",
+            "join qsA.4 + qsB: none -> baseline+1 | default | bb | - | the kerning inventory",
+        ], "\n")
+        assert finder.rows.counts.len() == 2 && finder.rows.counts[0].texts == 41 && finder.rows.counts[1].texts == 41
+        fonts.close()
+    }
+}

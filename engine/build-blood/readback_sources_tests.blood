@@ -213,3 +213,17 @@ test "a path and its checkout are read by their components" {
     assert under_told("/c/a/..", "/c/a") == ".."
     assert under_told("/c/x", "/c/x/y") == "none"
 }
+
+test "a file that cannot be read is refused by its path, and a refusal of the glyph-name map starts with its own" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/names.yaml", "qsPea: 0xE650\n")?
+        std.sys.write_text("/late.yaml", "a: 0x110000\n")?
+        assert read_name_map("/names.yaml")?.get_cloned_str("qsPea") == .Some(0xE650)
+        let late = try read_name_map("/late.yaml")
+        assert (if late is .Err(error) { error.message.clone() } else { "" }) == "/late.yaml:1: 1114112 is not a code point"
+        let names = try read_name_map("/none.yaml")
+        assert (if names is .Err(error) { error.message.clone() } else { "" }).starts_with("/none.yaml: ")
+        let files = try read_font_files(["/none.yaml"])
+        assert (if files is .Err(error) { error.message.clone() } else { "" }).starts_with("/none.yaml: ")
+    }
+}

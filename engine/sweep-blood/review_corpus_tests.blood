@@ -193,3 +193,32 @@ test "a unit shows its glyphs without its set only where the set settles nothing
         }
     }
 }
+
+/// The variable that makes the tests' binary, which a test starts again, a `review-corpus` with the lifeline it names.
+priv const CORPUS_LIFELINE_VARIABLE: str = "AMS_SWEEP_TEST_LIFELINE"
+
+test "a corpus whose lifeline closes ends with 3 and no answer, even while it waits for its request" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        if std.sys.Env.var(CORPUS_LIFELINE_VARIABLE) is .Some(line) { Posix.exit_now(run(["review-corpus", "-", "--lifeline=$line"]).to_i32()) }
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-line")?
+        defer scratch.close()?
+        let path = "${scratch.path()}/line"
+        let maker = start_unit("mkfifo", [path.clone()], false)?
+        assert drain_pipe(maker.stdout)? == "" && drain_pipe(maker.stderr)? == ""
+        wait_exit(maker.pid)?
+        assert reap(maker.pid)?.is_some()
+        let holder = start_unit("sh", ["-c", "exec 3>\"$$0\"; read line", path.clone()], true)?
+        let script = "exec env BLOOD_THREADS=2 $CORPUS_LIFELINE_VARIABLE='$path' '${own_program()?}' '${std.sys.Env.arg(0) ?? ""}'"
+        let corpus = start_unit("sh", ["-c", script], true)?
+        let _ = Posix.close(holder.stdin)
+        assert drain_pipe(corpus.stderr)? == "ams-sweep: review-corpus: the lifeline closed, so the caller is gone; stopping before the manifest is written\n"
+        assert drain_pipe(corpus.stdout)? == ""
+        wait_exit(corpus.pid)?
+        let ended = reap(corpus.pid)?
+        let _ = Posix.close(corpus.stdin)
+        assert ended is .Some(reaped) && reaped.returncode == 3
+        assert drain_pipe(holder.stdout)? == "" && drain_pipe(holder.stderr)? == ""
+        wait_exit(holder.pid)?
+        assert reap(holder.pid)?.is_some()
+    }
+}

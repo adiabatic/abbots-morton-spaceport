@@ -76,3 +76,11 @@ test "a mark moves over each base by the number the base has in the finer list, 
     let said = latin_said(font)
     assert said.contains("pos base a <anchor 150 300> mark @mark_uni0301;") && said.contains("pos base b <anchor 125 300> mark @mark_uni0301;") && said.contains("pos base c <anchor 100 250> mark @mark_uni0301;")
 }
+
+test "the Latin features are the kerning, the dotless forms and the marks, in that order" {
+    let said = latin_said("${LATIN_LETTERS}kerning:\n  space-for-j:\n    right: [j]\n    value: -1\n")
+    let parts = said.split("\n\nfeature ")
+    assert parts.len() == 3 && parts[0].starts_with("feature kern {") && parts[0].ends_with("} kern;") && parts[1].starts_with("ccmp {") && parts[2].starts_with("mark {")
+    assert latin_said("") == ""
+    assert latin_said("${LATIN_LETTERS}kerning:\n  space-for-jj:\n    right: [j]\n    value: -1\n") == "the glyph j names space-for-j in its `kerning`, and there is no Latin kern rule of that name"
+}

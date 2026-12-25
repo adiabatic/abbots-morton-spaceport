@@ -185,7 +185,7 @@ test "a record that is not there or does not read or holds a key twice is none" 
         assert read_replay_record(path).is_none()
         assert read_replay_record(dir.path()).is_none()
         for (text, reads) in [("{\"pass\": true}", true), ("{\"pass\": true, \"pass\": true}", false), ("{\"pass\": true", false), ("[]", false), ("", false)] {
-            std.sys.write_text(path, text)?
+            put_text(path, text)?
             assert read_replay_record(path).is_some() == reads
         }
     }

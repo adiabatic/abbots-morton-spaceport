@@ -283,9 +283,9 @@ priv const COMPILED_FILES: [(str, str); 3] = [("regular", "chain-Regular.otf"), 
 
 /// Writes two mid-word letters and the full stop the letters kern, with the metadata and the glyph names, and answers the request's `compile` over them.
 priv fn written_compile(directory: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.write_text("$directory/metadata.yaml", whole_text("fixtures/compile/glyph_data/metadata.yaml"))?
-    std.sys.write_text("$directory/letters.yaml", "glyphs:\n  A.prop:\n    bitmap: [\" # \", \"# #\", \"###\", \"# #\"]\n  a.prop:\n    bitmap: [\"## \", \"###\"]\n  period.prop:\n    bitmap: [\"#\"]\n")?
-    std.sys.write_text("$directory/names.yaml", "period: 0x002E\n")?
+    put_text("$directory/metadata.yaml", whole_text("fixtures/compile/glyph_data/metadata.yaml"))?
+    put_text("$directory/letters.yaml", "glyphs:\n  A.prop:\n    bitmap: [\" # \", \"# #\", \"###\", \"# #\"]\n  a.prop:\n    bitmap: [\"## \", \"###\"]\n  period.prop:\n    bitmap: [\"#\"]\n")?
+    put_text("$directory/names.yaml", "period: 0x002E\n")?
     let files = "[\"$directory/letters.yaml\",\"$directory/metadata.yaml\"]"
     edited_once(compile_field_text("$directory/chain-Regular.otf", "$directory/chain-Bold.otf", "$directory/chain.fea", files), "\"glyph_names\":\"n\"", "\"glyph_names\":\"$directory/names.yaml\"")
 }
@@ -351,7 +351,7 @@ test "a run compiles the fonts a compile request over its glyphs and its texts d
         for at in 0..3 { assert std.sys.Fs.read("$directory/${COMPILED_FILES[at].1}")? == made.files[at].bytes }
 
         // A run that writes none of the emission's texts compiles the same fonts.
-        for file in COMPILED_FILES { std.sys.write_text("$directory/${file.1}", "stale")? }
+        for file in COMPILED_FILES { put_text("$directory/${file.1}", "stale")? }
         let bare = ",\"emit\":${emit_field("null", NO_EMIT_OUTPUTS, "[]", "false")},${written_compile(directory)?}"
         assert letters.run(directory, letters.request(directory, bare))?.refused.is_empty()
         for at in 0..3 { assert std.sys.Fs.read("$directory/${COMPILED_FILES[at].1}")? == made.files[at].bytes }

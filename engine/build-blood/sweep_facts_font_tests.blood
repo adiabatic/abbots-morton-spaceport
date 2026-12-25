@@ -296,3 +296,59 @@ test "the metrics are the ones the compile writes" {
     for table in ["hhea", "hmtx", "maxp"] { assert facts_of_font(0, 2, 2, [350, 0, 600, 0], table) == "it has no $table table, which the font compile writes" }
     assert facts_of_font(0, 2, 2, [350, 0, 600, 0], "CFF ") == "it has no CFF table, which every font the compile writes holds"
 }
+
+/// What a pen records for a glyph's contours, as [`facts_drawn`] tells a charstring's.
+priv fn facts_pen(glyph: Glyph) -> str {
+    let out = ""
+    let from: u64 = 0
+    for end in glyph.outline.ends {
+        for at in from..end.to_u64() {
+            let p = glyph.outline.points[at]
+            out.push("${if at == from { "M" } else { "L" }} ${p.x},${p.y} ")
+        }
+        out.push("Z ")
+        from = end.to_u64()
+    }
+    out
+}
+
+priv fn facts_contours(name: str, advance: u16, contours: [Vec<(i64, i64)>]) -> Glyph {
+    let outline = Outline.empty()
+    for contour in contours {
+        for p in contour { outline.points.push(Point { x: p.0, y: p.1 }) }
+        outline.ends.push(outline.points.len().to_u32())
+    }
+    Glyph { name: name.clone(), advance, lsb: 0, outline }
+}
+
+test "what the font compile writes draws its contours" {
+    // More edges than one operator's 47.
+    let long: Vec<(i64, i64)> = []
+    for step in 0i64..60 {
+        long.push((step * 10, step * 10))
+        long.push(((step + 1) * 10, step * 10))
+    }
+    // A square of a side at each end of each form of an integer, whose edges are the side with both signs.
+    let squares: Vec<Vec<(i64, i64)>> = []
+    let x: i64 = 0
+    for side in [107i64, 108, 363, 364, 400, 619, 620, 875, 876, 1000, 1131, 1132] {
+        squares.push([(x, 0), (x + side, 0), (x + side, side), (x, side)])
+        x += side + 10
+    }
+    let glyphs = [
+        facts_contours(".notdef", 350, [[(50, 0), (250, 0), (250, 250), (50, 250)]]), facts_contours("space", 200, []),
+        facts_contours("qsPea", 600, [[(0, 0), (0, 300), (100, 300), (100, 0)], [(200, 50), (300, 50), (300, 2000), (200, 2000)], [(-40, -200), (-40, 30000), (-5, 30000), (-5, -200)]]),
+        facts_contours("qsTea", 450, [long]), facts_contours("squares", 9000, squares),
+        // A first move that is vertical alone.
+        facts_contours("vertical", 300, [[(0, 250), (100, 250), (100, 300), (0, 300)]]),
+        // Two edges of one direction in a row, which are two operators.
+        facts_contours("collinear", 300, [[(0, 0), (10, 0), (20, 0), (20, 10)], [(50, 0), (50, 10), (50, 20), (60, 20)]]),
+        facts_contours("copy", 500, [[(50, 0), (250, 0), (250, 250), (50, 250)]]),
+    ]
+    for glyph in glyphs {
+        let written = std.bytes.Bytes.new()
+        push_charstring(mut written, glyph)?
+        std.test.assert_eq_str(glyph.name, facts_drawn(written.view_of()), facts_pen(glyph))
+    }
+    assert facts_told(write_cff(CffNames { postscript: "T", full: "T", family: "T" }, 1000, glyphs)?) == ".notdef:0 space:1 qsPea:2 qsTea:3 squares:4 vertical:5 collinear:6 copy:0 "
+}

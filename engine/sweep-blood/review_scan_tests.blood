@@ -266,6 +266,9 @@ test "a text that two groups of rows shape is counted once" {
             let answers = stand_answers(request, workers, SCAN_CHUNK, "")?
             assert answer_lines(answers[0]) == ["default: 1", "join ab inventory", "join ab search"]
         }
+        // The second row's one text does not hold its pair.
+        let unheld = stand_request(6, 1, [config_json("ss04", [], "", ["g0 g1.after new a b ab", "g1.after g0 new - - ab"])])
+        assert answer_lines(stand_answers(unheld, 2, SCAN_CHUNK, "")?[0]) == ["ss04: 1", "join ab inventory", "join - candidate"]
     }
 }
 
@@ -365,6 +368,8 @@ test "the sweep makes every text within its context" {
     assert swept(1) == ["0007 0008", "0007 0008 000A", "0007 0008 000B", "0007 0008 000C", "000A 0007 0008", "000B 0007 0008", "000C 0007 0008"]
     assert swept(2).len() == 34
     assert swept(2)[33] == "000C 000C 0007 0008"
+    for text in swept(2) { assert text.contains("0007 0008") && text.split(" ").len() <= 4 }
+    assert sweep_size(3, 1) == .Some(7)
     assert sweep_size(3, 0) == .Some(1)
     assert sweep_size(3, 2) == .Some(34)
     assert swept_long(0, 9) == 1
@@ -478,6 +483,10 @@ test "the substitutions of two runs are the clusters whose glyph or span differs
         assert substituted(["qsDay_qsUtter.full", "qsTea.half"], [0, 2], ["qsDay.full", "qsUtter.mono", "qsTea.half"], [0, 1, 2])? == ["qsDay_qsUtter #EDGE #EDGE qsDay_qsUtter.full qsDay.full"]
         // A cluster is known by its first glyph, and what it is seen after is the glyph just before it.
         assert substituted(["a", "b", "c"], [0, 0, 2], ["a", "x", "d"], [0, 0, 2])? == ["d b x c d"]
+        // A ligature at the text's end covers up to it.
+        assert substituted(["qsTea.half", "qsDay.full", "qsUtter.mono"], [0, 1, 2], ["qsTea.half", "qsDay_qsUtter.full"], [0, 1])? == ["qsDay_qsUtter qsTea.half qsTea.half qsDay.full qsDay_qsUtter.full"]
+        assert substituted(["a", "b"], [0, 1], ["a"], [0])? == ["a #EDGE #EDGE a a"] && substituted(["a"], [0], ["a", "b"], [0, 1])? == ["a #EDGE #EDGE a a"]
+        assert substituted([], [], [], [])?.is_empty()
     }
 }
 
@@ -489,11 +498,45 @@ test "a glyph is refused for a y advance, a lower cluster or an id past the orde
     assert glyph_fault(glyph, 2, 3) == .Some("glyph id 3 is outside the font's glyph order")
 }
 
+/// Two fonts that shape every text to the same glyphs.
+priv layer ScanShaping.Fixed(move glyphs: Vec<Glyph>): ScanShaping {
+    fn open_pair(before: str, after: str) -> FontPair { FontPair { shapers: [] } }
+    fn shape_side(mut fonts: FontPair, side: u64, text: [u32], features: [Feature], mut out: Vec<Glyph>) fails { SweepError } {
+        out.clear()
+        out.append_copy(glyphs)
+    }
+    fn close_pair(move fonts: FontPair) {}
+}
+
+/// What the scan of `ab` fails with where both fonts give these glyphs, each its id, its cluster and its y advance, or `no failure`.
+priv fn fixed_failure(glyphs: [(u32, u32, i32)]) -> str needs { std.tasks.Tasks, Harfbuzz } {
+    let run: Vec<Glyph> = []
+    for (id, cluster, y_advance) in glyphs { run.push(Glyph { id, cluster, x_advance: 100, y_advance, x_offset: 0, y_offset: 0 }) }
+    let ran = try {
+        let scan = CandidateScan.new(parse_scan_request(stand_request(6, 0, [config_json("default", [], "ab", [])]))?)?
+        provide { ScanShaping.Fixed(move run) } { run_chunked(scan, ("", ""), 1, SCAN_CHUNK)?.len() }
+    }
+    match ran {
+        .Ok(_) => "no failure",
+        .Err(error) => error.message.clone(),
+    }
+}
+
+test "a run that no font shapes is refused with its configuration, text and font" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        let lead = "default: shaping 0061 0062 in the before font: "
+        assert fixed_failure([(0, 0, 5)]) == "${lead}glyph id 0 has a nonzero y advance"
+        assert fixed_failure([(0, 1, 0), (1, 0, 0)]) == "${lead}cluster 0 follows a greater one"
+        assert fixed_failure([(0, 0, 0), (8, 1, 0)]) == "${lead}glyph id 8 is outside the font's glyph order"
+        assert fixed_failure([(0, 0, 0), (7, 0, 0)]) == "no failure"
+    }
+}
+
 priv const WHOLE_REQUEST: str = "{\"format\":\"ams-review-scan-request/3\",\"glyphs\":[[\"a\",\"b\"],[\"a\",\"c\"]],\"unlike\":[\"a\"],\"alphabet\":[97,98],\"context\":2,\"configs\":[{\"config\":\"default\",\"features\":[\"ss03\"],\"groups\":[[97],[98,99]],\"beneath\":[[],[\"ss04\"]],\"letters\":[{\"rune\":\"qsPea\",\"word\":\"a\",\"certificates\":[\"ab\",\"b\"],\"witnesses\":[\"bab\"]}],\"extra_texts\":[\"ba\",\"a\"],\"joins\":[{\"left\":\"a\",\"right\":\"b\",\"old\":true,\"new\":true,\"left_word\":\"a\",\"right_word\":null,\"inventory\":\"ab\"}]}]}"
 
 test "a whole request reads as what it says" {
     let request = parse_scan_request(WHOLE_REQUEST)?
-    assert request.symbols.resolve(request.glyphs[1][1]) == "c"
+    assert request.symbols.resolve(request.glyphs[0][1]) == "b" && request.symbols.resolve(request.glyphs[1][1]) == "c"
     assert request.symbols.resolve(request.unlike[0]) == "a"
     assert request.alphabet == [97, 98]
     assert request.context == 2
@@ -503,11 +546,12 @@ test "a whole request reads as what it says" {
     let letter: view ScanLetter = config.letters[0]
     assert request.symbols.resolve(letter.rune) == "qsPea"
     assert plain_text(request.texts.get(letter.word)) == "a"
-    assert plain_text(request.texts.get(letter.certificates[1])) == "b"
+    assert config.letters.len() == 1 && letter.certificates.len() == 2 && letter.witnesses.len() == 1 && config.extra_texts.len() == 2 && config.joins.len() == 1
+    assert plain_text(request.texts.get(letter.certificates[0])) == "ab" && plain_text(request.texts.get(letter.certificates[1])) == "b"
     assert plain_text(request.texts.get(letter.witnesses[0])) == "bab"
-    assert plain_text(request.texts.get(config.extra_texts[0])) == "ba"
+    assert plain_text(request.texts.get(config.extra_texts[0])) == "ba" && plain_text(request.texts.get(config.extra_texts[1])) == "a"
     let join = config.joins[0]
-    assert request.symbols.resolve(join.right) == "b"
+    assert request.symbols.resolve(join.left) == "a" && request.symbols.resolve(join.right) == "b"
     assert join.old && join.new && join.right_word == 0
     assert plain_text(request.texts.get(join.left_word)) == "a"
     assert plain_text(request.texts.get(join.inventory)) == "ab"
@@ -550,4 +594,32 @@ test "a malformed request is refused where it is malformed" {
         ("\"inventory\":\"ab\"", "\"inventory\":\"\"", "at configs.0.joins.0.inventory: expected a text"),
     ]
     for case in cases { assert request_fault(case.0, case.1).starts_with(case.2) }
+}
+
+/// A part of the whole request from one text to the end of another.
+priv fn request_part(from: str, to: str) -> str {
+    let start = WHOLE_REQUEST.find(from) ?? 0
+    let end = WHOLE_REQUEST.find_from(to, start) ?? 0
+    WHOLE_REQUEST[start..end + to.len()].clone()
+}
+
+test "a request that lists a configuration, a letter, a join row, a feature or an unlike glyph twice is refused" {
+    let config = request_part("{\"config\"", "\"inventory\":\"ab\"}]}")
+    let letter = request_part("{\"rune\"", "\"witnesses\":[\"bab\"]}")
+    let join = request_part("{\"left\"", "\"inventory\":\"ab\"}")
+    let cases: Vec<(str, str, str)> = [
+        (config.clone(), "$config,$config", "at configs.1: the configuration default is listed twice"),
+        (letter.clone(), "$letter,$letter", "at configs.0.letters.1: the letter qsPea is listed twice"),
+        (join.clone(), "$join,$join", "at configs.0.joins.1: the join row a + b is listed twice"),
+        ("[\"ss03\"]", "[\"ss03\",\"ss03\"]", "at configs.0.features.1: the feature ss03 is listed twice"),
+        ("\"unlike\":[\"a\"]", "\"unlike\":[\"a\",\"a\"]", "at unlike.1: the glyph a is listed twice"),
+    ]
+    for case in cases { assert request_fault(case.0, case.1) == case.2 }
+}
+
+test "a request without a letter's witnesses, with a flag that is no boolean, or that is no JSON is refused" {
+    assert request_fault(",\"witnesses\":[\"bab\"]", "").contains("missing [\"witnesses\"]")
+    assert request_fault("\"new\":true", "\"new\":0").starts_with("at configs.0.joins.0.new: expected a boolean")
+    let read = try { parse_scan_request("not json")?.context }
+    assert read is .Err(error) && error.message.starts_with("not an ams-review-scan-request/3 request")
 }

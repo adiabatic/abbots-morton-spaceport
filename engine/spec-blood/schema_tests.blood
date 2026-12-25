@@ -25,7 +25,10 @@ priv fn contract_refusal(schema: str) -> str {
 
 test "integers are strict" {
     let schema: str = "{\"type\": \"integer\"}"
-    for value in ["true", "1.0", "'1'"] { assert verdict(schema, value)?.starts_with(": expected integer, got ") }
+    for value in ["true", "1.0", "'1'"] {
+        let said = verdict(schema, value)?
+        assert said.starts_with(": expected integer, got ") && !said.contains("\n")
+    }
     assert verdict(schema, "false")? == ": expected integer, got bool (False)"
     assert verdict(schema, "3")? == ""
 }

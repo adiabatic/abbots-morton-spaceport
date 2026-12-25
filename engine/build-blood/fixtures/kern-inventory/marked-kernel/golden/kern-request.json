@@ -1,0 +1,1286 @@
+{
+ "format": "ams-kern-request/1",
+ "kern": {
+  "narrowed": false,
+  "runes": {
+   "qsDay": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsDay_qsUtter": {
+    "records": [],
+    "inherits": {
+     "full": "sole"
+    }
+   },
+   "qsIt": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsNo": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsTea": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsUtter": {
+    "records": [],
+    "inherits": {}
+   }
+  },
+  "kern_glyphs": {
+   "period": {
+    "name": "period",
+    "record": {
+     "name": "period",
+     "bitmap": [
+      "#",
+      "#"
+     ],
+     "y_offset": 0,
+     "entry": null,
+     "exit": null,
+     "entry_curs_only": null,
+     "advance_width": 3,
+     "exit_ink_y": null,
+     "convention_exempt": [],
+     "safety_checks": [],
+     "provenance": "marked-sources/glyph_data/punctuation.yaml:glyphs.period.prop"
+    },
+    "kern": {
+     "records": [],
+     "inherits": {}
+    }
+   },
+   "periodcentered": {
+    "name": "periodcentered",
+    "record": {
+     "name": "periodcentered",
+     "bitmap": [
+      "#",
+      "#"
+     ],
+     "y_offset": 3,
+     "entry": null,
+     "exit": null,
+     "entry_curs_only": null,
+     "advance_width": 3,
+     "exit_ink_y": null,
+     "convention_exempt": [],
+     "safety_checks": [],
+     "provenance": "marked-sources/glyph_data/punctuation.yaml:glyphs.periodcentered.prop"
+    },
+    "kern": {
+     "records": [],
+     "inherits": {}
+    }
+   },
+   "periodcentered.lowered": {
+    "name": "periodcentered.lowered",
+    "record": {
+     "name": "periodcentered.lowered",
+     "bitmap": [
+      "#",
+      "#"
+     ],
+     "y_offset": 2,
+     "entry": null,
+     "exit": null,
+     "entry_curs_only": null,
+     "advance_width": 3,
+     "exit_ink_y": null,
+     "convention_exempt": [],
+     "safety_checks": [],
+     "provenance": "marked-sources/glyph_data/punctuation.yaml:glyphs.periodcentered.lowered.prop"
+    },
+    "kern": {
+     "records": [],
+     "inherits": {}
+    }
+   },
+   "quotedblleft": {
+    "name": "quotedblleft",
+    "record": {
+     "name": "quotedblleft",
+     "bitmap": [
+      "# #",
+      "# #",
+      " ##"
+     ],
+     "y_offset": 5,
+     "entry": null,
+     "exit": null,
+     "entry_curs_only": null,
+     "advance_width": 5,
+     "exit_ink_y": null,
+     "convention_exempt": [],
+     "safety_checks": [],
+     "provenance": "marked-sources/glyph_data/punctuation.yaml:glyphs.quotedblleft.prop"
+    },
+    "kern": {
+     "records": [],
+     "inherits": {}
+    }
+   },
+   "qsAngleParenLeft": {
+    "name": "qsAngleParenLeft",
+    "record": {
+     "name": "qsAngleParenLeft",
+     "bitmap": [
+      " #",
+      "# ",
+      " #"
+     ],
+     "y_offset": -3,
+     "entry": null,
+     "exit": null,
+     "entry_curs_only": null,
+     "advance_width": 3,
+     "exit_ink_y": null,
+     "convention_exempt": [],
+     "safety_checks": [],
+     "provenance": "marked-sources/glyph_data/punctuation.yaml:glyphs.qsAngleParenLeft"
+    },
+    "kern": {
+     "records": [],
+     "inherits": {}
+    }
+   }
+  },
+  "kern_groups": {}
+ },
+ "cells": [
+  {
+   "cell": [
+    "qsDay",
+    "sole",
+    null,
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsDay.sole",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsDay', stance='sole', entry=None, exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsDay",
+    "sole",
+    "baseline",
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsDay.sole.en-y0",
+    "bitmap": [
+     "# ",
+     "# ",
+     "# ",
+     "# ",
+     "# ",
+     "##"
+    ],
+    "y_offset": 0,
+    "entry": [
+     0,
+     0
+    ],
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsDay', stance='sole', entry='baseline', exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsDay",
+    "sole",
+    "baseline",
+    "baseline",
+    []
+   ],
+   "record": {
+    "name": "qsDay.sole.en-y0.ex-y0",
+    "bitmap": [
+     "# ",
+     "# ",
+     "# ",
+     "# ",
+     "# ",
+     "##"
+    ],
+    "y_offset": 0,
+    "entry": [
+     0,
+     0
+    ],
+    "exit": [
+     1,
+     0
+    ],
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsDay', stance='sole', entry='baseline', exit='baseline', adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsDay",
+    "sole",
+    null,
+    "baseline",
+    []
+   ],
+   "record": {
+    "name": "qsDay.sole.ex-y0",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": [
+     1,
+     0
+    ],
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsDay', stance='sole', entry=None, exit='baseline', adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsDay",
+    "sole",
+    null,
+    "baseline",
+    [
+     "locked"
+    ]
+   ],
+   "record": {
+    "name": "qsDay.sole.ex-y0.locked",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": [
+     1,
+     0
+    ],
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsDay', stance='sole', entry=None, exit='baseline', adjustments=('locked',))"
+   }
+  },
+  {
+   "cell": [
+    "qsDay",
+    "sole",
+    null,
+    null,
+    [
+     "locked"
+    ]
+   ],
+   "record": {
+    "name": "qsDay.sole.locked",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsDay', stance='sole', entry=None, exit=None, adjustments=('locked',))"
+   }
+  },
+  {
+   "cell": [
+    "qsDay_qsUtter",
+    "full",
+    null,
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsDay_qsUtter.full",
+    "bitmap": [
+     "####",
+     "####",
+     "####",
+     "####",
+     "####",
+     "####"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsDay_qsUtter', stance='full', entry=None, exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsIt",
+    "sole",
+    null,
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsIt.sole",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsIt', stance='sole', entry=None, exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsIt",
+    "sole",
+    "baseline",
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsIt.sole.en-y0",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": [
+     0,
+     0
+    ],
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsIt', stance='sole', entry='baseline', exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsIt",
+    "sole",
+    "baseline",
+    "baseline",
+    []
+   ],
+   "record": {
+    "name": "qsIt.sole.en-y0.ex-y0",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": [
+     0,
+     0
+    ],
+    "exit": [
+     1,
+     0
+    ],
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsIt', stance='sole', entry='baseline', exit='baseline', adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsIt",
+    "sole",
+    null,
+    "baseline",
+    []
+   ],
+   "record": {
+    "name": "qsIt.sole.ex-y0",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": [
+     1,
+     0
+    ],
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsIt', stance='sole', entry=None, exit='baseline', adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsIt",
+    "sole",
+    null,
+    "baseline",
+    [
+     "locked"
+    ]
+   ],
+   "record": {
+    "name": "qsIt.sole.ex-y0.locked",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": [
+     1,
+     0
+    ],
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsIt', stance='sole', entry=None, exit='baseline', adjustments=('locked',))"
+   }
+  },
+  {
+   "cell": [
+    "qsIt",
+    "sole",
+    null,
+    null,
+    [
+     "locked"
+    ]
+   ],
+   "record": {
+    "name": "qsIt.sole.locked",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsIt', stance='sole', entry=None, exit=None, adjustments=('locked',))"
+   }
+  },
+  {
+   "cell": [
+    "qsNo",
+    "loop",
+    null,
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsNo.loop",
+    "bitmap": [
+     "###",
+     "  #",
+     "  #",
+     "  #",
+     "  #",
+     "  #"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsNo', stance='loop', entry=None, exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsNo",
+    "loop",
+    "baseline",
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsNo.loop.en-y0",
+    "bitmap": [
+     "###",
+     "  #",
+     "  #",
+     "  #",
+     "  #",
+     "  #"
+    ],
+    "y_offset": 0,
+    "entry": [
+     2,
+     0
+    ],
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsNo', stance='loop', entry='baseline', exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsNo",
+    "loop",
+    "baseline",
+    "baseline",
+    []
+   ],
+   "record": {
+    "name": "qsNo.loop.en-y0.ex-y0",
+    "bitmap": [
+     "###",
+     "  #",
+     "  #",
+     "  #",
+     "  #",
+     "  #"
+    ],
+    "y_offset": 0,
+    "entry": [
+     2,
+     0
+    ],
+    "exit": [
+     3,
+     0
+    ],
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsNo', stance='loop', entry='baseline', exit='baseline', adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsNo",
+    "loop",
+    null,
+    "baseline",
+    []
+   ],
+   "record": {
+    "name": "qsNo.loop.ex-y0",
+    "bitmap": [
+     "###",
+     "  #",
+     "  #",
+     "  #",
+     "  #",
+     "  #"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": [
+     3,
+     0
+    ],
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsNo', stance='loop', entry=None, exit='baseline', adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsNo",
+    "loop",
+    null,
+    "baseline",
+    [
+     "locked"
+    ]
+   ],
+   "record": {
+    "name": "qsNo.loop.ex-y0.locked",
+    "bitmap": [
+     "###",
+     "  #",
+     "  #",
+     "  #",
+     "  #",
+     "  #"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": [
+     3,
+     0
+    ],
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsNo', stance='loop', entry=None, exit='baseline', adjustments=('locked',))"
+   }
+  },
+  {
+   "cell": [
+    "qsNo",
+    "loop",
+    null,
+    null,
+    [
+     "locked"
+    ]
+   ],
+   "record": {
+    "name": "qsNo.loop.locked",
+    "bitmap": [
+     "###",
+     "  #",
+     "  #",
+     "  #",
+     "  #",
+     "  #"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsNo', stance='loop', entry=None, exit=None, adjustments=('locked',))"
+   }
+  },
+  {
+   "cell": [
+    "qsTea",
+    "full",
+    null,
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsTea.full",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsTea', stance='full', entry=None, exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsTea",
+    "full",
+    "baseline",
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsTea.full.en-y0",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": [
+     0,
+     0
+    ],
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsTea', stance='full', entry='baseline', exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsTea",
+    "full",
+    "baseline",
+    "baseline",
+    []
+   ],
+   "record": {
+    "name": "qsTea.full.en-y0.ex-y0",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": [
+     0,
+     0
+    ],
+    "exit": [
+     1,
+     0
+    ],
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsTea', stance='full', entry='baseline', exit='baseline', adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsTea",
+    "full",
+    null,
+    "baseline",
+    []
+   ],
+   "record": {
+    "name": "qsTea.full.ex-y0",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": [
+     1,
+     0
+    ],
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsTea', stance='full', entry=None, exit='baseline', adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsTea",
+    "full",
+    null,
+    "baseline",
+    [
+     "locked"
+    ]
+   ],
+   "record": {
+    "name": "qsTea.full.ex-y0.locked",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": [
+     1,
+     0
+    ],
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsTea', stance='full', entry=None, exit='baseline', adjustments=('locked',))"
+   }
+  },
+  {
+   "cell": [
+    "qsTea",
+    "full",
+    null,
+    null,
+    [
+     "locked"
+    ]
+   ],
+   "record": {
+    "name": "qsTea.full.locked",
+    "bitmap": [
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [
+     [
+      "exit",
+      "baseline"
+     ]
+    ],
+    "provenance": "CellId(rune='qsTea', stance='full', entry=None, exit=None, adjustments=('locked',))"
+   }
+  },
+  {
+   "cell": [
+    "qsUtter",
+    "sole",
+    null,
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsUtter.sole",
+    "bitmap": [
+     "###",
+     "#  ",
+     "#  ",
+     "#  ",
+     "#  ",
+     "###"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsUtter', stance='sole', entry=None, exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsUtter",
+    "sole",
+    "baseline",
+    null,
+    []
+   ],
+   "record": {
+    "name": "qsUtter.sole.en-y0",
+    "bitmap": [
+     "###",
+     "#  ",
+     "#  ",
+     "#  ",
+     "#  ",
+     "###"
+    ],
+    "y_offset": 0,
+    "entry": [
+     0,
+     0
+    ],
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsUtter', stance='sole', entry='baseline', exit=None, adjustments=())"
+   }
+  },
+  {
+   "cell": [
+    "qsUtter",
+    "sole",
+    null,
+    null,
+    [
+     "locked"
+    ]
+   ],
+   "record": {
+    "name": "qsUtter.sole.locked",
+    "bitmap": [
+     "###",
+     "#  ",
+     "#  ",
+     "#  ",
+     "#  ",
+     "###"
+    ],
+    "y_offset": 0,
+    "entry": null,
+    "exit": null,
+    "entry_curs_only": null,
+    "advance_width": null,
+    "exit_ink_y": null,
+    "convention_exempt": [],
+    "safety_checks": [],
+    "provenance": "CellId(rune='qsUtter', stance='sole', entry=None, exit=None, adjustments=('locked',))"
+   }
+  }
+ ],
+ "realized": [],
+ "tables": [
+  {
+   "config": "default",
+   "joins": "default",
+   "beside": {
+    "zwnj_before": [
+     "qsDay.sole",
+     "qsDay.sole.en-y0",
+     "qsDay.sole.locked",
+     "qsDay_qsUtter.full",
+     "qsIt.sole",
+     "qsIt.sole.en-y0",
+     "qsIt.sole.locked",
+     "qsNo.loop",
+     "qsNo.loop.en-y0",
+     "qsNo.loop.locked",
+     "qsTea.full",
+     "qsTea.full.en-y0",
+     "qsTea.full.locked",
+     "qsUtter.sole",
+     "qsUtter.sole.en-y0",
+     "qsUtter.sole.locked"
+    ],
+    "zwnj_after": [
+     "qsDay.sole.ex-y0.locked",
+     "qsDay.sole.locked",
+     "qsDay_qsUtter.full",
+     "qsIt.sole.ex-y0.locked",
+     "qsIt.sole.locked",
+     "qsNo.loop.ex-y0.locked",
+     "qsNo.loop.locked",
+     "qsTea.full.ex-y0.locked",
+     "qsTea.full.locked",
+     "qsUtter.sole.locked"
+    ],
+    "edge_before": [
+     "qsDay.sole",
+     "qsDay.sole.en-y0",
+     "qsDay.sole.locked",
+     "qsDay_qsUtter.full",
+     "qsIt.sole",
+     "qsIt.sole.en-y0",
+     "qsIt.sole.locked",
+     "qsNo.loop",
+     "qsNo.loop.en-y0",
+     "qsNo.loop.locked",
+     "qsTea.full",
+     "qsTea.full.en-y0",
+     "qsTea.full.locked",
+     "qsUtter.sole",
+     "qsUtter.sole.en-y0",
+     "qsUtter.sole.locked"
+    ],
+    "edge_after": [
+     "qsDay.sole",
+     "qsDay.sole.ex-y0",
+     "qsDay_qsUtter.full",
+     "qsIt.sole",
+     "qsIt.sole.ex-y0",
+     "qsNo.loop",
+     "qsNo.loop.ex-y0",
+     "qsTea.full",
+     "qsTea.full.ex-y0",
+     "qsUtter.sole"
+    ],
+    "namer_dot_before": [
+     "qsDay.sole",
+     "qsDay.sole.en-y0",
+     "qsDay.sole.locked",
+     "qsDay_qsUtter.full",
+     "qsIt.sole",
+     "qsIt.sole.en-y0",
+     "qsIt.sole.locked",
+     "qsNo.loop",
+     "qsNo.loop.en-y0",
+     "qsNo.loop.locked",
+     "qsTea.full",
+     "qsTea.full.en-y0",
+     "qsTea.full.locked",
+     "qsUtter.sole",
+     "qsUtter.sole.en-y0",
+     "qsUtter.sole.locked"
+    ],
+    "namer_dot_after": [
+     "qsDay.sole",
+     "qsDay.sole.ex-y0",
+     "qsDay_qsUtter.full",
+     "qsIt.sole",
+     "qsIt.sole.ex-y0",
+     "qsNo.loop",
+     "qsNo.loop.ex-y0",
+     "qsTea.full",
+     "qsTea.full.ex-y0",
+     "qsUtter.sole"
+    ]
+   }
+  }
+ ],
+ "ss10": [
+  [
+   "qsDay.ss10",
+   0
+  ],
+  [
+   "qsIt.ss10",
+   7
+  ],
+  [
+   "qsNo.ss10",
+   13
+  ],
+  [
+   "qsTea.ss10",
+   19
+  ],
+  [
+   "qsUtter.ss10",
+   25
+  ]
+ ],
+ "inventory": {
+  "words": [
+   [
+    8220,
+    58992,
+    58962,
+    46
+   ],
+   [
+    58962,
+    8204,
+    58982,
+    58990
+   ],
+   [
+    58982,
+    183,
+    8204,
+    58992
+   ],
+   [
+    58992,
+    183,
+    58992
+   ]
+  ],
+  "marks": {
+   "period": 46,
+   "periodcentered": 183,
+   "periodcentered.lowered": 183,
+   "quotedblleft": 8220,
+   "qsAngleParenLeft": 58990
+  },
+  "stamp": {
+   "tables": "kern-inventory-cli",
+   "manual": "c2c0bb2b4d6a9978587d97d3fb30aba34d29b3976042508f75811e81b24edfd2"
+  }
+ }
+}

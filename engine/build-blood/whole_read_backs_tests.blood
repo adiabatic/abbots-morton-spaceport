@@ -1,0 +1,173 @@
+// Read-backs of whole fonts, whose cases are in `fixtures/whole-read-backs/cases.json`: a font, the Bold beside it, a plan, a glyph-facts sidecar and the build's intent, each a file of `store/` named by its hash, and whether the read-back is refused. `golden/` holds the report of every case that is not, and the message of the coverage check where the case asks for one. `wrong-fonts.json.gz` holds fonts compiled otherwise than the sources of their request say, or edited since: the files, the runs over them with `@AT@` for the run's folder, and the answer to each.
+namespace ams_build
+
+priv const WHOLE_CASES: str = "fixtures/whole-read-backs"
+
+/// A file of the store, or nothing where the case names none.
+priv fn stored(folder: str, doc: ams_kernel.Json, node: Option<u32>, kind: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError, ams_sweep.SweepError } {
+    let .Some(named) = node else { return .None }
+    if doc.kind(named) != .String { return .None }
+    .Some(ams_sweep.gunzip(std.sys.Fs.read("$folder/store/${doc.text(named)}.$kind.gz")?)?)
+}
+
+/// The answer to a request, or `refused: ` and the refusal.
+priv fn request_told(request: str) -> str needs { std.sys.Fs } {
+    let answer = answered_request(request) catch { BuildError { message } => { return "refused: $message" } }
+    answer_text(answer)
+}
+
+/// What a case's read-back answers, or its refusal.
+priv fn whole_answer(folder: str, doc: ams_kernel.Json, case: u32) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, ams_sweep.SweepError } {
+    let at = "target/test-scratch/readback/${doc.text(ams_sweep.field_of(doc, case, "name"))}"
+    let font = stored(folder, doc, doc.field(case, "font"), "otf")? ?? []
+    let bold = stored(folder, doc, doc.field(case, "bold"), "otf")?
+    let plan = stored(folder, doc, doc.field(case, "plan"), "json")? ?? []
+    let intent = if stored(folder, doc, doc.field(case, "intent"), "json")? is .Some(bytes) { std.text.from_utf8(bytes)? } else { "null" }
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    let asked = ams_sweep.field_of(doc, case, "coverage")
+    if doc.kind(asked) == .Null { pen.null() } else {
+        let facts = std.text.from_utf8(stored(folder, doc, doc.field(asked, "facts"), "json")? ?? [])?
+        pen.begin_map()
+        pen.key("facts")
+        pen.text(facts)
+        pen.key("runes")
+        pen.raw(ams_sweep.json_line(doc, ams_sweep.field_of(doc, asked, "runes")))
+        pen.end_map()
+    }
+    let bold_path = if bold.is_some() { "\"$at/bold.otf\"" } else { "null" }
+    let sequences = ams_sweep.json_line(doc, ams_sweep.field_of(doc, case, "variation_sequences"))
+    let request = "{\"format\":\"ams-readback/2\",\"font\":\"$at/font.otf\",\"bold\":$bold_path,\"plan\":\"$at/plan.json\",\"variation_sequences\":$sequences,\"coverage\":${pen.take()},\"intent\":$intent}"
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(at)?
+        std.sys.Fs.write_atomic("$at/font.otf", font)?
+        std.sys.Fs.write_atomic("$at/plan.json", plan)?
+        if bold is .Some(bytes) { std.sys.Fs.write_atomic("$at/bold.otf", bytes)? }
+        request_told(request)
+    }
+}
+
+/// The answer the goldens give of a case.
+priv fn whole_golden(folder: str, name: str, covered: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.text(std.sys.Fs.read_text("$folder/golden/$name.json")?)
+    let message = if covered { std.sys.Fs.read_text("$folder/golden/$name.coverage")?.trim() } else { "null" }
+    "{\"format\":\"ams-readback/2\",\"summary\":${pen.take()},\"coverage\":$message}\n"
+}
+
+/// Reads back every case whose name starts with `start`, and fails naming each that is answered otherwise than its golden, or refused otherwise than it says.
+priv fn assert_read_back(start: str) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed, ams_sweep.SweepError, ams_kernel.JsonError } {
+    let folder = package_file(WHOLE_CASES)
+    let doc = ams_kernel.parse_json(std.sys.Fs.read_text("$folder/cases.json")?)?
+    let ran: u64 = 0
+    for at in 0..doc.len(doc.root) {
+        let case = doc.item(doc.root, at)
+        let name = doc.text(ams_sweep.field_of(doc, case, "name")).to_owned()
+        if !name.starts_with(start) { continue }
+        let told = whole_answer(folder, doc, case)?
+        let refused = ams_sweep.field_of(doc, case, "refused")
+        if doc.kind(refused) == .String {
+            if !told.starts_with("refused: ") || !told.contains(doc.text(refused)) { std.test.assert_eq(name, told, "refused: ${doc.text(refused)}") }
+        } else {
+            assert_kept_text(name, told, whole_golden(folder, name, doc.kind(ams_sweep.field_of(doc, case, "coverage")) != .Null)?)
+        }
+        ran += 1
+    }
+    assert ran > 0
+}
+
+test "a whole Senior and each corruption of it are reported as their goldens say" { provide { std.sys.Host } { assert_read_back("full")? } }
+
+test "a font whose settlement lookup holds its rules itself and each corruption of it are reported as their goldens say" { provide { std.sys.Host } { assert_read_back("undispatched")? } }
+
+test "each font and plan kept from a fault is reported as its golden says" { provide { std.sys.Host } { assert_read_back("captured")? } }
+
+test "a font compiled otherwise than its sources say, or edited since, diverges on what is wrong with it" {
+    provide { std.sys.Host } {
+        let packed = std.sys.Fs.read(package_file("$WHOLE_CASES/wrong-fonts.json.gz"))?
+        let doc = ams_kernel.parse_json(std.text.from_utf8(ams_sweep.gunzip(packed)?)?)?
+        let shared = ams_sweep.field_of(doc, doc.root, "files")
+        let runs = ams_sweep.field_of(doc, doc.root, "runs")
+        assert doc.len(runs) > 0
+        provide { std.sys.MemFs } {
+            for at in 0..doc.len(runs) {
+                let run = doc.item(runs, at)
+                let folder = "run-$at"
+                std.sys.Fs.make_dir_all("$folder/right")?
+                for files in [shared, ams_sweep.field_of(doc, run, "files")] {
+                    for i in 0..doc.len(files) { std.sys.Fs.write_atomic("$folder/${doc.key(files, i)}", kept_input(doc.text(doc.value(files, i)).to_owned().replace("@AT@", folder)))? }
+                }
+                let told = request_told(std.sys.Fs.read_text("$folder/request.json")?)
+                assert_kept_text(doc.text(ams_sweep.field_of(doc, run, "name")).to_owned(), told.replace(folder, "@AT@"), doc.text(ams_sweep.field_of(doc, run, "printed")).to_owned())
+            }
+        }
+    }
+}
+
+/// A font's 16-bit number at a byte.
+priv fn font_word(font: [u8], at: u64) -> u64 { std.bytes.load_u16_be(font, at).to_u64() }
+
+/// Where a font's directory names a table, and where the table is.
+priv fn font_table(font: [u8], tag: str) -> (u64, u64) {
+    for index in 0..font_word(font, 4) {
+        let record = 12 + 16 * index
+        if font[record..record + 4] == std.bytes.of_str(tag)[..] { return (record, std.bytes.load_u32_be(font, record + 8).to_u64()) }
+    }
+    (0, 0)
+}
+
+/// What a read-back of the font whose settlement lookup holds its rules itself says once some of its bytes are others, or once its file or its plan's is another.
+priv fn altered_told(files: [(str, Vec<u8>)], name: str, bytes: [u8]) -> str fails { std.sys.IoError } {
+    provide { std.sys.MemFs } {
+        for (file, held) in files { if name != file || bytes.len() > 0 { std.sys.Fs.write_atomic(file, if name == file { bytes.to_vec() } else { held.clone() })? } }
+        request_told("{\"format\":\"ams-readback/2\",\"font\":\"font.otf\",\"bold\":null,\"plan\":\"plan.json\",\"variation_sequences\":[],\"coverage\":null,\"intent\":null}")
+    }
+}
+
+test "a font that a shaper reads otherwise than the compile wrote it is refused, and so is a file that is no font or no plan" {
+    provide { std.sys.Host } {
+        let folder = package_file(WHOLE_CASES)
+        let doc = ams_kernel.parse_json(std.sys.Fs.read_text("$folder/cases.json")?)?
+        let files: Vec<(str, Vec<u8>)> = []
+        for at in 0..doc.len(doc.root) {
+            let case = doc.item(doc.root, at)
+            if doc.text(ams_sweep.field_of(doc, case, "name")) != "undispatched" { continue }
+            files.push(("font.otf", stored(folder, doc, doc.field(case, "font"), "otf")? ?? []))
+            files.push(("plan.json", stored(folder, doc, doc.field(case, "plan"), "json")? ?? []))
+        }
+        assert files.len() == 2 && !altered_told(files, "", [])?.starts_with("refused: ")
+        let font = files[0].1.clone()
+        let gsub = font_table(font, "GSUB").1
+        let features = gsub + font_word(font, gsub + 6)
+        let calt: u64 = 0
+        for index in 0..font_word(font, features) {
+            let record = features + 2 + 6 * index
+            if font[record..record + 4] == std.bytes.of_str("calt")[..] { calt = features + font_word(font, record + 4) }
+        }
+        let lookups = gsub + font_word(font, gsub + 8)
+        // An extension lookup of more than one subtable, whose second takes another type than its first.
+        let second: u64 = 0
+        for index in 0..font_word(font, lookups) {
+            let lookup = lookups + font_word(font, lookups + 2 + 2 * index)
+            if second == 0 && font_word(font, lookup) == 7 && font_word(font, lookup + 4) > 1 { second = lookup + font_word(font, lookup + 8) }
+        }
+        assert calt > 0 && second > 0
+        let edits: [(u64, [u8], str); 6] = [
+            (font_table(font, "maxp").1, [0, 1], "its maxp is of version 0x00015000"),
+            (font_table(font, "hhea").1, [0, 2], "its hhea is of version 2.0"),
+            (font_table(font, "cmap").1, [0, 1], "its cmap is of version 1"),
+            (calt, [0, 4], "its calt feature holds params"),
+            (second + 2, [0, 1], "subtables are of two types"),
+            (font_table(font, "OS/2").0 + 8, [0, 0, 0, 0], "its OS/2 table starts inside the table directory"),
+        ]
+        for (at, bytes, part) in edits {
+            let edited = font.clone()
+            for i in 0..bytes.len() { edited[at + i] = bytes[i] }
+            let told = altered_told(files, "font.otf", edited)?
+            assert told.starts_with("refused: font.otf: ") && told.contains(part)
+        }
+        for (name, bytes, part) in [("font.otf", font[..600].to_vec(), "past"), ("font.otf", std.bytes.of_str("\0\u{1}\0\0 a TrueType header"), "not a CFF-flavored OpenType font"), ("font.otf", [], "No such file"), ("plan.json", std.bytes.of_str("[]"), "not an object")] {
+            let told = altered_told(files, name, bytes)?
+            assert told.starts_with("refused: $name: ") && told.contains(part)
+        }
+    }
+}

@@ -127,3 +127,13 @@ test "a letter named with its sets spells as the letter" {
     assert spelled(s, ["qsPea@ss03_ss05", "space", "qsTea@ss04"]) == "58960 32 58962" && spelled(s, ["qsNothing@ss03"]) == "\"qsNothing@ss03\" names no rune"
     assert witnessed(s, ["qsPea@ss03.half", "qsTea"]) == "58960 58962" && witnessed(s, ["qsNothing@ss03"]) == "nothing"
 }
+
+test "a witness spells each boundary token by its label, and a locked letter as the letter" {
+    let spec = ams_kernel.parse_spec(small_spec()) catch { ams_kernel.IngestError { message } => fail sweep_failure(message) }
+    let s = Spelling.of(spec)
+    for (labels, text) in [
+        ("uni200C qsAh.noentry qsBay_qsAh space periodcentered", "8204 58998 58999 58998 32 183"),
+        ("qsAh qsNowhere", "nothing"),
+        ("zwnj", "nothing"),
+    ] { assert witnessed(s, labels.split(" ")) == text }
+}

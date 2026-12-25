@@ -92,21 +92,320 @@ test "a take that fails partway leaves nothing to commit" {
     }
 }
 
-/// Changes a file as another writer might.
-priv fn meddle(path: str, how: u64) needs { std.sys.Host } fails { std.sys.IoError } {
+const PASS_FAILED: str = "default: the pass has failed and can only be discarded"
+
+/// Holds a route whose take, commit or re-stamp has failed to the one call left to it. Every other is refused and changes nothing, and once it is discarded the directory is as it was `before` and the pass after it commits.
+priv fn hold_failed(mut route: WindowRoute, before: str) needs { std.sys.Host, ams_sweep.Posix } fails { PartsError } {
+    let root = route.directory.clone()
+    let left = directory_text(root)?
+    let line = std.bytes.of_str(grown_rows().head_line("fp-2"))
+    assert route.state == .Failed && refused_with(try pack_config(mut route, "fp-2", "d", OutputCounts.none())) == PASS_FAILED
+    let source = PipeSource.of_bytes(line)
+    assert refused_with(try take_windows(mut source, mut route, OutputCounts.none())) == PASS_FAILED && refused_with(try stage_restamp(mut route, line)) == PASS_FAILED
+    assert directory_text(root)? == left
+    route.discard()?
+    assert route.state == .Discarded && directory_text(root)? == before
+    pass_toward(root, "fp-3", grown_rows(), "")?
+    assert rows_read_back(root) == grown_rows().told("fp-3")
+}
+
+/// A directory of the default configuration's tables at `fp-1`: nine rows in a base, or, with `is_due`, in a base and a segment whose fold is due.
+priv fn tables_at(root: str, name: str, is_due: bool) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, PartsError } {
+    let tables = "$root/$name"
+    std.sys.Fs.make_dir_all(tables)?
+    if is_due { prepare_due_fold(tables)? } else { pass_toward(tables, "fp-1", rows_between(0, 9, "a"), "")? }
+    tables
+}
+
+test "a take whose payload breaks off cannot be committed or tried again, and the generation before it still reads" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-route")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        // The payload breaks among a segment's rows, among a base's, and where the first row is looked for.
+        for (name, is_due, has_rows) in [("segment", false, true), ("base", true, true), ("alone", false, false)] {
+            let tables = tables_at(dir.path(), name, is_due)?
+            let before = directory_text(tables)?
+            let route = planned_route(tables, "")?
+            assert (route.kind == .Base) == is_due
+            let source = PipeSource.of_bytes(std.bytes.of_str(if has_rows { payload_toward(route, "fp-2", grown_rows())? } else { grown_rows().head_line("fp-2") }))
+            // No descriptor has this number, so the wait for more fails.
+            source.fd = 9999
+            assert refused_with(try take_windows(mut source, mut route, OutputCounts.none())).starts_with("the default window payload: ")
+            assert names_in(tables)?.contains("windows-default.head.json.gz.tmp") == has_rows && !std.text.join(names_in(tables)?, " ").contains(STAGING_SUFFIX)
+            assert rows_read_back(tables) == rows_between(0, 9, "a").told("fp-1") && line_told_of(tables) == rows_between(0, 9, "a").head_line("fp-1")
+            hold_failed(mut route, before)?
+        }
+    }
+}
+
+test "a commit or a re-stamp that fails keeps the head file in place, and is not tried again" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-route")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        // A directory stands under the staging name of the head, or of the head file.
+        for (name, blocked, is_restamp) in [("commit", "tsv.gz.head.partial", false), ("restamp", "tsv.gz.head.partial", true), ("staging", "head.json.gz.tmp", true)] {
+            let tables = tables_at(dir.path(), name, false)?
+            let before = directory_text(tables)?
+            let rows = if is_restamp { rows_between(0, 9, "a") } else { grown_rows() }
+            let route = if is_restamp { restamp_route("default", tables, windows_head(tables, "default")?)? } else { planned_route(tables, "")? }
+            if !is_restamp { take_toward(mut route, "fp-2", rows)? }
+            std.sys.Fs.create_dir("$tables/windows-default.$blocked")?
+            if is_restamp {
+                let staged = try stage_restamp(mut route, std.bytes.of_str(rows.head_line("fp-2")))
+                assert staged.is_ok() == (blocked == "tsv.gz.head.partial")
+                if staged is .Err(error) { assert error.fault == .Io }
+            }
+            if route.state == .Taken {
+                let packed = try pack_config(mut route, "fp-2", "d", OutputCounts.none())
+                let .Err(error) = packed else { assert false }
+                assert error.fault == .Io
+            }
+            assert route.committed.is_none() && line_told_of(tables) == rows_between(0, 9, "a").head_line("fp-1")
+            std.sys.Fs.remove_tree("$tables/windows-default.$blocked")?
+            hold_failed(mut route, before)?
+        }
+    }
+}
+
+test "a commit that fails once its head is in place is committed, and a discard deletes nothing" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-route")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        for is_restamp in [false, true] {
+            let tables = tables_at(dir.path(), "$is_restamp", false)?
+            let rows = if is_restamp { rows_between(0, 9, "a") } else { grown_rows() }
+            let route = if is_restamp { restamp_route("default", tables, windows_head(tables, "default")?)? } else { planned_route(tables, "")? }
+            if is_restamp { stage_restamp(mut route, std.bytes.of_str(rows.head_line("fp-2")))? } else { take_toward(mut route, "fp-2", rows)? }
+            // What a commit deletes is a file, so one of a part's name that is a directory fails it.
+            let blocked = "$tables/windows-default.tsv.gz.7.base"
+            std.sys.Fs.create_dir(blocked)?
+            let packed = try pack_config(mut route, "fp-2", "d", OutputCounts.none())
+            let .Err(error) = packed else { assert false }
+            assert error.fault == .Io && error.message.starts_with(blocked) && route.state == .Committed && route.committed == .Some(windows_head(tables, "default")?)
+            let left = names_in_order(tables)?
+            route.discard()?
+            assert names_in_order(tables)? == left && rows_read_back(tables) == rows.told("fp-2") && line_told_of(tables) == rows.head_line("fp-2")
+            std.sys.Fs.remove_tree(blocked)?
+            pass_toward(tables, "fp-3", rows, "")?
+            assert rows_read_back(tables) == rows.told("fp-3")
+        }
+    }
+}
+
+test "a route takes one payload, and still commits it" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-route")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let tables = tables_at(dir.path(), "tables", true)?
+        // The fold is due and not claimed, so the route writes a segment.
+        let routes = [route_of(tables, "default")?]
+        take_toward(mut routes[0], "fp-2", grown_rows())?
+        let left = directory_text(tables)?
+        let line = std.bytes.of_str(rows_between(0, 2, "z").head_line("fp-3"))
+        let told = "default: the pass has taken its payload and can only be committed or discarded"
+        let claims = FoldClaims.new("$tables-cycle", .None)
+        assert refused_with(try claim_folds(mut routes, mut claims, SEGMENT_CAP, OutputCounts.none())) == told
+        let source = PipeSource.of_bytes(line)
+        assert refused_with(try take_windows(mut source, mut routes[0], OutputCounts.none())) == told && refused_with(try stage_restamp(mut routes[0], line)) == told
+        assert directory_text(tables)? == left && routes[0].kind == .Segment && routes[0].state == .Taken
+        let _ = pack_config(mut routes[0], "fp-2", "d", OutputCounts.none())?
+        assert rows_read_back(tables) == grown_rows().told("fp-2") && line_told_of(tables) == grown_rows().head_line("fp-2")
+    }
+}
+
+test "a discard deletes the pass's own files and neither another's nor a link" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-route")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let tables = tables_at(dir.path(), "tables", false)?
+        let idle = planned_route(tables, "")?
+        for is_link in [false, true] {
+            let route = planned_route(tables, "")?
+            take_toward(mut route, "fp-2", rows_between(0, 4, "z"))?
+            for name in [route.part_name()?, "windows-default.head.json.gz.tmp"] {
+                std.sys.Fs.rename("$tables/$name", "$tables/moved $name")?
+                if is_link { std.sys.Fs.symlink("$tables/moved $name", "$tables/$name")? } else { put_text("$tables/$name", "another pass's")? }
+            }
+            let left = directory_text(tables)?
+            idle.discard()?
+            route.discard()?
+            assert directory_text(tables)? == left
+            for name in ["windows-default.tsv.gz.0.1.delta", "windows-default.head.json.gz.tmp"] { std.sys.Fs.remove("$tables/$name")? }
+        }
+        // Once a route is given up, another pass may take the name its part had.
+        let route = planned_route(tables, "")?
+        let before = directory_text(tables)?
+        take_toward(mut route, "fp-2", rows_between(0, 4, "z"))?
+        route.discard()?
+        let told = "default: the pass is given up and writes no more"
+        assert directory_text(tables)? == before && route.staged.is_none() && route.part.is_none()
+        assert refused_with(try pack_config(mut route, "fp-4", "d", OutputCounts.none())) == told && refused_with(try stage_restamp(mut route, [])) == told
+        pass_toward(tables, "fp-3", grown_rows(), "")?
+        route.discard()?
+        assert windows_head(tables, "default")?.segments.len() == 1 && rows_read_back(tables) == grown_rows().told("fp-3")
+    }
+}
+
+test "a link under a staging name is unlinked and not written through" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-route")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let outside = "$root/outside"
+        put_text(outside, "nobody's staging file")?
+        for (staging, is_restamp) in [("head.json.gz.tmp", false), ("tsv.gz.0.1.delta.partial", false), ("tsv.gz.head.partial", false), ("head.json.gz.tmp", true), ("tsv.gz.head.partial", true)] {
+            for is_hard in [true, false] {
+                for to_base in [true, false] {
+                    let tables = tables_at(root, "$staging-$is_restamp-$is_hard-$to_base", false)?
+                    let target = if to_base { "$tables/windows-default.tsv.gz.0.base" } else { outside.clone() }
+                    let held = std.sys.Fs.read(target)?
+                    let rows = if is_restamp { rows_between(0, 9, "a") } else { grown_rows() }
+                    // The plan deletes the parts' staging files and the head's, so the link comes after it.
+                    let route = if is_restamp { restamp_route("default", tables, windows_head(tables, "default")?)? } else { planned_route(tables, "")? }
+                    let link = "$tables/windows-default.$staging"
+                    if is_hard { std.sys.Fs.link_os(std.path.OsPath.from_str(target), std.path.OsPath.from_str(link))? } else { std.sys.Fs.symlink(target, link)? }
+                    if is_restamp { stage_restamp(mut route, std.bytes.of_str(rows.head_line("fp-2")))? } else { take_toward(mut route, "fp-2", rows)? }
+                    let _ = pack_config(mut route, "fp-2", "d", OutputCounts.none())?
+                    assert std.bytes.eq(std.sys.Fs.read(target)?, held) && rows_read_back(tables) == rows.told("fp-2") && line_told_of(tables) == rows.head_line("fp-2")
+                }
+            }
+        }
+    }
+}
+
+/// Keeps every write of this process from making a file longer than `most` bytes, or lifts that with none.
+priv fn limit_files(most: Option<u64>) needs { ams_sweep.Posix, KernelPosix } {
+    // The limit on the size of a file, and the signal of a write past it, by the numbers that macOS and Linux share.
+    let limit: [u64; 2] = [0; 2]
+    assert KernelPosix.getrlimit(1, mut limit) == 0
+    limit[0] = most ?? limit[1]
+    let _ = ams_sweep.Posix.signal(25, std.os.SIG_IGN)
+    assert (try KernelPosix.setrlimit(1, limit)).is_ok()
+}
+
+test "a file that cannot be written whole leaves no staging file" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-route")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let tables = tables_at(dir.path(), "tables", false)?
+        let before = directory_text(tables)?
+        // Rows of digits that pack to more than the limit.
+        let wide = WindowRows { rows: [] }
+        for number in 0..500 { wide.rows.push((row_key(number + 100), "out.${ams_kernel.sha256_hex(std.bytes.of_str("$number"))}")) }
+        let line = ""
+        for row in wide.rows { line.push(row.1) }
+        let long = try {
+            limit_files(.Some(8192))
+            stage_head_file(tables, "default", std.bytes.of_str(line))?
+        }
+        assert refused_with(long).contains("File too large") && directory_text(tables)? == before
+        // The head file is whole by the time the segment, and then the head, are not.
+        let route = planned_route(tables, "")?
+        let taken = try take_toward(mut route, "fp-2", wide)
+        assert refused_with(taken).contains("File too large") && names_in_order(tables)?.contains("windows-default.head.json.gz.tmp") && !names_in(tables)?.contains("windows-default.tsv.gz.0.1.delta.partial")
+        route.discard()?
+        assert directory_text(tables)? == before
+        let route = planned_route(tables, "")?
+        take_toward(mut route, "fp-2", grown_rows())?
+        limit_files(.Some(100))
+        assert refused_with(try pack_config(mut route, "fp-2", "d", OutputCounts.none())).contains("File too large")
+        route.discard()?
+        assert directory_text(tables)? == before
+        // An offer for the fold is a staging file too.
+        limit_files(.Some(10))
+        let claims = FoldClaims.new("$tables-cycle", .Some("run-1"))
+        assert refused_with(try claims.claim("windows-default.tsv.gz", OutputCounts.none())).contains("File too large") && names_in("$tables-cycle")?.is_empty()
+        limit_files(.None)
+        pass_toward(tables, "fp-2", wide, "")?
+        assert rows_read_back(tables) == wide.told("fp-2")
+    }
+}
+
+/// What a part holds, unpacked.
+priv fn unpacked_part(path: str) -> str needs { std.sys.Host, ams_sweep.Posix } fails { PartsError, BuildError } {
+    let (fd, _) = open_part_file(path)?
+    defer close_file(fd)
+    let reader = GzipPartReader.new(fd)
+    let out = ""
+    loop {
+        let line = reader.read_line(100_000)?
+        if line.is_empty() { return out }
+        out.push(std.text.from_utf8_lossy(line))
+    }
+}
+
+test "a payload that comes in small pieces loses no row" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-route")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let rows = rows_between(0, 40, "a")
+        for inputs in ["fp-1", "fp-2", "fp-3"] {
+            if inputs == "fp-2" {
+                rows.rows[7] = (row_key(7), "out.b")
+                let _ = rows.rows.remove(8)?
+            }
+            let route = planned_route(root, "")?
+            let payload = payload_toward(route, inputs, rows)?
+            let ends = open_pipe() catch { std.os.Errno { .. } => assert false }
+            let source = PipeSource.new(ends.0, -1)
+            let received: u64 = 0
+            scope {
+                let writer = fork {
+                    let bytes = std.bytes.of_str(payload)
+                    let at: u64 = 0
+                    while at < bytes.len() {
+                        let end = std.num.min(at + 16, bytes.len())
+                        assert (try ams_sweep.write_whole(ends.1, bytes[at..end])).is_ok()
+                        std.sys.Clock.sleep(std.time.millis(1))
+                        at = end
+                    }
+                    close_file(ends.1)
+                }
+                defer std.tasks.Task.join_ok(move writer)
+                let taken = take_windows(mut source, mut route, OutputCounts.none())?
+                received = taken.received
+                assert std.text.from_utf8_lossy(taken.head) == rows.head_line(inputs)
+            }
+            source.close()
+            assert received == payload.len()
+            if route.part is .Some(part) {
+                let kept = unpacked_part("$root/${part.name}")?
+                if inputs == "fp-1" {
+                    assert kept == payload && part.rows == 40
+                } else {
+                    let body = payload[rows.head_line(inputs).len()..]
+                    assert kept == "${segment_header("windows-default.tsv.gz", 0, 1)?}$body" && part.rows == 2 && part.rows_bytes == body.len()
+                }
+            } else {
+                assert inputs == "fp-3" && payload == rows.head_line(inputs)
+            }
+            let _ = pack_config(mut route, inputs, "d", OutputCounts.none())?
+            assert rows_read_back(root) == rows.told(inputs)
+        }
+    }
+}
+
+/// Changes a file as another writer might: it is removed, or replaced by a file of the same bytes and time, or written over with other bytes, or replaced by a file of other bytes.
+priv fn meddle(path: str, how: u64) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
     let bytes = std.sys.Fs.read(path)?
+    let written = std.sys.Fs.stat(path)?.modified
     if how == 0 {
         std.sys.Fs.remove(path)?
-    } else if how == 1 {
-        // The same bytes, as another file.
-        std.sys.Fs.write("$path.other", bytes)?
-        std.sys.Fs.rename("$path.other", path)?
-    } else {
-        // Other bytes in the same file.
-        bytes[bytes.len() - 1] = bytes[bytes.len() - 1] ^ 1
-        std.sys.Clock.sleep(std.time.millis(2))
-        std.sys.Fs.write(path, bytes)?
+        return
     }
+    if how > 1 { bytes[bytes.len() - 1] = bytes[bytes.len() - 1] ^ 1 }
+    if how == 2 {
+        let fd = ams_sweep.open_file(path, std.os.O_WRONLY, 0) catch { std.os.Errno { .. } => assert false }
+        assert (try ams_sweep.write_whole(fd, bytes)).is_ok()
+        close_file(fd)
+        // A second later, however coarse the clock of the file system is.
+        std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: written.ns + 1_000_000_000 } })?
+        return
+    }
+    std.sys.Fs.write_atomic("$path.other", bytes)?
+    std.sys.Fs.rename("$path.other", path)?
+    if how == 1 { std.sys.Fs.set_times(path, .Omit, .At { value: written })? }
 }
 
 test "a commit over a file that is not the pass's publishes nothing" {
@@ -114,13 +413,16 @@ test "a commit over a file that is not the pass's publishes nothing" {
         let dir = std.r#test.TempDir.with_prefix("ams-build-route")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let root = dir.path().clone()
-        for name in ["windows-default.head.json.gz.tmp", "windows-default.tsv.gz.0.1.delta", "windows-default.tsv.gz.0.base"] {
-            for how in 0u64..3 {
-                let tables = "$root/$name-$how"
-                std.sys.Fs.make_dir_all(tables)?
-                whole_pass(tables, "fp-1", 9)?
-                let route = route_of(tables, "default")?
-                let _ = take_rows(mut route, "fp-2", 3)?
+        // A segment's files, a fold's, and a re-stamp's.
+        for (name, kind) in [
+            ("windows-default.head.json.gz.tmp", "segment"), ("windows-default.tsv.gz.0.1.delta", "segment"), ("windows-default.tsv.gz.0.base", "segment"), ("windows-default.tsv.gz.1.base", "fold"), ("windows-default.head.json.gz.tmp", "fold"), ("windows-default.tsv.gz.0.base", "restamp"),
+            ("windows-default.head.json.gz.tmp", "restamp"),
+        ] {
+            for how in 0u64..4 {
+                let tables = tables_at(root, "$name-$kind-$how", kind == "fold")?
+                let route = if kind == "restamp" { restamp_route("default", tables, windows_head(tables, "default")?)? } else { planned_route(tables, "")? }
+                assert (route.kind == .Base) == (kind == "fold")
+                if kind == "restamp" { stage_restamp(mut route, std.bytes.of_str(rows_between(0, 9, "a").head_line("fp-2")))? } else { take_toward(mut route, "fp-2", grown_rows())? }
                 meddle("$tables/$name", how)?
                 let left = directory_text(tables)?
                 let told = refused_with(try pack_config(mut route, "fp-2", "d", OutputCounts.none()))
@@ -136,18 +438,47 @@ test "a pass over a head replaced since its plan is refused" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-route")?
         defer std.r#test.TempDir.close_quiet(move dir)
-        let root = dir.path().clone()
-        whole_pass(root, "fp-1", 9)?
-        let waiting = route_of(root, "default")?
-        let taken = route_of(root, "default")?
-        let _ = take_rows(mut taken, "fp-3", 2)?
-        whole_pass(root, "fp-2", 4)?
-        let left = directory_text(root)?
-        let told = "windows-default.tsv.gz.head is not the head this pass was planned over"
-        assert refused_with(try take_rows(mut waiting, "fp-3", 2)) == told && refused_with(try pack_config(mut taken, "fp-3", "d", OutputCounts.none())) == told
-        waiting.discard()?
-        taken.discard()?
-        assert directory_text(root)? == left
+        for has_prior in [true, false] {
+            let root = "${dir.path()}/$has_prior"
+            std.sys.Fs.make_dir_all(root)?
+            if has_prior { pass_toward(root, "fp-1", rows_between(0, 9, "a"), "")? }
+            let waiting = planned_route(root, "")?
+            let taken = planned_route(root, "")?
+            assert (waiting.kind == .Segment) == has_prior
+            take_toward(mut taken, "fp-3", rows_between(0, 9, "a"))?
+            let payload = payload_toward(waiting, "fp-3", rows_between(0, 4, "z"))?
+            pass_toward(root, "fp-2", grown_rows(), "")?
+            let left = directory_text(root)?
+            let told = "windows-default.tsv.gz.head is not the head this pass was planned over"
+            let source = PipeSource.of_bytes(std.bytes.of_str(payload))
+            assert refused_with(try take_windows(mut source, mut waiting, OutputCounts.none())) == told && directory_text(root)? == left
+            assert refused_with(try pack_config(mut taken, "fp-3", "d", OutputCounts.none())) == told
+            waiting.discard()?
+            taken.discard()?
+            assert directory_text(root)? == left && rows_read_back(root) == grown_rows().told("fp-2")
+        }
+    }
+}
+
+test "a pass whose head stops reading once its payload is taken is refused" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-route")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        for (name, reason) in [("no head", Option.Some(BaseReason.First)), ("a head", .None), ("a damaged part", .Some(.Unusable)), ("unread", .Some(.Unusable))] {
+            let root = "${dir.path()}/$name"
+            std.sys.Fs.make_dir_all(root)?
+            let head = windows_head_path(root, "default")
+            if name != "no head" { pass_toward(root, "fp-1", rows_between(0, 9, "a"), "")? }
+            if name == "a damaged part" { put_text("$root/windows-default.tsv.gz.0.base", "damaged")? }
+            if name == "unread" { put_text(head, "no head")? }
+            let route = planned_route(root, "")?
+            assert route.reason == reason
+            take_toward(mut route, "fp-2", grown_rows())?
+            put_text(head, "no head")?
+            let told = refused_with(try pack_config(mut route, "fp-2", "d", OutputCounts.none()))
+            assert told == (if name == "unread" { "" } else { "windows-default.tsv.gz.head is not the head this pass was planned over" })
+            if name == "unread" { assert rows_read_back(root) == grown_rows().told("fp-2") }
+        }
     }
 }
 
@@ -161,14 +492,14 @@ test "a pass over a head that does not read is of that head alone" {
             let root = "${dir.path()}/$how"
             std.sys.Fs.make_dir_all(root)?
             let head = windows_head_path(root, "default")
-            if how == 1 { std.sys.write_text(head, "no head")? }
+            if how == 1 { put_text(head, "no head")? }
             if how == 2 {
                 whole_pass(root, "fp-1", 9)?
-                std.sys.write_text("$root/${windows_head(root, "default")?.base.name}", "cut")?
+                put_text("$root/${windows_head(root, "default")?.base.name}", "cut")?
             }
             let route = route_of(root, "default")?
             assert route.kind == .Base && route.reason == .Some(if how == 0 { .First } else { .Unusable }) && route.prior.is_some() == (how == 2)
-            std.sys.write_text(head, "still no head")?
+            put_text(head, "still no head")?
             let taken = try take_rows(mut route, "fp-2", 3)
             if how == 1 {
                 assert taken.is_ok()
@@ -195,7 +526,7 @@ test "a base that is planned for its own reason claims no fold" {
         let first = FoldClaims.new("${dir.path()}/first", .Some("run-1"))
         claim_folds(mut due, mut first, 1, none)?
         assert due[0].kind == .Base && due[0].reason == .Some(.Fold) && names_in("${dir.path()}/first")?.len() == 2
-        std.sys.write_text("$root/${windows_head(root, "default")?.base.name}", "cut")?
+        put_text("$root/${windows_head(root, "default")?.base.name}", "cut")?
         let unread = [route_of(root, "default")?]
         let second = FoldClaims.new("${dir.path()}/second", .Some("run-2"))
         claim_folds(mut unread, mut second, 1, none)?
@@ -221,9 +552,9 @@ test "a part is held to its size where its bytes are not hashed" {
         for sha256 in [false, true] {
             let opened = open_parts(root, head, sha256)?
             opened.close()
-            std.sys.Fs.write(path, bytes.slice(0, bytes.len() - 1))?
+            std.sys.Fs.write_atomic(path, bytes.slice(0, bytes.len() - 1))?
             assert refused_with(try open_parts(root, head, sha256)) == "${head.base.name} is not the ${bytes.len()} bytes its head records"
-            std.sys.Fs.write(path, bytes)?
+            std.sys.Fs.write_atomic(path, bytes)?
         }
     }
 }
@@ -234,12 +565,12 @@ test "a write or a rename that fails leaves no staging file" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let root = dir.path().clone()
         let staging = "$root/file.tmp"
-        std.sys.write_text(staging, "")?
+        put_text(staging, "")?
         // A descriptor that is open to be read takes no write.
         let (fd, _) = open_part_file(staging)?
         assert refused_with(try write_staged(staging, fd, std.bytes.of_str("text"))) == "$staging: Bad file descriptor (os error 9)" && names_in(root)?.is_empty()
         std.sys.Fs.create_dir("$root/file")?
-        std.sys.write_text(staging, "text")?
+        put_text(staging, "text")?
         assert refused_with(try rename_staged(staging, "$root/file")) == "$root/file: Is a directory (os error 21)" && names_in(root)? == ["file"]
     }
 }
@@ -248,33 +579,42 @@ test "a pass over a head replaced while its rows come is refused" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-route")?
         defer std.r#test.TempDir.close_quiet(move dir)
-        let root = dir.path().clone()
-        whole_pass(root, "fp-1", 9)?
-        let route = route_of(root, "default")?
-        assert route.kind == .Segment
-        let ends = open_pipe() catch { std.os.Errno { .. } => assert false }
-        let source = PipeSource.new(ends.0, -1)
-        let payload = std.bytes.of_str(small_payload("default", "fp-2", 3, true))
-        // The first row comes, and the last only once the pass has begun its part and another head is in place.
-        scope {
-            let writer = fork {
-                let half = payload.len() - 4
-                let begun = "$root/windows-default.tsv.gz.0.1.delta.partial"
-                assert (try ams_sweep.write_whole(ends.1, payload[..half])).is_ok()
-                while stat_there(begun).is_none() && !std.tasks.scope_cancelled() { std.sys.Clock.sleep(std.time.millis(1)) }
-                let head = windows_head(root, "default") catch { PartsError { .. } => assert false }
-                head.content += 1
-                let text = head.document() catch { PartsError { .. } => assert false }
-                assert (try std.sys.write_text(windows_head_path(root, "default"), text)).is_ok()
-                assert (try ams_sweep.write_whole(ends.1, payload[half..])).is_ok()
-                close_file(ends.1)
+        for has_prior in [true, false] {
+            let root = "${dir.path()}/$has_prior"
+            std.sys.Fs.make_dir_all(root)?
+            if has_prior { pass_toward(root, "fp-1", rows_between(0, 9, "a"), "")? }
+            let route = planned_route(root, "")?
+            assert (route.kind == .Segment) == has_prior
+            let part = "$root/${route.part_name()?}"
+            let ends = open_pipe() catch { std.os.Errno { .. } => assert false }
+            let source = PipeSource.new(ends.0, -1)
+            let text = payload_toward(route, "fp-3", rows_between(0, 4, "z"))?
+            // Another pass over the same tables, whose files take their names in this directory later.
+            let beside = "$root-beside"
+            std.sys.Fs.make_dir_all(beside)?
+            for name in names_in(root)? { std.sys.Fs.write_atomic("$beside/$name", std.sys.Fs.read("$root/$name")?)? }
+            pass_toward(beside, "fp-2", grown_rows(), "")?
+            let names = names_in_order(beside)?
+            let whole = directory_text(beside)?
+            // The first rows come, and the last only once the pass has begun its part and the other pass is whole.
+            scope {
+                let writer = fork {
+                    let payload = std.bytes.of_str(text)
+                    let half = payload.len() - 4
+                    assert (try ams_sweep.write_whole(ends.1, payload[..half])).is_ok()
+                    while stat_there(staging_path(part)).is_none() && !std.tasks.scope_cancelled() { std.sys.Clock.sleep(std.time.millis(1)) }
+                    for name in names { assert (try std.sys.Fs.rename("$beside/$name", "$root/$name")).is_ok() }
+                    assert (try ams_sweep.write_whole(ends.1, payload[half..])).is_ok()
+                    close_file(ends.1)
+                }
+                defer std.tasks.Task.join_ok(move writer)
+                assert refused_with(try take_windows(mut source, mut route, OutputCounts.none())) == "windows-default.tsv.gz.head is not the head this pass was planned over"
             }
-            defer std.tasks.Task.join_ok(move writer)
-            assert refused_with(try take_windows(mut source, mut route, OutputCounts.none())) == "windows-default.tsv.gz.head is not the head this pass was planned over"
+            source.close()
+            assert route.state == .Failed && route.part.is_none() && stat_there(staging_path(part)).is_none()
+            route.discard()?
+            assert directory_text(root)? == whole && rows_read_back(root) == grown_rows().told("fp-2") && line_told_of(root) == grown_rows().head_line("fp-2")
         }
-        source.close()
-        assert route.state == .Failed && route.part.is_none() && stat_there("$root/windows-default.tsv.gz.0.1.delta.partial").is_none()
-        route.discard()?
     }
 }
 
@@ -288,7 +628,7 @@ test "a part of another size than its head records is not committed" {
         for more in [1u64, 0] {
             let head = windows_head(root, "default")?
             head.base.size += more
-            std.sys.write_text(windows_head_path(root, "default"), head.document()?)?
+            put_text(windows_head_path(root, "default"), head.document()?)?
             let route = restamp_route("default", root, head.clone())?
             stage_restamp(mut route, line)?
             assert refused_with(try pack_config(mut route, "fp-1", "d", OutputCounts.none())) == "windows-default.tsv.gz.0.base is not the file this pass wrote or was planned over"
@@ -296,7 +636,7 @@ test "a part of another size than its head records is not committed" {
         }
         let head = windows_head(root, "default")?
         head.base.size -= 1
-        std.sys.write_text(windows_head_path(root, "default"), head.document()?)?
+        put_text(windows_head_path(root, "default"), head.document()?)?
         let route = restamp_route("default", root, move head)?
         stage_restamp(mut route, line)?
         assert refused_with(try pack_config(mut route, "fp-1", "d", OutputCounts.none())) == ""
@@ -311,7 +651,7 @@ test "a head that would carry a count no reader takes is refused before anything
         whole_pass(root, "fp-1", 9)?
         let head = windows_head(root, "default")?
         head.content = LAST_COUNT
-        std.sys.write_text(windows_head_path(root, "default"), head.document()?)?
+        put_text(windows_head_path(root, "default"), head.document()?)?
         let left = directory_text(root)?
         let route = route_of(root, "default")?
         assert refused_with(try take_rows(mut route, "fp-2", 1)) == "no content follows 9223372036854775807 in a head" && directory_text(root)? == left
@@ -321,6 +661,71 @@ test "a head that would carry a count no reader takes is refused before anything
         assert windows_head(root, "default")?.content == LAST_COUNT
         head.content = LAST_COUNT + 1
         assert refused_with(try head.document()) == "9223372036854775808 is past what a head records"
+    }
+}
+
+/// Writes the head in place again at another generation and content, its base renamed for the generation.
+priv fn relabel(root: str, generation: u64, content: u64) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, PartsError } {
+    let head = windows_head(root, "default")?
+    let name = base_name(head.output, generation)
+    std.sys.Fs.rename("$root/${head.base.name}", "$root/$name")?
+    head.base.name = name
+    head.generation = generation
+    head.content = content
+    put_text(windows_head_path(root, "default"), head.document()?)?
+}
+
+test "a pass commits the last count a head records and none after it" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-route")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        for count in [LAST_COUNT - 1, LAST_COUNT] {
+            // The content moves with a segment, and the generation with a base, here one over a base that does not read.
+            for what in ["content", "generation"] {
+                let root = tables_at(dir.path(), "$what-$count", false)?
+                let is_base = what == "generation"
+                relabel(root, if is_base { count } else { 0 }, if is_base { 3 } else { count })?
+                if is_base { put_text("$root/${base_name("windows-default.tsv.gz", count)}", "damaged")? }
+                let left = directory_text(root)?
+                let route = planned_route(root, "")?
+                assert (route.kind == .Base) == is_base && route.prior.is_some()
+                let taken = refused_with(try take_toward(mut route, "fp-2", grown_rows()))
+                if count == LAST_COUNT {
+                    assert taken == "no $what follows 9223372036854775807 in a head" && route.staged.is_none() && route.part.is_none() && directory_text(root)? == left
+                    if is_base { assert refused_with(try route.part_name()) == taken }
+                    continue
+                }
+                assert taken == ""
+                let (head, _) = pack_config(mut route, "fp-2", "d", OutputCounts.none())?
+                assert (if is_base { head.generation } else { head.content }) == LAST_COUNT && windows_head(root, "default")? == head && rows_read_back(root) == grown_rows().told("fp-2")
+            }
+        }
+    }
+}
+
+test "a head in place whose generation is past every count is replaced by a base at the first" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-route")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = tables_at(dir.path(), "tables", false)?
+        let path = windows_head_path(root, "default")
+        let text = whole_text(path)
+        assert text.contains("\"generation\": 0,")
+        put_text(path, text.replace("\"generation\": 0,", "\"generation\": ${std.u64.MAX},"))?
+        let route = planned_route(root, "")?
+        assert route.kind == .Base && route.reason == .Some(.Unusable) && route.prior.is_none()
+        pass_toward(root, "fp-2", grown_rows(), "")?
+        let head = windows_head(root, "default")?
+        assert head.generation == 0 && head.content == 0 && rows_read_back(root) == grown_rows().told("fp-2")
+        // A head that cannot be written out is refused before the head file moves.
+        let left = directory_text(root)?
+        head.base.size = std.u64.MAX
+        let restamp = restamp_route("default", root, move head)?
+        stage_restamp(mut restamp, std.bytes.of_str(grown_rows().head_line("fp-3")))?
+        assert refused_with(try pack_config(mut restamp, "fp-3", "d", OutputCounts.none())) == "18446744073709551615 is past what a head records"
+        assert restamp.committed.is_none() && restamp.staged.is_some() && line_told_of(root) == grown_rows().head_line("fp-2")
+        restamp.discard()?
+        assert directory_text(root)? == left
     }
 }
 
@@ -335,6 +740,17 @@ test "a re-stamp is of its own configuration's head and folds nothing" {
         let routes = [restamp_route("default", root, move head)?]
         let claims = FoldClaims.new("$root/cycle", .None)
         assert refused_with(try claim_folds(mut routes, mut claims, 1, OutputCounts.none())) == "default: the pass re-stamps its tables and folds nothing"
+        // Beside a route whose fold is due it is refused before either claims the run's fold, and it still re-stamps.
+        let tables = tables_at(root, "due", true)?
+        let head = windows_head(tables, "default")?
+        assert fold_due(head, SEGMENT_CAP)
+        let beside = [route_of(tables, "default")?, restamp_route("default", tables, move head)?]
+        let claims = FoldClaims.new("$root/cycle", .Some("run-1"))
+        assert refused_with(try claim_folds(mut beside, mut claims, SEGMENT_CAP, OutputCounts.none())) == "default: the pass re-stamps its tables and folds nothing" && FileId.at("$root/cycle")?.is_none()
+        assert beside[0].kind == .Segment && beside[0].state == .Planned && beside[1].state == .Planned
+        stage_restamp(mut beside[1], std.bytes.of_str(rows_between(0, 9, "a").head_line("fp-2")))?
+        let _ = pack_config(mut beside[1], "fp-2", "d", OutputCounts.none())?
+        assert rows_read_back(tables) == rows_between(0, 9, "a").told("fp-2")
     }
 }
 
@@ -346,18 +762,23 @@ test "a claim record of the run decides the claim" {
         let record = "$root/$FOLD_CLAIM_NAME"
         let none = OutputCounts.none()
         let one = claim_text("run-1", "ss03")
-        std.sys.write_text(record, one)?
+        put_text(record, one)?
         let run = FoldClaims.new(root, .Some("run-1"))
         assert !run.claim("default", none)? && run.claim("ss03", none)? && names_in(root)?.len() == 1
-        std.sys.write_text(record, "{\"run\": \"run-1\"}\n")?
+        put_text(record, "{\"run\": \"run-1\"}\n")?
         assert !run.claim("default", none)?
-        std.sys.write_text(record, "not a claim")?
+        put_text(record, "not a claim")?
         assert run.claim("default", none)? && whole_text(record) == claim_text("run-1", "default")
         // The run's claim is made, and its holder stopped before it wrote the record: the next writer writes it.
-        std.sys.write_text(record, claim_text("run-0", "ss07"))?
+        put_text(record, claim_text("run-0", "ss07"))?
         assert !run.claim("ss05", none)? && whole_text(record) == claim_text("run-1", "default")
-        std.sys.write_text("$root/${run_claim_name("run-1")}", "other")?
-        std.sys.write_text(record, "")?
+        // The holder that is asked again holds the fold still, and writes the record too.
+        put_text(record, claim_text("run-0", "ss07"))?
+        assert run.claim("default", none)? && whole_text(record) == claim_text("run-1", "default")
+        let later = FoldClaims.new(root, .Some("run-2"))
+        assert later.claim("ss05", none)? && !later.claim("default", none)? && whole_text(record) == claim_text("run-2", "ss05")
+        put_text("$root/${run_claim_name("run-1")}", "other")?
+        put_text(record, "")?
         assert refused_with(try run.claim("default", none)) == "$root/${run_claim_name("run-1")} is not the claim of the run 'run-1'"
     }
 }
@@ -404,11 +825,44 @@ test "a head or a part that cannot be read is no reason for a base" {
     }
 }
 
-test "outside a cycle the first output to claim holds the fold" {
+test "outside a cycle the first output to claim holds the fold, and nothing is written" {
     provide { std.sys.Host, ams_sweep.Posix } {
-        let claims = FoldClaims.new("/nowhere/cycle", .Some(""))
+        let dir = std.r#test.TempDir.with_prefix("ams-build-claim")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let cycle = "${dir.path()}/cycle"
         let none = OutputCounts.none()
-        assert claims.claim("default", none)? && claims.claim("default", none)? && !claims.claim("ss03", none)?
+        for run in [Option<str>.None, .Some("")] {
+            let claims = FoldClaims.new(cycle, run)
+            assert claims.claim("default", none)? && claims.claim("default", none)? && !claims.claim("ss03", none)?
+            // Another process holds a fold of its own.
+            let others = FoldClaims.new(cycle, run)
+            assert others.claim("ss03", none)?
+        }
+        assert FileId.at(cycle)?.is_none()
+    }
+}
+
+test "the environment names the counts file and the run" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-claim")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        put_text("$root/counts", "")?
+        for is_named in [false, true] {
+            let variables = std.sys.EnvMap.from([(CYCLE_RUN_ENV.clone(), if is_named { "run-env" } else { "" }), (OUTPUT_COUNTS_ENV.clone(), if is_named { "$root/counts" } else { "" })])?
+            provide { std.sys.Env.Fixed(move variables) } {
+                let claims = FoldClaims.new("$root/cycle", cycle_run())
+                let counts = OutputCounts.from_env()
+                assert claims.claim("windows-default.tsv.gz", counts)? && !claims.claim("windows-ss03.tsv.gz", counts)?
+                counts.note_rewritten("windows-default.tsv.gz")
+            }
+            if is_named {
+                let text = claim_text("run-env", "windows-default.tsv.gz")
+                assert whole_text("$root/counts") == "written\t${text.len()}\nrewritten\twindows-default.tsv.gz\n" && whole_text("$root/cycle/$FOLD_CLAIM_NAME") == text
+            } else {
+                assert whole_text("$root/counts") == "" && FileId.at("$root/cycle")?.is_none()
+            }
+        }
     }
 }
 
@@ -420,8 +874,8 @@ test "a claim deletes only what a writer of another run names" {
         let earlier = run_claim_name("run-0")
         let own = run_claim_name("run-1")
         let kept: Vec<str> = ["$earlier.backup", "$earlier.", "$earlier.71.partial", "$earlier.71.4.5.partial", "$earlier.71.x.partial", "$earlier..4.partial", "$earlier.71.4.partial.backup", "${earlier}0", "$own.71.4.partial", "$FOLD_CLAIM_NAME.partial"]
-        for name in kept { std.sys.write_text("$root/$name", "left")? }
-        for name in ["$earlier", "$earlier.71.4.partial"] { std.sys.write_text("$root/$name", "left")? }
+        for name in kept { put_text("$root/$name", "left")? }
+        for name in ["$earlier", "$earlier.71.4.partial"] { put_text("$root/$name", "left")? }
         let claims = FoldClaims.new(root, .Some("run-1"))
         assert claims.claim("default", OutputCounts.none())?
         kept.push(own)
@@ -441,7 +895,7 @@ test "a write is counted by what it did, in a file that is never made" {
         let counts = OutputCounts.at("$root/counts")
         counts.count(.Written, 1)
         assert FileId.at("$root/counts")?.is_none()
-        std.sys.write_text("$root/counts", "")?
+        put_text("$root/counts", "")?
         std.sys.Fs.make_dir_all("$root/tables")?
         for _ in 0u64..3 {
             let route = route_of("$root/tables", "default")?
@@ -454,5 +908,8 @@ test "a write is counted by what it did, in a file that is never made" {
         assert whole_text("$root/counts").ends_with("\nchanged\t$size\nkept\t$size\n")
         std.sys.Fs.symlink("/dev/null", "$root/link")?
         assert compared("$root/link", "text") == .Written && compared("$root/counts", "text") == .Changed
+        // The link gives way to a file of the text.
+        place_text(stage_text("$root/link", "text")?, "$root/link", "text", OutputCounts.none())?
+        assert std.sys.Fs.lstat("$root/link")?.kind == .File && compared("$root/link", "text") == .Kept && whole_text("$root/link") == "text"
     }
 }

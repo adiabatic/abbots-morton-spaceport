@@ -56,6 +56,7 @@ test "a declaration that does not read is refused by its place" {
         ("stances: {full: {outgoing: {replacements: {a: 1} } } }", "stances.full.outgoing.replacements.a is of the type int, not a string"),
         ("stances: {full: {outgoing: {replacements: {1: a} } } }", "stances.full.outgoing.replacements has the key 1, not a string"),
         ("stances: {full: {outgoing: {exception: ' '} } }", "stances.full.outgoing.exception gives no reason, and only a reason leaves the stance unchecked"),
+        ("stances: {full: {outgoing: {exception: null} } }", "stances.full.outgoing.exception gives no reason, and only a reason leaves the stance unchecked"),
         ("stances: {full: {outgoing: {exception: 1} } }", "stances.full.outgoing.exception gives no reason, and only a reason leaves the stance unchecked"),
         ("stances: {full: {outgoing: {exception: redrawn, stance: mono} } }", "stances.full.outgoing declares stance beside an exception, which stands alone"),
         ("stances: {full: {outgoing: {replacement: {} } } }", "stances.full.outgoing.replacement is no field of an outgoing declaration"),
@@ -96,7 +97,7 @@ test "an answer that is not of what was sent is no pass" {
     assert answered("{\"mappings\":2,\"windows\":4}\n") == "2 4"
     for line in [
         "", "\n", "{\"mappings\":2,\"windows\":4}", "{\"mappings\":2,\"windows\":4}\n{}\n", "{\"mappings\":2,\"windows\":4,\"windows\":4}\n", "{\"mappings\":2,\"windows\":4,\"more\":0}\n", "{\"mappings\":2}\n", "{\"mappings\":2,\"windows\":-4}\n",
-        "{\"mappings\":2,\"windows\":4.0}\n", "{\"mappings\":1,\"windows\":4}\n", "{\"mappings\":3,\"windows\":6}\n", "{\"mappings\":2,\"windows\":3}\n", "{\"mappings\":2,\"windows\":5}\n",
+        "{\"mappings\":2,\"windows\":4.0}\n", "{\"mappings\":1,\"windows\":4}\n", "{\"mappings\":3,\"windows\":6}\n", "{\"mappings\":2,\"windows\":3}\n", "{\"mappings\":2,\"windows\":5}\n", "{\"mappings\":2,\"windows\":18446744073709551615}\n",
     ] { assert answered(line).starts_with("refused: ") }
     for (from, to) in [
         ("\"qsDay_qsEat\"", "\"qsDay\""), ("\"full\"", "\"sole\""), ("\"sole\"", "\"other\""), ("\"ss03\"", "\"ss04\""), ("\"zwnj\"", "null"), ("\"qsAh\",", ""), ("\"qsAh\"", "1"), ("\"x-height\"", "\"baseline\""), ("\"x-height\"", "1"), ("\"zwnj\"", "\"zwnj\",\"more\":1"),
@@ -109,6 +110,12 @@ test "an answer that is not of what was sent is no pass" {
         if read is .Err(error) { told = error.message.clone() }
         assert told.contains("past every count")
     }
+    // A check with no mapping has no window.
+    let nothing: Vec<StanceMapping> = []
+    let none = try outgoing_answer("{\"mappings\":0,\"windows\":0}\n", nothing, ["default"], 4)
+    assert none is .Ok(OutgoingOutcome.Clean { mappings: 0, windows: 0 })
+    let some = try outgoing_answer("{\"mappings\":0,\"windows\":1}\n", nothing, ["default"], 4)
+    assert some.is_err()
 }
 
 test "the arguments are one request, and the canned answers once" {
@@ -117,11 +124,181 @@ test "the arguments are one request, and the canned answers once" {
         let read = try outgoing_asked(words)
         assert read.is_err()
     }
+    assert outgoing_asked(["r"])? == OutgoingAsked { request: "r", answers: .None, timings: false }
     let twice = try outgoing_asked(["r", "--settle-answers=a", "--settle-answers=b"])
-    assert twice.is_err()
+    assert twice is .Err(BadUsage { line: .Some(_) })
+    assert (try outgoing_asked([])) is .Err(BadUsage { line: .None }) && (try outgoing_asked(["r", "s"])) is .Err(BadUsage { line: .None }) && (try outgoing_asked(["r", "--plan"])) is .Err(BadUsage { line: .Some(_) })
 }
 
 test "the line ends with the counts and the peak" {
     assert outgoing_tokens(13, 1_206_816, .Some(130_000_000)) == "mappings=13 windows=1206816 rss_gb=0.13"
     assert outgoing_tokens(1, 2, .None) == "mappings=1 windows=2"
+}
+
+test "the mappings of two ligatures come in the spec's order, and an error names its file" {
+    provide { std.sys.Host } {
+        let spec = ams_kernel.parse_spec(whole_text("fixtures/mini-spec.json"))?
+        let day_utter = "stances: {half: {outgoing: {stance: null} }, full: {outgoing: {stance: mono} } }"
+        let mapped = outgoing_mappings(spec, { rune => "$rune.yaml" }, { rune => .Ok(if rune == "qsTea_qsOy" { "stances: {sole: {} }" } else { day_utter.clone() }) })?
+        let told = ""
+        for mapping in mapped { told.push("${mapping.ligature}.${mapping.stance} ${mapping.source ?? "-"};") }
+        assert told == "qsTea_qsOy.sole -;qsDay_qsUtter.full mono;qsDay_qsUtter.half -;"
+        let refused = try outgoing_mappings(spec, { rune => "$rune.yaml" }, { rune => .Ok(if rune == "qsTea_qsOy" { "stances: {sole: {} }" } else { "[]" }) })
+        assert refused is .Err(error) && error.message == "qsDay_qsUtter.yaml: the document is of the type list, not a mapping"
+    }
+}
+
+/// The configurations the check is asked for, `ACCEPTANCE_CONFIGS` of `engine/pipeline/conform.py`.
+priv const CASE_CONFIGS: [str; 9] = ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07", "ss10", "ss06", "ss06+ss07"]
+
+/// What the check comes to over a recorded case at this many workers: its counts, its configurations and the ones it leaves out, or the class, the bucket and the message of its refusal.
+priv fn case_outcome(doc: ams_kernel.Json, case: u32, workers: u64) -> str needs { std.tasks.Tasks } fails { BuildError, ams_kernel.IngestError, ams_kernel.OutgoingError } {
+    let spec = ams_kernel.parse_spec(doc.text(ams_sweep.field_of(doc, case, "spec")).to_owned())?
+    let runes = ams_sweep.field_of(doc, case, "runes")
+    let mapped = outgoing_mappings(spec, { rune => rune.clone() }, { rune => .Ok(doc.text(ams_sweep.field_of(doc, runes, rune)).to_owned()) })?
+    let (configs, overlays) = checked_configurations(spec, CASE_CONFIGS)
+    let index = ams_kernel.Index.new(move spec)
+    let requests: Vec<ams_kernel.ConfigRequest> = []
+    for config in configs { requests.push(ams_kernel.ConfigRequest { token: config.clone(), features: if config == "default" { [] } else { config.split("+") } }) }
+    let check = ams_kernel.OutgoingCheck.new(index, ams_kernel.parse_outgoing_request(kernel_outgoing_request(mapped, configs))?, move requests)?
+    let answers = ams_sweep.field_of(doc, case, "answers")
+    let canned: Option<ams_kernel.CannedAnswers> = .None
+    if doc.kind(answers) == .String { canned = .Some(ams_kernel.parse_outgoing_answers(doc.text(answers).to_owned())?) }
+    let verdict = check.run(index, canned, ams_kernel.PLAIN_MODES, workers)?
+    let each = ams_kernel.right_windows(index)?.len() * OUTGOING_LEFTS
+    match outgoing_answer("${check.answer_line(index, verdict)}\n", mapped, configs, each)? {
+        .Clean { mappings, windows } => "$mappings $windows ${std.text.join(configs, ",")} ${std.text.join(overlays, ",")}",
+        .Refused { refusal } => "${refusal.class} ${refusal.bucket ?? "-"} ${refusal.message}",
+    }
+}
+
+/// The texts of a list, each after this mark but the first.
+priv fn listed_texts(doc: ams_kernel.Json, list: u32, mark: str) -> str {
+    let out: Vec<str> = []
+    for at in 0..doc.len(list) {
+        let item = doc.item(list, at)
+        out.push(if doc.kind(item) == .Null { "-" } else if doc.kind(item) == .String { doc.text(item).to_owned() } else { "${ams_sweep.as_count(doc, item) ?? 0}" })
+    }
+    std.text.join(out, mark)
+}
+
+test "each recorded check comes out as it was recorded at one worker, at a few and at more than it has units" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let doc = ams_kernel.parse_json(whole_text("fixtures/outgoing/cases.json"))?
+        let cases = ams_sweep.field_of(doc, doc.root, "cases")
+        assert doc.len(cases) > 0
+        for at in 0..doc.len(cases) {
+            let case = doc.item(cases, at)
+            let refused = ams_sweep.field_of(doc, case, "refused")
+            let told = if doc.kind(refused) == .Array { listed_texts(doc, refused, " ") } else {
+                "${listed_texts(doc, ams_sweep.field_of(doc, case, "counts"), " ")} ${listed_texts(doc, ams_sweep.field_of(doc, case, "configurations"), ",")} ${listed_texts(doc, ams_sweep.field_of(doc, case, "overlays"), ",")}"
+            }
+            for workers in [1u64, 4, 16] { assert case_outcome(doc, case, workers)? == told }
+        }
+    }
+}
+
+priv const OUTGOING_ASK: str = "{\"format\":\"ams-ligature-outgoing-request/1\",\"kernel\":\"/k\",\"relink_lock\":\"/l\",\"spec\":\"/s\",\"runes\":\"/r\",\"configs\":[\"default\"],\"threads\":2,\"modes\":[],\"seconds\":{\"kernel\":9,\"relink\":9,\"grace\":9}}"
+
+test "a request of another form is refused" {
+    let read = parse_outgoing(std.bytes.of_str(OUTGOING_ASK))?
+    assert read.kernel == "/k" && read.relink_lock == "/l" && read.spec == "/s" && read.runes == "/r" && read.configs == ["default"] && read.threads == 2 && read.modes.is_empty() && read.limits.kernel == 9_000_000_000
+    for (from, to) in [
+        ("request/1", "request/0"), ("\"/k\"", "\"\""), ("\"/k\"", "\"ams-kernel\""), ("[\"default\"]", "[]"), ("[\"default\"]", "[\"default\",\"default\"]"), ("\"threads\":2", "\"threads\":0"), ("\"threads\":2", "\"threads\":1.0"),
+        ("\"modes\":[]", "\"modes\":[\"--timings\"]"), ("\"modes\":[]", "\"modes\":[\"--candidacy-prospect\",\"--candidacy-prospect\"]"), ("{\"kernel\":9", "{\"kernel\":-1"), (",\"grace\":9", ""), ("\"threads\":2", "\"threads\":2,\"more\":1"), ("\"threads\":2", "\"threads\":2,\"threads\":2"),
+        ("\"format\":\"ams-ligature-outgoing-request/1\",", ""), ("\"kernel\":\"/k\",", ""), ("\"relink_lock\":\"/l\",", ""), ("\"spec\":\"/s\",", ""), ("\"runes\":\"/r\",", ""), ("\"configs\":[\"default\"],", ""), ("\"threads\":2,", ""), ("\"modes\":[],", ""), (",\"seconds\":{\"kernel\":9,\"relink\":9,\"grace\":9}", ""),
+    ] {
+        let tried = try parse_outgoing(std.bytes.of_str(edited_once(OUTGOING_ASK, from, to)))
+        assert tried.is_err()
+    }
+}
+
+/// A bench whose outgoing check is asked for four configurations, one that is isolated and one that no spec registers among them.
+priv fn outgoing_bench(root: str) -> WholeBench needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError } {
+    let bench = WholeBench.new(root)?
+    let section = run_section_text(bench.request, "outgoing", "tables").replace("[\"default\",\"ss10\",\"ss03\"]", "[\"default\",\"ss03\",\"ss10\",\"ss99\"]").replace("\"threads\":2,\"modes\":[]", "\"threads\":3,\"modes\":[\"--follower-prefer-slots-off\"]")
+    WholeBench { root: bench.root.clone(), tables: bench.tables.clone(), request: section }
+}
+
+/// Runs the outgoing check of `request` with its lines.
+pub fn WholeBench.outgoing(bench: WholeBench, request: str) -> WholeEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+    bench.write("outgoing.json", request)?
+    bench.command(["ligature-outgoing", "--timings", "${bench.root}/outgoing.json"])?
+}
+
+test "the outgoing check asks the kernel for every mapping under the configurations it visits, and answers its counts or its refusal" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-outgoing-asks")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = outgoing_bench(dir.path())?
+        let end = bench.outgoing(bench.request)?
+        assert end.status == 0 && end.answer.starts_with("{\"format\":\"ams-ligature-outgoing/1\",\"refused\":null,\"mappings\":2,\"windows\":$WHOLE_OUTGOING,\"configurations\":[\"default\",\"ss03\"],\"overlay_configurations\":[\"ss10\"],\"lines\":[\"[t] ligature_outgoing ")
+        let lines = end.errors.trim().split("\n")
+        assert lines.len() == 2 && lines[0] == "[phase] ligature_outgoing" && masked_line(lines[1]) == "[t] ligature_outgoing mappings=2 windows=$WHOLE_OUTGOING" && end.member("lines") == "[\"${lines[1]}\"]"
+        assert bench.read("seen.ligature-outgoing.stdin") == "{\"format\":\"ams-outgoing-request/1\",\"configs\":[\"default\",\"ss03\"],\"mappings\":[{\"ligature\":\"qsTea_qsOy\",\"stance\":\"sole\",\"source\":\"sole\",\"exceptions\":[],\"replacements\":{}},{\"ligature\":\"qsDay_qsUtter\",\"stance\":\"full\",\"source\":null,\"exceptions\":[],\"replacements\":{}}]}\n"
+        assert bench.read("seen.ligature-outgoing.spec") == bench.read("spec.json")
+        assert bench.read("arguments.ligature-outgoing").trim().split("\n")[2..].to_vec() == ["-", "--threads=3", "--follower-prefer-slots-off"]
+        // Canned answers go to the kernel as they are, and without `--timings` no line is written.
+        bench.write("canned.json", "canned\n")?
+        let canned = bench.command(["ligature-outgoing", "${bench.root}/outgoing.json", "--settle-answers=${bench.root}/canned.json"])?
+        assert canned.status == 0 && canned.errors == "" && bench.read("seen.ligature-outgoing.answers") == "canned\n"
+        bench.write("answer.ligature-outgoing", "{\"mismatch\":{\"ligature\":\"qsTea_qsOy\",\"stance\":\"sole\",\"source\":\"qsOy\",\"source_stance\":\"sole\",\"config\":\"ss03\",\"left\":\"edge\",\"right\":[\"qsPea\",\"qsPea\",\"edge\",\"edge\"],\"expected\":\"x-height\",\"actual\":null} }\n")?
+        let refused = bench.outgoing(bench.request)?
+        assert refused.status == 0 && refused.errors == "[phase] ligature_outgoing\n" && refused.member("lines") == "[]" && refused.member("mappings") == "null" && refused.member("windows") == "null"
+        assert refused.member("refused").contains("\"class\":\"LigatureOutgoingError\",\"bucket\":null,\"message\":\"qsTea_qsOy.stances.sole.outgoing: lost x-height junction from qsOy.sole under ss03; left=edge, right=[qsPea qsPea edge edge]\"")
+    }
+}
+
+test "an outgoing check that is not asked or answered whole answers nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-outgoing-fails")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = outgoing_bench(dir.path())?
+        let asked = "[\"default\",\"ss03\",\"ss10\",\"ss99\"]"
+        assert bench.outgoing(bench.but(asked, "[\"ss10\",\"ss99\"]"))?.failure().contains("no configuration of ss10, ss99")
+        assert bench.outgoing(bench.but("${bench.root}/runes", "${bench.root}/site"))?.failure().contains("qsTea_qsOy.yaml: ")
+        // A rune file that is a pipe with a writer that writes nothing.
+        let rune = "${bench.root}/runes/qsTea_qsOy.yaml"
+        let text = std.sys.Fs.read_text(rune)?
+        assert shell_says("rm '$rune' && mkfifo '$rune'", -1, [], false)?.2 == 0
+        let writer = start_kernel("/bin/sh", ["-c", "exec 3<>'$rune'; echo; exec sleep 60"], -1, [], false, -1)?
+        assert wait_ready(writer.stdout, false, -1, .None)? == .Now
+        assert bench.outgoing(bench.but("\"grace\":20", "\"grace\":0.5"))?.failure().contains("did not end within 0.5 seconds")
+        let _ = ams_sweep.Posix.kill(writer.pid, std.sys.SIGKILL)
+        ams_sweep.wait_exit(writer.pid)?
+        let _ = ams_sweep.reap(writer.pid)?
+        close_file(writer.stdout)
+        close_file(writer.stderr)
+        std.sys.Fs.remove(rune)?
+        put_text(rune, text)?
+        assert bench.begun_kernels() == ""
+        let whole = bench.read("answer.ligature-outgoing")
+        for (answer, said) in [("{\"mappings\":1,\"windows\":8}\n", "counted 1 mappings where 2 were sent"), ("", "other than one line")] {
+            bench.write("answer.ligature-outgoing", answer)?
+            assert bench.outgoing(bench.request)?.failure().contains(said)
+        }
+        for windows in ["4", "3599", "3601", "9223372036854775808"] {
+            bench.write("answer.ligature-outgoing", "{\"mappings\":2,\"windows\":$windows}\n")?
+            assert bench.outgoing(bench.request)?.failure().contains("counted $windows windows over 2 mappings under 2 configurations, which have $WHOLE_OUTGOING")
+        }
+        bench.write("answer.ligature-outgoing", whole)?
+        for (script, said) in [("echo stray >&2\n", "stderr on a clean ligature-outgoing exit: stray"), ("echo broken >&2\nexit 1\n", "ams-build: the kernel exited 1 on ligature-outgoing: broken"), ("kill -KILL $$$$\n", "exited -9 on ligature-outgoing")] {
+            bench.hook("ligature-outgoing", script)?
+            let told = bench.outgoing(bench.request)?.failure()
+            assert if said.starts_with("ams-build") { told == said } else { told.contains(said) }
+        }
+        bench.hook("ligature-outgoing", "cat \"$$here/answer.$$name\"\nexec >&- 2>&-\nexec sleep 60\n")?
+        assert bench.outgoing(bench.but("\"kernel\":60", "\"kernel\":0.3"))?.failure().contains("within 0.3")
+        assert bench.command(["ligature-outgoing"])?.status == 2
+        // A stop ends the kernel.
+        bench.hook("ligature-outgoing", WHOLE_HANGS)?
+        bench.write("outgoing.json", bench.request)?
+        let pid = bench.start_command(["ligature-outgoing", "${bench.root}/outgoing.json"], "", [])?
+        whole_until { => bench.there("ready.ligature-outgoing") }
+        let _ = ams_sweep.Posix.kill(pid, std.os.SIGTERM)
+        let end = bench.ended(pid)
+        assert end.status == 143 && end.answer == "" && bench.kernels().len() == 1 && !process_there(bench.kernels()[0])
+    }
 }

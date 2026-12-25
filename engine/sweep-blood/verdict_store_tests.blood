@@ -42,6 +42,22 @@ test "a verdict record is well formed as the review app takes one" {
     }
 }
 
+test "each sample record is well formed or not as the review server and the review app find it" {
+    provide { std.sys.Host } {
+        let samples = parse_py(std.sys.Fs.read(sweep_package_file("../review/fixtures/verdict-record-samples.json"))?, .Refuse)?
+        let counts: [u64; 2] = [0, 0]
+        let end = samples.after(0)
+        let at = samples.first(0)
+        while at < end {
+            let wanted = samples.kind(samples.get(at, "well_formed") ?? 0) == .True
+            assert is_well_formed(samples, samples.get(at, "record") ?? 0) == wanted
+            counts[if wanted { 1 } else { 0 }] += 1
+            at = samples.after(at)
+        }
+        assert counts[0] > 5 && counts[1] > 5
+    }
+}
+
 test "the latest record stands for its unit, and the last tombstone" {
     let store = store_of(stored(r#"[
 {"unit": "u-b", "verdict": "approve", "note": "first", "at": "2"},
@@ -64,6 +80,7 @@ test "a store that no writer writes is refused, and a malformed record is named"
         (stored("{}}"), "its `verdicts` is not a list"),
         (stored(r#"[], "cleared": {}}"#), "its `cleared` is not a list"),
         (stored(r#"[], "cleared": [{"unit": "u-a"}]}"#), "its `cleared` holds an entry that is not an object of a string `unit` and a string `at`"),
+        (stored(r#"[], "cleared": [{"unit": 5, "at": "1"}]}"#), "its `cleared` holds an entry that is not an object of a string `unit` and a string `at`"),
         (r#"{"format": "ams-review-verdicts/1", "manifest_generated_at": "S", "manifest_generated_at": "T", "verdicts": []}"#, r#"a mapping holds the key "manifest_generated_at" twice at line 1 column 94"#),
     ]
     for case in cases {
@@ -171,9 +188,24 @@ test "an orphan document takes only what it lacks, and says what a unit showed" 
         let again = next.carry([], .Some("NOW"))
         let .Some(both) = held.append(next, again, "later") else { fail sweep_failure("nothing was added") }
         assert both.contains("\"note\": \"again\",\n   \"at\": \"A4\",\n   \"reason\": \"orphan\",\n   \"shown\": {\n    \"notation\": \"·It·Day\"")
-        std.sys.write_text(empty.path, text.replace("row_key", "row"))?
-        let refused = try read_orphans("$at/orphans", "2026-11-26T12:07:46Z")
-        assert refused is .Err(error) && error.message.contains("does not read as its writers write one")
+        // A record without a verdict stays as it is, and one that does not say what its unit showed gives a later record nothing to say.
+        let bare = text.replace("\"verdict\": \"approve\"", "\"verdict\": null")
+        std.sys.write_text(empty.path, bare)?
+        let older = store_of(stored(r#"[{"unit": "u-2", "verdict": "approve", "note": "é", "at": "A2"}]}"#))?
+        let .Some(beside) = read_orphans("$at/orphans", "2026-11-26T12:07:46Z")?.append(older, older.carry([], .Some("NOW")), "later") else { fail sweep_failure("nothing was added") }
+        let records = bare["{\n \"format\": \"ams-review-verdicts/1\",\n \"manifest_generated_at\": \"2026-11-26T12:07:46Z\",\n \"exported_at\": \"R\"".len()..bare.len() - "\n ]\n}\n".len()]
+        assert beside.contains(records) && beside.ends_with("\n  },\n  {\n   \"unit\": \"u-2\",\n   \"verdict\": \"approve\",\n   \"note\": \"é\",\n   \"at\": \"A2\",\n   \"reason\": \"orphan\",\n   \"recorded_at\": \"later\"\n  }\n ]\n}\n")
+        for (key, other) in [("\"row_key\"", "\"row\""), ("\"unit\"", "\"Unit\""), ("\"recorded_at\"", "\"recorded\""), ("\"note\": \"\"", "\"note\": 5")] {
+            std.sys.Fs.write_atomic(empty.path, std.bytes.of_str(text.replace(key, other)))?
+            let refused = try read_orphans("$at/orphans", "2026-11-26T12:07:46Z")
+            assert refused is .Err(error) && error.message.contains("does not read as its writers write one")
+        }
+        // A document that is there and cannot be read is none that is missing.
+        std.sys.Fs.remove(empty.path)?
+        assert read_orphans("$at/orphans", "2026-11-26T12:07:46Z")?.records.is_empty()
+        make_directories(empty.path)?
+        let unread = try read_orphans("$at/orphans", "2026-11-26T12:07:46Z")
+        assert unread is .Err(error) && error.message.starts_with("${empty.path}: ")
         assert (try orphan_path("$at/orphans", "2026-11-26T12:07:46Zé")).is_err()
         assert orphan_path("$at/orphans", "2026-11-26T12:07:46Z")? == "$at/orphans/2026-11-26T12.07.46Z.json" && orphan_path("o", "azAZ09.-_ /")? == "o/azAZ09.-....json"
     }
@@ -184,13 +216,14 @@ test "the orphan documents are counted by reason, newest first" {
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-orphans")?
         defer scratch.close()?
         let at = scratch.path().clone()
-        std.sys.write_text("$at/a.json", stored(r#"[{"unit": "u", "reason": "orphan", "recorded_at": "2"}, {"reason": "conflict", "recorded_at": "1"}, {"reason": "orphan"}, 5]}"#))?
-        std.sys.write_text("$at/b.json", stored(r#"[{"reason": "orphan", "recorded_at": "2"}, {"reason": "orphan", "recorded_at": "1"}]}"#))?
+        std.sys.write_text("$at/a.json", stored(r#"[{"unit": "u", "reason": "orphan", "recorded_at": "1"}, {"reason": "conflict", "recorded_at": "1"}, {"reason": "orphan"}, 5]}"#))?
+        std.sys.write_text("$at/b.json", stored(r#"[{"reason": "orphan", "recorded_at": "1"}, {"reason": "orphan", "recorded_at": "2"}]}"#))?
+        std.sys.write_text("$at/b2.json", stored(r#"[{"reason": "orphan", "recorded_at": "2"}]}"#))?
         std.sys.write_text("$at/c.json", "not json")?
         std.sys.write_text("$at/d.txt", stored(r#"[{"reason": "orphan", "recorded_at": "9"}]}"#))?
         let kept = summarize_orphans(at)
-        assert kept[0].count == 4 && kept[0].newest_at == .Some("2") && kept[0].file == .Some("$at/a.json")
-        assert kept[0].recent == [("2", 2), ("1", 1)]
+        assert kept[0].count == 5 && kept[0].newest_at == .Some("2") && kept[0].file == .Some("$at/b.json")
+        assert kept[0].recent == [("2", 2), ("1", 2)]
         assert kept[1].count == 1 && kept[1].recent == [("1", 1)]
         assert summarize_orphans("$at/missing")[0].count == 0
     }
@@ -210,5 +243,15 @@ test "a store that cannot be replaced stays as it was" {
         assert std.sys.Fs.read_text(path)? == before
         let .Some(read) = read_store(path, "the store F")? else { fail sweep_failure("no store") }
         assert read.told() == store.told()
+        // A folder is there and cannot be read, so it is not taken for no store.
+        let unread = false
+        let _ = read_store(scratch.path(), "the store F") catch {
+            StoreRefusal { .. } => .None,
+            SweepError { message } => {
+                unread = message.starts_with("${scratch.path()}: ")
+                .None
+            },
+        }
+        assert unread
     }
 }

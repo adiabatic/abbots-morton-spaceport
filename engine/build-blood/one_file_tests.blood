@@ -6,8 +6,8 @@ test "two spellings of a path and two links to a file reach one file" {
         let dir = std.r#test.TempDir.with_prefix("ams-one-file")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let root = dir.path().clone()
-        std.sys.write_text("$root/a", "a")?
-        std.sys.write_text("$root/b", "a")?
+        put_text("$root/a", "a")?
+        put_text("$root/b", "a")?
         std.sys.Fs.create_dir("$root/in")?
         let first = file_reach("$root/a")
         let again = file_reach("$root/in/../a")
@@ -31,6 +31,13 @@ test "two spellings of a path and two links to a file reach one file" {
         assert upper.inode.is_none() && staging_reach("$root/new")?.is(upper) && file_reach("$root/in/dead") is .Dangling
         assert file_reach("$root/a/b") is .Untold { message } && message == "$root/a/b: Not a directory (os error 20)"
         assert (try staging_reach("$root/a/b")).is_err() && !staging_reach("$root/link")?.is(three)
+        // A name in another case than the file's own is the file's place even on a volume that tells the two names apart, where nothing is at the name.
+        std.sys.write_text("$root/Foo", "held")?
+        let kept = file_reach("$root/Foo")
+        let .Found { reach: named } = kept else { assert false }
+        let .Some(place) = file_place("$root/foo")? else { assert false }
+        let absent = FileReach { inode: .None, places: [place] }
+        assert named.is(absent) && absent.is(named) && !absent.is(one)
         // One file under two inodes' names: its hard link is known by the inode alone, and an open descriptor by the file it holds.
         second_name("$root/a", "$root/second")?
         let twin = file_reach("$root/second")

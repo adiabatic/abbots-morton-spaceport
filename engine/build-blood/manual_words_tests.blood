@@ -4,9 +4,13 @@ priv const MANUAL_NO: u32 = 0xE666
 priv const MANUAL_TEA: u32 = 0xE652
 priv const MANUAL_IT: u32 = 0xE670
 
-/// What a page's words read as: each word's code points in hexadecimal joined by `:`, the words joined by a space, or the refusal. In `text`, N, T and I stand for ·No, ·Tea and ·It, and Z for a ZWNJ.
+/// What a page's words read as, with N, T and I in `text` for ·No, ·Tea and ·It, and Z for a ZWNJ.
 priv fn words_of(text: str, marks: [u32]) -> str {
-    let page = text.replace("N", "\u{E666}").replace("T", "\u{E652}").replace("I", "\u{E670}").replace("Z", "\u{200C}")
+    page_words(text.replace("N", "\u{E666}").replace("T", "\u{E652}").replace("I", "\u{E670}").replace("Z", "\u{200C}"), marks)
+}
+
+/// What a page's words read as: each word's code points in hexadecimal joined by `:`, with N, T and I for ·No, ·Tea and ·It, the words joined by a space, or the refusal.
+priv fn page_words(page: str, marks: [u32]) -> str {
     let letters: Set<u32> = Set.new()
     for letter in [MANUAL_NO, MANUAL_TEA, MANUAL_IT] { let _ = letters.insert(letter) }
     let read = try manual_words([ManualPage { name: "p", bytes: .Some(std.bytes.of_str(page)) }], move letters, marks)
@@ -39,9 +43,12 @@ test "a word with a letter the alphabet lacks is left out whole" {
 priv const TYPED_MARKS: [u32; 10] = [0x22, 0x2E, 0x3B, 0xAB, 0xB7, 0xBB, 0x2018, 0x2019, 0x201C, 0x201D]
 
 /// Checks a page on the reading with marks and on the one without. An expectation that starts with `p:` is how the refusal starts.
-priv fn check_readings(text: str, marked: str, plain: str) {
-    let with_marks = words_of(text, TYPED_MARKS)
-    let without = words_of(text, [])
+priv fn check_readings(text: str, marked: str, plain: str) { check_told(words_of(text, TYPED_MARKS), words_of(text, []), marked, plain) }
+
+/// Checks as [`check_readings`] does a page whose capitals stand for themselves.
+priv fn check_page(page: str, marked: str, plain: str) { check_told(page_words(page, TYPED_MARKS), page_words(page, []), marked, plain) }
+
+priv fn check_told(with_marks: str, without: str, marked: str, plain: str) {
     assert if marked.starts_with("p:") { with_marks.starts_with(marked) } else { with_marks == marked }
     assert if plain.starts_with("p:") { without.starts_with(plain) } else { without == plain }
 }
@@ -107,4 +114,48 @@ test "a missing page has no words, and one that is not UTF-8 is refused" {
     let read = try manual_words([ManualPage { name: "p", bytes: .Some([0xFF]) }], Set.new(), [])
     let .Err(error) = read else { assert false }
     assert error.message == "p: not UTF-8 text: invalid utf-8 sequence of 1 bytes from index 0"
+}
+
+test "each other construct of a page is read as HTML reads it, or refused" {
+    check_page("<p>\u{E666}\u{E652} \u{E670}</p>", "N:T I", "N:T I")
+    check_page("<p>\u{E666}&quot\u{E652}</p>", "p:1: &", "T N")
+    check_page("<p>\u{E666}&middot\u{E652}</p>", "p:1: &", "T N")
+    check_page("<p>&laquo\u{E666}\u{E652}</p>", "p:1: &laquo is no whole", "N:T")
+    check_page("<p>\u{E666}&middot;\u{E652}</p>", "N:B7:T", "T N")
+    check_page("<!-- old &mdash; &bogus; &#xFFFF; text -->\n<p>\u{E666}\u{E652}</p>", "N:T", "p:1: the numeric character reference &#xFFFF; names no character")
+    check_page("<p title=\"a &mdash; b &#10;\">\u{E666}\u{E652}</p>", "N:T", "p:1: the numeric character reference &#10; names no character")
+    check_page("<p>\u{E666}&AMP;\u{E652}</p>", "p:1: &AMP; names no character of HTML 4.01's", "T N")
+    check_page("<p>\u{E666}&ampx;\u{E652}</p>", "p:1: &ampx; names no character", "T N")
+    check_page("<p>\u{E666}&#58962\u{E652}</p>", "p:1: &#58962 is not a whole numeric character reference", "T N")
+    check_page("<p>\u{E666}&#;\u{E652}</p>", "p:1: &# is not a whole numeric character reference (&# and decimal digits, or &#x and hexadecimal digits, then ;): finish it, or write &amp; for a literal ampersand", "T N")
+    check_page("<p>\u{E666}\u{E652}</p>&", "N:T", "N:T")
+    check_page("<p>\u{E666} & \u{E652} &&</p>", "T N", "T N")
+    check_page("<p>\u{E666}&1;\u{E652}</p>", "3B:T N", "T N")
+    check_page("<script>var s = '\u{E666}\u{E652}';</script>", "N:T", "N:T")
+    check_page("<p>\u{E666}&ZWNJ;\u{E652}</p>", "p:1: &ZWNJ; names no character", "T N")
+    check_page("<p>\u{E666}&amp;#x2E;\u{E652}</p>", "3B:T N", "T N")
+    check_page("<p>\u{E666}&am<b>p;\u{E652}</p>", "p:1: &am is no whole character reference", "T N")
+    check_page("<p>\n\u{E666}&x;\u{E652}</p>", "p:2: &x; names no character", "T N")
+    check_page("<p>AT&T \u{E666}\u{E652}</p>", "p:1: &T is no whole character reference", "N:T")
+    check_page("<p>\nif (ready&&done) \u{E666}\u{E652}</p>", "p:2: &done is no whole character reference", "N:T")
+    check_page("<STYLE>a::after{content:\"&x\"}</STYLE><p>\u{E666}\u{E652}</p>", "N:T", "N:T")
+    check_page("<p>content:\"&x\" \u{E666}\u{E652}</p>", "p:1: &x is no whole character reference", "N:T")
+    check_page("<script>var s = '\u{E666}&amp;\u{E652}';</script>", "3B:T N", "T N")
+    check_page("<p>\u{E666}&amp;\u{E652}</p>", "T N", "T N")
+    check_page("<script>x = \"&#xFFFF;&#xE666;\";</script><p>\u{E666}\u{E652}</p>", "N:T", "N:T")
+    check_page("<!-- <script> --><p>\u{E666}&quot\u{E652}</p>", "p:1: &quot is no whole character reference", "T N")
+    check_page("<script>a&&b</script>\n<p>\u{E666}&quot\u{E652}</p>", "p:2: &quot is no whole character reference", "T N")
+    check_page("<p title=\"<script>\">x</p><p>\u{E666}\u{E652}</p>", "N:T", "N:T")
+    check_page("<p title=\"<script>\">x</p>\n<p>&#xFFFF;</p>", "p:2: the numeric character reference &#xFFFF;", "p:2: the numeric character reference &#xFFFF;")
+    check_page("<p title='the <style> element'>x</p><p>\u{E666}\u{E652}</p>", "N:T", "N:T")
+    check_page("<p title='the <style> element'>x</p>\n<p>\u{E666}&quot\u{E652}</p>", "p:2: &quot is no whole character reference", "T N")
+    check_page("<p title=\"a > <script>\">x</p>\n<p>\u{E666}&quot\u{E652}</p>", "p:2: &quot is no whole character reference", "T N")
+    check_page("<p title='1 > 0 <style>'>x</p><p>\u{E666}\u{E652}</p>\n&#xFFFF;", "p:2: the numeric character reference &#xFFFF;", "p:2: the numeric character reference &#xFFFF;")
+    check_page("<style>a::after{content:\"</styles>&x\"}</style><p>\u{E666}\u{E652}</p>", "N:T", "N:T")
+    check_page("<script>a&&b</SCRIPT ><p>\u{E666}&quot\u{E652}</p>", "p:1: &quot is no whole character reference", "T N")
+}
+
+test "the named references are as many as HTML 4.01's, and no page gives no words" {
+    assert HTML4_REFERENCES.len() == 252
+    assert words_of("<p>I.\u{201C}T ..\u{201C}</p>", [0x2E, 0x201C]) == "I:2E:201C:T"
 }

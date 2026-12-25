@@ -136,3 +136,41 @@ test "the glyph-name reader refuses a line that YAML reads otherwise, by its num
 test "the held glyph name map is the repository's" {
     provide { std.sys.Host } { assert std.sys.Fs.read_text("../../postscript_glyph_names.yaml")? == GLYPH_NAMES_YAML }
 }
+
+/// How a parse is written in `fixtures/expect-strings.txt`: its refusal, or its tokens and its connections.
+priv fn recorded_parse(parsed: Result<ExpectParse, SweepError>) -> str {
+    match parsed {
+        .Err(error) => "error ${error.message}",
+        .Ok(parse) => {
+            let tokens: Vec<str> = []
+            for token in parse.tokens { tokens.push(token.quoted()) }
+            let connections: Vec<str> = []
+            for connection in parse.connections {
+                connections.push(match connection {
+                    .Join => "join",
+                    .Break => "break",
+                    .BreakNoIsolation => "break_no_isolation",
+                    .Height { y } => "height $y",
+                    .Maybe => "maybe",
+                })
+            }
+            "tokens [${std.text.join(tokens, ", ")}] connections [${std.text.join(connections, ", ")}]"
+        },
+    }
+}
+
+test "each expect string of the fixture parses as it is recorded" {
+    provide { std.sys.Host } {
+        let grammar = Grammar.embedded()?
+        let checked: u64 = 0
+        for line in std.sys.Fs.read_text(sweep_package_file("fixtures/expect-strings.txt"))?.split("\n") {
+            if line.is_empty() { continue }
+            let tab = line.find("\t")?
+            let doc = ams_kernel.parse_json(line[0..tab])?
+            let found = recorded_parse(try grammar.parse(doc.text(doc.root)))
+            if found != line[tab + 1..line.len()] { std.test.fail_msg("$line\nparses as $found") }
+            checked += 1
+        }
+        assert checked > 30
+    }
+}

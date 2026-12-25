@@ -31,3 +31,20 @@ test "an id spells the first 64 bits in base58" {
     let short = try unit_id_for("00000000000000")
     assert (move short).err() is .Some(error) && error.message == "\"00000000000000\" is not a hexadecimal digest"
 }
+
+test "the letters are those of the glyph names document" {
+    provide { std.sys.Host } {
+        let doc = std.text.from_utf8(std.sys.Fs.read(sweep_package_file("../../doc/glyph-names.md"))?)?
+        let rows: u64 = 0
+        for line in doc.split("\n") {
+            let cells = line.split("|").map { cell => cell.trim() }
+            for at in 1..cells.len() {
+                if at + 2 >= cells.len() || !cells[at].starts_with("·") || !cells[at + 1].starts_with("U+") || !cells[at + 2].starts_with("qs") { continue }
+                let point = std.num.parse_u64_radix(cells[at + 1][2..cells[at + 1].len()], 16)?.to_u32()
+                assert family_of(point) == .Some(cells[at + 2].clone()) && notation_tokens([point]) == [cells[at].clone()]
+                rows += 1
+            }
+        }
+        assert rows == LETTERS.len()
+    }
+}

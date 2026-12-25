@@ -161,6 +161,9 @@ test "a mark-to-ligature attachment reads its marks, its bases and every anchor"
     device.push(0)
     assert otf_refusal(.Gpos, 5, device).contains("device")
     assert otf_refusal(.Gpos, 5, otf_ligature_marks(1, 1)).contains("past its attachment's 1 classes")
+    let bare = otf_ligature_marks(0, 1)
+    bare[14] = 0
+    assert otf_refusal(.Gpos, 5, bare) == "a mark record has a NULL anchor offset"
     assert otf_refusal(.Gpos, 5, otf_ligature_marks(0, 2)).contains("2 for its 1 covered glyphs")
 }
 
@@ -186,7 +189,9 @@ test "a language system that registers two features of one tag is refused" {
 test "a rule of no input glyph is refused" {
     // The coverage at 8, one rule set at 14 holding one rule at 4.
     assert otf_refusal(.Gsub, 6, [1, 8, 1, 14, 1, 1, 1, 1, 4, 0, 0, 0, 0]).contains("no input glyph")
-    assert otf_refusal(.Gsub, 5, [3, 0, 0]).contains("a contextual rule has no input glyph")
+    let contextual = "a contextual rule has no input glyph"
+    assert otf_refusal(.Gsub, 5, [3, 0, 0]).contains(contextual)
+    assert otf_refusal(.Gsub, 5, [1, 8, 1, 14, 1, 1, 1, 1, 4, 0, 0]).contains(contextual) && otf_refusal(.Gsub, 5, [2, 12, 18, 2, 0, 26, 1, 1, 1, 1, 2, 1, 1, 1, 4, 0, 0]).contains(contextual)
 }
 
 test "a table that runs past its data or counts wrong is refused" {
@@ -272,6 +277,8 @@ test "the ligatures of one glyph are held to one another across subtables" {
     assert across(otf_ligatures([(2, [2, 1])]), otf_ligatures([(2, [2])])) == "it reads"
     assert across(otf_ligatures([(2, [2])]), otf_ligatures([(2, [2, 1])])).contains("GSUB lookup 0: the ligatures of a, joined across its subtables in the order a shaper tries them, list a ligature after one whose components are a prefix of its own")
     assert across(otf_ligatures([(2, [2])]), otf_ligatures([(1, [2])])).contains("the ligatures of a, joined across its subtables in the order a shaper tries them, hold one component sequence twice")
+    // The first subtable's set of `a` at 18 and its set of `b` at 28, which stands between the two sets of `a`.
+    assert across([1, 10, 2, 18, 28, 1, 2, 1, 2, 1, 4, 2, 2, 2, 1, 4, 2, 2, 1], otf_ligatures([(2, [2, 1])])).contains("the ligatures of a, joined across its subtables")
 }
 
 test "a glyph that two subtables of a single substitution cover is refused" {
@@ -317,6 +324,7 @@ test "a format-4 character map reads through its deltas and its glyph index arra
     assert otf_segments([(1, 2, 4)], [2, 0]) == "1:2 "
     assert otf_segments([(2, 3, 0), (1, 1, 0)], []).contains("ascending order")
     assert otf_segments([(1, 2, 0), (2, 3, 0)], []).contains("overlap")
+    assert otf_mapped(4, [4, 26, 0, 3, 0, 0, 0, 0xFFFF, 0, 0xFFFF, 1, 0, 0], 4).contains("an odd number of bytes of segments")
     assert otf_segments([(2, 1, 0)], []).contains("backwards")
     assert otf_segments([(1, 2, 4)], [1]).contains("glyph index array")
     assert otf_segments([(5, 5, 0)], []).contains("past the glyph order")
@@ -385,4 +393,12 @@ test "a GDEF the compile does not write is refused" {
         assert otf_gdef_refusal(words).contains(phrase)
     }
     assert otf_gdef_refusal([1, 0, 0]).contains("runs past the end")
+}
+
+test "a table that names a glyph past the font's is refused" {
+    assert otf_refusal(.Gsub, 1, [2, 8, 1, 2, 1, 1, 1]) == "it reads"
+    let past = "a table names glyph 3, past the 3 glyphs of the font"
+    assert otf_refusal(.Gsub, 1, [2, 8, 1, 3, 1, 1, 1]).ends_with(past)
+    assert otf_refusal(.Gsub, 4, otf_ligatures([(3, [2])])).ends_with(past) && otf_refusal(.Gsub, 4, otf_ligatures([(2, [3])])).ends_with(past)
+    assert otf_refusal(.Gpos, 2, [1, 12, 4, 0, 1, 18, 1, 1, 1, 1, 3, 0xFFE2]).ends_with(past)
 }

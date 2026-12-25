@@ -1,0 +1,298 @@
+// Whole units of `sweep-font`, texts of three symbols and more included, over the small build of the kept case `sweep-units`: the font as built, and each of its faults, which must be found in every kind of configuration that can show it.
+namespace ams_sweep
+
+/// The flags of each configuration.
+priv const SS06: [str; 1] = ["--features=ss06"]
+priv const SS06_SS07: [str; 2] = ["--features=ss06,ss07", "--settle-features=ss07"]
+
+/// Lays the files of a kept case into a folder.
+priv fn lay_case(name: str, at: str) needs { std.sys.Host, Posix } fails { SweepError, std.sys.IoError, std.os.Errno, std.Malformed, ams_kernel.JsonError } {
+    let packed = std.sys.Fs.read(sweep_package_file("fixtures/kept/$name.json.gz"))?
+    let doc = ams_kernel.parse_json(std.text.from_utf8(gunzip(packed)?)?)?
+    lay_files(doc, field_of(doc, doc.root, "files"), at)?
+}
+
+/// A run of `sweep-font` over the facts and the font of these names: its status and its answer.
+priv fn unit_run(at: str, facts: str, font: str, flags: [str], texts: str) -> (u8, str) needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix } fails { std.Malformed } {
+    let arguments: Vec<str> = ["sweep-font", "$at/spec.json", "$at/$facts.json", "$at/$font.otf", "--config=unit"]
+    for flag in flags { arguments.push(flag.clone()) }
+    let (status, printed, _) = provide { std.sys.Stdio.Capture } { captured_run(arguments, std.bytes.of_str(texts)) }
+    (status, std.text.from_utf8(printed)?)
+}
+
+/// What a unit found: its texts and its shapings, the count of each kind, and where each is first seen.
+priv fn unit_counts(at: str, facts: str, font: str, flags: [str], texts: str) -> str needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix } fails { std.Malformed, ams_kernel.JsonError } {
+    let (status, answer) = unit_run(at, facts, font, flags, texts)?
+    if status != 0 { return "exit $status" }
+    let doc = ams_kernel.parse_json(answer)?
+    "${doc.text(field_of(doc, doc.root, "sequences"))} ${doc.text(field_of(doc, doc.root, "shaping_runs"))} ${json_line(doc, field_of(doc, doc.root, "divergences_by_kind"))} ${json_line(doc, field_of(doc, doc.root, "first_seen"))}"
+}
+
+/// The place, the words and the kind of the exemplar at an index of a unit's answer, or how many it has when it has no such one.
+priv fn unit_exemplar(answer: str, at: u64) -> str fails { ams_kernel.JsonError } {
+    let doc = ams_kernel.parse_json(answer)?
+    let kept = field_of(doc, doc.root, "exemplars")
+    if at >= doc.len(kept) { return "${doc.len(kept)} exemplars" }
+    let one = doc.item(kept, at)
+    let points: Vec<str> = []
+    for point in doc.text(field_of(doc, one, "text")).chars() { points.push(symbol_name(point)) }
+    "${std.text.join(points, " ")} ${doc.text(field_of(doc, one, "position"))} [${doc.text(field_of(doc, one, "kind"))}] ${doc.text(field_of(doc, one, "expected"))} | ${doc.text(field_of(doc, one, "got"))}"
+}
+
+/// A code point as a text list writes it.
+priv fn symbol_name(point: u32) -> str {
+    let out: str = ""
+    for shift in [12u32, 8, 4, 0] { out.push(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"][(point >> shift & 0xF).to_u64()]) }
+    out
+}
+
+test "every text of up to three symbols is clean on the font as built, whole, by its last symbol, under any window ceiling and in every kind of configuration" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-unit")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("sweep-units", at)?
+        let whole = "1884 1884 {} {}"
+        assert unit_counts(at, "built", "built", ["--max-length=3"], "")? == whole
+        let ceilings: [Vec<str>; 3] = [[], ["--memo-windows=7"], ["--memo-windows=1"]]
+        let symbols = ["U+0020", "U+00B7", "U+200C", "U+E650", "U+E652", "U+E653", "U+E65A", "U+E665", "U+E667", "U+E670", "U+E679", "U+E67A"]
+        for place in 0..symbols.len() {
+            let flags = ceilings[place % 3].clone()
+            flags.push("--max-length=3")
+            flags.push("--last=${symbols[place]}")
+            assert unit_counts(at, "built", "built", flags, "")? == "157 157 {} {}"
+        }
+        assert unit_counts(at, "built", "built", ["--features=ss03", "--settle-features=ss03", "--max-length=3", "--last=U+0020", "--triggers=U+E652"], "")? == "24 24 {} {}"
+        assert unit_counts(at, "built", "built", ["--features=ss03", "--settle-features=ss03", "--max-length=3", "--last=U+E652", "--triggers=U+E652"], "")? == "157 157 {} {}"
+        assert unit_counts(at, "built", "built", ["--max-length=4", "--last=U+E650", "--memo-windows=50"], "")? == "1885 1885 {} {}"
+        assert unit_counts(at, "built", "built", ["--features=ss10", "--max-length=2", "--last=U+E652"], "")? == "13 13 {} {}"
+        for features in [SS06.to_vec(), SS06_SS07.to_vec()] {
+            let flags = features.clone()
+            flags.push("--max-length=3")
+            assert unit_counts(at, "built", "built", flags, "")? == whole
+            flags.push("--memo-windows=7")
+            assert unit_counts(at, "built", "built", flags, "")? == whole
+        }
+    }
+}
+
+test "a unit tells how many texts it has shaped after each length" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-unit")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("sweep-units", at)?
+        let cases: [(Vec<str>, str); 3] = [(["--max-length=3", "--last=U+E653"], "1 13 157"), (["--max-length=2", "--features=ss10"], "12 156"), (["--max-length=3", "--features=ss06"], "12 156 1884")]
+        for (flags, counts) in cases {
+            let arguments: Vec<str> = ["sweep-font", "$at/spec.json", "$at/built.json", "$at/built.otf", "--config=unit", "--progress"]
+            for flag in flags { arguments.push(flag.clone()) }
+            let (status, _, told) = provide { std.sys.Stdio.Capture } { captured_run(arguments, b"") }
+            assert status == 0 && std.text.from_utf8(told)?.replace("[p] shaped ", "").trim_end().replace("\n", " ") == counts
+        }
+    }
+}
+
+test "each fault over texts of three symbols is counted, placed and first seen alike in the default and the cosmetic configurations" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-unit")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("sweep-units", at)?
+        let pea_space = ["E650 0020 -1 [split-length] 1 glyphs (split) | 2 glyphs (full)", "E650 0020 -1 [length] 2 glyphs | 3 glyphs"]
+        let faults: [(str, str, str, [str; 2]); 5] = [
+            ("zeroed", "built", "{\"kern\":29,\"split\":4} {\"kern\":[2,111,0],\"split\":[3,461,0]}", ["E670 E650 0 [kern] advance 100 (qsIt.sole: hmtx plus kern 0) | advance 50", "0020 E670 E650 1 [kern] advance 100 (qsIt.sole: hmtx plus kern 0) | advance 50"]),
+            ("unled", "built", "{\"kern-side\":788,\"split\":4} {\"kern-side\":[2,40,0],\"split\":[3,461,0]}", ["E650 E652 0 [kern-side] a facing pair in kern-classes.json for qsPea.full | qsTea.full | no facing pair of their sides", ""]),
+            ("doubled", "doubled", "{\"split-length\":234,\"length\":234,\"kern-side\":50} {\"split-length\":[2,36,0],\"length\":[2,36,1],\"kern-side\":[3,468,2]}", pea_space),
+            ("misnamed", "built", "{\"name\":182} {\"name\":[1,4,0]}", ["E652 0 [name] qsTea.misnamed | qsTea.full", "0020 E652 1 [name] qsTea.misnamed | qsTea.full"]),
+            ("shifted", "built", "{\"gap\":990} {\"gap\":[2,39,0]}", ["E650 E650 0 [gap] gap 0 at junction (exit (300, 300)) | entry (250, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)", "E650 E653 0 [gap] gap 0 at junction (exit (300, 0)) | entry (250, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)"]),
+        ]
+        for (facts, font, counts, exemplars) in faults {
+            let none: Vec<str> = []
+            for features in [none, SS06.to_vec(), SS06_SS07.to_vec()] {
+                let flags = features.clone()
+                flags.push("--max-length=3")
+                assert unit_counts(at, facts, font, flags, "")? == "1884 1884 $counts"
+                let (_, answer) = unit_run(at, facts, font, flags, "")?
+                assert unit_exemplar(answer, 20)? == "20 exemplars" && unit_exemplar(answer, 0)? == exemplars[0]
+                if features.is_empty() && exemplars[1] != "" { assert unit_exemplar(answer, 1)? == exemplars[1] }
+            }
+        }
+        for features in [SS06.to_vec(), SS06_SS07.to_vec()] {
+            let flags = features.clone()
+            flags.push("--max-length=3")
+            assert unit_counts(at, "swapped", "swapped", flags, "")? == "1884 1884 {} {}"
+            let (_, answer) = unit_run(at, "renamed", "built", flags, "")?
+            let doc = ams_kernel.parse_json(answer)?
+            let kinds = field_of(doc, doc.root, "divergences_by_kind")
+            assert doc.len(kinds) == 1 && doc.key(kinds, 0) == "name"
+            let kept = field_of(doc, doc.root, "exemplars")
+            for place in 0..doc.len(kept) { assert doc.text(field_of(doc, doc.item(kept, place), "expected")).ends_with(".wrong") }
+        }
+    }
+}
+
+test "a fault is found by the unit of one last symbol, and a split across a ZWNJ without a kern assignment" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-unit")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("sweep-units", at)?
+        let to_pea = ["--max-length=3", "--last=U+E650"]
+        assert unit_counts(at, "zeroed", "built", to_pea, "")? == "157 157 {\"kern\":15,\"split\":1} {\"kern\":[2,111,0],\"split\":[3,1323,0]}"
+        assert unit_exemplar(unit_run(at, "zeroed", "built", to_pea, "")?.1, 16)? == "16 exemplars"
+        assert unit_counts(at, "doubled", "doubled", ["--max-length=3", "--last=U+0020", "--memo-windows=3"], "")? == "157 157 {\"split-length\":135,\"length\":135,\"kern-side\":50} {\"split-length\":[2,36,0],\"length\":[2,36,1],\"kern-side\":[3,468,2]}"
+        assert unit_counts(at, "unkerned", "built", to_pea, "")? == "157 157 {\"split\":1} {\"split\":[3,1323,0]}"
+        assert unit_exemplar(unit_run(at, "unkerned", "built", to_pea, "")?.1, 0)? == "E670 200C E650 0 [split] qsIt.sole (split halves) | qsIt.sole (full)"
+    }
+}
+
+test "the overlay's faults are told with what each copy should have been" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-unit")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("sweep-units", at)?
+        let faults: [(str, str, u64, str); 5] = [
+            ("zeroed", "built", 0, "E650 E653 0 [overlay-position] offset (0, 0) advance 250 (qsPea.ss10) | offset (0, 0) advance 200"),
+            ("unled", "built", 0, "E650 E650 0 [kern-side] a facing pair in kern-classes.json for qsPea.ss10 | qsPea.ss10 | no facing pair of their sides"),
+            ("doubled", "doubled", 1, "E650 0020 -1 [length] 2 glyphs | 3 glyphs"),
+            ("swapped", "swapped", 0, "E650 0020 0 [split] qsPea.ss10 (split halves) | qsTea.ss10 (full)"),
+            ("swapped", "swapped", 1, "E650 0020 0 [name] qsPea.ss10 | qsTea.ss10"),
+        ]
+        for (facts, font, place, words) in faults { assert unit_exemplar(unit_run(at, facts, font, ["--features=ss10", "--max-length=2"], "")?.1, place)? == words }
+    }
+}
+
+test "a list's first divergences are placed by their texts' symbols, whatever the order of the list" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-unit")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("sweep-units", at)?
+        // The texts that first show each fault, longer ones before shorter ones, and one of them again.
+        let texts = "E670 E652 E679\nE653 E67A E667\nE652 E667 E650 200C E670 200C\nE653 E665 0020 0020 E679\nE670 E652\nE653 E67A E667\n"
+        for ceiling in ["--memo-windows=1", "--memo-windows=11"] {
+            let flags = ["--texts=-", ceiling.clone()]
+            assert unit_counts(at, "built", "built", flags, texts)? == "6 6 {} {}"
+            for (facts, font, seen) in [
+                ("misnamed", "built", "\"name\":[2,112,0]"),
+                ("shifted", "built", "\"gap\":[3,860,0]"),
+                ("zeroed", "built", "\"split\":[6,1166798,0],\"kern\":[6,1166798,1]"),
+                ("unled", "built", "\"kern-side\":[3,1354,0],\"split\":[6,1166798,0]"),
+                ("doubled", "doubled", "\"split-length\":[5,115786,0],\"length\":[5,115786,1],\"kern-side\":[5,115786,2]"),
+                ("unkerned", "built", "\"split\":[6,1166798,0]"),
+            ] {
+                let counts = unit_counts(at, facts, font, flags, texts)?
+                assert counts.starts_with("6 6 ") && counts.contains(seen)
+            }
+        }
+        let (_, zeroed) = unit_run(at, "zeroed", "built", ["--texts=-"], texts)?
+        assert unit_exemplar(zeroed, 0)? == "E652 E667 E650 200C E670 200C 2 [split] qsPea.full (split halves) | qsPea.full (full)"
+        let (_, doubled) = unit_run(at, "doubled", "doubled", ["--texts=-"], texts)?
+        assert unit_exemplar(doubled, 0)? == "E653 E665 0020 0020 E679 -1 [split-length] 3 glyphs (split) | 4 glyphs (full)"
+    }
+}
+
+/// Where a table of a font starts and ends.
+priv fn table_span(font: [u8], tag: [u8]) -> (u64, u64) {
+    let record: u64 = 12
+    while font[record..record + 4] != tag { record += 16 }
+    let start = long_at(font, record + 8)
+    (start, start + long_at(font, record + 12))
+}
+
+priv fn long_at(font: [u8], at: u64) -> u64 { (font[at].to_u64() << 24) | (font[at + 1].to_u64() << 16) | (font[at + 2].to_u64() << 8) | font[at + 3].to_u64() }
+
+/// Writes other bytes of the same length over some bytes wherever a table holds them, and answers how often it did.
+priv fn patch_table(mut font: [u8], tag: [u8], from: [u8], to: [u8]) -> u64 {
+    let (start, end) = table_span(font, tag)
+    let count: u64 = 0
+    for at in start..end - from.len() {
+        if font[at..at + from.len()] != from { continue }
+        for place in 0..to.len() { font[at + place] = to[place] }
+        count += 1
+    }
+    count
+}
+
+test "a join drawn a pixel high lifts a letter off its height, and a font without the cosmetic lookup shows the plain letter" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-unit")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("sweep-units", at)?
+        let built = std.sys.Fs.read("$at/built.otf")?
+        // Each anchor at (250, 300), which is an exit there, is moved up to 350.
+        let lifted = built.clone()
+        assert patch_table(mut lifted, b"GPOS", [0, 1, 0, 0xFA, 1, 0x2C], [0, 1, 0, 0xFA, 1, 0x5E]) > 0
+        std.sys.Fs.write("$at/lifted.otf", lifted)?
+        let raised = unit_counts(at, "built", "lifted", ["--texts=-"], "E650 E650\n")?
+        assert raised.contains("\"height\":1") && !raised.contains("name")
+        // The feature is there under another name, so asking for ss06 changes nothing.
+        let plain = built.clone()
+        assert patch_table(mut plain, b"GSUB", b"ss06", b"ss16") > 0
+        std.sys.Fs.write("$at/plain.otf", plain)?
+        for features in [SS06.to_vec(), SS06_SS07.to_vec()] {
+            let flags = features.clone()
+            flags.push("--max-length=2")
+            assert unit_counts(at, "built", "plain", flags, "")?.contains("\"name\":")
+        }
+    }
+}
+
+test "a pair that the kern assignment leaves out is found, and the facts of another font are refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-unit")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("sweep-units", at)?
+        let facts = read_text_input("$at/built.json")?
+        // Its value is zero, so nothing in the font tells of it.
+        let pair = "[\"qsDay[full]\", \"qsDay\", 0], "
+        assert facts.contains(pair) && facts.replace(pair, "").contains("\"qsDay[full]\"")
+        std.sys.write_text("$at/dropped.json", facts.replace(pair, ""))?
+        assert unit_counts(at, "dropped", "built", ["--max-length=3"], "")?.contains("\"kern-side\":")
+        lay_case("checks", at)?
+        assert unit_run(at, "built", "iso", ["--max-length=1"], "")? == (1, "")
+        let (_, _, told) = provide { std.sys.Stdio.Capture } { captured_run(["sweep-font", "$at/spec.json", "$at/built.json", "$at/iso.otf", "--config=unit", "--max-length=1"], b"") }
+        assert std.text.from_utf8(told)?.contains("glyphs and the facts name 171; the facts are another font's")
+        for flag in ["--settle-features=ss10", "--memo-windows=5"] { assert unit_run(at, "built", "built", ["--max-length=2", "--features=ss10", flag.clone()], "")?.0 == 1 }
+        assert unit_run(at, "built", "built", ["--texts=-"], "E650\n\n")?.0 == 1
+    }
+}
+
+/// How many slots a unit keeps of the segments it shaped for a list, which is clean.
+priv fn segments_kept(at: str, texts: str) -> u64 needs { std.sys.Host, Harfbuzz } fails { SweepError } {
+    let index = read_sweep_index("$at/spec.json")?
+    let facts = read_sweep_facts("$at/built.json")?
+    let list = UnitTexts.List(read_text_list(texts, facts.alphabet)?)
+    let plan = UnitPlan { config: "default", features: [], settle_features: [], memo_windows: .None, simulated_prospect: true, follower_prefer_slots: true, progress: false, cache_stats: false }
+    let unit = Unit.open(index, move facts, "$at/built.otf", plan, .Settlement, list.horizon())?
+    let result = unit.sweep(index, plan, list)?
+    assert result.kinds.is_empty()
+    let kept = unit.segments.slots.len()
+    unit.close()
+    kept
+}
+
+test "a segment of up to three symbols is shaped once for all the texts that hold it, and a longer one is not kept" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-unit")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("sweep-units", at)?
+        assert segments_kept(at, "E650 200C E653\n")? == 2 && segments_kept(at, "E650 200C E653\nE653 0020 E650 200C E650\nE650 200C E653\n")? == 2
+        assert segments_kept(at, "E650 200C E653 E650 E653\n")? == 4 && segments_kept(at, "E650 200C E653 E650 E653 E650\nE653 E650 E653 E650 200C E650\n")? == 1
+    }
+}
+
+test "a unit reads the facts that `ams-build sweep-facts` writes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        // The build package's tests hold what it writes to these files.
+        let facts = sweep_package_file("../build-blood/fixtures/sweep-facts/facts.json")
+        let spec = sweep_package_file("../build-blood/fixtures/sweep-facts/spec.json")
+        let font = sweep_package_file("../build-blood/fixtures/readback/letters/font.otf")
+        let (status, printed, _) = provide { std.sys.Stdio.Capture } { captured_run(["sweep-font", spec, facts, font, "--max-length=2", "--config=ss10", "--features=ss10"], b"") }
+        assert status == 0 && std.text.from_utf8(printed)?.starts_with("{\"config\":\"ss10\",\"sequences\":42,\"shaping_runs\":42,\"divergences_by_kind\":{},")
+    }
+}

@@ -146,3 +146,42 @@ test "a subtable that a lookup of no extension names twice is a divergence" {
     put_words(mut data, 1016, [5000, 5000])
     assert budget_told(data, HEADROOM_FLOOR)? == ["gsub budget: repeated subtable references in lookups that are not Extension lookups: 1; a repack that extends those lookups writes an Extension subtable for each reference, which the budget does not count"]
 }
+
+test "a plain lookup and extension lookups past the size are measured as a repack would lay them" {
+    // A chained contextual lookup of 63 subtables of 640 bytes, then five extension lookups of 190 extension subtables, each lookup before its own subtables, and then the 20-byte tables that the extension subtables name.
+    let data: Vec<u8> = []
+    put_words(mut data, 0, [1, 0, 0, 0, 10])
+    let first: u64 = 10 + 2 + 2 * 6
+    let plain: u64 = 6 + 2 * 63
+    let extension: u64 = 6 + 2 * 190
+    let extensions = first + plain + 63 * 640
+    let targets = extensions + 5 * (extension + 190 * 8)
+    let entries: Vec<u16> = [6, (first - 10).to_u16()]
+    for lookup in 0u64..5 { entries.push((extensions + (extension + 190 * 8) * lookup - 10).to_u16()) }
+    put_words(mut data, 10, entries)
+    let table: Vec<u16> = [6, 0, 63]
+    for subtable in 0u64..63 { table.push((plain + 640 * subtable).to_u16()) }
+    put_words(mut data, first, table)
+    for subtable in 0u64..63 {
+        let at = first + plain + 640 * subtable
+        put_words(mut data, at, [3, 156])
+        put_words(mut data, at + 2 * 158, [1, 0, 156])
+        put_words(mut data, at + 2 * 317, [1, 0, 0])
+    }
+    for lookup in 0u64..5 {
+        let at = extensions + (extension + 190 * 8) * lookup
+        let own: Vec<u16> = [7, 0, 190]
+        for record in 0u64..190 { own.push((extension + 8 * record).to_u16()) }
+        put_words(mut data, at, own)
+        for record in 0u64..190 {
+            let here = at + extension + 8 * record
+            let target = targets + 20 * (190 * lookup + record) - here
+            put_words(mut data, here, [1, 1, (target >> 16).to_u16(), (target & 0xFFFF).to_u16()])
+        }
+    }
+    data = grown(move data, targets + 950 * 20)
+    assert data.len() == 69006
+    let budget = gsub_offset_budget(data)?
+    assert budget.lookup_headroom == 65535 - (14 + 132 + 4 * 386) && budget.subtable_headroom == 15553
+    assert budget_told(data, HEADROOM_FLOOR)? == ["gsub budget: subtable offset headroom 15,553 bytes in lookup 1, under the 16,384-byte floor"]
+}

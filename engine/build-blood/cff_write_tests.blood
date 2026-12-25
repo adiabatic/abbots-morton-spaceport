@@ -130,3 +130,119 @@ test "what a CFF font cannot hold is refused" {
     assert cff_refused("AB", [notdef.clone(), letter.clone(), letter]) == "glyphs 1 and 2 are both named \"a\""
     assert cff_refused("AB", [notdef]) == ""
 }
+
+test "the standard strings are Appendix A's" {
+    // The digest of fontTools' `cffStandardStrings`, a line for each.
+    assert ams_kernel.sha256_hex(std.bytes.of_str(font_data_joined(ams_sweep.CFF_STRINGS, "\n"))) == "56debbf5e874f569d9d747beabc427f806fd42bcb4d71f2ce358538711e02cdb"
+}
+
+test "a DICT integer changes its form at each form's end" {
+    let forms: [(i64, str); 6] = [(-108, "fb 00"), (-125, "fb 11"), (650, "f9 1e"), (-1132, "1c fb 94"), (32767, "1c 7f ff"), (32768, "1d 00 00 80 00")]
+    for form in forms {
+        let out = std.bytes.Bytes.new()
+        cff_push_integer(mut out, form.0)
+        assert cff_hex(out.view_of()) == form.1
+    }
+}
+
+test "a charstring's number takes its shortest form and stays in the 16-bit range" {
+    let forms: [(i64, str); 6] = [(350, "f7 f2"), (-200, "fb 5c"), (-50, "59"), (-1132, "1c fb 94"), (32767, "1c 7f ff"), (-32768, "1c 80 00")]
+    for form in forms {
+        let out = std.bytes.Bytes.new()
+        cff_push_operand(mut out, form.0)?
+        assert cff_hex(out.view_of()) == form.1
+    }
+    for past in [32768i64, -32769] {
+        let out = std.bytes.Bytes.new()
+        let told = ""
+        cff_push_operand(mut out, past) catch { BuildError { message } => { told = message.clone() } }
+        assert told == "the number $past is past the 16-bit range"
+    }
+}
+
+/// How many operands each run of lines takes in the charstring of stairs of this many edges.
+priv fn cff_run_sizes(edges: u64) -> Vec<u64> fails { BuildError } {
+    let out = std.bytes.Bytes.new()
+    push_charstring(mut out, cff_stairs(edges))?
+    let sizes: Vec<u64> = []
+    let held: u64 = 0
+    let bytes = out.view_of()
+    // The advance, the move and its operator come first, and `endchar` last.
+    for at in 3..bytes.len() - 1 {
+        if bytes[at] == CFF_HLINETO || bytes[at] == CFF_VLINETO {
+            sizes.push(held)
+            held = 0
+        } else { held += 1 }
+    }
+    sizes
+}
+
+test "a run's first operator takes the remainder and each other one all it holds" {
+    assert cff_run_sizes(47)? == [47] && cff_run_sizes(48)? == [1, 47] && cff_run_sizes(95)? == [1, 47, 47] && cff_run_sizes(94)? == [47, 47]
+}
+
+test "an INDEX carries its count, its offset size and offsets from 1" {
+    let none = std.bytes.Bytes.new()
+    cff_push_index(mut none, cff_items())?
+    assert cff_hex(none.view_of()) == "00 00"
+    let two = cff_item(std.bytes.of_str("abc"))
+    two.ends = [2, 3]
+    let small = std.bytes.Bytes.new()
+    cff_push_index(mut small, two)?
+    assert cff_hex(small.view_of()) == "00 02 01 01 03 04 61 62 63"
+    // The last offset is one past the bytes, so 254 bytes still take offsets of one byte and 255 take two.
+    let heads: [(u64, str); 3] = [(254, "00 01 01 01 ff 07"), (255, "00 01 02 00 01 01"), (300, "00 01 02 00 01 01")]
+    for (length, head) in heads {
+        let filled: Vec<u8> = Vec.filled(length, 7)
+        let out = std.bytes.Bytes.new()
+        cff_push_index(mut out, cff_item(filled))?
+        assert cff_hex(out.view_of()[0..6]) == head && out.len() == cff_single_index_size(length)
+    }
+}
+
+/// A glyph's drawing as a list of its contours' points.
+priv fn cff_points_told(ops: [CffOp]) -> str {
+    let out = ""
+    for op in ops {
+        match op.kind {
+            .MoveTo => out.push("[${op.x},${op.y}"),
+            .LineTo => out.push(" ${op.x},${op.y}"),
+            .CurveTo => out.push(" a curve"),
+            .ClosePath => out.push("]"),
+        }
+    }
+    out
+}
+
+/// Writes a font of these glyphs and holds what the reader makes of it, the names, the drawings and the advances, to what went in. Answers the charset's format.
+priv fn cff_read_back(glyphs: [Glyph]) -> u8 fails { BuildError } {
+    let table = write_cff(CffNames { postscript: "F-R", full: "F R", family: "F" }, 550, glyphs)?
+    let (cff, names) = read_cff(table, otf_whole(table))?
+    assert names.len() == glyphs.len()
+    let ops: Vec<CffOp> = []
+    for at in 0..glyphs.len() {
+        assert names[at] == glyphs[at].name
+        assert cff.draw(table, names[at], at, mut ops)? == glyphs[at].advance.to_i64()
+        let drawn = ""
+        for contour in 0..glyphs[at].outline.count() {
+            let points: Vec<str> = []
+            for p in glyphs[at].outline.contour(contour) { points.push("${p.x},${p.y}") }
+            drawn.push("[${std.text.join(points, " ")}]")
+        }
+        assert cff_points_told(ops) == drawn
+    }
+    for at in 0..table.len() - 5 { if table[at] == 29 && table[at + 5] == CFF_CHARSET { return table[std.bytes.load_u32_be(table, at + 1).to_u64()] } }
+    0xFF
+}
+
+test "the reader reads each charset format and every charstring back" {
+    let square: [(i64, i64); 4] = [(50, 0), (250, 0), (250, 250), (50, 250)]
+    let scattered: Vec<Glyph> = []
+    for name in [".notdef", "space", "A", "zero"] { scattered.push(cff_glyph(name, 300, square)) }
+    let runs: Vec<Glyph> = []
+    for name in [".notdef", "qsPea", "qsTea", "space", "qsOy", "qsDay"] { runs.push(cff_glyph(name, 300, square)) }
+    let long: Vec<Glyph> = [cff_glyph(".notdef", 300, square)]
+    // The advances take each of a number's forms, up to three bytes.
+    for at in 0u64..1200 { long.push(cff_glyph("g$at", (100 + at).to_u16(), [])) }
+    assert cff_read_back(scattered)? == 0 && cff_read_back(runs)? == 1 && cff_read_back(long)? == 2
+}

@@ -66,3 +66,19 @@ test "a float is rounded to three places from its exact value" {
 test "a digest is written in hexadecimal" {
     assert sha1_hex(b"((), (), 0)") == "f923c43ec75ace57044e02fb709f5c2deba35653" && hex_of([0, 0xAB]) == "00ab"
 }
+
+test "floats of random bits, ties and the edges of the exponent form are written as Python wrote them" {
+    provide { std.sys.Host } {
+        let checked: u64 = 0
+        // A line holds a float's bits and what Python's `repr` writes of it.
+        for line in std.sys.Fs.read_text(sweep_package_file("fixtures/py-float-repr.txt"))?.split("\n") {
+            if line.is_empty() { continue }
+            let bits: u64 = 0
+            for digit in std.bytes.of_str(line[0..16]) { bits = bits << 4 | (if digit <= '9' { digit - '0' } else { digit - 'a' + 10 }).to_u64() }
+            let written = py_float(std.f64.from_bits(bits))
+            if written != line[17..line.len()] { std.test.fail_msg("$line is written as $written") }
+            checked += 1
+        }
+        assert checked > 2900
+    }
+}

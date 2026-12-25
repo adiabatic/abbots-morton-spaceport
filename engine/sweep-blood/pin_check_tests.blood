@@ -32,6 +32,7 @@ test "a failure names the glyph or the connection at fault" {
     provide { std.sys.Host, Harfbuzz } {
         let cases: Vec<(str, str, str)> = [
             ("·Tea", "\u{e650}", "Glyph 0: expected base qsTea, got 'qsPea.half.ex-y5'"),
+            ("◊ZWNJ", "\u{e650}", "Glyph 0: expected base space, got 'qsPea.half.ex-y5'"),
             ("·Pea.exit.entry", "\u{e650}", "Glyph 0: expected .entry on 'qsPea.half.ex-y5'"),
             ("·Pea.!half", "\u{e650}", "Glyph 0: .half must not hold on 'qsPea.half.ex-y5'"),
             ("·Tea.∅", "\u{e652}", "Glyph 0: expected the isolated form of qsTea, got 'qsTea.full.en-y5'"),
@@ -44,6 +45,22 @@ test "a failure names the glyph or the connection at fault" {
             assert told.starts_with("fail; ") && told.contains(case.2)
             assert pin_told(case.0, case.1, true)?.starts_with("pending; ")
         }
+    }
+}
+
+test "the letters of a ligature's token must be one glyph" {
+    provide { std.sys.Host, Harfbuzz } {
+        let dir = std.r#test.TempDir.with_prefix("ams-pin")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let font = CheckFont.open(write_pin_font(dir.path())?, .Some("${dir.path()}/facts.json"), true)?
+        let runs = collect_pins("p.html", "<span data-expect=\"·Day+Utter\">\u{e653}\u{e67a}</span>")?[0].runs_with_tokens(Grammar.embedded()?)?
+        // The ligature's glyph covers the first letter, and another glyph the second.
+        for (second, wanted) in [(0u32, ""), (1, "Glyph 0: expected one ligature glyph, got a 'break' junction at character 0")] {
+            let slots: Vec<Glyph> = [Glyph { id: 6, cluster: 0, x_advance: 600, y_advance: 0, x_offset: 0, y_offset: 0 }, Glyph { id: 5, cluster: second, x_advance: 600, y_advance: 0, x_offset: 0, y_offset: 0 }]
+            let run = ShapedRun { text: [0xE653, 0xE67A], slots, junctions: [if second == 0 { LIGATURE_JUNCTION } else { 0 }] }
+            assert (token_failure(font, run, runs[0].tokens[0], 0, (0, 2)) catch { CheckStop { message, .. } => .Some(message) }) == (if wanted.is_empty() { Option.None } else { .Some(wanted.clone()) })
+        }
+        CheckFont.close(move font)
     }
 }
 

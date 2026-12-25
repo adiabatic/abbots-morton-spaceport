@@ -171,6 +171,7 @@ def test_the_accept_refuses_while_the_sweep_binary_cannot_answer_its_readiness(
     """Readiness builds nothing, so with a sweep binary older than its sources every row it computes fails as not checked, and the accept, dry run and `--apply` alike, refuses on them once, naming every blocking row with the one reason and the remedy, and writes nothing."""
     from engine.tools import verdict_ready
 
+    sweep_binary.ensure_built()
     stale = tmp_path / "stale-stamp"
     stale.write_text("0" * 64 + "\n", encoding="utf-8")
     monkeypatch.setattr(sweep_binary, "stamp_path", lambda: stale)
@@ -692,7 +693,9 @@ def test_the_apply_waits_for_a_writer_holding_the_store_s_lock_and_says_so(repo,
 
     def release() -> None:
         # The accept may first wait its turn for the sweep binary, so the lock goes a while after it says that it waits for it, not after a set time.
-        while waiting not in said.getvalue() and not ended.wait(0.05):
+        # An accept that never says so would wait for the lock without end, so the lock goes then too, and the count of the line fails the test.
+        deadline = time.monotonic() + 300
+        while waiting not in said.getvalue() and time.monotonic() < deadline and not ended.wait(0.05):
             pass
         time.sleep(0.5)
         released.append(time.time())
@@ -1529,7 +1532,9 @@ def test_a_save_the_server_makes_meanwhile_is_not_taken_for_the_accept_s(finish,
         assert process.stdin is not None
         time.sleep(0.4)
         if not finish:
+            # The lock stays held until the accept has ended: one that gets it as the lifeline closes can install its take first, and then finishes.
             process.stdin.close()
+            process.wait(timeout=STOP_WAIT_SECONDS)
     try:
         if finish:
             process.wait(timeout=STOP_WAIT_SECONDS)

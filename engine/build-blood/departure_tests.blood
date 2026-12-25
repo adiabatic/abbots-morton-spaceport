@@ -138,6 +138,9 @@ test "what Departure Mono does not hold is refused" {
     assert departure_differs("GSUB", 1, [1, 6, 9, 1, 1, 1], []) == "GSUB lookup 0 subtable 0 names glyph 10, past the font's glyphs"
     assert departure_differs("GSUB", 1, [1, 6, 1, 1, 2, 1, 1], []) == "GSUB lookup 0 subtable 0 covers a glyph twice"
     assert departure_differs("GSUB", 1, [1, 6, 1, 2, 1, 1, 2, 1], []) == "GSUB lookup 0 subtable 0 is a format-2 Coverage whose ranges do not number its glyphs in order"
+    assert departure_differs("GSUB", 1, [1, 6, 1, 3, 0, 1, 0, 0, 0], []) == "GSUB lookup 0 subtable 0 is a Coverage past format 2"
+    assert departure_differs("GSUB", 3, [1, 8, 1, 0, 1, 1, 1], []) == "GSUB lookup 0 subtable 0 does not read (An offset was unexpectedly null)"
+    assert departure_differs("GPOS", 1, [1, 8, 0, 0, 1, 1, 1], []) == "GPOS lookup 0 subtable 0 is a type-1 subtable of format 1, which the Mono remap does not handle"
     assert departure_differs("GSUB", 2, [1, 6, 0, 1, 0], []) == "GSUB lookup 0 subtable 0 is a type-2 subtable of format 1, which the Mono remap does not handle"
     assert departure_differs("GSUB", 1, [1, 0, 1], []) == "GSUB lookup 0 subtable 0 does not read (An offset was unexpectedly null)"
     assert departure_differs("GSUB", 6, [3, 0, 1, 14, 0, 1, 0, 7, 1, 1, 1], []) == "GSUB lookup 0 subtable 0 does not read (Invalid format '7')"
@@ -180,4 +183,145 @@ test "a character map's pairs come in its order, and a glyph past the font's is 
 test "a name's text is read from UTF-16" {
     assert departure_utf16([0, 65, 0xD8, 0x3D, 0xDE, 0, 0]) == "A😀"
     assert departure_utf16([0xD8, 0x3D, 0, 66]) == "\u{FFFD}B"
+}
+
+/// A GSUB whose script `DFLT` and feature `liga` name what is given, with a chained lookup of this subtable and a single substitution after it. The feature names lookup 0 and `lookup`.
+priv fn departure_featured(required: i64, feature: i64, lookup: i64, chained: [i64; 16]) -> Vec<u8> {
+    let words: Vec<i64> = [1, 0, 10, 30, 46, 1, 0x4446, 0x4C54, 8, 4, 0, 0, required, 1, feature, 1, 0x6C69, 0x6761, 8, 0, 2, 0, lookup, 2, 6, 46, 6, 0, 1, 8]
+    for word in chained { words.push(word) }
+    for word in [1i64, 0, 1, 8, 1, 6, 1, 1, 1, 1] { words.push(word) }
+    departure_bytes(words)
+}
+
+/// A chained rule of glyph 1 and glyph 2, whose one record applies `lookup` at `position`.
+priv fn departure_chained(position: i64, lookup: i64) -> [i64; 16] { [1, 8, 1, 14, 1, 1, 1, 1, 4, 0, 2, 2, 0, 1, position, lookup] }
+
+/// What the reading of a table in Departure Mono's glyph order is refused with.
+priv fn departure_unread_for(tag: str, data: [u8]) -> str {
+    let _ = read_departure_form(tag, data, [0, 4, 3, 2, 1]) catch { BuildError { message } => return message }
+    "it reads"
+}
+
+test "a table cut short, of another version or with another feature's parameters is refused" {
+    assert departure_unread_for("GSUB", departure_bytes([1, 0, 10, 12, 14, 0, 0, 1, 4, 9, 0])) == "GSUB lookup 0 does not read (An offset was out of bounds)"
+    let varied = departure_bytes([1, 1, 14, 16, 18, 0, 18, 0, 0, 0])
+    assert departure_unread_for("GSUB", varied) == "GSUB is version 1.1, or holds feature variations, which the Mono remap does not handle"
+    // The feature's tag at 32, and the offset of its parameters at 38.
+    let sized = departure_featured(0xFFFF, 0, 1, departure_chained(1, 1))
+    for (at, byte) in [(32u64, 0x73u8), (33, 0x69), (34, 0x7A), (35, 0x65), (39, 8)] { sized[at] = byte }
+    assert departure_unread_for("GSUB", sized) == "GSUB's feature size holds parameters other than a stylistic set's, which the Mono remap does not handle"
+}
+
+test "an index past what its table holds is refused by where it stands" {
+    assert departure_unread_for("GSUB", departure_featured(0xFFFF, 0, 1, departure_chained(1, 1))) == "it reads"
+    assert departure_unread_for("GSUB", departure_featured(0xFFFF, 0, 99, departure_chained(1, 1))) == "GSUB's feature `liga` (feature 0) names lookup 99, past the table's 2 lookups"
+    assert departure_unread_for("GSUB", departure_featured(0xFFFF, 1, 1, departure_chained(1, 1))) == "GSUB's script `DFLT`, the default language system, names feature 1, past the table's 1 features"
+    assert departure_unread_for("GSUB", departure_featured(3, 0, 1, departure_chained(1, 1))) == "GSUB's script `DFLT`, the default language system, names required feature 3, past the table's 1 features"
+    assert departure_unread_for("GSUB", departure_featured(0xFFFF, 0, 1, departure_chained(1, 99))) == "GSUB lookup 0 subtable 0 names lookup 99 in a lookup record, past the table's 2 lookups"
+    assert departure_unread_for("GSUB", departure_featured(0xFFFF, 0, 1, departure_chained(2, 1))) == "GSUB lookup 0 subtable 0 holds a lookup record at input position 2, past its rule's 2 input glyphs"
+    assert departure_unread_for("GSUB", departure_featured(0xFFFF, 0, 1, [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])) == "GSUB lookup 0 subtable 0 holds a chained rule whose input count is 0"
+}
+
+test "a ligature of no component and a mark past its classes are refused" {
+    assert departure_unread_for("GSUB", departure_table(4, [1, 8, 1, 14, 1, 1, 1, 1, 4, 4, 2, 3])) == "it reads"
+    assert departure_unread_for("GSUB", departure_table(4, [1, 8, 1, 14, 1, 1, 1, 1, 4, 4, 0, 3])) == "GSUB lookup 0 subtable 0 holds a ligature whose component count is 0"
+    for (class, told) in [(0i64, "it reads"), (1i64, "GPOS lookup 0 subtable 0 holds a mark of class 1, past its 1 mark classes")] {
+        assert departure_unread_for("GPOS", departure_table(4, [1, 12, 18, 1, 24, 36, 1, 1, 3, 1, 1, 1, 1, class, 6, 1, 0, 1, 1, 4, 1, 0, 10])) == told
+    }
+    assert departure_unread_for("GPOS", departure_table(4, [1, 12, 18, 1, 24, 36, 1, 1, 3, 1, 1, 1, 1, 0, 6, 4, 0, 1, 1, 4, 1, 0, 10])) == "GPOS lookup 0 subtable 0 does not read (Invalid format '4')"
+}
+
+test "a remapped table that differs from its source is told apart by its part" {
+    let own: [u32; 6] = [0, 1, 2, 3, 4, 5]
+    let source = [2i64, 10, 2, 2, 1, 1, 2, 1, 3]
+    let held = read_departure_form("GSUB", departure_table(1, source), [0, 4, 3, 2, 1])?
+    let right = read_departure_form("GSUB", departure_table(1, [2, 10, 2, 4, 3, 1, 2, 2, 4]), own)?
+    assert right.first_difference(held).is_none()
+    let wrong = read_departure_form("GSUB", departure_table(1, [2, 10, 2, 4, 2, 1, 2, 2, 4]), own)?
+    assert wrong.first_difference(held) == .Some("lookup 0 subtable 0's glyphs and records")
+    let flagged = departure_table(1, [2, 10, 2, 4, 3, 1, 2, 2, 4])
+    flagged[21] = 8
+    assert read_departure_form("GSUB", flagged, own)?.first_difference(held) == .Some("lookup 0's type, flag, mark filtering set or subtable count")
+    let none = read_departure_form("GSUB", departure_bytes([1, 0, 10, 12, 14, 0, 0, 0]), own)?
+    assert none.first_difference(held) == .Some("0 lookups where Departure Mono's holds 1")
+    let cut = departure_table(1, source)
+    cut.truncate(cut.len() - 4)
+    assert departure_unread_for("GSUB", cut) == "GSUB lookup 0 subtable 0 holds 2 records for a Coverage of 0 glyphs"
+}
+
+test "a GDEF of more than glyph classes and mark glyph sets is refused" {
+    let refused = try departure_definitions(departure_bytes([1, 0, 0, 0, 0, 12, 1, 1, 1, 1]), [0, 4, 3, 2, 1])
+    assert refused is .Err(error) && error.message == "GDEF holds attachment points, ligature carets, mark attachment classes or a variation store, which the Mono remap does not handle"
+    refused = try departure_definitions(departure_bytes([1, 0, 12, 0, 0, 0, 3, 0, 0, 0, 0, 0]), [0, 4, 3, 2, 1])
+    assert refused is .Err(error) && error.message == "GDEF's glyph classes are a ClassDef past format 2"
+}
+
+/// Departure Mono's file, and where the record of a table stands in its directory.
+priv fn departure_file() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.read(package_file("../../reference/DepartureMono-Regular.otf"))? }
+
+priv fn departure_directory_entry(data: [u8], tag: str) -> u64 {
+    let at: u64 = 12
+    while ams_sweep.be32(data, at) != ams_sweep.tag_number(tag) { at += 16 }
+    at
+}
+
+/// The labels that come with the layout of a changed Departure Mono, in its own glyph order, or what the font is refused with, without its path.
+priv fn departure_labels_told(move data: Vec<u8>) -> str needs { std.sys.Host } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.with_prefix("ams-build-departure")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let path = std.path.join(dir.path(), "font.otf")
+    std.sys.Fs.write(path, data)?
+    departure_labels_at(path) catch { BuildError { message } => message.replace(path, "FONT") }
+}
+
+priv fn departure_labels_at(path: str) -> str needs { std.sys.Fs } fails { BuildError } {
+    let (_departure, file) = read_departure(path, DEPARTURE_PIXEL)?
+    let order: Map<str, u16> = Map.new()
+    for at in 0..file.names.len() { order.insert(file.names[at].clone(), at.to_u16()) }
+    let layout = departure_layout(file, order)?
+    let told = ""
+    for name in layout.names { told.push("${name.id}: ${name.text}\n") }
+    told
+}
+
+test "a layout table past the end of Departure Mono's file is no missing table" {
+    provide { std.sys.Host } {
+        for (tag, place) in [("GDEF", "FONT"), ("GSUB", "Departure Mono"), ("GPOS", "Departure Mono")] {
+            let data = departure_file()?
+            let entry = departure_directory_entry(data, tag)
+            let past = data.len() + 1 - ams_sweep.be32(data, entry + 8)
+            for at in 0..4 { data[entry + 12 + at] = ((past >> (24 - 8 * at)) & 0xFF).to_u8() }
+            assert departure_labels_told(data)? == "$place: its table directory names a $tag table at bytes the file does not hold"
+        }
+    }
+}
+
+test "the layout brings the labels its features name, and a label with no name is refused" {
+    provide { std.sys.Host } {
+        let data = departure_file()?
+        assert departure_labels_told(data.clone())? == "256: Classic ampersand\n257: Centered asterisk\n"
+        // The low byte of the label that each stylistic set's parameters name, the two labels first exchanged and then made one.
+        let gsub = ams_sweep.be32(data, departure_directory_entry(data, "GSUB") + 8)
+        let labeled: Vec<u64> = []
+        let list = gsub + ams_sweep.be16(data, gsub + 6)
+        for i in 0..ams_sweep.be16(data, list) {
+            let feature = list + ams_sweep.be16(data, list + 6 + 6 * i)
+            let label = feature + ams_sweep.be16(data, feature) + 3
+            if data[list + 2 + 6 * i] == 's' && !labeled.contains(label) { labeled.push(label) }
+        }
+        let relabeled = data.clone()
+        for label in labeled { relabeled[label] = 1 - data[label] }
+        assert departure_labels_told(relabeled.clone())? == "256: Classic ampersand\n257: Centered asterisk\n"
+        for label in labeled { relabeled[label] = 1 }
+        assert departure_labels_told(relabeled)? == "257: Centered asterisk\n"
+        let table = ams_sweep.be32(data, departure_directory_entry(data, "name") + 8)
+        let record = table + 6
+        while ams_sweep.be16(data, record + 6) != 257 { record += 12 }
+        // A text of 4 KB more, which ends inside the file and past the name table.
+        let long = data.clone()
+        long[record + 8] = 0x10
+        assert departure_labels_told(long)? == "Departure Mono: name ID 257: An offset was out of bounds"
+        data[record + 7] = 2
+        assert departure_labels_told(data)? == "a feature of Departure Mono is labeled by the name ID 257, and its name table has no US English Windows name under it"
+    }
 }

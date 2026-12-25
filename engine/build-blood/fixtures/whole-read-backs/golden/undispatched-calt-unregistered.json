@@ -1,0 +1,51 @@
+{
+  "pass": false,
+  "font": "target/test-scratch/readback/undispatched-calt-unregistered/font.otf",
+  "checked": {
+    "gsub_budget": {
+      "gsub_bytes": 890,
+      "lookups": 12,
+      "subtables": 15,
+      "lookuplist_offset_headroom": 65419,
+      "subtable_offset_headroom": 65239,
+      "tightest_lookup_index": 9,
+      "floor": 16384
+    },
+    "gsub_features": 5,
+    "gsub_lookups_flag_checked": 12,
+    "boundary_glyphs": {
+      "substituted_positions": 65,
+      "uni200C": {
+        "advance": 0,
+        "inked": false
+      },
+      "space": {
+        "advance": 350,
+        "inked": false
+      }
+    },
+    "gpos_features": 1,
+    "gpos_lookups_flag_checked": 3,
+    "cursive_anchors": {
+      "y0": 13,
+      "y5": 12,
+      "y8": 9
+    },
+    "kern": {},
+    "anchorless_copies": 2,
+    "foreign_lookups": {
+      "gsub_lookups": 0,
+      "gpos_lookups": 0,
+      "kern": 0
+    },
+    "variation_sequences": {
+      "sequences": 0,
+      "glyphs": 0
+    }
+  },
+  "divergences": [
+    "calt registration: calt carries 3 lookups [1, 5, 10], expected 4 for stages ['qs_formation', 'qs_zwnj', 'qs_settle', 'qs_namer_dot_word_start']",
+    "foreign lookups: GSUB lookups [7, 8, 9] are reached by no feature"
+  ],
+  "divergence_count": 2
+}

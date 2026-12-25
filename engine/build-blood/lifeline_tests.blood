@@ -52,7 +52,7 @@ test "a kernel under a lifeline answers what it answers without one, and ends as
         for fd in [foreign.0, foreign.1, left.0] { close_file(fd) }
         // Nothing is written to the pipe that this one reads its spec from.
         assert shell_says("mkdir '$out' && mkfifo '${dir.path()}/spec'", -1, [], false)?.2 == 0
-        for name in tables { for end in ["", ".partial"] { std.sys.write_text("$out/$name$end", "half")? } }
+        for name in tables { for end in ["", ".partial"] { put_text("$out/$name$end", "half")? } }
         let held = program_under(line.read, ["build-tables", "${dir.path()}/spec", out.clone(), "--configs=default", "--inputs=x"])?
         assert wait_ready(held.stdout, false, -1, .Some(deadline_after(300_000_000)))? == .Late
         line.close()

@@ -96,3 +96,55 @@ test "the nearest gap is the smallest of any row both sides ink" {
     assert gap_told(["#  ", "## ", "   "], ["#", "#", " "]) == .Some(0) && gap_told(["#  ", "   "], ["  #", "#  "]) == .Some(3) && gap_told(["###", "#  "], ["#", " "]) == .Some(-1)
     assert gap_told(["#  ", "   "], ["   ", "  #"]) == .Some(3) && gap_told(["   "], ["#"]).is_none() && gap_told(["#"], [" "]).is_none()
 }
+
+/// ·May's loop drawn as a record, with no adjustment.
+priv fn loop_record(mut c: Chain, entry: str, exit: str) -> ams_kernel.GlyphRecord fails { BuildError } {
+    let cell = c.cell("qsMay", "loop", entry, exit, [])
+    let plan = resolve_cell(c.index, c.pool, cell)?
+    let name = c.pool.intern("glyph")
+    realize(c.index, mut c.pool, cell, plan, name)?
+}
+
+test "a record names the cell it draws and the declined exits a gate checks" {
+    let c = chain()
+    let record = loop_record(mut c, "-", "-")?
+    let checks: Vec<str> = []
+    for check in record.safety_checks { checks.push("${c.pool.resolve(check.0)} ${c.pool.resolve(check.1)}") }
+    // The x-height's exit draws a sibling where it is declined, so the gate has nothing to check there.
+    assert checks == ["exit baseline"]
+    assert record.provenance == "CellId(rune='qsMay', stance='loop', entry=None, exit=None, adjustments=())"
+}
+
+test "a refusal of two drawings says what to write instead" {
+    let c = chain()
+    assert c.glyph_told("loop", "b", "x", ["en-bind-open", "ex-bind-cut"]).ends_with(" bind two drawings, and a cell draws one: narrow one of the two records' `when:`, or have both bind one bitmap, since a `cells:` row does not override a policy record's `bind:`")
+}
+
+test "an adjustment token gives its form, its side and its pixels" {
+    let tokens: [(str, AdjustmentToken); 3] = [
+        ("en-ext-2", AdjustmentToken { form: .Extend, side: .Entry, by: 2, bitmap: "" }), ("ex-con-1", AdjustmentToken { form: .Contract, side: .Exit, by: 1, bitmap: "" }),
+        ("ex-trim-3", AdjustmentToken { form: .Trim, side: .Exit, by: 3, bitmap: "" }),
+    ]
+    for (token, read) in tokens { assert parse_adjustment(token)? == read && !read.is_first() }
+}
+
+test "a side reaches out only where its row has ink" {
+    let pool = ams_kernel.Interner.new()
+    let ink = ink_of(pool, rows_record(mut pool, ["#  ", "###"]))
+    for y in [-1i64, 2, 5] { assert reaching_ink(ink, .Exit, y) == 0 && reaching_ink(ink, .Entry, y) == 0 && reach_apart(ink, .Exit, y) == 0 }
+    // How far the ink reaches out at the exit and the entry, then how far those pieces stand apart.
+    assert reach_told(["   ", "###"]) == "3 3 0 0" && reach_told(["#    ", "  #  "]) == "1 1 1 1" && reach_told(["#    ", "    #"]) == "1 1 3 3" && reach_told(["     ", "#  ##"]) == "2 1 2 2"
+    assert reach_told(["#    ", "#    "]) == "0 0 0 0" && reach_told(["     ", " ##  "]) == "2 2 0 0"
+}
+
+test "two drawings without the anchors of a join have no nearest gap" {
+    let pool = ams_kernel.Interner.new()
+    let bare = rows_record(mut pool, ["#"])
+    let left = bare.clone()
+    left.exit = .Some((1, 0))
+    let right = bare.clone()
+    right.entry = .Some((0, 0))
+    let ink = ink_of(pool, bare)
+    assert nearest_gap(left, right, ink, ink) == .Some(0)
+    assert nearest_gap(bare, bare, ink, ink).is_none() && nearest_gap(left, bare, ink, ink).is_none() && nearest_gap(bare, right, ink, ink).is_none()
+}

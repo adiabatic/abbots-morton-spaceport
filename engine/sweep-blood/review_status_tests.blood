@@ -128,3 +128,32 @@ test "a corpus that did not check the combinations says so, with what mends it a
     assert diff_remedy(accept, false, true) == .Some(ACCEPT_REMEDY.clone()) && diff_remedy(accept, false, false) == .Some("settle every verdict, then $ACCEPT_REMEDY")
     assert diff_remedy(.None, true, true) == .Some(ACCEPT_REMEDY.clone()) && diff_remedy(.None, false, true).is_none()
 }
+
+test "while a pass runs, a corpus or a store that is behind waits for it, and what a pass does not mend does not" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-status")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        make_directories("$at/var/cycle")?
+        std.sys.write_text("$at/manifest.json", r#"{"generated_at": "S", "human_unit_ids": ["u-1"], "totals": {"units": 1}, "classes": [], "inputs_fingerprint": NOW}"#.replace("NOW", FULL_COMPONENTS.replace("\"t\"", "\"u\"")))?
+        std.sys.write_text("$at/store.json", r#"{"format": "ams-review-verdicts/1", "manifest_generated_at": "T", "verdicts": []}"#)?
+        let request = StatusRequest { repo_root: at.clone(), review_dir: at.clone(), build_out: at.clone(), autosave: "$at/store.json", cycle_summary: "$at/none", pointer: "$at/none", snapshot_home: "$at/none", human_ids: .None, components: .Some(json_of(FULL_COMPONENTS)?), git: PointerGit { commit: .None, digest: .None } }
+        // A store that is there and cannot be read may hold verdicts, so its row fails.
+        let unread = request.clone()
+        unread.autosave = at.clone()
+        assert json_of(status_answer(unread))?.text_at(["status", "checks", "verdict_store", "level"]) == .Some("fail")
+        let lock = "$at/var/cycle/pass.lock"
+        std.sys.write_text(lock, "4242\n")?
+        for held in [false, true] {
+            let file = std.sys.Fs.open(lock, .WriteOnly)?
+            let locked = if held { (try std.sys.Fs.lock(file, .ExclusiveNonBlocking)).is_ok() } else { true }
+            let answer = status_answer(request)
+            std.sys.Fs.close_quiet(move file)
+            let told = json_of(answer)?
+            assert locked
+            let cycle: Option<str> = .Some(if held { "wait for the running pass (pid 4242) to finish" } else { "make artifact-cycle" })
+            for row in ["freshness", "gates", "verdict_store"] { assert told.text_at(["status", "checks", row.clone(), "level"]) == .Some("fail") && told.text_at(["status", "checks", row.clone(), "remedy"]) == cycle }
+            assert told.text_at(["status", "checks", "snapshot", "remedy"]) == .Some("make review-accept ARGS='--apply --retake'")
+        }
+    }
+}

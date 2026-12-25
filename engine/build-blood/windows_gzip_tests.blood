@@ -4,7 +4,7 @@ namespace ams_build
 /// What a reader hands on of the member in `packed`, piece by piece, and the refusal that ends it, if one does.
 priv fn handed_on(directory: str, packed: [u8], most: u64) -> (Vec<u64>, str) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, PartsError } {
     let path = ams_sweep.path_in(directory, "part")
-    std.sys.Fs.write(path, packed.to_vec())?
+    std.sys.Fs.write_atomic(path, packed.to_vec())?
     let (fd, _) = open_part_file(path)?
     let reader = GzipPartReader.handing(fd, most)
     let pieces: Vec<u64> = []
@@ -89,5 +89,54 @@ test "a member is read whole wherever a read of the file ends in it" {
             named.push(0)
             assert handed_on(dir.path(), named, GZIP_HANDED)?.1.starts_with("bytes follow the gzip member")
         }
+    }
+}
+
+test "a member is packed, and a reader takes it five bytes at a time or stops before a damaged trailer" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-windows-gzip")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let text = ""
+        for row in 0..40_000 { text.push("qsTea\tqsIt.$row\t-\t-\t-\t-\tqsTea.half\n") }
+        let name = "windows-default.tsv.gz.4.1.delta"
+        let path = "${dir.path()}/part"
+        let packed = packed_text(dir.path(), text, name)
+        assert packed.len() < text.len() / 4
+        assert std.text.from_utf8_lossy(packed[10..10 + name.len()]) == name && packed[10 + name.len()] == 0
+        packed[packed.len() - 8] = packed[packed.len() - 8] ^ 1
+        std.sys.Fs.write_atomic(path, packed)?
+        let (damaged, _) = open_part_file(path)?
+        let first = GzipPartReader.new(damaged)
+        assert std.text.from_utf8_lossy(first.read_exactly(64)?) == text[..64]
+        close_file(damaged)
+        std.sys.Fs.write_atomic(path, packed_text(dir.path(), text, name))?
+        let (fd, _) = open_part_file(path)?
+        let reader = GzipPartReader.new(fd)
+        let small = std.bytes.Bytes.new()
+        while reader.fill()? {
+            let count = std.num.min(reader.held().len(), 5)
+            small.push_bytes(reader.held()[..count])
+            reader.consume(count)
+        }
+        close_file(fd)
+        assert std.text.from_utf8_lossy(small.view_of()) == text
+    }
+}
+
+test "the CRC of bytes that come in pieces is the CRC of them at once" {
+    let bytes: Vec<u8> = []
+    for at in 0..50_000 { bytes.push((at * 7919 % 251).to_u8()) }
+    // The check value that the CRC's catalogs give.
+    assert ams_sweep.crc32_update(0, std.bytes.of_str("123456789")) == 0xCBF4_3926 && ams_sweep.crc32_update(0, []) == 0
+    let whole = ams_sweep.crc32_update(0, bytes)
+    for size in [1u64, 7, 8, 9, 4096] {
+        let crc: u32 = 0
+        let at: u64 = 0
+        while at < bytes.len() {
+            let end = std.num.min(at + size, bytes.len())
+            crc = ams_sweep.crc32_update(crc, bytes[at..end])
+            at = end
+        }
+        assert crc == whole
     }
 }

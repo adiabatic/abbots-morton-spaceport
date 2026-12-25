@@ -95,6 +95,7 @@ test "a list of texts reads a line at a time" {
     assert none.len() == 0 && none.longest() == 0
     assert list_refusal("61\n\n") == "line 2 holds no code point"
     assert list_refusal("61\n6x\n") == "line 2: \"6x\" is not a code point in hexadecimal"
+    assert list_refusal("61\nD800\n").starts_with("line 2: ")
     assert list_refusal("61 63\n") == "line 1: U+0063 is not a symbol of the facts' alphabet"
     assert list_refusal(repeated_a(64)) == "line 1 holds 64 code points, too many to rank over 4 symbols" && list_refusal(repeated_a(63)) == "read"
 }
@@ -120,6 +121,21 @@ test "the tally keeps the first divergences whole and where each kind first appe
     let one = "{\"text\":\"ab \",\"position\":0,\"expected\":\"x\",\"got\":\"y\",\"kind\":\"name\",\"length\":3,\"rank\":24"
     assert whole.starts_with("{\"config\":\"de\\u00e9p\",\"sequences\":0,\"shaping_runs\":0,\"divergences_by_kind\":{\"name\":25,\"gap\":1,\"kern\":1},\"first_seen\":{\"name\":[3,24,0],\"gap\":[2,9,0],\"kern\":[2,9,1]},\"exemplars\":[$one")
     assert whole.ends_with("],\"modes\":[]}") && !whole.contains("no")
+}
+
+test "a listed text is ranked by its symbols and not by its place in the list" {
+    let alphabet = [0x20u32, 0x61, 0x62, 0x200C]
+    let list = read_text_list("62 61\n61\n20 62 61\n62 61\n", alphabet)?
+    let sink = Divergences.new(4)
+    let kinds = ["gap", "name", "gap", "kern"]
+    for at in 0..4 {
+        sink.begin(alphabet, list.at(at))
+        sink.append(kinds[at], 0) { ("x", "y") }
+    }
+    let ranks: Vec<str> = []
+    for one in sink.result.exemplars { ranks.push("${one.length} ${one.rank.text()}") }
+    assert ranks == ["2 9", "1 1", "3 9", "2 9"]
+    assert sink.result.json("c").contains("\"divergences_by_kind\":{\"gap\":2,\"name\":1,\"kern\":1},\"first_seen\":{\"gap\":[2,9,0],\"name\":[1,1,0],\"kern\":[2,9,0]}")
 }
 
 /// What the names check tells of ·a, a ZWNJ and the lowered dot, against some expected names.
@@ -155,6 +171,9 @@ test "the first slot off its height is a divergence" {
     assert told(sink).is_empty()
     check_heights([slot_at(2, 0, 300, 0), raised_slot(3, 1, 400, -50), raised_slot(3, 2, 400, 50)], facts, mut sink)
     assert told(sink) == ["height@1: y offset 0 (b) / y offset -50"]
+    let raised = sink_on([1, 2, 2])
+    check_heights([slot_at(2, 0, 300, 0), slot_at(3, 1, 400, 0), raised_slot(3, 2, 400, 50)], facts, mut raised)
+    assert told(raised) == ["height@2: y offset 0 (b) / y offset 50"]
 }
 
 /// What the join check tells of `a` with an advance and `b` with a y offset, where `b` is entered at a height.
@@ -192,9 +211,28 @@ test "a break advances by its glyph's advance and its kern" {
     assert breaks_told([1, 3, 2], [slot_at(2, 0, 300, 0), slot_at(1, 1, 0, 0), slot_at(3, 2, 400, 0)], false).len() == 1
     // A space ends the kern, and so does the end of the text.
     assert breaks_told([1, 0, 2], [slot_at(2, 0, 300, 0), slot_at(0, 1, 100, 0), slot_at(3, 2, 400, 0)], false).is_empty()
+    assert breaks_told([1, 0, 2], [slot_at(2, 0, 250, 0), slot_at(0, 1, 100, 0), slot_at(3, 2, 400, 0)], false) == ["kern@0: advance 300 (a: hmtx plus kern 0) / advance 250"]
+    assert breaks_told([2, 1], [slot_at(3, 0, 350, 0), slot_at(2, 1, 300, 0)], false) == ["kern@0: advance 400 (b: hmtx plus kern 0) / advance 350"]
     assert breaks_told([1, 3], [slot_at(2, 0, 300, 0), slot_at(1, 1, 0, 0)], false).is_empty()
     assert breaks_told([2, 1], [slot_at(3, 0, 400, 0), slot_at(2, 1, 350, 0)], false) == ["kern@1: advance 300 (a: hmtx plus kern 0) / advance 350"]
     assert breaks_told([2, 2], [slot_at(3, 0, 400, 0), slot_at(3, 1, 400, 0)], false) == ["kern-side@0: a facing pair in kern-classes.json for b | b / no facing pair of their sides"]
+}
+
+test "two letters whose points are at two heights kern, and a letter without a side is a missed break" {
+    let facts = letters_facts()
+    let joined = [slot_at(2, 0, 300, 0), slot_at(3, 1, 400, 0)]
+    let apart: Vec<Anchors> = Vec.filled(6, NO_ANCHORS)
+    apart[2] = Anchors { exits: true, exit_x: 300, ..NO_ANCHORS }
+    apart[3] = Anchors { enters: true, entry_y: 250, ..NO_ANCHORS }
+    let sink = sink_on([1, 2])
+    check_break_advances(joined, [false, false], .Some(apart), letters_kern(), facts, mut sink)
+    assert told(sink) == ["kern@0: advance 250 (a: hmtx plus kern -50) / advance 300"]
+    // `b` has no side towards what follows it.
+    let sideless = Kern.new([NO_SIDE, NO_SIDE, 0, NO_SIDE, NO_SIDE, NO_SIDE], [NO_SIDE, NO_SIDE, 3, 1, NO_SIDE, NO_SIDE])
+    sideless.put(0, 1, -50)
+    let missed = sink_on([2, 1])
+    check_break_advances([slot_at(3, 0, 400, 0), slot_at(2, 1, 300, 0)], [false, false], .None, sideless, facts, mut missed)
+    assert told(missed) == ["kern-side@0: a facing pair in kern-classes.json for b | a / no facing pair of their sides"]
 }
 
 test "a boundary's glyph kerns once it has a side" {
@@ -223,6 +261,7 @@ test "a text matches its segments shaped alone, less the kern across a ZWNJ" {
     assert split_told([alone_slot(2, 300, 0), alone_slot(3, 400, 0)], facts).is_empty()
     assert split_told([alone_slot(2, 300, 0), alone_slot(3, 400, 50)], facts) == ["split@1: b (split halves) / b (full)"]
     assert split_told([alone_slot(3, 300, 0), alone_slot(3, 400, 50)], facts) == ["split@0: b (split halves) / a (full)"]
+    assert split_told([alone_slot(2, 300, 0), SplitSlot { id: 3, x_advance: 400, x_offset: 0, y_offset: 50 }], facts) == ["split@1: b (split halves) / b (full)"]
     assert split_told([alone_slot(2, 300, 0)], facts) == ["split-length@-1: 1 glyphs (split) / 2 glyphs (full)"]
     facts.kern = .None
     assert split_told([alone_slot(2, 300, 0), alone_slot(3, 400, 0)], facts) == ["split@0: a (split halves) / a (full)"]

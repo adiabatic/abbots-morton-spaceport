@@ -70,3 +70,88 @@ test "an index is a plain integer in range" {
     for at in 0..doc.len(doc.root) { found.push(shape_index(doc, .Some(doc.item(doc.root, at)), 3).is_some()) }
     assert found == [false, true, false, false, false]
 }
+
+/// Adds the text of a value with one part changed: the node at `path` in it, or the key that `path`'s last step adds, takes the text `value`, and goes where that is None. The steps are nodes of the same document.
+priv fn push_changed(doc: ams_sweep.JsonDoc, node: u32, path: [u32], value: Option<str>, mut out: str) {
+    if path.is_empty() {
+        out.push(value ?? "")
+        return
+    }
+    let step = path[0]
+    let last = path.len() == 1
+    let map = doc.is_map(node)
+    out.push(if map { "{" } else { "[" })
+    let found = false
+    let first = true
+    let child = doc.first(node)
+    for at in 0..doc.len(node) {
+        let held = if map { doc.after(child) } else { child }
+        let here = if map { doc.text(step) == doc.text(child) } else { doc.int(step) == at.to_i64() }
+        found = found || here
+        if !(here && last && value.is_none()) {
+            if !first { out.push(",") }
+            first = false
+            if map { out.push("${ams_kernel.json_str(doc.text(child))}:") }
+            if here { push_changed(doc, held, path[1..], value, mut out) } else { out.push(doc.dumps_value(held, ams_sweep.COMPACT)) }
+        }
+        child = doc.after(held)
+    }
+    if !found {
+        assert map && last
+        if value is .Some(added) { out.push("${if first { "" } else { "," }}${ams_kernel.json_str(doc.text(step))}:$added") }
+    }
+    out.push(if map { "}" } else { "]" })
+}
+
+test "each broken document of the recorded cases gives its errors" {
+    provide { std.sys.Host } {
+        let shapes = ams_sweep.parse_py(std.bytes.of_str(whole_text("fixtures/kern-inventory/shapes.json")), .Refuse)?
+        let .Some(whole) = shapes.get(0, "document") else { assert false }
+        assert check_inventory_shape(parsed(shapes.dumps_value(whole, ams_sweep.COMPACT))).is_empty()
+        let .Some(cases) = shapes.get(0, "cases") else { assert false }
+        assert shapes.len(cases) > 40
+        let one = shapes.first(cases)
+        for _ in 0..shapes.len(cases) {
+            let (.Some(name), .Some(change), .Some(errors)) = (shapes.get(one, "name"), shapes.get(one, "change"), shapes.get(one, "errors")) else { assert false }
+            let form = shapes.first(change)
+            let second = shapes.after(form)
+            let path: Vec<u32> = []
+            let value: Option<str> = .None
+            if shapes.is(form, "replace") {
+                value = .Some(shapes.dumps_value(second, ams_sweep.COMPACT))
+            } else {
+                let step = shapes.first(second)
+                for _step in 0..shapes.len(second) {
+                    path.push(step)
+                    step = shapes.after(step)
+                }
+                if shapes.is(form, "set") { value = .Some(shapes.dumps_value(shapes.after(second), ams_sweep.COMPACT)) }
+            }
+            let expected: Vec<str> = []
+            let error = shapes.first(errors)
+            for _error in 0..shapes.len(errors) {
+                expected.push(shapes.text(error).to_owned())
+                error = shapes.after(error)
+            }
+            let changed = ""
+            push_changed(shapes, whole, path, value, mut changed)
+            let found = check_inventory_shape(parsed(changed))
+            assert (shapes.text(name).to_owned(), found) == (shapes.text(name).to_owned(), expected)
+            one = shapes.after(one)
+        }
+    }
+}
+
+test "the review app's fixture is an inventory" {
+    provide { std.sys.Host } {
+        let text = whole_text("../review/fixtures/kern-inventory.json")
+        assert check_inventory_shape(parsed(text)).is_empty()
+    }
+}
+
+test "a pair with a witness lists a configuration, and one with no key or a null equals Python's None" {
+    assert shape_errors("\"configs\":[0],\"reach\"", "\"configs\":[],\"reach\"") == "pairs[0].configs must name configurations"
+    let doc = parsed("[null,0]")
+    assert shape_equal(doc, .None, .Some(doc.item(doc.root, 0))) && !shape_equal(doc, .None, .Some(doc.item(doc.root, 1)))
+    assert repr_value(doc, .None) == "None"
+}

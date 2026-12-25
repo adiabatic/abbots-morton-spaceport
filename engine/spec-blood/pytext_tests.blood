@@ -35,6 +35,26 @@ test "a string is quoted as Python quotes it" {
     assert t.repr(t.list(items)) == "['x', None, True]"
 }
 
+/// The runs of code points a test holds for, each by its first and last.
+priv fn runs_of(holds: |u32| -> bool) -> Vec<(u32, u32)> {
+    let runs: Vec<(u32, u32)> = []
+    let from: Option<u32> = .None
+    for c in 0u32..0x110001 {
+        let held = c < 0x110000 && holds(c)
+        if held && from.is_none() { from = .Some(c) }
+        if !held && from is .Some(first) {
+            runs.push((first, c - 1))
+            from = .None
+        }
+    }
+    runs
+}
+
+test "the characters written as escapes and the whitespace are whole runs" {
+    assert runs_of() { c => is_escaped(c) } == [(0, 0x1F), (0x7F, 0xA0), (0xAD, 0xAD), (0x1680, 0x1680), (0x2000, 0x200F), (0x2028, 0x202F), (0x205F, 0x206F), (0x3000, 0x3000), (0xE000, 0xF8FF), (0xFEFF, 0xFEFF), (0xF0000, 0x10FFFF)]
+    assert runs_of() { c => is_whitespace(c) } == [(9, 13), (0x20, 0x20), (0x85, 0x85), (0xA0, 0xA0), (0x1680, 0x1680), (0x2000, 0x200A), (0x2028, 0x2029), (0x202F, 0x202F), (0x205F, 0x205F), (0x3000, 0x3000)]
+}
+
 // The reader refuses two keys of one mapping that compare equal, so a dict never holds both.
 test "keys compare as Python compares them" {
     let t = Tree.new()
@@ -55,6 +75,20 @@ test "keys compare as Python compares them" {
     }
     for text in ["{1: a, true: b}", "{1: a, 1.0: b}", "{0: a, -0.0: b}"] { assert refusal_of_keys(text) }
     assert !refusal_of_keys("{1: a, '1': b, .nan: c, 0.5: d, null: e}")
+    assert document_refusal("{.nan: a, .nan: b}") == ""
+    assert read_repr("{1: c, -0.0: f, 0.5: g, .nan: h, .nan: i, null: j, '1': k}")? == "{1: 'c', -0.0: 'f', 0.5: 'g', nan: 'h', nan: 'i', None: 'j', '1': 'k'}"
+}
+
+test "a mapping's entry is found by a key equal to its own" {
+    let t = Tree.new()
+    let keyed = read_document("{1: a, '1': b, null: c}", mut t)?.data
+    assert t.text(t.get(keyed, "1")) == "b"
+    for (one, other) in [("1", "1.0"), ("1", "true"), ("0", "-0.0"), ("false", "0.0"), ("0.5", "0.5"), ("null", "~")] {
+        std.test.assert_msg(alike("[{$one: a, x: b}, {x: b, $other: a}]")? == (true, true), "$one and $other are one key")
+    }
+    for (one, other) in [("1", "'1'"), ("1.5", "1"), ("null", "0"), (".nan", ".nan")] {
+        std.test.assert_msg(alike("[{$one: a}, {$other: a}]")? == (false, false), "$one and $other are two keys")
+    }
 }
 
 /// Whether the reader refuses a mapping for a key it holds twice.
@@ -98,6 +132,43 @@ test "decode errors follow CPython" {
     assert decode_refusal(b"\xe2\x28\xa1") == "$codec byte 0xe2 in position 0: invalid continuation byte"
     assert decode_refusal(b"\xf0\x9f\x98") == "$codec bytes in position 0-2: unexpected end of data"
     assert decode_refusal(b"\xf0\x9f\x28") == "$codec bytes in position 0-1: invalid continuation byte"
+}
+
+test "a decode error ends at the first byte its character cannot have" {
+    let codec: str = "'utf-8' codec can't decode"
+    for lead in [0x80u8, 0xC1, 0xF5, 0xFF] { assert decode_refusal([lead, 0x80]).ends_with(" in position 0: invalid start byte") }
+    // A lead byte, the bounds of the byte after it, and how many bytes follow the lead.
+    for (lead, low, high, more) in [
+        (0xC2u8, 0x80u8, 0xBFu8, 1u64),
+        (0xDF, 0x80, 0xBF, 1),
+        (0xE0, 0xA0, 0xBF, 2),
+        (0xE1, 0x80, 0xBF, 2),
+        (0xEC, 0x80, 0xBF, 2),
+        (0xED, 0x80, 0x9F, 2),
+        (0xEE, 0x80, 0xBF, 2),
+        (0xEF, 0x80, 0xBF, 2),
+        (0xF0, 0x90, 0xBF, 3),
+        (0xF1, 0x80, 0xBF, 3),
+        (0xF3, 0x80, 0xBF, 3),
+        (0xF4, 0x80, 0x8F, 3),
+    ] {
+        assert decode_refusal([lead]).ends_with(" in position 0: unexpected end of data")
+        for second in [low - 1, high + 1] { assert decode_refusal([lead, second]).ends_with(" in position 0: invalid continuation byte") }
+        for (second, later) in [(low, 0x80u8), (high, 0xBF)] {
+            let bytes: Vec<u8> = [lead, second]
+            while bytes.len() <= more {
+                assert decode_refusal(bytes) == "$codec bytes in position 0-${bytes.len() - 1}: unexpected end of data"
+                for wrong in [0x7Fu8, 0xC0] {
+                    let broken = bytes.clone()
+                    broken.push(wrong)
+                    assert decode_refusal(broken) == "$codec bytes in position 0-${bytes.len() - 1}: invalid continuation byte"
+                }
+                bytes.push(later)
+            }
+            bytes.push(0xFF)
+            assert decode_refusal(bytes) == "$codec byte 0xff in position ${more + 1}: invalid start byte"
+        }
+    }
 }
 
 test "newlines are universal" {

@@ -1,0 +1,86 @@
+// What a windows head and its head file say of a build's rules, and each way the two are refused.
+namespace ams_sweep
+
+/// What the head and the head file of `default` in a directory give for a configuration: each rule's input and its certificate, or why they are refused.
+priv fn head_rules_said(at: str, config: str) -> str needs { std.sys.Fs } {
+    let read = try read_head_rules(config, "$at/${windows_head_name("default")}", "$at/${windows_head_file_name("default")}")
+    match move read {
+        .Ok(rules) => {
+            let out: Vec<str> = []
+            for rule in 0..rules.len() { out.push("${rules.input(rule).to_owned()}: ${std.text.join(rules.certificate(rule), " ")}") }
+            std.text.join(out, "; ")
+        },
+        .Err(error) => error.message.replace("$at/", ""),
+    }
+}
+
+test "a head's rules are read, and only for its own configuration" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-head-rules")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        write_windows(at, TWO_RULES, "a|b|c|d|e|f|1\n", "+|b|b|c|d|e|f|2\n")?
+        assert head_rules_said(at, "default") == "qsAh: #guard ss03 qsAh space; qsBay_qsAh: qsBay_qsAh"
+        assert head_rules_said(at, "ss03") == "windows-default.head.json.gz: the head line is default's, not ss03's"
+    }
+}
+
+test "a head that its writer did not write, or that records another head file, is refused" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-head-refused")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        write_windows(at, TWO_RULES, "a|b|c|d|e|f|1\n", "+|b|b|c|d|e|f|2\n")?
+        let path = "$at/${windows_head_name("default")}"
+        let head = std.text.from_utf8(std.sys.Fs.read(path)?)?
+        let file = std.sys.Fs.read("$at/${windows_head_file_name("default")}")?
+        let uncommitted = "windows-default.head.json.gz is not the head file its head records: the build that wrote it never committed"
+        let recorded = "\"size\":${file.len()},\"sha256\":\"${ams_kernel.sha256_hex(file)}\""
+        let cases: Vec<(str, str, str)> = [
+            ("\"generation\":1", "\"generation\":\"1\"", "windows-default.tsv.gz.head: generation"),
+            ("\"merge\":\"key\"", "\"merge\":\"rows\"", "windows-default.tsv.gz.head: the head merges its parts by \"rows\""),
+            (".1.base", ".2.base", "windows-default.tsv.gz.head: base is not named windows-default.tsv.gz.1.base"),
+            (".1.1.delta", ".1.2.delta", "windows-default.tsv.gz.head: segment 1 is not named windows-default.tsv.gz.1.1.delta"),
+            ("\"rows_bytes\":1}],", "\"rows_bytes\":1,\"extra\":1}],", "windows-default.tsv.gz.head: segment 1 holds \"extra\", which is not one of its fields"),
+            ("\"name\":\"windows-default.head.json.gz\"", "\"name\":\"windows-ss03.head.json.gz\"", "windows-default.tsv.gz.head: the head names no head file windows-default.head.json.gz"),
+            ("\"output\":\"windows-default.tsv.gz\"", "\"output\":\"windows-default.tsv\"", "windows-default.tsv.gz.head: the head names the output \"windows-default.tsv\", not windows-default.tsv.gz"),
+            ("\"inputs\":\"fp\"", "\"inputs\":\"other\"", "windows-default.head.json.gz: the head line is stamped \"fp\" where its head records \"other\""),
+            (recorded.clone(), recorded.replace("\"size\":", "\"size\":1"), uncommitted.clone()),
+            (recorded.clone(), "\"size\":${file.len()},\"sha256\":\"${"0".repeat(64)}\"", uncommitted.clone()),
+        ]
+        for case in cases {
+            assert head.contains(case.0)
+            write_file(path, std.bytes.of_str(head.replace(case.0, case.1)))?
+            assert head_rules_said(at, "default").starts_with(case.2)
+        }
+        // The right size and other bytes.
+        write_file(path, std.bytes.of_str(head))?
+        file[file.len() - 1] = file[file.len() - 1] ^ 1
+        write_file("$at/${windows_head_file_name("default")}", file)?
+        assert head_rules_said(at, "default") == uncommitted
+    }
+}
+
+test "a head line whose rules or certificates are not as the kernel writes them is refused" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-head-line")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let cases: Vec<(str, str, str)> = [
+            ("\"cells\":[],", "", "has no \"cells\""),
+            (",[\"qsBay_qsAh\"]]", "]", "carries 1 certificates for 2 rules"),
+            ("\"qsAh.b\",[],false]", "\"qsAh.b\",[]]", "does not read: invalid length 8, expected a rule's nine fields"),
+            ("\"qsAh.b\",[],false]", "\"qsAh.b\",[],false,0]", "does not read: invalid length 10, expected a rule's nine fields"),
+            ("\"qsAh.b\",[],false]", "\"qsAh.b\",\"p\",false]", "does not read: invalid type: string \"p\", expected a sequence"),
+            ("[\"qsAh\",null,", "[\"qsAh\",\"qsBay\",", "does not read: invalid type: string \"qsBay\", expected a sequence"),
+            ("\"qsAh\",\"space\"]", "\"qsAh\",3]", "does not read: invalid type: integer `3`, expected a string"),
+            ("\"cells\":[]", "\"cells\":[],\"cells\":[]", "does not read: holds \"cells\" twice"),
+            ("}\n", "} {\"after\":1}\n", "does not read: trailing characters"),
+        ]
+        for case in cases {
+            assert TWO_RULES.contains(case.0)
+            write_windows(at, TWO_RULES.replace(case.0, case.1), "a|b|c|d|e|f|1\n", "")?
+            assert head_rules_said(at, "default").starts_with("windows-default.head.json.gz: the head line ${case.2}")
+        }
+    }
+}

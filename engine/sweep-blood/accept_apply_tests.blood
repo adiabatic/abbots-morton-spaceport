@@ -23,6 +23,30 @@ test "a store whose every human unit is accepted refuses nothing" {
     assert standing_refusal(standing_of([])?) == .None
 }
 
+test "a store that is not there leaves every unit blank, and one that cannot be read refuses the accept" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-accept")?
+        defer scratch.close()?
+        let missing = read_accept_standing("${scratch.path()}/none", ["u-1"])?
+        assert missing.blank == 1 && missing.raw.is_none()
+        // A folder stands where the store is, which a retake would empty if it took it for no store.
+        assert refusal_of(try read_accept_standing(scratch.path(), ["u-1"])).starts_with("${scratch.path()}: ")
+    }
+}
+
+/// The request of an apply with `retake` and `checked` as these JSON values.
+priv fn apply_request(retake: str, checked: str) -> str {
+    r#"{"format": "ams-accept-apply-request/1", "mode": "apply", "store": "/r/s", "corpus": "/r/c", "tables": "/r/t", "home": "/r/h", "pointer": "/r/p", "retake": RETAKE, "checked": CHECKED, "git": {"commit": null, "digest": null}, "sweep": null, "take": {"spec": "s", "configs": ["default"], "source": "build", "python": "3"}}"#.replace("RETAKE", retake).replace("CHECKED", checked)
+}
+
+test "the build that was checked is given for a retake and for nothing else" {
+    let checked = r#"{"font": "f", "tables": "t"}"#
+    let request = parse_accept_request(apply_request("true", checked))?
+    assert request.retake && request.checked is .Some(build) && build.font == .Some("f") && build.tables == .Some("t")
+    assert parse_accept_request(apply_request("false", "null"))?.checked.is_none()
+    for (retake, given) in [("true", "null"), ("false", checked)] { assert refusal_of(try parse_accept_request(apply_request(retake, given))) == "`checked` is given for a retake's `apply` and for nothing else" }
+}
+
 /// A snapshot whose record is `record`.
 priv fn snapshot_of(record: str) -> Snapshot fails { ams_kernel.JsonError } { Snapshot { directory: "/h/444444444444", record: ams_kernel.parse_json(record)? } }
 

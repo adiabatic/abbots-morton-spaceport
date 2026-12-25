@@ -87,7 +87,7 @@ test "`check-sets` prints a configuration's numbers as they are kept" {
         let dir = std.r#test.TempDir.with_prefix("ams-odd-config")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let directory = dir.path().clone()
-        std.sys.write_text(ams_sweep.path_in(directory, SET_WINDOWS), "$WINDOWS_LINE_MARKER{\"config\":$ODD_NUMBERS}\n")?
+        put_text(ams_sweep.path_in(directory, SET_WINDOWS), "$WINDOWS_LINE_MARKER{\"config\":$ODD_NUMBERS}\n")?
         let (ok, said) = table_said(table_index()?, directory)
         assert !ok && said.ends_with("is of the table $PRINTED_NUMBERS, not of `every-set`")
     }

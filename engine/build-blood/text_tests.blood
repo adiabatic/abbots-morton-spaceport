@@ -51,3 +51,14 @@ test "a ligature takes the place of the components that follow one another" {
     let formed = formation.form(index, [tea, tea, oy, ams_kernel.SPACE, tea, ams_kernel.ZWNJ, oy]) catch { ams_kernel.SettleError { .. } => { assert false } }
     assert formed == [tea, ams_kernel.letter_named(index, "qsTea_qsOy"), ams_kernel.SPACE, tea, ams_kernel.ZWNJ, oy]
 }
+
+test "a ligature's guard is asked only where a letter follows its components, and what it cannot answer is an error" {
+    let index = refused_window_index(true)
+    let it = ams_kernel.letter_named(index, "qsIt")
+    let may = ams_kernel.letter_named(index, "qsMay")
+    let formation = TextFormation.new(index)
+    let formed = formation.form(index, [it, may, it, ams_kernel.SPACE]) catch { ams_kernel.SettleError { .. } => { assert false } }
+    assert formed == [it, ams_kernel.letter_named(index, "qsMay_qsIt"), ams_kernel.SPACE]
+    let refused = try formation.form(index, [may, it, may])
+    assert refused is .Err(error) && error.message.contains("E-AMBIGUOUS")
+}

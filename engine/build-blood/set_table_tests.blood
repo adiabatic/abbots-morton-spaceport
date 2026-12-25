@@ -45,7 +45,7 @@ priv fn wrong_tables(name: str) -> Vec<str> needs { std.sys.Host, ams_sweep.Posi
     let directory = dir.path().clone()
     for at in 0..doc.len(cases) {
         let case = doc.item(cases, at)
-        for file in SET_FILES { std.sys.write_text(ams_sweep.path_in(directory, "$file-every-set.tsv"), spliced_file(doc, case, file))? }
+        for file in SET_FILES { put_text(ams_sweep.path_in(directory, "$file-every-set.tsv"), spliced_file(doc, case, file))? }
         let (ok, said) = table_said(index, directory)
         if said != text_at(doc, case, "said") || ok != (doc.kind(at_key(doc, case, "ok")) == .True) { wrong.push("case $at: $said") }
     }
@@ -106,7 +106,7 @@ test "a table is read from the parts a build keeps" {
         let dir = std.r#test.TempDir.with_prefix("ams-set-table")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let directory = dir.path().clone()
-        for file in ["settlement", "joins"] { std.sys.write_text(ams_sweep.path_in(directory, "$file-every-set.tsv"), whole_text("$SETS_FIXTURES/table/$file-every-set.tsv"))? }
+        for file in ["settlement", "joins"] { put_text(ams_sweep.path_in(directory, "$file-every-set.tsv"), whole_text("$SETS_FIXTURES/table/$file-every-set.tsv"))? }
         let windows = whole_text("$SETS_FIXTURES/table/windows-every-set.tsv")
         let lines = std.text.lines(windows)
         let head = lines[0].clone()
@@ -162,7 +162,7 @@ test "tokens stand where some text forms so" {
         // An edge, a space and each letter without its sets.
         let tokens: Vec<u8> = [1, 2]
         for token in 5..letters.names.len() { if letters.bare_ids[token] == token { tokens.push(token.to_u8()) } }
-        let held = streams_of_texts(mut letters, index, tokens, 5)?
+        let held = streams_of_texts(mut letters, index, tokens, 6)?
         let open: Vec<Vec<u8>> = [[]]
         let next: u64 = 0
         let asked: [u64; 2] = [0, 0]
@@ -172,7 +172,7 @@ test "tokens stand where some text forms so" {
             for token in tokens {
                 let longer = stream.clone()
                 longer.push(token)
-                if longer[0] == 1 || SetLetters.typed(letters, longer).len() > 3 { continue }
+                if longer[0] == 1 || SetLetters.typed(letters, longer).len() > 4 { continue }
                 let stands = SetLetters.stands(mut letters, index, longer)?
                 assert stands == held.contains(packed_stream(longer))
                 asked[if stands { 1u64 } else { 0 }] += 1

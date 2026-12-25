@@ -89,6 +89,59 @@ test "a head line gives the rules that read one letter back and four ahead, with
     assert rules_text("{\"rules\": [[\"a\", 5]]}") == "invalid type: integer `5`, expected a sequence at line 1 column 18"
 }
 
+test "a table with a certificate too few or too many for its rules is refused" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-targeted")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        for (certificates, count) in [("[\"qsBay_qsAh\"]]", 2u64), ("]", 1), ("[\"qsAh\"],[\"qsBay_qsAh\"]]", 3)] {
+            let line = TWO_RULES.replace(if count == 1 { ",[\"qsBay_qsAh\"]]" } else { "[\"qsBay_qsAh\"]]" }, certificates)
+            write_windows(at, line, "a|b|c|d|e|f|1\n", "")?
+            let read = try read_targeted_rules(at, "default")
+            assert refusal_of(read) == (if count == 2 { "read" } else { "default: the table carries $count certificate(s) for 2 rule(s)" })
+        }
+    }
+}
+
+/// Plans the configurations from a table `every-set` of one rule: its input, its first letter ahead and its certificate. The spec stands in the folder.
+priv fn every_set_plan(at: str, input: str, ahead: str, certificate: str, configs: [str]) -> TargetedPlan needs { std.sys.Host, Posix } fails { SweepError } {
+    let rule = r#"["INPUT", ["qsAh.sole"], ["AHEAD"], ["qsAh"], ["qsAh"], ["qsAh"], "o", [], false]"#.replace("INPUT", input).replace("AHEAD", ahead)
+    let line = r#"{"config":"every-set","inputs":"fp","cells":[],"rules":[RULE],"identity_guard_rules":0,"cited_provenance":[],"deep_classes":[],"certificates":[[CERTIFICATE]]}"#.replace("RULE", rule).replace("CERTIFICATE", certificate)
+    write_config_windows(at, "every-set", "$line\n", "a|b|c|d|e|f|1\n", "")?
+    plan_targeted(at, configs, true, [0x20, 0xB7, 0x200C, 0xE652, 0xE65C, 0xE670, 0xE676], "$at/spec.json", 1000)?
+}
+
+test "the table for every combination gives each one the texts its sets can hold" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-targeted")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let kept = ams_kernel.parse_json(std.text.from_utf8(gunzip(std.sys.Fs.read(sweep_package_file("fixtures/kept/combinations.json.gz"))?)?)?)?
+        std.sys.Fs.write_atomic("$at/spec.json", kept_bytes(kept.text(field_of(kept, field_of(kept, kept.root, "files"), "spec.json")).to_owned()))?
+        let configs: Vec<str> = ["default"]
+        for bits in 1u64..16 {
+            let on: Vec<str> = []
+            for (place, set) in [(0u64, "ss03"), (1, "ss04"), (2, "ss05"), (3, "ss07")] { if (bits >> place) & 1 == 1 { on.push(set.clone()) } }
+            configs.push(std.text.join(on, "+"))
+        }
+        let plan = every_set_plan(at, "qsTea@ss03", "qsAh", "\"qsTea@ss03\", \"qsIt\"", configs)?
+        let held: Vec<str> = []
+        for slice in plan.slices {
+            held.push(configs[slice.config].clone())
+            let texts = "\n${std.text.from_utf8_lossy(plan.texts_input(slice))}"
+            // The certificate, and the rule's own context.
+            if !configs[slice.config].contains("ss04") { assert texts.contains("\nE652 E670\n") }
+            assert texts.contains("E676 E652 E676 E676 E676 E676\n")
+        }
+        // None of the letters reads ss07, so the combinations with it get no texts, and ss05 picks ·Tea's other rules.
+        assert held == ["ss03", "ss03+ss04"]
+        let certified = refusal_of(try every_set_plan(at, "qsTea@ss03", "qsAh", "\"qsTea@ss03\", \"qsTea@ss05\"", configs))
+        assert certified.starts_with("every-set: rule 1 has a certificate no text holds, since it asks for one set both on and off: ")
+        assert refusal_of(try every_set_plan(at, "qsTea@ss03", "qsTea@ss05", "\"qsTea@ss03\"", configs)).starts_with("every-set: rule 1 is one no text holds, since it asks for one set both on and off: ")
+        assert refusal_of(try every_set_plan(at, "qsTea@ss03", "qsAh", "\"qsTea@ss03\"", ["default"])).starts_with("the table every-set is for every combination of the stylistic sets, and the sweep covers no ")
+    }
+}
+
 test "a rule that asks for one set both on and off is told with each of its letters" {
     let reads = SetReads { sets: ["ss03", "ss05"], symbols: [], states: [LetterState { rune: "qsTea", own: 3, on: 0 }, LetterState { rune: "qsTea", own: 3, on: 2 }], copies: Map.new() }
     reads.copies.insert("qsTea", 0)

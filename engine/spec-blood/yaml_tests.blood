@@ -180,6 +180,7 @@ test "read-yaml refuses what the loader refuses" {
     ] {
         let entry = yaml_entry(text)
         std.test.assert_msg(entry.starts_with("{\"error\":\"") && entry.ends_with(",\"line\":$line}"), "$text is refused at line $line: $entry")
+        std.test.assert_msg(!entry.starts_with("{\"error\":\"\""), "$text is refused with a reason")
     }
     assert yaml_entry("a:\n  ? [1, 2]\n  : b\n").contains("keys must be strings")
     assert yaml_entry("{1.5: a}\n").contains("is a float")
@@ -189,6 +190,7 @@ test "read-yaml refuses what the loader refuses" {
 test "a glyph file reads to every document with its floats as written" {
     assert glyph_entry("metadata: {version: 17.100, x: 0x10}\n---\n---\nglyphs: {'5': {bitmap: ['#']}}\n") == "{\"documents\":[{\"metadata\":{\"version\":[17.1,\"17.100\"],\"x\":16}},null,{\"glyphs\":{\"5\":{\"bitmap\":[\"#\"]}}}],\"shared_bitmaps\":[[],[],[]]}"
     assert glyph_entry("") == "{\"documents\":[],\"shared_bitmaps\":[]}"
+    assert glyph_entry("glyphs: {a: {is_mark: true, kerned: false}}\n") == "{\"documents\":[{\"glyphs\":{\"a\":{\"is_mark\":true,\"kerned\":false}}}],\"shared_bitmaps\":[[]]}"
 }
 
 // The names follow the node, through an alias of the bitmap, of the whole record or of one inside another anchor, and never the rows: a copy shares nothing. An anchor's name and an alias of anything but a bitmap say nothing here.
@@ -226,7 +228,9 @@ test "a glyph file that expands past the limit is refused" {
         let fits = copied(form, 150)
         assert glyph_entry(fits).starts_with("{\"documents\":")
         assert glyph_entry("$fits---\n$fits").starts_with("{\"documents\":")
-        assert glyph_entry(copied(form, 250)).starts_with("{\"error\":\"the document's aliases expand it past $MAX_NODES nodes\",\"line\":")
+        let refused = glyph_entry(copied(form, 250))
+        assert refused.starts_with("{\"error\":\"the document's aliases expand it past $MAX_NODES nodes\",\"line\":")
+        assert !refused.ends_with("null}")
     }
 }
 

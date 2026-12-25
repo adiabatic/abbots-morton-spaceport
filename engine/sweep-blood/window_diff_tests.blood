@@ -108,3 +108,40 @@ test "two outputs diff to their cell changes, each with its witnesses" {
         assert (try diff_windows(old, "$new/none", "default")).is_err() && diff_windows(old, old, "default")?.cells.is_empty()
     }
 }
+
+/// A windows diff as its counts and a line for each cell change.
+priv fn diff_said(found: WindowDiff) -> Vec<str> {
+    let out: Vec<str> = ["${found.config}: ${found.groups} ${found.differing} ${found.one_sided} ${found.windows}"]
+    for cell in found.cells {
+        out.push("${cell.input} ${cell.old} ${cell.new} ${cell.windows}: ${std.text.join(cell.example, " ")}")
+        for witness in cell.witnesses { out.push(std.text.join(witness, " ")) }
+    }
+    out
+}
+
+// Under every configuration but ss03, the kept build after gives ·Tea after ·Day·Utter another cell. Its outputs hold the change in a segment of their own.
+test "two kept builds diff to their cell changes under every configuration, and a segment that is gone is named" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-window-builds")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let doc = ams_kernel.parse_json(std.text.from_utf8(gunzip(std.sys.Fs.read(sweep_package_file("fixtures/kept/snapshots.json.gz"))?)?)?)?
+        lay_files(doc, field_of(doc, doc.root, "files"), at)?
+        for config in SETTLED_CONFIGS {
+            let expected: Vec<str> = if config == "ss03" { ["ss03: 9 0 0 0"] } else {
+                [
+                    "$config: 8 1 1 5",
+                    "qsTea qsTea.full qsTea.half 5: qsTea qsDay_qsUtter.full qsMay qsTea qsMay *",
+                    "qsDay_qsUtter qsTea qsMay qsTea qsMay",
+                    "qsDay_qsUtter qsTea qsMay qsTea qsTea",
+                    "qsDay_qsUtter qsTea qsMay qsTea qsMay qsTea",
+                    "qsDay_qsUtter qsTea qsMay qsTea qsTea qsTea",
+                ]
+            }
+            assert diff_said(diff_windows("$at/before", "$at/after", config)?) == expected
+        }
+        std.sys.Fs.remove("$at/after/windows-ss07.tsv.gz.1.1.delta")?
+        let cut = try diff_windows("$at/before", "$at/after", "ss07")
+        assert cut is .Err(error) && error.message == "windows-ss07.tsv.gz.1.1.delta is missing"
+    }
+}

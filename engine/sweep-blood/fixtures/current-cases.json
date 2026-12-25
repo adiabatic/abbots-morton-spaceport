@@ -1,0 +1,24 @@
+{
+ "about": "What a snapshot home's `current` file names, one case a row, which `current_snapshot` (engine/sweep-blood/snapshot.blood) and Python's `snapshot.read_current` (engine/review/snapshot.py) are both held to. `current` is the file's bytes as hex, or null for no file, or \"directory\" for a directory in its place; `holds` is what the home holds under the name 425042345c2a: a snapshot directory with its record, a directory without one, or nothing. `answer` is `missing`, `snapshot` (the directory 425042345c2a), `dangling` (the name 425042345c2a), or `refused` with `message`, in which {file} is the home's `current` and {home} the home. `prunes`, for every answer but `refused`, is whether a take or an install over that `current` deletes the snapshot directories it does not keep: only when `current` names a snapshot that is there.",
+ "name": "425042345c2a",
+ "cases": [
+  {"case": "missing", "current": null, "holds": "record", "answer": "missing", "prunes": false},
+  {"case": "missing in an empty home", "current": null, "holds": "nothing", "answer": "missing", "prunes": false},
+  {"case": "healthy", "current": "3432353034323334356332610a", "holds": "record", "answer": "snapshot", "prunes": true},
+  {"case": "healthy without a newline", "current": "343235303432333435633261", "holds": "record", "answer": "snapshot", "prunes": true},
+  {"case": "healthy with spaces, a tab and CRLF around it", "current": "2009343235303432333435633261200d0a", "holds": "record", "answer": "snapshot", "prunes": true},
+  {"case": "dangling", "current": "3432353034323334356332610a", "holds": "nothing", "answer": "dangling", "prunes": false},
+  {"case": "dangling to a directory with no record", "current": "3432353034323334356332610a", "holds": "directory", "answer": "dangling", "prunes": false},
+  {"case": "empty", "current": "", "holds": "record", "answer": "refused", "message": "{file} names no snapshot directory, which is twelve lowercase hex digits; point it at a snapshot directory under {home} or delete it"},
+  {"case": "whitespace", "current": "20090d0a", "holds": "record", "answer": "refused", "message": "{file} names no snapshot directory, which is twelve lowercase hex digits; point it at a snapshot directory under {home} or delete it"},
+  {"case": "not UTF-8", "current": "fffe009c0a", "holds": "record", "answer": "refused", "message": "{file} is not UTF-8; point it at a snapshot directory under {home} or delete it"},
+  {"case": "a name then bytes that are not UTF-8", "current": "343235303432333435633261ff0a", "holds": "record", "answer": "refused", "message": "{file} is not UTF-8; point it at a snapshot directory under {home} or delete it"},
+  {"case": "a path with a slash", "current": "2e2e2f3432353034323334356332610a", "holds": "record", "answer": "refused", "message": "{file} names no snapshot directory, which is twelve lowercase hex digits; point it at a snapshot directory under {home} or delete it"},
+  {"case": "a name of eleven digits", "current": "34323530343233343563320a", "holds": "record", "answer": "refused", "message": "{file} names no snapshot directory, which is twelve lowercase hex digits; point it at a snapshot directory under {home} or delete it"},
+  {"case": "a name of thirteen digits", "current": "343235303432333435633261300a", "holds": "record", "answer": "refused", "message": "{file} names no snapshot directory, which is twelve lowercase hex digits; point it at a snapshot directory under {home} or delete it"},
+  {"case": "uppercase hex", "current": "3432353034323334354332410a", "holds": "record", "answer": "refused", "message": "{file} names no snapshot directory, which is twelve lowercase hex digits; point it at a snapshot directory under {home} or delete it"},
+  {"case": "two names", "current": "34323530343233343563326120313563643038326335336330", "holds": "record", "answer": "refused", "message": "{file} names no snapshot directory, which is twelve lowercase hex digits; point it at a snapshot directory under {home} or delete it"},
+  {"case": "a vertical tab around the name", "current": "0b3432353034323334356332610a", "holds": "record", "answer": "refused", "message": "{file} names no snapshot directory, which is twelve lowercase hex digits; point it at a snapshot directory under {home} or delete it"},
+  {"case": "a directory in its place", "current": "directory", "holds": "record", "answer": "refused", "message": "{file} does not read; point it at a snapshot directory under {home} or delete it"}
+ ]
+}

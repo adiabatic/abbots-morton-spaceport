@@ -1,0 +1,462 @@
+// The tests of `ams-build run` beside the commands of its sections, and of the message, the files and the peaks that each red and each stop leaves. They use the benches of `run_whole_tests.blood`, whose tests are of the order of a run's stages and of what a run that dies leaves.
+namespace ams_build
+
+/// Runs the command `run` over a request.
+pub fn WholeBench.command_run(bench: WholeBench, request: str) -> WholeEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+    bench.write("request.json", request)?
+    bench.command(["run", "${bench.root}/request.json"])?
+}
+
+/// The name and the hash of each file in the directory.
+pub fn WholeBench.hashes(bench: WholeBench) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<(str, str)> = []
+    for name in names_held(bench.tables) { out.push((name.clone(), ams_kernel.sha256_hex(std.sys.Fs.read("${bench.tables}/$name")?))) }
+    out
+}
+
+/// The outputs that `AMS_OUTPUT_COUNTS` counted since it was last asked, sorted.
+pub fn WholeBench.counted(bench: WholeBench) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lines = bench.read("counts").trim().split("\n")
+    lines.sort()
+    bench.write("counts", "")?
+    lines
+}
+
+/// The value at the end of `path` in an answer, as compact JSON.
+pub fn WholeEnd.at(end: WholeEnd, path: [str]) -> str {
+    let read = try { ams_kernel.parse_json(end.answer)? }
+    let .Ok(doc) = move read else { return "no answer: ${end.errors}" }
+    let node = doc.root
+    for key in path { node = at_key(doc, node, key) }
+    ams_sweep.json_value_text(doc, node)
+}
+
+/// The message of an answer's red.
+pub fn WholeEnd.red_message(end: WholeEnd) -> str {
+    let read = try { ams_kernel.parse_json(end.answer)? }
+    let .Ok(doc) = move read else { return "no answer: ${end.errors}" }
+    text_at(doc, at_key(doc, doc.root, "red"), "message")
+}
+
+/// Where the first line that opens with `label` stands among the lines on standard error.
+pub fn WholeEnd.line_of(end: WholeEnd, label: str) -> u64 {
+    let lines = end.errors.split("\n")
+    for at in 0..lines.len() { if "${lines[at]} ".starts_with("$label ") { return at } }
+    assert false
+    0
+}
+
+/// The caller's request to record the tables of a build that passed.
+pub fn WholeBench.settling(bench: WholeBench, pending: str) -> str {
+    let start = (bench.request.find("\"lines\":{\"format\":\"ams-table-reuse/1\"") ?? 0) + 8
+    let end = (bench.request.find_from("}", start) ?? 0) + 1
+    assert start > 8 && end > start
+    let text = "{\"format\":\"ams-table-settle-request/1\",\"directory\":\"${bench.tables}\",\"pending\":$pending,\"lines\":${bench.request[start..end]}"
+    text.push("}")
+    text
+}
+
+test "a run writes, counts and answers what the commands of its sections do one after another" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-run-alone")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = WholeBench.new(dir.path())?
+        bench.request = bench.but("\"threads\":{\"replay\":1", "\"threads\":{\"replay\":2")
+        let counts = "export AMS_OUTPUT_COUNTS=\"$$1/counts\""
+        bench.write("counts", "")?
+        bench.write("section.json", run_section_text(bench.request, "tables", "gates"))?
+        let built = bench.command_after(["build-tables", "${bench.root}/section.json"], counts)?
+        bench.write("section.json", run_section_text(bench.request, "after_tables", "seconds").replace("\"ship\":null", "\"ship\":\"${bench.root}/shipped\""))?
+        let chained = bench.command_after(["after-tables", "${bench.root}/spec.json", "${bench.root}/section.json"], counts)?
+        bench.write("section.json", run_section_text(bench.request, "gates", "after_tables").replace("\"shipped\":null", "\"shipped\":\"${bench.root}/shipped\""))?
+        let gated = bench.command_after(["table-gates", "${bench.root}/section.json"], counts)?
+        assert built.status == 0 && chained.status == 0 && gated.verdict().0 == "-"
+        let theirs = bench.hashes()?
+        let their_counts = bench.counted()?
+        std.sys.Fs.remove_tree(bench.tables)?
+        // In the same directory, whose path the summaries hold.
+        bench.write("request.json", bench.request)?
+        let words: [str; 2] = ["run", "${bench.root}/request.json"]
+        let end = bench.command_after(words, counts)?
+        assert end.red() == "-" && end.stages() == WHOLE_PASSED
+        assert bench.hashes()? == theirs && theirs.len() > 20 && bench.counted()? == their_counts && their_counts.len() > 10
+        assert end.member("summary") == chained.member("summary") && end.at(["tables", "configs"]) == built.member("configs") && end.at(["tables", "reused"]) == "false" && end.member("pending") == built.member("pending")
+        // The phases, the peaks and the lines it keeps.
+        let doc = ams_kernel.parse_json(end.answer)?
+        let phases = at_key(doc, doc.root, "phases")
+        let named: Vec<str> = []
+        for at in 0..doc.len(phases) {
+            named.push(text_at(doc, doc.item(phases, at), "name"))
+            assert number_at(doc, doc.item(phases, at), "resident") > 0
+        }
+        assert named == ["glyph_chain", "font_intent", "readback", "kern_inventory"]
+        let peaks = at_key(doc, doc.root, "peaks")
+        for child in ["outgoing", "tables", "replay", "witnesses", "driver"] { assert number_at(doc, at_key(doc, peaks, child), "resident") > 0 }
+        assert number_at(doc, at_key(doc, peaks, "replay"), "walks") == 2 && doc.len(at_key(doc, peaks, "walks")) == 2
+        for config in ["default", "ss03"] { assert number_at(doc, at_key(doc, at_key(doc, peaks, "walks"), config), "resident") > 0 }
+        let kept = at_key(doc, doc.root, "lines")
+        let labels: Vec<str> = []
+        for at in 0..doc.len(kept) {
+            let line = doc.text(doc.item(kept, at)).to_owned()
+            assert end.errors.contains("$line\n")
+            labels.push(std.text.join(line.split(" ")[..2].to_vec(), " "))
+        }
+        assert labels == ["[t] stand_in", "[t] kernel_build_tables", "[t] readback"]
+        assert end.line_of("[phase] ligature_outgoing") == 0 && end.line_of("[t] ligature_outgoing") == 1 && end.line_of("[phase] build_tables_total") == 2
+        for (earlier, later) in [
+            ("[t] kernel_build_tables", "[t] build_tables_total"), ("[t] build_tables_total", "[phase] replay_strings"), ("[t] replay_strings", "[phase] rule_witnesses"), ("[t] build_tables_total", "[phase] glyph_chain"),
+            ("[phase] glyph_chain", "[phase] emitted_order"), ("[phase] emitted_order", "[t] emitted_order"), ("[t] glyph_chain", "[phase] readback"), ("[t] readback", "[phase] kern_inventory"),
+        ] { assert end.line_of(earlier) < end.line_of(later) }
+    }
+}
+
+test "a run reuses the tables that its caller recorded" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-run-reuse")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = WholeBench.new(dir.path())?
+        assert bench.command_run(bench.request)?.red() == "-"
+        let end = bench.command_run(bench.request)?
+        assert end.red() == "-" && bench.read("tables/$REPLAY_SUMMARY").contains("\"walked\": false") && bench.begun_kernels().contains("build-tables")
+        bench.write("settle.json", bench.settling(end.member("pending")))?
+        assert bench.command(["build-tables", "--settle", "${bench.root}/settle.json"])?.answer.trim() == "{\"format\":\"ams-table-settle/1\",\"recorded\":true,\"why\":null}"
+        let reused = bench.command_run(bench.request)?
+        assert reused.red() == "-" && reused.at(["tables", "reused"]) == "true" && reused.at(["peaks", "tables"]) == "null" && !bench.begun_kernels().contains("build-tables") && reused.line_of("[t] build_tables_total") > 0
+    }
+}
+
+test "a run over moved tables writes a segment" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-run-segment")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = WholeBench.new(dir.path())?
+        assert bench.command_run(bench.unchecked())?.red() == "-"
+        for config in ["default", "ss03"] {
+            for name in ["$config.base", "$config.segment"] { bench.write(name, bench.read(name).replace("kern-inventory-cli", "stamp-2"))? }
+            bench.write("$config.segment", "${bench.read("$config.segment")}+\tqsTea\t-\t-\t-\t-\t-\tqsTea\n")?
+            bench.write("answer.replay-emitted.$config", "{\"config\":\"$config\",\"rows\":9,\"checked_per_member\":0,\"open_rows\":3,\"continued\":1}\n")?
+        }
+        let moved = bench.command_run(bench.unchecked().replace("kern-inventory-cli", "stamp-2"))?
+        assert moved.red() == "-" && moved.at(["tables", "configs"]).contains("\"route\":\"segment\"") && !moved.at(["tables", "configs"]).contains("\"route\":\"base\"")
+        let segments: Vec<str> = []
+        for name in names_held(bench.tables) { if name.ends_with(".delta") { segments.push(name.split(".")[0].clone()) } }
+        assert segments == ["windows-default", "windows-ss03"]
+    }
+}
+
+test "a red of the outgoing check, of the tables or of the packing has its message, and its members say what it came to" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-run-reds")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = WholeBench.new(dir.path())?
+        let none = bench.command_run(bench.unchecked())?
+        assert none.red() == "-" && none.member("outgoing") == "null" && none.at(["peaks", "outgoing"]) == "null"
+        // The outgoing check's.
+        bench.hook("ligature-outgoing", "echo broken >&2\nexit 1\n")?
+        let failed = bench.command_run(bench.request)?
+        assert failed.member("red") == "{\"stage\":\"outgoing\",\"class\":null,\"bucket\":null,\"message\":\"the kernel exited 1 on ligature-outgoing: broken\",\"issues\":null}" && failed.member("outgoing") == "null"
+        bench.hook("ligature-outgoing", "")?
+        let clean = bench.read("answer.ligature-outgoing")
+        bench.write("answer.ligature-outgoing", "{\"mismatch\":{\"ligature\":\"qsTea_qsOy\",\"stance\":\"sole\",\"source\":\"qsOy\",\"source_stance\":\"sole\",\"config\":\"ss03\",\"left\":\"edge\",\"right\":[\"qsPea\",\"qsPea\",\"edge\",\"edge\"],\"expected\":\"x-height\",\"actual\":null} }\n")?
+        let refused = bench.command_run(bench.request)?
+        assert refused.red() == "outgoing LigatureOutgoingError" && refused.member("outgoing") == "{\"mappings\":null,\"windows\":null}" && refused.red_message().contains("lost x-height junction from qsOy.sole under ss03")
+        bench.write("answer.ligature-outgoing", clean)?
+        // The tables', the packing's.
+        let request = bench.unchecked()
+        bench.hook("answer", "echo broken >&2\nexit 1\n")?
+        assert bench.command_run(request)?.red_message().contains("broken")
+        bench.hook("answer", "")?
+        // The stand-in had begun its answer, and would go on with it.
+        std.sys.Fs.remove("${bench.root}/answer.new")?
+        bench.hook("end", "mkdir -p \"$$here/tables/windows-ss03.head.json.gz/held\"\n")?
+        let _ = try std.sys.Fs.remove("${bench.tables}/windows-ss03.head.json.gz")
+        assert bench.command_run(request)?.red_message().contains("ss03.head.json.gz")
+    }
+}
+
+test "a finding of the replay, of the witnesses or of a walk has its message, and each walk that ends clean its peaks" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-run-findings")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = WholeBench.new(dir.path())?
+        let request = bench.unchecked()
+        bench.hook("replay-strings", WHOLE_FINDS)?
+        assert bench.command_run(request)?.red_message() == "the string replay found the tables incomplete: ams-kernel: ss03: 1 first-match-wins replay disagreement(s) over the swept texts"
+        bench.hook("replay-strings", "")?
+        let fired = bench.read("answer.witness-rules")
+        let trial = GatesTrial { bench, request: request.clone() }
+        trial.bench.write("answer.witness-rules", trial.unfired("a rule")?)?
+        let unfired = trial.bench.command_run(request)?
+        assert unfired.red() == "witnesses WitnessError" && unfired.red_message() == "1 rule(s) whose certificate does not fire them; see ${trial.at(WITNESS_SUMMARY)}" && trial.summary(WITNESS_SUMMARY).contains("\"pass\": false")
+        trial.bench.write("answer.witness-rules", fired)?
+        // A walk that ends clean beside the one that finds something tells its peaks, though the summary lists only the ones before that one.
+        trial.bench.hook("replay-emitted.default", "until grep -q replay-emitted.ss03 \"$$here/started\"; do sleep 0.02; done\necho 'default: a row' >&2\nexit 3\n")?
+        let walk = trial.bench.command_run(request.replace("\"walks\":1", "\"walks\":2"))?
+        assert walk.red() == "shipped_order SystemExit" && walk.red_message().ends_with(": default: a row") && walk.at(["peaks", "walks"]).starts_with("{\"ss03\":{\"resident\":") && !walk.at(["peaks", "walks"]).contains("default")
+        assert trial.summary(EMITTED_SUMMARY).contains("  \"configs\": {},\n")
+    }
+}
+
+test "a kernel that is killed is a red of its stage" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-run-killed")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = WholeBench.new(dir.path())?
+        let request = bench.unchecked()
+        for (verb, stage) in [("replay-strings", "replay -"), ("witness-rules", "witnesses -"), ("replay-emitted.ss03", "shipped_order -")] {
+            bench.hook(verb, "kill -KILL $$$$\n")?
+            let dead = bench.command_run(request)?
+            assert dead.red() == stage && dead.red_message().contains("exited -9 on")
+            bench.hook(verb, "")?
+        }
+    }
+}
+
+test "reused tables are held to their head lines too, by the witnesses where the replay walks nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-run-held")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = WholeBench.new(dir.path())?
+        let first = bench.command_run(bench.unchecked())?
+        assert first.red() == "-"
+        // A table and a record of its digest that agree, over a replay's record that leaves nothing to walk.
+        let path = "${bench.tables}/settlement-ss03.tsv"
+        let table = std.sys.Fs.read_text(path)?
+        let doctored = table.replace("\tqsPea\t-\t", "\tqsTea\t-\t")
+        put_text(path, doctored)?
+        let was = ams_kernel.sha256_hex(std.bytes.of_str(table))
+        assert doctored != table && first.member("pending").contains(was)
+        bench.write("settle.json", bench.settling(first.member("pending").replace(was, ams_kernel.sha256_hex(std.bytes.of_str(doctored)))))?
+        assert bench.command(["build-tables", "--settle", "${bench.root}/settle.json"])?.member("recorded") == "true"
+        let end = bench.command_run(bench.unchecked())?
+        assert end.red() == "witnesses -" && end.red_message().contains("settlement-ss03.tsv: it is not the table the caller means") && end.at(["tables", "reused"]) == "true"
+        assert !bench.begun_kernels().contains("build-tables") && !bench.there("tables/$WITNESS_SUMMARY")
+    }
+}
+
+/// Puts a pipe in the place of the page the glyph chain reads in its last phase, or of the glyph names it reads before it writes anything.
+pub fn WholeBench.held_chain(bench: WholeBench, name: str) -> str needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { BuildError } { bench.held_at(bench.unchecked(), name)? }
+
+/// Holds that a run whose kernel of `verb` finds something leaves every file that a run that passes does, each the same, but for the ones that `own` names. The glyph chain is held at `held` until the red is known.
+pub fn WholeBench.goes_on(bench: WholeBench, verb: str, stage: str, held: str, own: [str]) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError, BuildError, ams_kernel.JsonError } {
+    assert bench.run(bench.unchecked())?.red() == "-"
+    let passed = bench.hashes()?
+    for (name, _) in passed { if !name.starts_with("windows-") && !name.starts_with("settlement-") && !name.starts_with("joins-") { let _ = try std.sys.Fs.remove("${bench.tables}/$name") } }
+    bench.earlier()?
+    std.sys.Fs.remove("${bench.tables}/$REPLAY_SUMMARY")?
+    let trial = GatesTrial { bench: WholeBench { root: bench.root.clone(), tables: bench.tables.clone(), request: bench.request.clone() }, request: "" }
+    if stage == "witnesses" { bench.write("answer.witness-rules", trial.unfired("a rule")?)? }
+    bench.hook(verb, "echo >\"$$here/ready.$$name\"\n${if stage == "witnesses" { "" } else { WHOLE_FINDS }}")?
+    let pid = bench.start(bench.held_chain(held)?, [])?
+    whole_until { => bench.there("ready.$verb") }
+    for kernel in bench.kernels() { whole_until { => !process_there(kernel) } }
+    // The red has time to be told. The chain reads the names again for read-back, so the file takes the pipe's place once the pipe is open.
+    std.sys.Clock.sleep(std.time.millis(500))
+    assert shell_says("exec 3>'${bench.root}/held.pipe'; cp '${bench.root}/$held' '${bench.root}/whole'; mv '${bench.root}/whole' '${bench.root}/held.pipe'; cat '${bench.root}/$held' >&3", -1, [], false)?.2 == 0
+    let end = bench.ended(pid)
+    assert end.red().starts_with("$stage ")
+    assert end.stages() == (if stage == "replay" { "not run passed passed refused not run passed passed" } else if stage == "witnesses" { "not run passed passed passed refused passed passed" } else { "not run passed passed passed passed refused passed" })
+    assert !bench.standing().contains("old") && !bench.there("tables/$PIPELINE_SUMMARY") && bench.there("tables/$WITNESS_SUMMARY") == (stage != "replay")
+    let left = bench.hashes()?
+    assert left.len() + (if stage == "replay" { 2 } else { 1 }) == passed.len()
+    for (name, hash) in passed { if !own.to_vec().contains(name) { assert left.contains((name.clone(), hash.clone())) } }
+}
+
+test "a red of the replay changes no file that the glyph chain writes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_run()
+        let dir = std.r#test.TempDir.with_prefix("ams-goes-on-replay")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        WholeBench.new(dir.path())?.goes_on("replay-strings", "replay", "names.yaml", [REPLAY_SUMMARY, WITNESS_SUMMARY, PIPELINE_SUMMARY])?
+    }
+}
+
+test "a red of the witnesses changes no file that the glyph chain writes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_run()
+        let dir = std.r#test.TempDir.with_prefix("ams-goes-on-witnesses")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        WholeBench.new(dir.path())?.goes_on("witness-rules", "witnesses", "names.yaml", [REPLAY_SUMMARY, WITNESS_SUMMARY, PIPELINE_SUMMARY])?
+    }
+}
+
+test "a red of a walk changes no file that the glyph chain writes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_run()
+        let dir = std.r#test.TempDir.with_prefix("ams-goes-on-shipped_order")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        WholeBench.new(dir.path())?.goes_on("replay-emitted.ss03", "shipped_order", "site/the-manual.html", [REPLAY_SUMMARY, EMITTED_SUMMARY, PIPELINE_SUMMARY])?
+    }
+}
+
+test "a font of an earlier build has no kern assignment beside heads of a run that made none, and a run's own font keeps its own" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-run-undrawn")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = WholeBench.new(dir.path())?
+        bench.earlier()?
+        // A glyph of a base with an accent that is not drawn, which the compile refuses.
+        let drawn = bench.read("letters.yaml")
+        bench.write("letters.yaml", "$drawn  uniE000.prop:\n    base: A\n    top: undrawnaccent\n")?
+        let undrawn = bench.command_run(bench.unchecked())?
+        assert undrawn.red() == "glyph_chain FontCompileError" && bench.read("tables/Senior-Regular.otf") == EARLIER_TEXT && !bench.there("tables/$KERN_CLASSES")
+        bench.write("letters.yaml", drawn)?
+        bench.earlier()?
+        assert bench.command_run(bench.refusing_page(bench.unchecked())?)?.red() == "glyph_chain KernInventoryRefusal" && bench.standing().starts_with("new new - ")
+        // No head is this run's, so the earlier build's files are all still of one build.
+        bench.earlier()?
+        bench.hook("answer", "echo broken >&2\nexit 1\n")?
+        assert bench.command_run(bench.unchecked().replace("kern-inventory-cli", "stamp-2"))?.red() == "tables -" && bench.standing().starts_with("old old - ")
+    }
+}
+
+/// Stops a run in the kernel of each of `verbs`, and holds that it says so once, and that the heads are there where they were committed before.
+pub fn WholeBench.stops_in(bench: WholeBench, verbs: [str], committed: bool) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError, std.os.Errno, ams_sweep.SweepError } {
+    for verb in verbs {
+        let _ = bench.stopped_in(verb, std.os.SIGTERM)?
+        let told = bench.read("errors")
+        assert told.split("ams-build: ").len() == 2 && told.ends_with("ams-build: stopped by SIGTERM\n")
+        for config in ["default", "ss03"] { assert bench.there("tables/windows-$config.tsv.gz.head") == committed }
+    }
+}
+
+test "a stop before the tables are checked commits no head after it and is told once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_run()
+        let dir = std.r#test.TempDir.with_prefix("ams-run-stops-early")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        WholeBench.new(dir.path())?.stops_in(["ligature-outgoing", "start"], false)?
+    }
+}
+
+test "a stop beside the checks is told once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_run()
+        let dir = std.r#test.TempDir.with_prefix("ams-run-stops-late")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        WholeBench.new(dir.path())?.stops_in(["replay-strings", "witness-rules", "replay-emitted.default"], true)?
+    }
+}
+
+test "a stop ends the glyph chain at its next step" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_run()
+        let dir = std.r#test.TempDir.with_prefix("ams-run-next-step")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = WholeBench.new(dir.path())?
+        bench.hook("replay-strings", WHOLE_HANGS)?
+        // It is held before it writes anything, and before it writes its last file but one, until the stop is recorded. It then has all it needs to go on to its end.
+        for (held, next) in [("names.yaml", "behavior_classes.json"), ("site/the-manual.html", "kern-inventory.json")] {
+            bench.earlier()?
+            let pid = bench.start(bench.held_chain(held)?, [])?
+            whole_until { => bench.there("ready.replay-strings") }
+            let writer = start_kernel("/bin/sh", ["-c", "exec 3>'${bench.root}/held.pipe'; echo >'${bench.root}/ready.pipe'; until [ -e '${bench.root}/go' ]; do sleep 0.02; done; cat '${bench.root}/$held' >&3"], -1, [], false, -1)?
+            whole_until { => bench.there("ready.pipe") }
+            let _ = ams_sweep.Posix.kill(pid, std.os.SIGTERM)
+            for kernel in bench.kernels() { whole_until { => !process_there(kernel) } }
+            let resumed = std.sys.Clock.now()
+            bench.write("go", "")?
+            let end = bench.ended(pid)
+            // Half the grace, at whose end the process would end whatever the chain does.
+            assert end.status == 143 && std.sys.Clock.now() - resumed < 10_000_000_000
+            let _ = kernel_says(writer)?
+            std.sys.Fs.remove("${bench.root}/go")?
+            assert !bench.there("tables/$next") && !bench.there("tables/$PIPELINE_SUMMARY") && !bench.standing()[4..].contains("old old")
+        }
+    }
+}
+
+test "a run whose request does not hold changes nothing, and takes one request" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-run-refused")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = WholeBench.new(dir.path())?
+        bench.earlier()?
+        let before = bench.hashes()?
+        let request = bench.but("{\"format\":\"ams-table-gates-request/1\",\"kernel\":\"${bench.root}/kernel.sh\"", "{\"format\":\"ams-table-gates-request/1\",\"kernel\":\"${bench.root}/other\"")
+        assert bench.command_run(request)?.failure().contains("gates.kernel is ")
+        let mistaken: Vec<Vec<str>> = [["run"], ["run", "--timings", "x"], ["run", "a", "b"]]
+        for words in mistaken {
+            let end = bench.command(words)?
+            assert end.status == 2 && end.answer == "" && end.errors.contains("ams-build run <request>")
+        }
+        assert bench.begun_kernels() == "" && bench.hashes()? == before
+    }
+}
+
+test "a run that asks for the table every-set in every section begins with the check of its spec" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-run-every")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = WholeBench.new(dir.path())?
+        let end = bench.command_run(every_set_asked(bench.request, bench.tables, true, true, true))?
+        assert end.red().starts_with("tables ") && !bench.begun_kernels().contains("build-tables")
+    }
+}
+
+test "a file that the run reads in its directory, or an output that is not its own file, is refused with nothing changed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-run-own")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = WholeBench.new(dir.path())?
+        bench.earlier()?
+        bench.write("tables/names.yaml", bench.read("glyph-names.yaml"))?
+        std.sys.Fs.symlink("${bench.tables}/names.yaml", "${bench.root}/linked.yaml")?
+        for name in ["tables/names.yaml", "linked.yaml"] { assert bench.command_run(bench.but("${bench.root}/glyph-names.yaml", "${bench.root}/$name"))?.failure().contains("in the directory the run writes its files in") }
+        bench.write("outside", "kept\n")?
+        for name in [WITNESS_SUMMARY, READBACK_SUMMARY, "Senior.fea", "Senior-Regular.layout-base.json", PIPELINE_SUMMARY] {
+            let path = "${bench.tables}/$name"
+            for (made, said) in [("ln -s '${bench.root}/outside' '$path'", ""), ("ln '${bench.root}/outside' '$path'", "has another name, a hard link"), ("ln '${bench.root}/outside' '$path'", "copy it and move the copy over it, or delete it, and build again"), ("mkdir '$path'", "")] {
+                assert shell_says("rm -rf '$path' && $made", -1, [], false)?.2 == 0
+                let told = bench.command_run(bench.request)?.failure()
+                assert told.contains(name) && told.contains(said)
+            }
+            std.sys.Fs.remove_tree(path)?
+            assert bench.read("outside") == "kept\n"
+        }
+        // What one section's own check alone sees: a table file that is a link, and a file that another section reads where a summary or the inventory is staged.
+        let page = bench.read("site/the-manual.html")
+        let spec = bench.read("spec.json")
+        for (made, name) in [("ln -s '${bench.root}/outside'", "settlement-ss03.tsv"), ("ln '${bench.root}/spec.json'", "$REPLAY_SUMMARY.partial"), ("ln '${bench.root}/site/the-manual.html'", "kern-inventory.json.partial")] {
+            assert shell_says("$made '${bench.tables}/$name'", -1, [], false)?.2 == 0
+            assert bench.command_run(bench.request)?.failure().contains(name)
+            std.sys.Fs.remove("${bench.tables}/$name")?
+        }
+        assert bench.read("outside") == "kept\n" && bench.read("site/the-manual.html") == page && bench.read("spec.json") == spec
+        assert bench.begun_kernels() == "" && !bench.there("tables/windows-default.tsv.gz.head")
+    }
+}
+
+test "the files are checked before the outgoing check writes a line, takes the relink lock or answers" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-run-first")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = WholeBench.new(dir.path())?
+        bench.earlier()?
+        let before = bench.hashes()?
+        bench.hook("ligature-outgoing", WHOLE_FINDS)?
+        // A run whose standard output is an earlier build's summary.
+        bench.write("request.json", bench.request)?
+        let end = bench.command_after(["run", "${bench.root}/request.json"], "exec >>'${bench.tables}/$PIPELINE_SUMMARY'")?
+        assert end.status == 1 && end.errors.contains("names the run's own stdout") && bench.hashes()? == before && bench.begun_kernels() == ""
+        // One whose relink lock is named where a summary goes.
+        std.sys.Fs.remove("${bench.tables}/$WITNESS_SUMMARY")?
+        let without = bench.hashes()?
+        let start = (bench.request.find("\"relink_lock\":\"") ?? 0) + 15
+        let lock = bench.request[start..bench.request.find_from("\"", start) ?? 0].clone()
+        assert bench.command_run(bench.but("\"relink_lock\":\"$lock\"", "\"relink_lock\":\"${bench.tables}/$WITNESS_SUMMARY\""))?.failure().contains(WITNESS_SUMMARY)
+        assert bench.hashes()? == without && bench.begun_kernels() == ""
+    }
+}

@@ -16,7 +16,7 @@ test "each glyph has its traits, its drawing and whether it is isolated" {
     let own = "\"traits\": [\n    \"alt\",\n    \"half\"\n   ]\n  }"
     let bare = "{\n   \"isolated\": true\n  }"
     let told = glyph_facts_document(c.index, c.pool, minted)?
-    assert told.starts_with("{\n \"format\": \"ams-glyph-facts/1\",\n \"glyphs\": {\n  \"periodcentered\": {},\n  \"qsMay\": {\n   \"isolated\": true,\n   $own,\n  \"qsMay.flat.en-y0\": {},\n  \"qsMay.loop.en-y5\": {\n   \"bitmap\": \"open\",\n   $own,\n  \"qsMay.loop.ex-y5\": {\n   \"isolated\": true,\n   $own,\n  \"qsMay.noentry\": {\n   $own,")
+    assert told.starts_with("{\n \"format\": \"ams-glyph-facts/1\",\n \"glyphs\": {\n  \"periodcentered\": {},\n  \"qsMay\": {\n   \"isolated\": true,\n   $own,\n  \"qsMay.flat.en-y0\": {},\n  \"qsMay.loop.en-y5\": {\n   \"bitmap\": \"open\",\n   $own,\n  \"qsMay.loop.ex-y5\": {\n   \"isolated\": true,\n   $own,\n  \"qsMay.noentry\": {\n   $own,\n  \"qsMay.ss04\": {\n   $own,")
     assert told.contains("\n  \"qsNo\": $bare,\n  \"qsNo.bare\": $bare,\n  \"qsNo.noentry\": {},") && told.ends_with("\n }\n}\n")
     minted.raw.bare[0].record.name = c.pool.intern("qsZoo.stray")
     let refusal = ""

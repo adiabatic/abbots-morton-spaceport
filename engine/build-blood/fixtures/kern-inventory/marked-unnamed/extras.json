@@ -1,0 +1,174 @@
+{
+ "kern": {
+  "narrowed": false,
+  "runes": {
+   "qsDay": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsDay_qsUtter": {
+    "records": [],
+    "inherits": {
+     "full": "sole"
+    }
+   },
+   "qsIt": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsNo": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsTea": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsUtter": {
+    "records": [],
+    "inherits": {}
+   }
+  },
+  "kern_glyphs": {
+   "period": {
+    "name": "period",
+    "record": {
+     "name": "period",
+     "bitmap": [
+      "#",
+      "#"
+     ],
+     "y_offset": 0,
+     "entry": null,
+     "exit": null,
+     "entry_curs_only": null,
+     "advance_width": 3,
+     "exit_ink_y": null,
+     "convention_exempt": [],
+     "safety_checks": [],
+     "provenance": "marked-sources/glyph_data/punctuation.yaml:glyphs.period.prop"
+    },
+    "kern": {
+     "records": [],
+     "inherits": {}
+    }
+   },
+   "periodcentered": {
+    "name": "periodcentered",
+    "record": {
+     "name": "periodcentered",
+     "bitmap": [
+      "#",
+      "#"
+     ],
+     "y_offset": 3,
+     "entry": null,
+     "exit": null,
+     "entry_curs_only": null,
+     "advance_width": 3,
+     "exit_ink_y": null,
+     "convention_exempt": [],
+     "safety_checks": [],
+     "provenance": "marked-sources/glyph_data/punctuation.yaml:glyphs.periodcentered.prop"
+    },
+    "kern": {
+     "records": [],
+     "inherits": {}
+    }
+   },
+   "periodcentered.lowered": {
+    "name": "periodcentered.lowered",
+    "record": {
+     "name": "periodcentered.lowered",
+     "bitmap": [
+      "#",
+      "#"
+     ],
+     "y_offset": 2,
+     "entry": null,
+     "exit": null,
+     "entry_curs_only": null,
+     "advance_width": 3,
+     "exit_ink_y": null,
+     "convention_exempt": [],
+     "safety_checks": [],
+     "provenance": "marked-sources/glyph_data/punctuation.yaml:glyphs.periodcentered.lowered.prop"
+    },
+    "kern": {
+     "records": [],
+     "inherits": {}
+    }
+   },
+   "quotedblleft": {
+    "name": "quotedblleft",
+    "record": {
+     "name": "quotedblleft",
+     "bitmap": [
+      "# #",
+      "# #",
+      " ##"
+     ],
+     "y_offset": 5,
+     "entry": null,
+     "exit": null,
+     "entry_curs_only": null,
+     "advance_width": 5,
+     "exit_ink_y": null,
+     "convention_exempt": [],
+     "safety_checks": [],
+     "provenance": "marked-sources/glyph_data/punctuation.yaml:glyphs.quotedblleft.prop"
+    },
+    "kern": {
+     "records": [],
+     "inherits": {}
+    }
+   },
+   "qsAngleParenLeft": {
+    "name": "qsAngleParenLeft",
+    "record": {
+     "name": "qsAngleParenLeft",
+     "bitmap": [
+      " #",
+      "# ",
+      " #"
+     ],
+     "y_offset": -3,
+     "entry": null,
+     "exit": null,
+     "entry_curs_only": null,
+     "advance_width": 3,
+     "exit_ink_y": null,
+     "convention_exempt": [],
+     "safety_checks": [],
+     "provenance": "marked-sources/glyph_data/punctuation.yaml:glyphs.qsAngleParenLeft"
+    },
+    "kern": {
+     "records": [],
+     "inherits": {}
+    }
+   }
+  },
+  "kern_groups": {}
+ },
+ "cosmetic": {},
+ "variation_sequences": [],
+ "namer_dots": [
+  {
+   "name": "periodcentered",
+   "bitmap": [
+    "#",
+    "#"
+   ],
+   "y_offset": 3
+  },
+  {
+   "name": "periodcentered.lowered",
+   "bitmap": [
+    "#",
+    "#"
+   ],
+   "y_offset": 2
+  }
+ ],
+ "allow": []
+}

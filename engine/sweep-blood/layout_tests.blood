@@ -57,6 +57,7 @@ test "a lookup that defines no one height is refused" {
 test "a font without the table is refused with the table's name" {
     let f = FontFile.open(font_bytes(metric_tables(1000)))?
     assert refusal_of(try feature_tags(f, .Gsub)) == "the font's GSUB table: the GSUB table is missing"
+    assert refusal_of(try JunctionClassifier.of(f)) == "the font's GPOS table: the GPOS table is missing"
     assert refusal_of(try glyph_order(f)) == "the font's CFF table, the only glyph order this reader reads: the CFF  table is missing"
 }
 
@@ -80,4 +81,20 @@ test "a character set lists string ids one by one, in ranges, or by its number" 
     assert cff_string_ids(long_ranges, span, 3, 4) == .Some([0, 0xFFFF, NO_STRING_ID, 7])
     assert cff_string_ids(one_by_one, span, 0, 3) == .Some([0, 1, 2]) && cff_string_ids(one_by_one, span, 1, 3) == .Some([0, 1, 229]) && cff_string_ids(one_by_one, span, 2, 3) == .Some([0, 1, 231])
     assert cff_string_ids(hex_bytes("000000 03 0000 0000 0000 0000 0000"), span, 3, 4).is_none() && cff_string_ids(one_by_one, span, 14, 4).is_none()
+}
+
+test "a built font's glyphs, features and junctions are read together" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-layout")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("sweep-units", at)?
+        let f = FontFile.open(std.sys.Fs.read("$at/built.otf")?)?
+        let order = glyph_order(f)?
+        assert order == read_sweep_facts("$at/built.json")?.glyphs && order[0] == ".notdef"
+        // As fontTools reads them.
+        assert feature_tags(f, .Gsub)? == ["calt", "ss02", "ss03", "ss04", "ss05", "ss06", "ss10"] && feature_tags(f, .Gpos)? == ["curs", "kern"]
+        assert feature_lookups(f, .Gsub, "calt")? == [1, 3, 8, 23, 24] && feature_lookups(f, .Gpos, "curs")? == [0, 1, 2, 3] && feature_lookups(f, .Gpos, "kern")? == [5]
+        assert JunctionClassifier.of(f)?.heights == [0, 5, 6, 8]
+    }
 }

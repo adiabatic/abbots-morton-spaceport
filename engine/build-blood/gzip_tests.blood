@@ -130,3 +130,18 @@ test "a part's reader takes the optional header fields and its lines within a li
         close_file(file.0)
     }
 }
+
+test "a member whose stream stops before its trailer is refused" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-gzip")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let good = packed_text(dir.path(), "one\ntwo\n", "")
+        let trailer = good.len() - 8
+        let cut = good[0..trailer - 2].to_vec()
+        cut.push_bytes(good[trailer..])
+        assert whole_member(cut) == "the gzip member's deflate stream is truncated"
+        let two = good.clone()
+        two.push_bytes(good)
+        assert whole_member(two) == "${good.len()} bytes follow the gzip member's deflate stream before its trailer, where the writer writes one member and nothing after it"
+    }
+}

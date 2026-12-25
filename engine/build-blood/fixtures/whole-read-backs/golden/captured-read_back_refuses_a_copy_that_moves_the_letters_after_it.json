@@ -1,0 +1,78 @@
+{
+  "pass": false,
+  "font": "target/test-scratch/readback/captured-read_back_refuses_a_copy_that_moves_the_letters_after_it/font.otf",
+  "checked": {
+    "gsub_budget": {
+      "gsub_bytes": 18086,
+      "lookups": 39,
+      "subtables": 113,
+      "lookuplist_offset_headroom": 65023,
+      "subtable_offset_headroom": 63895,
+      "tightest_lookup_index": 24,
+      "floor": 16384,
+      "largest_group_rule_bytes": 1272,
+      "largest_group_lookup_index": 30,
+      "largest_group_subtable_index": 10,
+      "group_rule_bytes_ceiling": 49151
+    },
+    "gsub_features": 7,
+    "gsub_lookups_flag_checked": 39,
+    "boundary_glyphs": {
+      "substituted_positions": 1183,
+      "uni200C": {
+        "advance": 0,
+        "inked": false
+      },
+      "space": {
+        "advance": 350,
+        "inked": false
+      }
+    },
+    "ss10_substitutions": 9,
+    "isolation": {
+      "cmap_letters": 9,
+      "copies": 9,
+      "positions_checked": 1185
+    },
+    "marker_substitutions": 8,
+    "cosmetic_substitutions": 2,
+    "guarded_rows": 8,
+    "plain_ligatures": 1,
+    "zwnj_lock_members": 19,
+    "settle_rules": 487,
+    "settle_input_glyphs": 22,
+    "settle_font_rules": 877,
+    "settle_bucketed_rules": 788,
+    "settle_nested_lookups": 11,
+    "settle_dispatched": true,
+    "settle_subtable_formats": {
+      "format2": 85,
+      "format3": 0
+    },
+    "namer_rows": 2,
+    "gpos_features": 1,
+    "gpos_lookups_flag_checked": 4,
+    "cursive_anchors": {
+      "y0": 89,
+      "y5": 76,
+      "y6": 13,
+      "y8": 18
+    },
+    "kern": {},
+    "anchorless_copies": 9,
+    "cosmetic_registrations": 2,
+    "foreign_lookups": {
+      "gsub_lookups": 0,
+      "gpos_lookups": 0,
+      "kern": 0
+    },
+    "variation_sequences": {
+      "sequences": 0,
+      "glyphs": 0
+    }
+  },
+  "divergences": [
+    "cosmetic: qsDay.full.ss06 advances 300 but qsDay.full advances 250, so the set would move the letters after it"
+  ],
+  "divergence_count": 1
+}

@@ -30,13 +30,13 @@ pub fn ChainFixture.head_line(fixture: ChainFixture, config: str) -> str needs {
 /// Writes a configuration's head file, which holds `line`, the windows head that names it, and its join table.
 priv fn write_chain_table(directory: str, config: str, line: str, joins: str, stamp: str) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
     let packed = packed_text(directory, line, "")
-    std.sys.Fs.write("$directory/windows-$config.head.json.gz", packed)?
+    std.sys.Fs.write_atomic("$directory/windows-$config.head.json.gz", packed)?
     let held = "\"name\":\"windows-$config.head.json.gz\",\"size\":${packed.len()},\"sha256\":\"${ams_kernel.sha256_hex(packed)}\""
     let output = "windows-$config.tsv.gz"
     let head = "{\"format\":\"ams-row-delta-head/1\",\"output\":\"$output\",\"generation\":1,\"content\":0,\"stamps\":{\"inputs\":\"$stamp\",\"table_digest\":\"unread\",\"head_file\":{$held"
     head.push("}},\"base\":{\"name\":\"$output.1.base\",\"size\":0,\"sha256\":\"unread\",\"rows\":0,\"rows_bytes\":0},\"segments\":[],\"merge\":\"key\"}")
-    std.sys.write_text("$directory/$output.head", head)?
-    std.sys.write_text("$directory/joins-$config.tsv", joins)?
+    put_text("$directory/$output.head", head)?
+    put_text("$directory/joins-$config.tsv", joins)?
 }
 
 /// Writes the tables of every configuration of the fixture, a head line with each edit that names its configuration, or names none, made in it once.
@@ -95,7 +95,7 @@ pub struct ChainTold {
 /// Runs the chain over the fixture's spec and a request, which is written in `directory`.
 pub fn ChainFixture.run(fixture: ChainFixture, directory: str, request: str) -> ChainTold needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, std.os.Errno } {
     let path = "$directory/request.json"
-    std.sys.write_text(path, request)?
+    put_text(path, request)?
     let answers = "$directory/answer"
     let removed = try remove_if_there(answers)
     assert removed.is_ok()
@@ -202,7 +202,7 @@ test "a second run leaves a file that holds its bytes in place and writes a stal
         letters.write_tables(directory, [])?
         let request = with_paths(letters.request(directory, ""), directory, CHAIN_FILES)
         assert letters.run(directory, request)?.refused.is_empty()
-        std.sys.write_text("$directory/kern.tsv", "stale\n")?
+        put_text("$directory/kern.tsv", "stale\n")?
         let before: Vec<Option<FileId>> = []
         for file in CHAIN_FILES { before.push(FileId.at("$directory/${file.1}")?) }
         assert letters.run(directory, request)?.refused.is_empty()
@@ -307,10 +307,10 @@ test "an input a run cannot use is refused with a message of one line and no ans
             let told = letters.run(directory, edited_once(whole, case.0, case.1))?
             assert told.refused.contains(case.2) && !told.refused.contains("\n") && told.answer.is_empty()
         }
-        std.sys.Fs.write("$directory/windows-default.head.json.gz", packed_text(directory, "other\n", ""))?
+        std.sys.Fs.write_atomic("$directory/windows-default.head.json.gz", packed_text(directory, "other\n", ""))?
         assert letters.run(directory, whole)?.refused.contains("is not the head file its head records: the build that wrote it never committed")
         letters.write_tables(directory, [])?
-        std.sys.write_text("$directory/joins-default.tsv", "# join table, config ss03\nleft\tright\tjunction\textension\n")?
+        put_text("$directory/joins-default.tsv", "# join table, config ss03\nleft\tright\tjunction\textension\n")?
         assert letters.run(directory, whole)?.refused.contains("the join table is ss03's, not default's")
     }
 }

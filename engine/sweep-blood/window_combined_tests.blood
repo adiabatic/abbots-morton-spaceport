@@ -96,3 +96,15 @@ test "a table that names a letter otherwise is read once for each combination" {
         assert combined_lines(combinations, old, new, [])? == ["6 1 0 1", "table: qsTea@ss03_ss05 qsTea.x qsTea.y 1: qsTea@ss03_ss05 qsIt.a #EDGE #EDGE * *: ", "ss03+ss04+ss05: qsTea@ss03_ss05 qsTea.x qsTea.y 1: qsTea@ss03_ss05 qsIt.a #EDGE #EDGE * *: qsIt@ss04 qsTea@ss03_ss05"]
     }
 }
+
+// The cheapest path to ·Tea after `qsPea.a` has no ·It, so before ·May the witness goes the longer way through it. Before an ·It it need not. The path through ·It without ss04 is no path of the combination.
+test "a combination's witness goes the longer way where only that has all its letters" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        let (_, combinations) = mini_combinations()?
+        let edges = "qsPea|#EDGE|qsTea@ss03|#NA|#NA|#NA|qsPea.a qsOy|#EDGE|qsIt|#NA|#NA|#NA|qsOy.b qsIt|qsOy.b|qsTea@ss03|#NA|#NA|#NA|qsPea.a qsOy|#EDGE|qsIt@ss04|#NA|#NA|#NA|qsOy.a qsIt@ss04|qsOy.a|qsPea|#NA|#NA|#NA|qsIt.a qsPea|qsIt.a|qsTea@ss03|#NA|#NA|#NA|qsPea.a"
+        let sides: Vec<str> = []
+        for outcome in ["qsTea.x", "qsTea.y"] { sides.push("$edges qsTea@ss03|qsPea.a|qsMay|#EDGE|#NA|#NA|$outcome qsTea@ss03|qsPea.a|qsIt@ss04|#EDGE|#NA|#NA|$outcome") }
+        let made = combined_lines(combinations, sides[0], sides[1], [])?
+        assert made.len() == 3 && made[2] == "ss03+ss04: qsTea@ss03 qsTea.x qsTea.y 2: qsTea@ss03 qsPea.a qsIt@ss04 #EDGE * *: qsPea qsTea@ss03 qsIt@ss04, qsOy qsIt@ss04 qsPea qsTea@ss03 qsMay"
+    }
+}

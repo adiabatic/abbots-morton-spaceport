@@ -351,6 +351,8 @@ test "a kern that makes unjoined letters touch or pass is an error" {
     assert kern_told(["##", "# "], ["#", "#"], .None, -5) == [past_line(5, "-5", "[0, 1]")] && kern_told(["#", " "], [" ", "#"], .None, -4).is_empty()
     assert kern_told(bar, bar, .Some(0), 1) == [touch_line(3, "+1", "[0, 1, 2]")] && kern_told(["  #"], ["#"], .Some(2), -2) == [past_line(2, "-2", "[0]")]
     assert kern_told(["  #"], ["#"], .Some(1), -2).is_empty() && kern_told(bar, bar, .Some(1), 0).is_empty()
+    // The left letter's ink on both sides of the right letter's first pixel, which it touches and does not cover.
+    assert kern_told(["#"], ["# #"], .None, -3) == [touch_line(2, "-3", "[0]"), past_line(1, "-3", "[0]")]
     // Numbers wrap at the ends of 64 bits, which carries this glyph far to the right.
     assert kern_told(bar, bar, .Some(-1), std.i64.MIN).is_empty() && first_moved([1, 3], std.i64.MAX - 1) == std.i64.MIN + 1
 }
@@ -395,4 +397,40 @@ test "a signature that matches no finding is listed and is no error" {
     assert listed.errors.len() + 1 == bare.errors.len() && bare.notes.len() == 1
     t.bless([found])
     assert t.run()?.notes.len() == 1
+}
+
+test "a bless of a touch or a pass holds one kern and one size" {
+    for (by, found, others) in [
+        (-1i64, "contact:may:no:touch:edges3:kern-1", ["contact:may:no:touch:edges2:kern-1", "contact:may:no:touch:edges3:kern-2"]),
+        (-4i64, "contact:may:no:past:px6:kern-4", ["contact:may:no:past:px5:kern-4", "contact:may:no:past:px6:kern-5"]),
+    ] {
+        let t = two_bars(["#", "#", "#"], ["#", "#", "#"])
+        t.table("default", ["may no break 0"])
+        t.member_values.push(MemberValue { left: 0, right: 1, by })
+        t.bless([found.clone()])
+        let blessed = t.run()?
+        assert contacts(blessed.blessed, false) == [found.clone()] && contacts(blessed.errors, false).is_empty()
+        for other in others {
+            t.bless([other.clone()])
+            assert contacts(t.run()?.errors, false) == [found.clone()]
+        }
+    }
+}
+
+test "a cosmetic copy of one cell alone is overlaid, and an unkerned break or a break of no copies is not" {
+    let t = two_bars(["#  "], ["  #"])
+    let copy = t.glyph(t.kern_cells[1].clone(), "no.ss06", ["###"], .None, .None)
+    t.member_values = [MemberValue { left: 0, right: 1, by: -4 }]
+    assert contacts(t.run()?.errors, false).is_empty()
+    t.cosmetic.push(copy)
+    assert contacts(t.run()?.errors, false) == ["contact:may:no.ss06:overlap:px1:kern-4"]
+    t.member_values = []
+    assert contacts(t.run()?.errors, false).is_empty()
+}
+
+test "the summary lists the allow-list's signatures that match no finding" {
+    let t = three_glyphs()
+    t.bless(["contact:z:z:overlap", "contact:a:a:overlap"])
+    let told = t.run()?.summary()
+    assert told.unmatched_allows == ["contact:a:a:overlap", "contact:z:z:overlap"] && told.notes[1] == "2 of 2 allow-list signatures match no finding"
 }

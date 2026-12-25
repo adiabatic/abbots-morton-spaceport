@@ -461,3 +461,24 @@ test "the glyph names give the families and the ZWNJ" {
     assert families.family(900) != families.family(901)
     assert OtFamilies.new(["A", "B"]).zwnj_id() == OtFamilies.new([]).zwnj_id()
 }
+
+test "a lookup of 64 subtables is dispatched and one of 63 is not" {
+    for (count, dispatched) in [(63u64, 0u64), (64u64, 1u64)] {
+        let texts: Vec<str> = []
+        for at in 0..count { texts.push("|A|{B}>0:$at") }
+        let table = ot_chained_gsub(texts, false, 0, .None)
+        let done = ot_pack_gsub(mut table, ot_glyph_order(), OT_MIN_SUBTABLES) catch { BuildError { .. } => { assert false } }
+        assert done.len() == dispatched
+    }
+}
+
+test "the context classes of an outer lookup are arrays, and an empty side is not" {
+    let list = ot_rules_read(["|A|{B,D}>0:4", "|A|>0:5"])
+    let table = OtTable.new(false)
+    let _ = ot_pack_rules(mut table, list, [0, 1], OtFamilies.new(ot_glyph_order()), true) catch { BuildError { .. } => { assert false } }
+    let .ChainClasses { backtrack_classes, lookahead_classes, .. } = table.subtables[0] else { assert false }
+    let before = table.pool.class_defs[backtrack_classes.to_u64()]
+    let after = table.pool.class_defs[lookahead_classes.to_u64()]
+    assert before.ranges && before.words.len == 0
+    assert !after.ranges && after.start == ot_glyph_named("B") && table.pool.words_of(after.words) == [1, 0, 1]
+}

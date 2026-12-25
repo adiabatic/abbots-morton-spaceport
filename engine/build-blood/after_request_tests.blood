@@ -38,8 +38,8 @@ test "a request in memory names no path for its order and answers it all the sam
 priv fn distinct_refusal(root: str, from: str, to: str, dangles: str) -> str needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.os.Errno, std.sys.IoError, BuildError } {
     ams_sweep.make_directories("$root/in/site")?
     ams_sweep.make_directories("$root/out")?
-    for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" { std.sys.write_text("$root/in/${entry.name}", entry.name)? } }
-    std.sys.write_text("$root/in/site/the-manual.html", "page")?
+    for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" { put_text("$root/in/${entry.name}", entry.name)? } }
+    put_text("$root/in/site/the-manual.html", "page")?
     if !dangles.is_empty() { std.sys.Fs.symlink("$root/gone", "$root/$dangles")? }
     let text = after_request_text().replace("@IN@", "$root/in").replace("@OUT@", "$root/out")
     let place = from.replace("@", root)
@@ -63,13 +63,28 @@ test "a file the run writes is no other file of its own, whatever its spelling" 
     }
 }
 
+test "no other file of the run's is one it stages a file at, nor named as the compile names its own" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let cases: [(str, str, str); 3] = [
+            ("@/out/kern.tsv", "@/out/shipped-order.bin.partial", "outputs.kern_tsv names the file ship is staged at: "),
+            ("@/in/glyph-names.yaml", "@/out/kern-inventory.json.partial", "inventory.glyph_names names the file inventory.target is staged at: "),
+            ("@/out/kern.tsv", "@/out/.Senior-Regular.otf.ams-build-4242-0.tmp", "outputs.kern_tsv names @/out/.Senior-Regular.otf.ams-build-4242-0.tmp, a name the compile stages its files under in that directory"),
+        ]
+        for case in cases {
+            let dir = std.r#test.TempDir.with_prefix("ams-distinct")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            assert distinct_refusal(dir.path(), case.0, case.1, "")?.starts_with(case.2)
+        }
+    }
+}
+
 test "a path's own file is told with its count of names, and a link for itself" {
     provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-links")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let file = "${dir.path()}/file"
         assert file_links(file)?.is_none()
-        std.sys.write_text(file, "x")?
+        put_text(file, "x")?
         assert file_links(file)? == .Some((true, 1))
         std.sys.Fs.link_os(std.path.OsPath.from_str(file), std.path.OsPath.from_str("${dir.path()}/other"))?
         assert file_links(file)? == .Some((true, 2))

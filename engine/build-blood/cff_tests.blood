@@ -112,6 +112,12 @@ test "a table the font compile does not write is refused" {
     assert predefined[CFF_CHARSET_FIELD - 1] == 29
     for at in 0..4 { predefined[CFF_CHARSET_FIELD + at] = 0 }
     assert cff_told(predefined).contains("predefined charset")
+    // A charset at the table's last byte, whose format is 0 and which has no room for a glyph.
+    let cut = cff_recipe([1], two_charstrings())
+    cut.private = [0]
+    let short = cff_bytes(cut)
+    for at in 0..4 { short[CFF_CHARSET_FIELD + at] = (((short.len() - 1) >> (24 - 8 * at)) & 0xFF).to_u8() }
+    assert cff_told(short) == "its CFF charset names 1 glyphs for its 2 charstrings"
     let varied = cff_bytes(cff_recipe([1], two_charstrings()))
     let last = CFF_CHARSET_FIELD - 1 + 22
     assert varied[last] == 18
@@ -192,6 +198,7 @@ test "a charstring of what the compile does not write is refused by name" {
     assert walked([139, 139, 139, 5]).contains("rlineto whose operands")
     assert walked([139, 139, 139, 139, 139, 8]).contains("rrcurveto whose operands")
     assert walked([139, 2]).contains("reserves")
+    assert walked([139, 139, 139, 139, 21, 14]).contains("rmoveto whose operands") && walked([139, 139, 139, 22, 14]).contains("hmoveto whose operands")
     assert walked([28, 1]).contains("cut short") && walked([247]).contains("cut short")
     assert walked(zeros(49)).contains("stack") && walked(zeros(48)) == "it reads"
 }

@@ -131,3 +131,74 @@ test "a code point outside Unicode is refused" {
     }
     assert parse_glyph_names("")?.is_empty()
 }
+
+test "a composite reads its parts, a mark its advance and a kern rule its sides" {
+    let file = parse_glyph_file("glyphs:\n  agrave.prop:\n    base: a\n    top: grave\n  uni0300.prop:\n    advance_width: 0\n    is_mark: true\nkerning:\n  f-before-short:\n    left: [f]\n    right: [a, b]\n    value: -1\n", 0)?
+    let glyphs = file.glyphs.values_view()
+    assert (glyphs[0].base ?? "") == "a" && (glyphs[0].top ?? "") == "grave" && glyphs[0].bitmap.is_none() && glyphs[0].advance_width.is_none()
+    assert glyphs[1].advance_width == .Some(0) && glyphs[1].base.is_none()
+    let rule = file.kerning.values_view()
+    assert (rule[0].left ?? []) == ["f"] && (rule[0].right ?? []) == ["a", "b"]
+}
+
+test "a pixel that is a tab, a later document's unread key and a number with a leading zero are refused" {
+    assert font_data_refused("glyphs:\n  a:\n    bitmap: [\"#\\t\"]\n") == "3: glyph \"a\"'s `bitmap` row 0, \"#\\t\", holds '\\t', where a pixel is `#` for ink or a space for blank"
+    assert font_data_refused("glyphs: {}\n---\nb: 2\n") == "3: has top-level keys no build reads: b"
+    assert font_data_refused("glyphs: {}\n---\nglyphs:\n  a:\n    y_offset: 017\n").contains("leading zero")
+}
+
+test "a file with a document that is a list is refused by its path" {
+    assert font_data_refused("glyphs:\n  a:\n    y_offset: 1\n---\n- glyphs:\n    b:\n      y_offset: 2\n") == " a document is not a mapping of glyphs, kern_groups, kerning, metadata"
+    provide { std.sys.Host } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-stray")?
+        defer scratch.close()?
+        let path = "${scratch.path()}/stray-list.yaml"
+        std.sys.write_text(path, "- glyphs:\n    a:\n      y_offset: 1\n")?
+        let told = ""
+        let _ = read_sources([path.clone()], Map.new()) catch { BuildError { message } => {
+            told = message.clone()
+            FontSources { metadata: Metadata.senior_default(), glyphs: Map.new(), kerning: Map.new() }
+        } }
+        assert told == "$path: a document is not a mapping of glyphs, kern_groups, kerning, metadata"
+    }
+}
+
+test "the documents of a file add up their kern rules, and a null metadata clears what stands" {
+    let whole = font_data_metadata_text("2.000", "kerning:\n  k:\n    right: [a]\n    value: -1\n")
+    let file = parse_glyph_file("---\n---\n~\n---\n{}\n---\n$whole---\nkerning:\n  j:\n    value: -2\n", 0)?
+    assert file.metadata.is_some() && file.kerning.keys_view() == ["k", "j"] && file.kerning.values_view()[1].value == -2
+    assert parse_glyph_file("$whole---\nmetadata:\n", 0)?.metadata.is_none()
+}
+
+/// The version a font's metadata reads as, or the message it is refused with.
+priv fn font_data_version_told(version: str) -> str {
+    let file = parse_glyph_file(font_data_metadata_text(version, ""), 0) catch { BuildError { message } => return message }
+    if file.metadata is .Some(read) { "${read.version}" } else { "none" }
+}
+
+test "a version is read as its value, and in no other form" {
+    assert font_data_version_told("17.010") == "17.01" && font_data_version_told("17.100") == "17.1"
+    let file = parse_glyph_file(font_data_metadata_text("18.000", ""), 0)?
+    let .Some(metadata) = file.metadata else { assert false }
+    assert metadata.version == 18.0
+    for other in ["18.0", "1.5e1"] { assert font_data_version_told(other).contains("X.YYY") }
+    assert font_data_version_told("'17.010'").contains("a string, not a float")
+}
+
+test "a size at the end of its range is held and one past it is refused at its line" {
+    let pixel = "pixel_size: 50"
+    for value in ["0", "-50"] { assert font_data_line_refused(pixel, "pixel_size: $value").starts_with("5: `metadata.pixel_size` is $value, and ") }
+    let units = "units_per_em: 550"
+    for value in ["15", "16385", "55000"] { assert font_data_line_refused(units, "units_per_em: $value").starts_with("4: `metadata.units_per_em` is $value, and ") }
+    assert font_data_line_refused(pixel, "pixel_size: 1") == "" && font_data_line_refused(units, "units_per_em: 16") == "" && font_data_line_refused(units, "units_per_em: 16384") == ""
+}
+
+test "the glyph-name map holds integers" {
+    assert parse_glyph_names("space: 0x0020\nqsPea: 0xE650\n")?.lookup("qsPea") == .Some(0xE650)
+    let told = ""
+    let _ = parse_glyph_names("a: '0x41'\n") catch { BuildError { message } => {
+        told = message.clone()
+        Map.new<str, u32>()
+    } }
+    assert told.contains("not an integer")
+}

@@ -602,3 +602,90 @@ test "two inputs that are spelled alike in a class name number their classes on"
     let _ = settle_text(labels, mut classes, fold, outcome_lookups(labels, fold))
     assert classes.definitions == "@s_qsIt.a_b_la1_0 = [x y];\n@s_qsIt.a_b_la1_1 = [y z];\n@s_qsIt.a_b_la1_2 = [x z];\n"
 }
+
+test "the table for every combination is refused under another name, and for a copy the font lacks in any slot" {
+    let markers = tea_markers(gsub_index(TEA_OY))
+    let labels = Labels.new()
+    let early = LabelSet.new()
+    let named = every_set_table(mut labels)
+    named.config = "ss03+ss04+ss05+ss07"
+    assert fold_refusal(mut labels, markers, [named], true, early) == "every-set: the table given for it is ss03+ss04+ss05+ss07's"
+    for slot in 0..5 {
+        let shipping = Shipping.empty()
+        let slots = ["", "", "", "", ""]
+        slots[slot] = "qsTea@ss05_ss03"
+        push_rule(mut labels, mut shipping.rules, "qsMay", slots, "x", "p", false)
+        shipping.fold_order = ["every-set"]
+        shipping.buckets = [3]
+        assert fold_refusal(mut labels, markers, [GsubTable { config: "every-set", shipping }], true, early) == "every-set: the rule for qsMay names qsTea with the sets ['ss05', 'ss03'] on, and qsTea has a copy for each combination of ['ss02', 'ss03', 'ss05'], its sets in that order"
+    }
+    for case in [("qsOy", "qsOy"), ("qsTea.noentry", "qsTea"), ("qsTea@ss03", "qsTea with the sets ['ss03'] on"), ("qsTea@ss03_ss05.noentry", "qsTea with the sets ['ss03', 'ss05'] on")] {
+        for before in [false, true] {
+            let rule = if before { ("qsMay", case.0.clone(), "", "x") } else { ("qsMay", "", "", case.0.clone()) }
+            let table = short_table(mut labels, "every-set", [rule])
+            table.shipping.fold_order = ["every-set"]
+            table.shipping.buckets = [3]
+            let place = if before { "before it" } else { "as its outcome" }
+            assert fold_refusal(mut labels, markers, [table], true, early) == "every-set: the rule for qsMay names ${case.1} $place, where the letter has settled and is named by its stance"
+        }
+    }
+}
+
+test "a guard that some boundaries release and others do not is refused, and the refusal says what to write" {
+    let letters = ["qsIt", "qsTea"]
+    let told = ""
+    let _ = guard_of("qsTea_qsOy", letters, [("qsIt", "edge")]) catch { EmitRefusal { message } => {
+        told = message.clone()
+        LigatureGuard.new()
+    } }
+    assert told == "late-formation guard for qsTea_qsOy before qsIt blocks at some but not all boundary second slots — inexpressible in the pre-marker formation lookup. A record of qsIt, qsTea_qsOy or one of qsTea_qsOy's letters tells one kind of boundary after qsIt from another, with `is: namer-dot` or with a `word:`, since a namer dot does not end a word: have it name every boundary, with `is: boundary`, or only letters"
+}
+
+test "a guard blocks a longer ligature that starts inside, and a row that forms blocks none" {
+    let index = gsub_index(TEA_OY)
+    let day = formed_row("qsDay qsUtter", [], "day")
+    assert formation_refusal(index, [formed_row("qsDay qsUtter", ["qsTea"], ""), day.clone(), formed_row("qsUtter qsTea qsOy", [], "long")], []) == "the guard of day (qsDay qsUtter) blocks it where long (qsUtter qsTea qsOy) starts at the qsUtter inside it: the row that blocks day takes its letters, so the font never tries long there, where settlement can form it — inexpressible in the pre-marker formation lookup"
+    assert formation_refusal(index, [formed_row("qsDay qsUtter", ["qsTea"], "day"), day, formed_row("qsUtter qsTea", [], "tea")], []).is_empty()
+}
+
+test "a spec whose ligatures the font would form out of order gets no feature code" {
+    provide { std.sys.Host } {
+        let text = whole_text(MINI_SPEC)
+        for case in [
+            ("[\"qsTea\",\"qsDay\"]", "the guarded formation of qsDay_qsUtter (qsDay qsUtter) starts at qsDay inside the plain formation of qsTea_qsOy (qsTea qsDay): the font forms every guarded ligature before any plain one, so it would form qsDay_qsUtter where settlement forms qsTea_qsOy — inexpressible in the pre-marker formation lookups"),
+            ("[\"qsDay_qsUtter\",\"qsOy\"]", "the formation of qsTea_qsOy takes qsDay_qsUtter, which is itself a ligature, and settlement forms a ligature from the text's letters alone: spell qsTea_qsOy's sequence in letters"),
+        ] {
+            let index = ams_kernel.index_of_dump(edited_once(text, "\"sequence\":[\"qsTea\",\"qsOy\"]", "\"sequence\":${case.0}"))
+            let pool = glyph_pool(index)
+            let labels = Labels.new()
+            assert emission_refused(index, pool, mut labels, [GsubTable { config: "default", shipping: Shipping.empty() }], nothing_minted()) == case.1
+        }
+    }
+}
+
+test "a refusal for a ZWNJ says which slot, what HarfBuzz skips and what to write instead" {
+    let fault = "the ZWNJ lock's input class is every rune and every marker copy (`lock_inputs`), so this is a fault in the emission or the tables, not in a rune: the class misses a glyph the tables settle, or a table names a glyph that is neither"
+    let write = "across the ZWNJ — name uni200C in every class that names a boundary glyph, so that a ZWNJ there is matched rather than skipped"
+    assert hand_refusal("qsIt", ["", "qsOy", "qsTea qsTea.full", "", ""], "qsOy.sole")? == "settlement rule qsIt -> qsOy.sole (from default#4): its lookahead slot 2 names qsTea.full, which the ZWNJ lock does not replace, so it can follow a ZWNJ raw and a class that names it can match it across a skipped ZWNJ — $fault"
+    assert hand_refusal("qsTea.noentry", ["qsOy.sole", "qsIt", "", "", ""], "qsTea.full")? == "settlement rule qsTea.noentry -> qsTea.full (from default#4): its input is a ZWNJ lock output, which always follows a ZWNJ, and its backtrack does not name uni200C, so HarfBuzz skips that ZWNJ and tries the backtrack on the glyph before it, across the ZWNJ — the crate files a lock output's rows with the ZWNJ as their only left, so its rules carry no backtrack, and one here is a fault in the crate's enumeration or its fold"
+    assert hand_refusal("qsTea.full", ["", "qsIt", "", "", ""], "qsTea.full")? == "settlement rule qsTea.full -> qsTea.full (from default#4): its input is neither a ZWNJ lock input nor a lock output, so it follows a ZWNJ raw, where HarfBuzz tries a backtrack of its rules on the glyph before the ZWNJ and the tables' rows for it sit under a lock output the font never makes — $fault"
+    assert hand_refusal("qsOy", ["periodcentered space", "", "", "", ""], "qsOy.sole")? == "settlement rule qsOy -> qsOy.sole (from default#4): its backtrack names periodcentered and space but not uni200C, so HarfBuzz skips a ZWNJ there and tries the slot on the periodcentered after it, $write"
+    assert hand_refusal("qsOy", ["", "qsOy", "qsOy", "qsOy", "space"], "qsOy.sole")? == "settlement rule qsOy -> qsOy.sole (from default#4): its lookahead slot 4 names space but not uni200C, so HarfBuzz skips a ZWNJ there and tries the slot on the space after it, $write"
+}
+
+test "a configuration without a set renames nothing, and every copy is foreign to it" {
+    let copies: Vec<str> = []
+    for copy in ["qsIt.ss04", "qsTea.ss02", "qsTea.ss02_ss03", "qsTea.ss02_ss03_ss05", "qsTea.ss02_ss05", "qsTea.ss03", "qsTea.ss03_ss05", "qsTea.ss05"] { copies.push("foreign\t$copy\nforeign\t$copy.noentry\n") }
+    assert emitted_context_tsv(tea_markers(gsub_index(TEA_OY)), "default", Shipping.empty()) == std.text.join(copies, "")
+}
+
+test "the isolated copies' lookup lists its pairs by name" {
+    let index = gsub_index(TEA_OY)
+    let pool = glyph_pool(index)
+    let minted = hand_minted(mut pool, false)
+    for rune in ["qsTea", "qsOy", "qsIt"] { minted.raw.ss10_copies.push((pool.intern(rune), pool.intern("$rune.ss10"))) }
+    let labels = Labels.new()
+    let table = hand_table(mut labels)
+    let emitted = emit_gsub(index, pool, mut labels, [table], false, minted, [], tea_markers(index))?
+    assert emitted.plan.fea.contains("lookup qs_ss10_isolated_input {\n    sub qsIt by qsIt.ss10;\n    sub qsOy by qsOy.ss10;\n    sub qsTea by qsTea.ss10;\n} qs_ss10_isolated_input;")
+}

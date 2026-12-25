@@ -1,0 +1,208 @@
+// Runs of `kern-inventory` over the fixture builds of `fixtures/kern-inventory/`, each held to its answer, its document and its kern request.
+//
+// A case's folder holds a spec's dump, the request's fields the dump leaves out (`extras.json`), the configurations (`case.json`) with the head line and the join table of each, the Manual's pages under `site/`, the glyph-name map that types the marks, and, for a case that settles from canned answers, `answers.json`. The `world-*` cases, `mixed` and `two-rune-pairs` are one alphabet with the join rows and the reachable cells each needs. The `marked*` cases have typed marks, and `marked-kernel`, `mini` and `mini-kernable` settle through the kernel over their own tables. `golden/` holds the answer line, the document where one is built, and the kern request, whose join paths are the configurations' names, where the case gets as far.
+//
+// The document of each case says what the ladder of witnesses makes of it: `world-manual` that the Manual's words come first, `world-context` that a letter of context witnesses a break inside a word, `world-zwnj` and `world-extra-break-zwnj` that a ZWNJ does where no text inside a word is found and `world-extra-break` that it does not where one is, `world-overlay` that ss10 does for ·Utter beside itself, `world-refused` and `marked-refused` that a break no facing pair holds is refused, `world-rune-pairs` and `world-rep-member` which facing pair stands for two letters, `two-rune-pairs` that two spellings read one settlement, `mixed` that a mixed side carries its drawings, and `marked` and `marked-refuses-everything` how texts are cut at marks.
+namespace ams_build
+
+priv const INVENTORY_CASES: str = "fixtures/kern-inventory"
+
+/// Every case, in the order of the names.
+priv fn inventory_cases() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for entry in std.sys.Fs.list(package_file(INVENTORY_CASES))? { if entry.kind == .Dir { out.push(entry.name.clone()) } }
+    out.sort()
+    out
+}
+
+/// A case's tables, spec and request in a folder of its own.
+priv struct InventoryCase {
+    name: str,
+    directory: str,
+    request: str,
+}
+
+priv fn InventoryCase.lay(name: str, root: str) -> InventoryCase needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, ams_kernel.JsonError } {
+    let fixtures = package_file("$INVENTORY_CASES/$name")
+    let directory = "$root/$name"
+    std.sys.Fs.make_dir_all(directory)?
+    let doc = ams_kernel.parse_json(whole_text("$fixtures/case.json"))?
+    let configs = at_key(doc, doc.root, "configs")
+    let tables: Vec<str> = []
+    for at in 0..doc.len(configs) {
+        let config = doc.text(doc.item(configs, at)).to_owned()
+        write_chain_table(directory, config, whole_text("$fixtures/head-$config.txt"), whole_text("$fixtures/joins-$config.tsv"), "kern-inventory-cli")?
+        tables.push(chain_table_entry(directory, config))
+    }
+    put_text("$directory/spec.json", whole_text("$fixtures/spec.json"))?
+    let pages: Vec<str> = []
+    for page in ["site/the-manual.html", "site/index.html"] { pages.push("{\"name\":\"$page\",\"path\":\"$fixtures/$page\"}") }
+    let extras = whole_text("$fixtures/extras.json").trim().clone()
+    let own = extras[1..extras.len() - 1]
+    let request = "{\"format\":\"ams-kern-inventory-request/1\",\"inputs\":\"kern-inventory-cli\",\"tables\":[${std.text.join(tables, ",")}],\"outputs\":{\"kern_tsv\":null,\"kern_classes\":null,\"glyph_facts\":null,\"summary\":null},\"answered\":[],"
+    request.push("\"inventory\":{\"pages\":[${std.text.join(pages, ",")}],\"glyph_names\":\"$fixtures/glyph-names.yaml\",\"target\":\"$directory/kern-inventory.json\"},$own}")
+    InventoryCase { name: name.clone(), directory, request }
+}
+
+/// The document's path.
+priv fn InventoryCase.target(case: InventoryCase) -> str { "${case.directory}/kern-inventory.json" }
+
+/// Runs the case's request as it stands with these arguments after its spec and its request.
+priv fn InventoryCase.run_with(case: InventoryCase, more: [str]) -> CommandRun needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError } {
+    put_text("${case.directory}/request.json", case.request)?
+    command_run(words(["kern-inventory", "${case.directory}/spec.json", "${case.directory}/request.json"], more))
+}
+
+/// Runs it with the case's canned answers, where it has them, and these flags.
+priv fn InventoryCase.run(case: InventoryCase, flags: [str]) -> CommandRun needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError } {
+    let answers = package_file("$INVENTORY_CASES/${case.name}/answers.json")
+    let canned: Vec<str> = if (std.sys.Fs.exists(answers) ?? false) { ["--settle-answers=$answers"] } else { [] }
+    case.run_with(words(canned, flags))?
+}
+
+/// A golden of the case, or nothing where it has none.
+priv fn InventoryCase.golden(case: InventoryCase, file: str) -> Option<str> needs { std.sys.Fs } {
+    let path = package_file("$INVENTORY_CASES/${case.name}/golden/$file")
+    if (std.sys.Fs.exists(path) ?? false) { .Some(whole_text(path)) } else { .None }
+}
+
+test "every case answers with its golden line and writes its golden document, or none" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-inventory")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let built: u64 = 0
+        for name in inventory_cases()? {
+            let case = InventoryCase.lay(name, dir.path())?
+            let ran = case.run([])?
+            assert ran.err == "" && ran.status == 0
+            assert case.golden("answer.json") == .Some(ran.out)
+            let document: Option<str> = try std.sys.Fs.read_text(case.target())
+            assert document == case.golden("kern-inventory.json")
+            if document.is_some() { built += 1 }
+        }
+        assert built >= 13
+    }
+}
+
+test "the kern request of every case is its golden" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-inventory")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let compared: u64 = 0
+        for name in inventory_cases()? {
+            let case = InventoryCase.lay(name, dir.path())?
+            let ran = case.run(["--kern-request"])?
+            assert ran.err == "" && ran.status == 0 && ran.out.ends_with("}\n") && !std.sys.Fs.exists(case.target())?
+            let text = ran.out.replace("${case.directory}/joins-", "").replace(".tsv\"", "\"")
+            if case.golden("kern-request.json") is .Some(golden) {
+                let want = ams_kernel.parse_json(golden)?
+                let got = ams_kernel.parse_json(text)?
+                assert ams_sweep.json_value_text(got, got.root) == ams_sweep.json_value_text(want, want.root)
+                compared += 1
+            } else {
+                // The marks or the Manual's words are refused before there is a request.
+                assert text.starts_with("{\"format\":\"ams-kern-inventory-answer/1\",\"inventory_error\":")
+            }
+        }
+        assert compared >= 16
+    }
+}
+
+test "a document with the same bytes stays in place, and another is renamed over it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-inventory")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let case = InventoryCase.lay("world-manual", dir.path())?
+        assert case.run([])?.status == 0
+        let built = FileId.at(case.target())?
+        let again = case.run([])?
+        assert again.out.contains("\"state\":\"built\"") && again.out.ends_with("\"file\":\"kept\"}\n") && FileId.at(case.target())? == built
+        let first = ams_kernel.parse_json(whole_text(case.target()))?
+        // An edit of a page and one of the glyph-name map each move the stamp of the Manual and not the tables'.
+        let fixtures = package_file("$INVENTORY_CASES/world-manual")
+        let before = first
+        for (file, more) in [("site/the-manual.html", "<p>&#xE652;</p>\n"), ("glyph-names.yaml", "# retyped\n")] {
+            let edited = "${case.directory}/${ams_sweep.file_name(file)}"
+            put_text(edited, "${whole_text("$fixtures/$file")}$more")?
+            case.request = edited_once(case.request, "$fixtures/$file", edited)
+            let stood = FileId.at(case.target())?
+            let ran = case.run([])?
+            assert ran.status == 0 && ran.out.contains("\"state\":\"built\"") && ran.out.ends_with("\"file\":\"changed\"}\n")
+            let there = FileId.at(case.target())?
+            assert there.is_some() && stood.is_some() && there != stood
+            if there is .Some(now) && stood is .Some(then) { assert now.inode != then.inode }
+            let after = ams_kernel.parse_json(whole_text(case.target()))?
+            let (old, new) = (at_key(before, before.root, "stamp"), at_key(after, after.root, "stamp"))
+            assert text_at(before, old, "tables") == text_at(after, new, "tables") && text_at(before, old, "manual") != text_at(after, new, "manual")
+            before = move after
+            for name in names_in(case.directory)? { assert !name.ends_with(STAGING_SUFFIX) }
+        }
+    }
+}
+
+/// The labels of a run's timings, in order.
+priv fn timing_labels(err: str) -> str {
+    let labels: Vec<str> = []
+    for line in err.lines() { labels.push(line.split(" ")[1].clone()) }
+    std.text.join(labels, " ")
+}
+
+test "the timings of an inventory name each stage up to where it ends" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-inventory")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let settled = InventoryCase.lay("marked-kernel", dir.path())?.run(["--timings"])?
+        assert settled.status == 0
+        assert timing_labels(settled.err) == "kern_inventory_read kern_inventory_spec manual_words guard_sweep glyph_minting kern_breaks kern_resolve inventory_settle inventory_ladder inventory_document inventory_check inventory_write kern_inventory_total"
+        let refused = InventoryCase.lay("world-issues", dir.path())?.run(["--timings"])?
+        assert timing_labels(refused.err) == "kern_inventory_read kern_inventory_spec manual_words glyph_minting kern_breaks kern_inventory_total"
+    }
+}
+
+test "a guard that cannot answer fails the inventory before it reads a table" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-inventory")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let case = InventoryCase.lay("world-context", dir.path())?
+        put_text("${case.directory}/spec.json", whole_text(explain_spec("guarded")))?
+        case.request = edited_once(case.request, "windows-default.tsv.gz.head", "missing.head")
+        // The spec's letters have no kern records.
+        let kern = case.request.find("\"kern\": {")?
+        let next = case.request.find("\"cosmetic\"")?
+        case.request = "${case.request[..kern]}\"kern\":{\"narrowed\":false,\"runes\":{},\"kern_glyphs\":{},\"kern_groups\":{}},${case.request[next..]}"
+        let ran = case.run_with([])?
+        assert ran.err == "ams-build: ${case.directory}/spec.json: ${ambiguous_message("qsMay qsIt qsMay qsMay")}\n"
+        assert ran.status == 1 && ran.out == ""
+        // With canned answers no guard is asked, and the tables are the next to fail.
+        let canned = case.run([])?
+        assert canned.status == 1 && canned.out == "" && canned.err.contains("missing.head")
+    }
+}
+
+/// Holds a run to exit status 1 and one line that starts so.
+priv fn assert_one_line(ran: CommandRun, start: str) {
+    assert ran.err.starts_with(start) && ran.err.ends_with("\n") && !ran.err[..ran.err.len() - 1].contains("\n")
+    assert ran.status == 1 && ran.out == ""
+}
+
+test "what the inventory refuses it refuses in one line, and a usage mistake with its own usage" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-inventory")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let case = InventoryCase.lay("world-manual", dir.path())?
+        let request = case.request.clone()
+        case.request = edited_once(request, "ams-kern-inventory-request/1", "ams-glyph-chain-request/1")
+        assert_one_line(case.run([])?, "ams-build: ${case.directory}/request.json: not an ams-kern-inventory-request/1 request: its format is")
+        let page = "${case.directory}/page.html"
+        put_text(page, "<p>&mdash;\n&#xFFFF;</p>")?
+        case.request = edited_once(request, "${package_file("$INVENTORY_CASES/world-manual")}/site/index.html", page)
+        assert_one_line(case.run([])?, "ams-build: site/index.html:2: the numeric character reference &#xFFFF; names no character a Manual text holds")
+        case.request = request
+        let answers = "${case.directory}/answers.json"
+        put_text(answers, "{}")?
+        assert_one_line(case.run_with(["--settle-answers=$answers"])?, "ams-build: $answers: not an ams-settle-answers/1")
+        let misused = command_run(["kern-inventory", "spec.json", "request.json", "--bogus"])
+        assert misused.status == 2 && misused.out == ""
+        assert misused.err == "ams-build: unknown flag --bogus\nusage: ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]\n"
+    }
+}

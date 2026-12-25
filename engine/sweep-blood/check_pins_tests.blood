@@ -55,3 +55,31 @@ test "glyph names parse one to a line, a refused one as its error" {
     let bare = try parse_glyph_names("\"qsTea\"\nqsTea\n")
     assert refusal_of(bare) == "line 2 is not one JSON string"
 }
+
+/// `fixtures/pins/pins.html` holds the pins of the pin pages as they stood at commit 3c023dee, one to a line, and `pins-mutated.html` the same pins with each expect string changed. `answer.json.gz` is what `check-pins` answers about both against the mini font, which stands in for the Junior too.
+test "the pins of the pin pages, as they are and with each expect string changed, get the recorded answer" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let root = sweep_package_file("fixtures/pins")
+        let font = sweep_package_file("../review/fixtures/mini/Senior-Regular.otf")
+        let (status, printed, told) = provide { std.sys.Stdio.Capture } { captured_run(["check-pins", root.clone(), "--pages=pins.html,pins-mutated.html", "--senior=$font", "--glyph-facts=$root/mini.glyph-facts.json", "--junior=$font"], []) }
+        assert status == 0 && told.is_empty()
+        assert_kept("the answer", std.text.from_utf8(printed)?, std.text.from_utf8(gunzip(std.sys.Fs.read("$root/answer.json.gz")?)?)?)
+    }
+}
+
+test "a usage mistake of a check or of a corpus build ends with 2, the usage and no answer" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        for line in [
+            "check-pins", "check-pins a b", "check-pins . --glyphs-only", "check-pins . --glyph-facts=f.json", "check-pins . --skip-reason=mono:why",
+            "check-texts", "check-texts font.otf", "check-texts font.otf - --glyph-facts=",
+            "parse-glyph-names", "parse-glyph-names a b",
+            "check-inventory", "check-inventory font.otf", "check-inventory font.otf i.json --overlay=",
+            "review-corpus", "review-corpus a.json b.json", "review-corpus - --threads=0", "review-corpus - --threads=2 --threads=3", "review-corpus - --spec=spec.json", "review-corpus - --lifeline=",
+        ] {
+            let arguments: Vec<str> = []
+            for word in line.split(" ") { if !word.is_empty() { arguments.push(word.clone()) } }
+            let (status, printed, told) = provide { std.sys.Stdio.Capture } { captured_run(arguments, []) }
+            std.test.assert_eq(line, "$status ${printed.len()} ${std.text.from_utf8(told)?}", "2 0 $USAGE\n")
+        }
+    }
+}

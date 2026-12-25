@@ -100,6 +100,9 @@ test "a match that reaches before its member is refused, though the member befor
     provide { std.sys.Host } {
         let alone: Vec<u8> = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 3, 2, 0, 18, 217, 65, 255, 3, 0, 0, 0]
         assert refuses(alone, "does not inflate")
+        // The same, where the trailer is that of a reader that takes the missing bytes as zeros.
+        let zeros: Vec<u8> = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 115, 116, 114, 118, 1, 0, 165, 32, 23, 219, 4, 0, 0, 0, 31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 3, 98, 0, 18, 217, 65, 255, 3, 0, 0, 0]
+        assert refuses(zeros, "does not inflate")
         let second: Vec<u8> = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 115, 116, 114, 118, 1, 0, 165, 32, 23, 219, 4, 0, 0, 0, 31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 3, 98, 0, 72, 3, 131, 163, 3, 0, 0, 0]
         assert refuses(second, "does not inflate")
     }
@@ -113,6 +116,10 @@ test "a member longer than the reader's window unpacks whole, and the next one i
         packed.push_bytes(pack_best(b"the second member"))
         bytes.push_bytes(b"the second member")
         assert both_read(packed) == .Ok(move bytes)
+        // Damage far into a file is found by both readers.
+        let middle = packed.len() / 2
+        packed[middle] = packed[middle] ^ 0xFF
+        assert both_read(packed).is_err()
     }
 }
 

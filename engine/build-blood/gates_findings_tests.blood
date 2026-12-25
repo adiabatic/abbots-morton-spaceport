@@ -1,0 +1,228 @@
+// The tests of which red the table gates tell, and of what a red leaves: the findings, the failures, the answers that do not add up, and the shipped orders and tables that are not whole. Each runs `ams-build table-gates` over the tables of `gates_trial_tests.blood`.
+namespace ams_build
+
+priv const REPLAY_FOUND: str = "SystemExit: the string replay found the tables incomplete: "
+priv const WALK_FOUND: str = "SystemExit: the shipped settlement order answers a row differently from its table: "
+
+/// Shell that says a line on standard error and exits so.
+priv fn says_and_exits(said: str, status: u64) -> str { "echo '$said' >&2\nexit $status\n" }
+
+/// The witnesses' answer with `failed` of ss03's rules not fired.
+pub fn GatesTrial.unfired(trial: GatesTrial, failed: str) -> str needs { std.sys.Fs } fails { ams_kernel.JsonError } {
+    let lines = trial.bench.read("answer.witness-rules").trim().split("\n")
+    let doc = ams_kernel.parse_json(lines[1])?
+    let rules = number_at(doc, doc.root, "rules")
+    "${lines[0]}\n{\"config\":\"ss03\",\"rules\":$rules,\"witnessed\":${rules - 1},\"guards\":0,\"failures\":[\"$failed\"]}\n"
+}
+
+test "a finding of the replay is recorded, and the replay after it walks every text" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-trial-replay")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let trial = GatesTrial.new(dir.path(), false)?
+        assert trial.run(trial.request)?.verdict().0 == "-"
+        let request = trial.moved("qsIt")
+        trial.bench.hook("replay-strings", says_and_exits("ams-kernel: x: default: the engine refused the window (qsIt)", 3))?
+        std.sys.Fs.remove(trial.at(EMITTED_SUMMARY))?
+        let end = trial.run(request)?
+        assert end.verdict() == ("${REPLAY_FOUND}ams-kernel: x: default: the engine refused the window (qsIt)", "refused, not run, passed")
+        assert end.member("replay") == "null" && end.member("witnesses") == "null"
+        // The walks run beside it, and no witness is asked for after it.
+        assert trial.bench.begun_kernels() == "replay-emitted.default replay-emitted.ss03 replay-strings" && trial.summaries() == "yes yes yes"
+        let record = trial.summary(REPLAY_SUMMARY)
+        assert record.contains("  \"families\": [\n    \"qsIt\"\n  ],\n  \"walked\": true,\n  \"configs\": {},\n") && record.contains("  \"pass\": false,\n  \"error\": \"ams-kernel: x: default: the engine refused the window (qsIt)\"\n")
+        trial.bench.hook("replay-strings", "")?
+        assert trial.run(request)?.verdict().0 == "-" && !trial.bench.read("arguments.replay-strings").contains("--families=")
+    }
+}
+
+test "a certificate that does not fire its rule is listed in the summary that the finding names" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-trial-witness")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let trial = GatesTrial.new(dir.path(), false)?
+        trial.bench.write("answer.witness-rules", trial.unfired("ss03 rule 0 (qsPea): no ·Pea")?)?
+        let end = trial.run(trial.request)?
+        assert end.verdict() == ("WitnessError: 1 rule(s) whose certificate does not fire them; see ${trial.at(WITNESS_SUMMARY)}", "passed, refused, passed")
+        let text = trial.summary(WITNESS_SUMMARY)
+        assert text.starts_with("{\n  \"pass\": false,\n") && text.ends_with("      \"failures\": [\n        \"ss03 rule 0 (qsPea): no \\u00b7Pea\"\n      ]\n    }\n  },\n  \"failures\": [\n    \"ss03 rule 0 (qsPea): no \\u00b7Pea\"\n  ]\n}\n")
+        assert text.contains("      \"failures\": []\n    },\n    \"ss03\": {")
+    }
+}
+
+test "no walk is taken up after one that found something, and the summary lists the ones before it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-trial-walks")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let trial = GatesTrial.new(dir.path(), false)?
+        for config in ["default", "ss03"] { trial.bench.hook("replay-emitted.$config", says_and_exits("ams-kernel: $config: a row", 3))? }
+        assert trial.run(trial.request)?.verdict() == ("${WALK_FOUND}ams-kernel: default: a row", "passed, passed, refused")
+        assert !trial.bench.begun_kernels().contains("replay-emitted.ss03")
+        assert trial.summary(EMITTED_SUMMARY) == "{\n  \"pass\": false,\n  \"configs\": {},\n  \"error\": \"ams-kernel: default: a row\",\n  \"rules\": 2\n}\n"
+        trial.bench.hook("replay-emitted.default", "")?
+        assert trial.run(trial.request)?.verdict().0 == "${WALK_FOUND}ams-kernel: ss03: a row"
+        let text = trial.summary(EMITTED_SUMMARY)
+        assert text.starts_with("{\n  \"pass\": false,\n  \"configs\": {\n    \"default\": {\n") && !text.contains("\"ss03\": {")
+    }
+}
+
+test "what a kernel finds in rows that did not unpack whole is a failed run" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-trial-short")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let trial = GatesTrial.new(dir.path(), false)?
+        let part = trial.at("windows-default.tsv.gz.0.base")
+        let bytes = std.sys.Fs.read(part)?
+        // The member's checksum, four bytes before its length.
+        bytes[bytes.len() - 8] = if bytes[bytes.len() - 8] == 0 { 1 } else { 0 }
+        std.sys.Fs.write_atomic(part, bytes)?
+        // Beside the kernel's own exit, or alone where the kernel takes long to exit.
+        for before in ["", "sleep 1\n"] {
+            trial.bench.hook("replay-emitted.default", "$before${says_and_exits("a disagreement", 3)}")?
+            let told = trial.run(trial.request)?.failure()
+            assert told.contains("windows-default.tsv.gz.0.base: ") && (before == "" || !told.contains("disagreement")) && trial.summary(EMITTED_SUMMARY) == ""
+        }
+    }
+}
+
+test "a settlement table that is not its head line's is refused by the first kernel that reads it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-trial-table")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let trial = GatesTrial.new(dir.path(), false)?
+        let path = trial.at("settlement-ss03.tsv")
+        let table = std.sys.Fs.read_text(path)?
+        let said = "; $path was written over after the build that wrote it"
+        // One rule settles otherwise, and then the replay has no text to walk and a rule is there twice.
+        put_text(path, table.replace("\tqsPea\t-\t", "\tqsTea\t-\t"))?
+        assert std.sys.Fs.read_text(path)? != table
+        let first = trial.run(trial.request)?.failure()
+        assert first.contains("on replay-strings: ") && first.contains("settlement-ss03.tsv: it is not the table the caller means") && first.ends_with(said) && first.split("was written over").len() == 2
+        assert trial.summaries() == "no no no"
+        put_text(path, table)?
+        assert trial.run(trial.request)?.verdict().0 == "-"
+        for name in [WITNESS_SUMMARY, EMITTED_SUMMARY] { std.sys.Fs.remove(trial.at(name))? }
+        put_text(path, "$table${table.trim()[(table.trim().split("\n").len() - 1)..]}\n")?
+        let second = trial.run(trial.request)?.failure()
+        assert second.contains("on witness-rules: ") && second.ends_with(said) && trial.summaries() == "yes no no" && !trial.bench.begun_kernels().contains("replay-strings")
+        // One that is written over once the witnesses have read it is refused by its walk.
+        put_text(path, table)?
+        trial.bench.hook("replay-emitted.default", "${trial.bench.after("tables/$WITNESS_SUMMARY")}echo >>'$path'\n")?
+        let third = trial.run(trial.request)?.failure()
+        assert third.contains("on replay-emitted: ") && third.ends_with(said) && trial.summaries() == "yes yes no"
+    }
+}
+
+test "the first red in the order replay, witnesses, shipped order is told, whether it is a finding or a failure" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-trial-order")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let trial = GatesTrial.new(dir.path(), false)?
+        let bench = trial.bench
+        let walk: str = "replay-emitted.default"
+        // Only the status makes a finding: a kernel that fails with a finding's words found nothing.
+        bench.hook("replay-strings", says_and_exits("ams-kernel: 1 replay disagreement(s)", 1))?
+        bench.hook(walk, says_and_exits("ams-kernel: 1 shipped-order disagreement(s)", 1))?
+        assert trial.run(trial.request)?.failure() == "ams-build: the kernel exited 1 on replay-strings: ams-kernel: 1 replay disagreement(s)" && trial.summaries() == "no no no"
+        bench.hook(walk, says_and_exits("a row", 3))?
+        assert trial.run(trial.request)?.failure().starts_with("ams-build: the kernel exited 1 on replay-strings: ") && trial.summaries() == "no no yes"
+        bench.hook("replay-strings", says_and_exits("a window", 3))?
+        bench.hook(walk, says_and_exits("broken", 1))?
+        assert trial.run(trial.request)?.verdict() == ("${REPLAY_FOUND}a window", "refused, not run, failed")
+        bench.hook("replay-strings", "")?
+        let fired = bench.read("answer.witness-rules")
+        bench.write("answer.witness-rules", trial.unfired("a rule")?)?
+        let witness = trial.run(trial.request)?.verdict()
+        assert witness.0.starts_with("WitnessError: ") && witness.1 == "passed, refused, failed"
+        bench.hook("witness-rules", says_and_exits("broken", 1))?
+        assert trial.run(trial.request)?.failure() == "ams-build: the kernel exited 1 on witness-rules: broken"
+        bench.hook("witness-rules", "")?
+        bench.write("answer.witness-rules", fired)?
+        assert trial.run(trial.request)?.failure() == "ams-build: the kernel exited 1 on replay-emitted: broken"
+        // A kernel that is killed fails, whatever it had written.
+        for verb in ["replay-strings", "witness-rules", "replay-emitted.ss03"] {
+            trial.forget()
+            for each in ["replay-strings", "witness-rules", "replay-emitted.default", "replay-emitted.ss03"] { bench.hook(each, if each == verb { "echo 'a window' >&2\nkill -KILL $$$$\n" } else { "" })? }
+            assert trial.run(trial.request)?.failure().contains("exited -9 on ${verb.split(".")[0]}")
+        }
+    }
+}
+
+test "a stage whose summary cannot be written fails, and the walks beside it are told as they came out" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-trial-unwritten")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let trial = GatesTrial.new(dir.path(), false)?
+        for (verb, name) in [("replay-strings", REPLAY_SUMMARY), ("witness-rules", WITNESS_SUMMARY), ("replay-emitted.ss03", EMITTED_SUMMARY)] {
+            trial.forget()
+            trial.bench.hook(verb, "mkdir -p '${trial.at(name)}/held'\n")?
+            assert trial.run(trial.request)?.failure().contains(name)
+            assert trial.bench.begun_kernels().contains("witness-rules") == (name != REPLAY_SUMMARY) && (name == EMITTED_SUMMARY || trial.summary(EMITTED_SUMMARY).contains("\"pass\": true"))
+            trial.bench.hook(verb, "")?
+            std.sys.Fs.remove_tree(trial.at(name))?
+        }
+    }
+}
+
+test "an answer that is not of what was asked fails its stage with no summary, and leaves the ones before it and beside it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-trial-answers")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let trial = GatesTrial.new(dir.path(), true)?
+        for (name, text, left) in [("replay-strings", replay_answer("default", "156", 7, 0, "12,\"groups\":[]"), "no no yes"), ("witness-rules", "", "yes no yes"), ("replay-emitted.ss03", trial.bench.read("answer.replay-emitted.default"), "yes yes no")] {
+            let kept = trial.bench.read("answer.$name")
+            trial.forget()
+            trial.bench.write("answer.$name", text)?
+            assert trial.run(trial.request)?.failure().contains(name.split(".")[0]) && trial.summaries() == left
+            trial.bench.write("answer.$name", kept)?
+        }
+        // The rows of a base and a segment may be one fewer or one more than the base's.
+        let walk = trial.bench.read("answer.replay-emitted.ss03")
+        for rows in ["7", "9"] {
+            trial.bench.write("answer.replay-emitted.ss03", walk.replace("\"rows\":8", "\"rows\":$rows"))?
+            assert trial.run(trial.request)?.verdict().0 == "-"
+        }
+        // Anything but a timing line on standard error fails a clean exit.
+        trial.bench.hook("witness-rules", "echo stray >&2\n")?
+        assert trial.run(trial.request)?.failure().contains("stray")
+    }
+}
+
+test "a chain that made no shipped order walks nothing, and an order that is not whole fails the walks" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_command()
+        let dir = std.r#test.TempDir.with_prefix("ams-trial-shipped")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let trial = GatesTrial.new(dir.path(), false)?
+        let none = trial.but("\"shipped\":\"${trial.bench.root}/shipped\"", "\"shipped\":null")
+        let end = trial.run(none)?
+        assert end.verdict() == ("-", "passed, passed, not run") && !end.errors.contains("emitted_order")
+        assert trial.bench.begun_kernels() == "replay-strings witness-rules" && trial.summaries() == "yes yes no"
+        for (order, configs, said) in [
+            (TRIAL_ORDER, "default", "the shipped order holds no context for ss03"), (TRIAL_ORDER, "default ss03 ss04", "the shipped order holds a context for ss04"),
+            ("# the order\ninput\n", "default ss03", "holds no rule"), ("", "default ss03", "holds no rule"), ("# the order\ninput\nqsPea", "default ss03", "last line has no end"),
+        ] {
+            trial.ship(order, configs.split(" "))?
+            assert trial.run(trial.request)?.failure().contains(said) && trial.summaries() == "yes yes no" && trial.bench.begun_kernels() == "witness-rules"
+        }
+        // One whose bytes are not the ones it counts is refused before any kernel starts.
+        trial.ship(TRIAL_ORDER, ["default", "ss03"])?
+        let whole = trial.bench.read("shipped")
+        for (text, said) in [(whole[..whole.len() - 1].clone(), "ends short"), (whole.replace("{\"format\"", "{\"order\":1,\"format\""), "is not JSON"), ("", "has no first line")] {
+            trial.bench.write("shipped", text)?
+            assert trial.run(trial.request)?.failure().contains(said) && trial.bench.begun_kernels() == ""
+        }
+        // An earlier run's summary of the walks stands beside an answer that says they did not run.
+        trial.bench.write("shipped", whole)?
+        assert trial.run(trial.request)?.verdict().1 == "passed, passed, passed"
+        assert trial.run(none)?.verdict() == ("-", "passed, passed, not run") && trial.summaries() == "yes yes yes"
+    }
+}

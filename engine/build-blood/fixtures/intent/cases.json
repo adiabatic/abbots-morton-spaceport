@@ -1,0 +1,762 @@
+{
+  "glyph_files": [
+    "glyph_data/metadata.yaml",
+    "glyph_data/store.yaml"
+  ],
+  "glyph_names": "space: 0x0020\nexclam: 0x0021\ngrave: 0x0060\ndieresis: 0x00A8\nacute: 0x00B4\nperiodcentered: 0x00B7\ncedilla: 0x00B8\nAring: 0x00C5\nagrave: 0x00E0\naacute: 0x00E1\noacute: 0x00F3\nuacute: 0x00FA\ndotlessi: 0x0131\nqsPea: 0xE650\nqsTea: 0xE652\nqsAngleParenLeft: 0xE66E\n",
+  "metadata": "metadata:\n  font_name: Fixture\n  version: 2.010\n  copyright: \u00a9 The Fixture, with glyphs \u00a9 2022 Someone Else\n  copyright_year: 2026\n  license: A License\n  license_url: https://example.org/license\n  designer: A Designer\n  manufacturer: A Manufacturer\n  vendor_url: https://example.org/\n  description: \"A fixture\\u2019s description.\"\n  units_per_em: 550\n  pixel_size: 50\n  ascender: 550\n  descender: -150\n  cap_height: 400\n  x_height: 300\n  strikeout_position: 200\n  strikeout_thickness: 50\n  underline_position: -100\n  underline_thickness: 50\n  sample_text: \"\\uE650\\uE652 A\"\n",
+  "cases": [
+    {
+      "name": "rules-advances",
+      "description": "the advances of drawn, tightened, composite, empty and rune records, with `space` and `uni200C` added",
+      "store": "glyphs:\n  a.prop: {bitmap: [\"###\"], top_mark_y: 1}\n  a: {bitmap: [\"#####\"]}\n  acute: {bitmap: [\"#\"], is_mark: true, advance_width: 0}\n  aacute.prop: {base: a, top: acute}\n  abase: {base: space}\n  anull: {base: aacute}\n  uniE6F0: {bitmap: [\"####\"]}\n  blank: {advance_width: 3}\n  nothing: {}\n  periodcentered.prop: {bitmap: [\"####\"]}\n",
+      "names": "periodcentered: 0x00B7\nqsPea: 0xE650\nspace: 0x0020\n",
+      "glyphs": [
+        {
+          "name": "qsPea",
+          "bitmap": [
+            "#####"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "qsPea.half",
+          "bitmap": [
+            "##"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "periodcentered",
+          "bitmap": [
+            "#"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        }
+      ],
+      "rune_codepoints": {
+        "qsPea": 58960
+      }
+    },
+    {
+      "name": "rules-cmap",
+      "description": "a rune's code point from its rune file, a rune of none, and names of one character, `uniXXXX`, `uXXXXX` and the glyph-name map",
+      "store": "glyphs:\n  A: {bitmap: [\"#\"]}\n  uni00C0: {bitmap: [\"#\"]}\n  u10450: {bitmap: [\"#\"]}\n  u0041: {bitmap: [\"#\"]}\n",
+      "names": "periodcentered: 0x00B7\nqsPea: 0xE650\nspace: 0x0020\n",
+      "glyphs": [
+        {
+          "name": "qsPea",
+          "bitmap": [
+            "#"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "qsPea_qsTea",
+          "bitmap": [
+            "#"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "periodcentered",
+          "bitmap": [
+            "#"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        }
+      ],
+      "rune_codepoints": {
+        "qsPea": 58961,
+        "qsPea_qsTea": null
+      }
+    },
+    {
+      "name": "rules-gdef-top",
+      "description": "a mark on top classes the glyphs anchored on top, and no glyph anchored below alone or composed of others",
+      "store": "glyphs:\n  acute: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: 7}\n  a: {bitmap: [\"#\"], top_mark_y: 6}\n  c: {bitmap: [\"#\"], bottom_mark_y: 0}\n  aacute: {base: a, top: acute, top_mark_y: 8}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "rules-gdef-both",
+      "description": "marks on both sides class the glyphs anchored on either",
+      "store": "glyphs:\n  acute: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: 7}\n  a: {bitmap: [\"#\"], top_mark_y: 6}\n  c: {bitmap: [\"#\"], bottom_mark_y: 0}\n  aacute: {base: a, top: acute, top_mark_y: 8}\n  cedilla: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: -1}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "rules-gdef-unmarked",
+      "description": "with no mark nothing is classed",
+      "store": "glyphs:\n  a: {bitmap: [\"#\"], top_mark_y: 6}\n  c: {bitmap: [\"#\"], bottom_mark_y: 0}\n  aacute: {base: a, top: acute, top_mark_y: 8}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "rules-rune-offsets",
+      "description": "rune records away from the baseline, drawn and empty, as composites' bases and accents: a rune record's `y_offset` moves no advance",
+      "store": "glyphs:\n  a: {bitmap: [\"#\"], top_mark_y: 6, bottom_mark_y: 0}\n  o: {y_offset: 2, top_mark_y: 6}\n  uni00E1: {base: a, top: acute, bottom: periodcentered}\n  uni00F0: {base: qsPea}\n  uni00F1: {base: exclam}\n  uni00F3: {base: o, top: exclam}\n",
+      "names": null,
+      "glyphs": [
+        {
+          "name": "acute",
+          "bitmap": [
+            "##"
+          ],
+          "y_offset": 7,
+          "advance_width": null
+        },
+        {
+          "name": "periodcentered",
+          "bitmap": [
+            "###"
+          ],
+          "y_offset": -4,
+          "advance_width": null
+        },
+        {
+          "name": "qsPea",
+          "bitmap": [
+            "####",
+            "####",
+            "####",
+            "####",
+            "####",
+            "####",
+            "####",
+            "####",
+            "####"
+          ],
+          "y_offset": -3,
+          "advance_width": null
+        },
+        {
+          "name": "exclam",
+          "bitmap": [],
+          "y_offset": 5,
+          "advance_width": null
+        }
+      ],
+      "rune_codepoints": {
+        "qsPea": 58960
+      }
+    },
+    {
+      "name": "rules-runes-alone",
+      "description": "a font of runes alone reads the glyph-name map and classes nothing",
+      "store": null,
+      "names": null,
+      "glyphs": [
+        {
+          "name": "periodcentered",
+          "bitmap": [
+            "#"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        }
+      ],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "rules-long-uni-names",
+      "description": "a name of `uni` and five digits, or `u` and six, stands for no code point of its own and is the glyph-name map's",
+      "store": "glyphs:\n  uni00E90: {bitmap: [\"#\"]}\n  u104500: {bitmap: [\"##\"]}\n  uni00E9: {bitmap: [\"#\"]}\n  u10450: {bitmap: [\"#\"]}\n",
+      "names": "space: 0x0020\nexclam: 0x0021\ngrave: 0x0060\ndieresis: 0x00A8\nacute: 0x00B4\nperiodcentered: 0x00B7\ncedilla: 0x00B8\nAring: 0x00C5\nagrave: 0x00E0\naacute: 0x00E1\noacute: 0x00F3\nuacute: 0x00FA\ndotlessi: 0x0131\nqsPea: 0xE650\nqsTea: 0xE652\nqsAngleParenLeft: 0xE66E\nuni00E90: 0xF001\nu104500: 0xF002\n",
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "rules-base-and-drawing",
+      "description": "a record with a `base` and a drawing of its own draws its own bitmap, and one whose bitmap has no row is the composite",
+      "store": "glyphs:\n  o: {bitmap: [\"###\"], top_mark_y: 3}\n  acute: {bitmap: [\"#####\", \"#####\"]}\n  oacute: {base: o, top: acute, bitmap: [\"#\"]}\n  uni01A1: {base: o, top: acute, bitmap: []}\n  uni00F2: {base: o, top: acute}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "rules-rune-after-the-glyph-files",
+      "description": "a rune record takes its name from a glyph-file record of it and comes after every glyph-file record",
+      "store": "glyphs:\n  periodcentered: {bitmap: [\"####\"]}\n  uni00B8: {bitmap: [\"#\"]}\n",
+      "names": null,
+      "glyphs": [
+        {
+          "name": "periodcentered",
+          "bitmap": [
+            "##"
+          ],
+          "y_offset": 2,
+          "advance_width": null
+        }
+      ],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "rules-later-metadata",
+      "description": "a later glyph file's `metadata` is the font's: its `pixel_size`, 40 where the earlier file's is 50, sizes every advance",
+      "store": "metadata:\n  font_name: Fixture\n  version: 2.010\n  units_per_em: 440\n  pixel_size: 40\n  ascender: 440\n  descender: -120\n  cap_height: 320\n  x_height: 240\n  strikeout_position: 160\n  strikeout_thickness: 40\n  underline_position: -80\n  underline_thickness: 40\nglyphs:\n  a: {bitmap: [\"###\"]}\n  b: {advance_width: 3}\n",
+      "names": null,
+      "glyphs": [
+        {
+          "name": "qsPea",
+          "bitmap": [
+            "#####",
+            "#####",
+            "#####",
+            "#####",
+            "#####",
+            "#####"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        }
+      ],
+      "rune_codepoints": {
+        "qsPea": 58960
+      }
+    },
+    {
+      "name": "store-drawn-explicit-and-empty-advances",
+      "description": "drawn, explicit and empty advances",
+      "store": "\nglyphs:\n  a: {bitmap: [\"###\", \"# #\"]}\n  b: {bitmap: [\"##\"], advance_width: 4}\n  c: {bitmap: [], advance_width: 3}\n  d: {}\n  e: {bitmap: [\"\"]}\n  f: {advance_width: 0}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "store-quikscript-tightening-of-glyph-file-and-rune-records",
+      "description": "Quikscript tightening of glyph-file and rune records",
+      "store": "\nglyphs:\n  uniE6F0: {bitmap: [\"####\", \"#  #\", \"#  #\", \"#  #\", \"#  #\", \"####\"]}\n  uniE6F1: {bitmap: [\"##\", \"##\", \"##\", \"##\", \"##\", \"##\"], advance_width: 5}\n  qsAngleParenLeft: {bitmap: [\"  #\", \" # \", \" # \", \" # \", \"#  \", \"#  \", \"#  \", \"#  \", \" # \", \" # \", \" # \", \"  #\"]}\n",
+      "names": null,
+      "glyphs": [
+        {
+          "name": "qsPea",
+          "bitmap": [
+            "#####",
+            "#####",
+            "#####",
+            "#####",
+            "#####",
+            "#####"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "qsPea.half",
+          "bitmap": [
+            "##",
+            "##",
+            "##",
+            "##",
+            "##",
+            "##"
+          ],
+          "y_offset": 0,
+          "advance_width": 3
+        },
+        {
+          "name": "qsTea",
+          "bitmap": [],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "qsTea.blank",
+          "bitmap": [],
+          "y_offset": 0,
+          "advance_width": 2
+        },
+        {
+          "name": "qsTea_qsOy",
+          "bitmap": [
+            "#####",
+            "#####",
+            "#####",
+            "#####",
+            "#####",
+            "#####"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "qsTea.low",
+          "bitmap": [
+            "#",
+            "#",
+            "#",
+            "#",
+            "#",
+            "#",
+            "#",
+            "#",
+            "#"
+          ],
+          "y_offset": -3,
+          "advance_width": null
+        }
+      ],
+      "rune_codepoints": {
+        "qsPea": 58960,
+        "qsTea": 58962,
+        "qsTea_qsOy": null
+      }
+    },
+    {
+      "name": "store-composites-drawn-and-of-nothing",
+      "description": "composites drawn and of nothing",
+      "store": "\nglyphs:\n  a: {bitmap: [\"###\", \"###\"], top_mark_y: 3, bottom_mark_y: 0}\n  c: {advance_width: 3, top_mark_y: 2}\n  acute: {bitmap: [\"#\"]}\n  cedilla: {bitmap: [\"#\", \"#\"]}\n  aacute: {base: a, top: acute, top_mark_y: 4}\n  uni00E0: {base: a, top: cedilla, bottom: cedilla}\n  uniA720: {base: space}\n  uniA721: {base: c}\n  uniA723: {base: c, advance_width: 6}\n  uniA724: {base: uni200C}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "store-a-composite-of-a-composite",
+      "description": "a composite whose base is a composite",
+      "store": "\nglyphs:\n  a: {bitmap: [\"###\", \"###\"], top_mark_y: 3}\n  acute: {bitmap: [\"#\"]}\n  aacute: {base: a, top: acute, top_mark_y: 4}\n  uniA722: {base: aacute, top: acute}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "store-composites-whose-empty-parts-sit-apart-or-together",
+      "description": "composites whose empty parts sit apart or together",
+      "store": "\nglyphs:\n  c: {advance_width: 3, top_mark_y: 2}\n  uni00A0: {advance_width: 2, top_mark_y: 0, bottom_mark_y: 0}\n  grave: {bitmap: &EMPTY []}\n  dieresis: {bitmap: []}\n  uni0300: {bitmap: *EMPTY, is_mark: true, advance_width: 0, y_offset: 6, base_y_adjust: {uni00A0: 1}}\n  uniA730: {base: c, top: grave}\n  uniA731: {base: uni00A0, top: dieresis}\n  uniA732: {base: c, top: dieresis}\n  uniA733: {base: uni00A0, top: grave}\n  uniA734: {base: uni00A0, top: dieresis, bottom: dieresis}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "store-accents-moved-by-their-mark-s-adjustment",
+      "description": "accents moved by their mark's adjustment",
+      "store": "\nglyphs:\n  o: {bitmap: [\"###\", \"# #\", \"###\"], top_mark_y: 3, bottom_mark_y: 0}\n  u: {bitmap: [\"# #\", \"# #\", \"###\"], top_mark_y: 3, bottom_mark_y: 0}\n  acute: {bitmap: &ACUTE [\" #\", \"# \"]}\n  uni0301: {bitmap: *ACUTE, is_mark: true, advance_width: 0, y_offset: 4, base_y_adjust: {o: 2}, base_x_adjust: {u: 1}}\n  cedilla: {bitmap: &CEDILLA [\"##\", \" #\"]}\n  uni0327: {bitmap: *CEDILLA, is_mark: true, advance_width: 0, y_offset: -2, base_y_adjust: {u: -1}}\n  oacute: {base: o, top: acute}\n  uacute: {base: u, top: acute}\n  uni00F8: {base: o, top: acute, bottom: cedilla}\n  uni0173: {base: u, bottom: cedilla}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "store-a-composite-s-base-named-by-its-proportional-key",
+      "description": "a composite's base named by its proportional key",
+      "store": "\nglyphs:\n  a: {bitmap: [\"#####\"]}\n  a.prop: {bitmap: [\"##\"], top_mark_y: 2}\n  acute: {bitmap: [\"#\"]}\n  aacute.prop: {base: a.prop, top: acute}\n  agrave: {base: a, top: acute}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "store-a-composite-s-parts-named-with-prop-after-them",
+      "description": "a composite's parts named with `.prop` after them",
+      "store": "\nglyphs:\n  a.prop.prop: {bitmap: [\"#####\"], top_mark_y: 1}\n  a.prop: {bitmap: [\"#\"], top_mark_y: 1}\n  a: {bitmap: [\"###\"]}\n  acute: {bitmap: [\"#\"]}\n  acute.prop.prop: {bitmap: [\"###\"]}\n  aacute: {base: a, top: acute}\n  agrave: {base: a.prop, top: acute.prop}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "store-proportional-names-and-rune-records-over-glyph-file-ones",
+      "description": "proportional names and rune records over glyph-file ones",
+      "store": "\nglyphs:\n  b: {bitmap: [\"#\"]}\n  b.prop: {bitmap: [\"###\"]}\n  d: {bitmap: [\"##\"]}\n  f.prop.alt: {bitmap: [\"####\"]}\n  f: {bitmap: [\"#\"]}\n  f.alt: {bitmap: [\"#\"]}\n  periodcentered.prop: {bitmap: [\"####\"]}\n  space: {advance_width: 3}\n  uni200C.prop: {bitmap: [\"#\"]}\n  qsPea: {bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"#\"]}\n",
+      "names": null,
+      "glyphs": [
+        {
+          "name": "periodcentered",
+          "bitmap": [
+            "##"
+          ],
+          "y_offset": 2,
+          "advance_width": null
+        },
+        {
+          "name": "periodcentered.lowered",
+          "bitmap": [
+            "#"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "qsPea",
+          "bitmap": [
+            "#####",
+            "#####",
+            "#####",
+            "#####",
+            "#####",
+            "#####"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        }
+      ],
+      "rune_codepoints": {
+        "qsPea": 58960
+      }
+    },
+    {
+      "name": "store-code-points-by-rule-and-by-the-map",
+      "description": "code points by rule and by the map",
+      "store": "\nglyphs:\n  A: {bitmap: [\"#\"]}\n  uni0042: {bitmap: [\"##\"]}\n  uni00C6.prop: {bitmap: [\"###\"]}\n  Aring: {bitmap: [\"#\"]}\n  u1F600: {bitmap: [\"#\"]}\n  exclam: {bitmap: [\"#\"]}\n  exclam.alt: {bitmap: [\"#\"]}\n  dotlessi: {bitmap: [\"#\"]}\n",
+      "names": null,
+      "glyphs": [
+        {
+          "name": "qsPea",
+          "bitmap": [
+            "#####",
+            "#####",
+            "#####",
+            "#####",
+            "#####",
+            "#####"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "qsDay_qsUtter",
+          "bitmap": [
+            "#####",
+            "#####",
+            "#####",
+            "#####",
+            "#####",
+            "#####"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        }
+      ],
+      "rune_codepoints": {
+        "qsPea": 58960,
+        "qsDay_qsUtter": null
+      }
+    },
+    {
+      "name": "store-marks-on-top-alone-adjusted-and-plain-and-anchored-composites",
+      "description": "marks on top alone, adjusted and plain, and anchored composites",
+      "store": "\nglyphs:\n  a: {bitmap: [\"###\"], top_mark_y: 3, bottom_mark_y: 0}\n  c: {bitmap: [\"#\"], bottom_mark_y: 0}\n  e: {advance_width: 3, top_mark_y: 2}\n  uni0301: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: 5}\n  uni0300: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: 5, base_x_adjust: {a: 1}}\n  aacute: {base: a, top: uni0301, top_mark_y: 6}\n  agrave: {base: a, top: uni0300, top_mark_y: 6, advance_width: 4}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "store-marks-below-alone-one-adjusted",
+      "description": "marks below alone, one adjusted",
+      "store": "\nglyphs:\n  a: {bitmap: [\"#\"], top_mark_y: 3, bottom_mark_y: 0}\n  c: {bitmap: [\"#\"], bottom_mark_y: 0}\n  uni0327: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: -1}\n  uni0328: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: -1, mark_base_y_adjust: {c: 1}}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "store-marks-on-both-sides",
+      "description": "marks on both sides",
+      "store": "\nglyphs:\n  a: {bitmap: [\"#\"], top_mark_y: 3}\n  c: {bitmap: [\"#\"], bottom_mark_y: 0}\n  o: {bitmap: [], top_mark_y: 3}\n  uni0301: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: 5}\n  uni0327: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: -1}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "store-marks-with-no-anchored-glyph",
+      "description": "marks with no anchored glyph",
+      "store": "\nglyphs:\n  a: {bitmap: [\"#\"]}\n  uni0301: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: 5}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "store-anchored-glyphs-with-no-mark",
+      "description": "anchored glyphs with no mark",
+      "store": "\nglyphs:\n  a: {bitmap: [\"#\"], top_mark_y: 3, bottom_mark_y: 0}\n  acute: {bitmap: [\"#\"]}\n  aacute: {base: a, top: acute}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "store-runes-alone",
+      "description": "runes alone",
+      "store": "glyphs: {}\n",
+      "names": null,
+      "glyphs": [
+        {
+          "name": "qsPea",
+          "bitmap": [
+            "#####",
+            "#####",
+            "#####",
+            "#####",
+            "#####",
+            "#####"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "periodcentered",
+          "bitmap": [
+            "#"
+          ],
+          "y_offset": 2,
+          "advance_width": 3
+        }
+      ],
+      "rune_codepoints": {
+        "qsPea": 58960
+      }
+    },
+    {
+      "name": "refused-advance-float",
+      "description": "refused: a drawn glyph's advance is a float",
+      "store": "glyphs:\n  a: {bitmap: [\"#\"]}\n  b: {bitmap: [\"#\"], advance_width: 6.0}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "refused-advance-half",
+      "description": "refused: an empty glyph's advance is half a pixel",
+      "store": "glyphs:\n  a: {bitmap: [\"#\"]}\n  b: {advance_width: 2.5}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "refused-advance-proportional",
+      "description": "refused: a proportional record's advance is a float, and the refusal names its key",
+      "store": "glyphs:\n  a: {bitmap: [\"#\"]}\n  b.prop: {bitmap: [\"#\"], advance_width: 6.0}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "refused-record-list",
+      "description": "refused: a glyph record is a list",
+      "store": "glyphs:\n  a: {bitmap: [\"#\"]}\n  b: [bitmap, \"#\"]\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "refused-record-int",
+      "description": "refused: a glyph record is an integer, and the refusal's article agrees",
+      "store": "glyphs:\n  a: {bitmap: [\"#\"]}\n  b: 7\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "refused-proportional-twice",
+      "description": "refused: two proportional keys name one glyph",
+      "store": "glyphs:\n  a: {bitmap: [\"#\"]}\n  b.alt.prop: {bitmap: [\"#\"]}\n  b.prop.alt: {bitmap: [\"##\"]}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "refused-code-point-twice",
+      "description": "refused: two glyph-file records of other names stand for one code point",
+      "store": "glyphs:\n  e.prop: {bitmap: [\"#\"]}\n  uni0065.prop: {bitmap: [\"##\"]}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "refused-code-point-twice-with-a-rune",
+      "description": "refused: a glyph-file record of another name stands for a rune record's code point",
+      "store": "glyphs:\n  periodcentered: {bitmap: [\"####\"]}\n  uni00B7: {bitmap: [\"#\"]}\n",
+      "names": null,
+      "glyphs": [
+        {
+          "name": "periodcentered",
+          "bitmap": [
+            "##"
+          ],
+          "y_offset": 2,
+          "advance_width": null
+        }
+      ],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "refused-rune-advance",
+      "description": "refused: a rune record's advance is a float, and the refusal names the glyph chain",
+      "store": "glyphs:\n  a: {bitmap: [\"#\"]}\n",
+      "names": null,
+      "glyphs": [
+        {
+          "name": "qsPea",
+          "bitmap": [
+            "#####",
+            "#####",
+            "#####",
+            "#####",
+            "#####",
+            "#####"
+          ],
+          "y_offset": 0,
+          "advance_width": 6.0
+        }
+      ],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "refused-document-list",
+      "description": "refused: a glyph file's document is a list",
+      "store": "- glyphs\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "refused-document-key",
+      "description": "refused: a glyph file's document holds a key no glyph file carries",
+      "store": "glyphs:\n  a: {bitmap: [\"#\"]}\nfeatures: {}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "refused-names-list",
+      "description": "refused: the glyph-name map is a list",
+      "store": "glyphs:\n  a: {bitmap: [\"#\"]}\n",
+      "names": "- space\n",
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "rules-null-metadata",
+      "description": "a later glyph file's null `metadata` leaves the earlier file's the font's, as the compile merges it",
+      "store": "metadata:\nglyphs:\n  a: {bitmap: [\"###\"]}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "rules-proportional-name-unmapped",
+      "description": "a glyph whose own name is still proportional (`w.prop`, of the key `w.prop.prop`) is mapped at no code point, as the compile maps none, though the glyph-name map names it",
+      "store": "glyphs:\n  w.prop.prop: {bitmap: [\"###\"]}\n  w.prop: {bitmap: [\"#\"]}\n",
+      "names": "space: 0x0020\nexclam: 0x0021\ngrave: 0x0060\ndieresis: 0x00A8\nacute: 0x00B4\nperiodcentered: 0x00B7\ncedilla: 0x00B8\nAring: 0x00C5\nagrave: 0x00E0\naacute: 0x00E1\noacute: 0x00F3\nuacute: 0x00FA\ndotlessi: 0x0131\nqsPea: 0xE650\nqsTea: 0xE652\nqsAngleParenLeft: 0xE66E\nw.prop: 0xF010\n",
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "rules-proportional-rune-name",
+      "description": "a rune record the request names `a.prop` makes the glyph `a`, at U+0061, as the compile files the record under its name and names the glyph by its proportional name",
+      "store": null,
+      "names": null,
+      "glyphs": [
+        {
+          "name": "a.prop",
+          "bitmap": [
+            "#"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        }
+      ],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "rules-proportional-rune-names-over-glyph-files",
+      "description": "rune records take their proportional names in place of the rune and glyph-file records of the plain names, `d.prop.alt` leaves out the glyph-file record its name less a `.prop` names and stands where the glyph-file record `d.alt.prop` stood, before `g.alt`, a composite names its base by the glyph-file key the rune record replaces, and `space.prop` is the font's `space`",
+      "store": "glyphs:\n  b: {bitmap: [\"#\"]}\n  d.alt.prop: {bitmap: [\"#\"]}\n  d.prop.alt.prop: {bitmap: [\"#\"]}\n  uni00F0: {base: d.alt.prop}\n  g: {bitmap: [\"##\"]}\n  g.alt: {bitmap: [\"##\"]}\n",
+      "names": "space: 0x0020\nexclam: 0x0021\ngrave: 0x0060\ndieresis: 0x00A8\nacute: 0x00B4\nperiodcentered: 0x00B7\ncedilla: 0x00B8\nAring: 0x00C5\nagrave: 0x00E0\naacute: 0x00E1\noacute: 0x00F3\nuacute: 0x00FA\ndotlessi: 0x0131\nqsPea: 0xE650\nqsTea: 0xE652\nqsAngleParenLeft: 0xE66E\nd.alt: 0xF020\ng.alt: 0xF021\n",
+      "glyphs": [
+        {
+          "name": "a.prop",
+          "bitmap": [
+            "###"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "b.prop",
+          "bitmap": [
+            "##"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "c",
+          "bitmap": [
+            "#"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "c.prop",
+          "bitmap": [
+            "####"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "e.prop",
+          "bitmap": [
+            "##"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "e",
+          "bitmap": [
+            "#"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "d.prop.alt",
+          "bitmap": [
+            "#####"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "space.prop",
+          "bitmap": [],
+          "y_offset": 0,
+          "advance_width": 5
+        }
+      ],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "rules-proportional-rune-names-in-merged-order",
+      "description": "of two rune records that name one glyph the first in the request is the font's, as the second is keyed as a glyph-file record and stands in its place, before the first",
+      "store": "glyphs:\n  a.b.prop.c: {bitmap: [\"#\"]}\n",
+      "names": "space: 0x0020\nexclam: 0x0021\ngrave: 0x0060\ndieresis: 0x00A8\nacute: 0x00B4\nperiodcentered: 0x00B7\ncedilla: 0x00B8\nAring: 0x00C5\nagrave: 0x00E0\naacute: 0x00E1\noacute: 0x00F3\nuacute: 0x00FA\ndotlessi: 0x0131\nqsPea: 0xE650\nqsTea: 0xE652\nqsAngleParenLeft: 0xE66E\na.b.c: 0xF020\n",
+      "glyphs": [
+        {
+          "name": "a.prop.b.c",
+          "bitmap": [
+            "##"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        },
+        {
+          "name": "a.b.prop.c",
+          "bitmap": [
+            "####"
+          ],
+          "y_offset": 0,
+          "advance_width": null
+        }
+      ],
+      "rune_codepoints": {}
+    }
+  ]
+}

@@ -1,0 +1,281 @@
+// The build's intent computed from its sources, over the small checkouts of `fixtures/intent/cases.json`: a glyph file beside the metadata, or neither for a font of runes alone, a glyph-name map, and rune records. A case's golden is the whole intent (`golden/<case>.json`) or the whole refusal (`golden/<case>.refused`), in which `<root>` stands for the checkout. Every case is compiled too, and so are the seeded stores of `fixtures/kept/stores.json.gz`: the intent of a checkout is the one the font compiled from it holds.
+namespace ams_build
+
+priv const INTENT_CASES: str = "fixtures/intent"
+
+/// The plan that plans nothing, whose checks fail over a font of any glyph and leave the intent's to be read.
+priv const PLANS_NOTHING: str = "{\"format\":\"ams-emit-plan/1\",\"classes\":[],\"gsub\":{\"rule_count\":0,\"marker_glyphs\":{},\"locked_glyphs\":{},\"named_glyphs\":[],\"ss10_input\":{},\"formation_guarded_rows\":[],\"formation_plain\":[],\"marker_lines\":{},\"settle_rules\":[],\"namer_dot_stage\":null,\"namer_midword\":[],\"calt_stages\":[],\"cosmetic_lines\":{}},\"cursive\":[],\"kern\":[]}"
+
+/// The parts of a request that a compile and a read-back of one checkout share.
+priv struct IntentCheckout { root: str, glyphs: str, codepoints: str, files: str, names: str }
+
+/// Compiles a checkout's Regular and Bold with no rune feature, and answers the refusal, or nothing.
+priv fn checkout_compiled(held: IntentCheckout) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
+    let at = held.root
+    put_text("$at/none.fea", "# no rune features\n")?
+    put_text("$at/compile.json", "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":${held.glyphs},\"variation_sequences\":[],\"glyph_files\":${held.files},\"glyph_names\":${held.names},\"layout\":{\"compile\":{\"features\":\"$at/none.fea\",\"fea\":null}},\"outputs\":{\"regular\":\"$at/R.otf\",\"bold\":\"$at/B.otf\"}}")?
+    provide { std.sys.Stdio.Capture } {
+        run_compile(["$at/compile.json"]) catch {
+            BuildError { message } => { return message.clone() },
+            BadUsage { .. } => { return "a usage mistake" },
+        }
+    }
+    ""
+}
+
+/// The request that reads a checkout's fonts back against the intent its sources give.
+priv fn read_back_request(held: IntentCheckout) -> str {
+    let at = held.root
+    "{\"format\":\"ams-readback/2\",\"font\":\"$at/R.otf\",\"bold\":\"$at/B.otf\",\"plan\":\"$at/plan.json\",\"variation_sequences\":[],\"coverage\":null,\"intent_sources\":{\"glyphs\":${held.glyphs},\"rune_codepoints\":${held.codepoints},\"glyph_files\":${held.files},\"glyph_names\":${held.names},\"root\":\"$at\"}}"
+}
+
+/// Reads a checkout's fonts back: the answer, or `refused: ` and the refusal.
+priv fn checkout_read_back(held: IntentCheckout) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    put_text("${held.root}/plan.json", PLANS_NOTHING)?
+    request_told(read_back_request(held))
+}
+
+/// What a read-back's report says against the intent, or nothing: it counts no divergence of the intent's, and as many advances as the intent holds.
+priv fn intent_differs(answer: str) -> str fails { ams_kernel.JsonError } {
+    let doc = ams_kernel.parse_json(answer)?
+    let report = ams_kernel.parse_json(doc.text(ams_sweep.field_of(doc, doc.root, "summary")))?
+    let checked = ams_sweep.field_of(report, report.root, "checked")
+    let advances = doc.len(ams_sweep.field_of(doc, ams_sweep.field_of(doc, doc.root, "intent"), "advances"))
+    let every = report.text(ams_sweep.field_of(report, checked, "advances")) == "$advances"
+    let diverged = report.text(ams_sweep.field_of(report, checked, "intent_divergences"))
+    if every && diverged == "0" { return "" }
+    "$diverged divergences, every advance $every: ${ams_sweep.json_line(report, ams_sweep.field_of(report, report.root, "divergences"))}"
+}
+
+/// Writes a case's checkout under a folder.
+priv fn case_checkout(doc: ams_kernel.Json, case: u32, root: str) -> IntentCheckout needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$root/glyph_data")?
+    let files = "null"
+    let store = ams_sweep.field_of(doc, case, "store")
+    if doc.kind(store) == .String {
+        let listed = ams_sweep.field_of(doc, doc.root, "glyph_files")
+        let metadata = doc.text(doc.item(listed, 0))
+        let own = doc.text(doc.item(listed, 1))
+        put_text("$root/$metadata", doc.text(ams_sweep.field_of(doc, doc.root, "metadata")))?
+        put_text("$root/$own", doc.text(store))?
+        files = "[\"$root/$metadata\",\"$root/$own\"]"
+    }
+    let names = ams_sweep.field_of(doc, case, "names")
+    put_text("$root/postscript_glyph_names.yaml", doc.text(if doc.kind(names) == .Null { ams_sweep.field_of(doc, doc.root, "glyph_names") } else { names }))?
+    IntentCheckout { root: root.clone(), glyphs: ams_sweep.json_line(doc, ams_sweep.field_of(doc, case, "glyphs")), codepoints: ams_sweep.json_line(doc, ams_sweep.field_of(doc, case, "rune_codepoints")), files, names: "\"$root/postscript_glyph_names.yaml\"" }
+}
+
+/// The intent a checkout's sources give, or their refusal.
+priv fn intent_text(held: IntentCheckout) -> str needs { std.sys.Fs } fails { BuildError } {
+    let ReadRequest { subject: _, intent: _, sources } = read_request(read_back_request(held))?
+    let .Some(given) = sources else { return "no sources" }
+    let ComputedIntent { intent, details: _ } = given.computed()?
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    intent.write(mut pen)
+    pen.take()
+}
+
+/// The cases of a kind, each with its name and its checkout under a scratch folder.
+priv fn intent_cases(doc: ams_kernel.Json, scratch: str) -> Vec<(str, IntentCheckout)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<(str, IntentCheckout)> = []
+    let cases = ams_sweep.field_of(doc, doc.root, "cases")
+    for at in 0..doc.len(cases) {
+        let case = doc.item(cases, at)
+        let name = doc.text(ams_sweep.field_of(doc, case, "name")).to_owned()
+        out.push((name.clone(), case_checkout(doc, case, "$scratch/$name")?))
+    }
+    out
+}
+
+test "each checkout gives the intent, or the refusal, of its golden" {
+    provide { std.sys.Host } {
+        let folder = package_file(INTENT_CASES)
+        let doc = ams_kernel.parse_json(std.sys.Fs.read_text("$folder/cases.json")?)?
+        let goldens: Set<str> = Set.new()
+        for entry in std.sys.Fs.list("$folder/golden")? { goldens.insert(entry.name.clone()) }
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-intent")?
+        defer scratch.close()?
+        for (name, held) in intent_cases(doc, scratch.path())? {
+            let told = try intent_text(held)
+            match told {
+                .Ok(text) => {
+                    assert goldens.remove("$name.json")
+                    let golden = ams_kernel.parse_json(std.sys.Fs.read_text("$folder/golden/$name.json")?)?
+                    assert_kept_text(name, text, ams_sweep.json_line(golden, golden.root))
+                },
+                .Err(error) => {
+                    assert goldens.remove("$name.refused")
+                    assert_kept_text(name, "${error.message.replace(held.root, "<root>")}\n", std.sys.Fs.read_text("$folder/golden/$name.refused")?)
+                },
+            }
+        }
+        assert goldens.is_empty()
+    }
+}
+
+/// The part of the compile's refusal of each case it refuses and the intent does not.
+priv fn compile_refuses(name: str) -> Option<str> {
+    match name {
+        "rules-advances" | "rules-cmap" => .Some("reach no code point"),
+        "rules-gdef-unmarked" => .Some("references top accent 'acute' which doesn't exist"),
+        "store-a-composite-of-a-composite" => .Some("has the composite 'aacute' as its base"),
+        _ => .None,
+    }
+}
+
+test "the font compiled from each checkout holds the intent of the checkout" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let doc = ams_kernel.parse_json(std.sys.Fs.read_text("${package_file(INTENT_CASES)}/cases.json")?)?
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-intent-fonts")?
+        defer scratch.close()?
+        for (name, held) in intent_cases(doc, scratch.path())? {
+            if name.starts_with("refused-") { continue }
+            let refused = checkout_compiled(held)?
+            if compile_refuses(name) is .Some(part) {
+                assert refused.contains(part)
+                continue
+            }
+            assert_kept_text("$name: the compile's refusal", refused, "")
+            let told = checkout_read_back(held)?
+            assert !told.starts_with("refused: ")
+            assert_kept_text(name, intent_differs(told)?, "")
+        }
+    }
+}
+
+test "the compile and the intent refuse a document that is a list, and two glyphs at one code point, in the same terms" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let doc = ams_kernel.parse_json(std.sys.Fs.read_text("${package_file(INTENT_CASES)}/cases.json")?)?
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-intent-refusals")?
+        defer scratch.close()?
+        let ran: u64 = 0
+        for (name, held) in intent_cases(doc, scratch.path())? {
+            let parts: Vec<str> = match name {
+                "refused-document-list" => ["store.yaml: a document is not a mapping of glyphs, kern_groups, kerning, metadata"],
+                "refused-code-point-twice" => ["both stand for U+0065", "e", "uni0065"],
+                "refused-code-point-twice-with-a-rune" => ["both stand for U+00B7", "uni00B7", "periodcentered"],
+                _ => [],
+            }
+            if parts.is_empty() { continue }
+            let compiled = checkout_compiled(held)?
+            // No font is written, so the read-back refuses the sources before it reads one.
+            assert !std.sys.Fs.exists("${held.root}/R.otf")? && !std.sys.Fs.exists("${held.root}/B.otf")?
+            let read = checkout_read_back(held)?
+            for part in parts { assert compiled.contains(part) && read.contains(part) }
+            if name == "refused-document-list" { assert_kept_text(name, read, "refused: $compiled") }
+            ran += 1
+        }
+        assert ran == 3
+    }
+}
+
+/// The code points a glyph-name map gives, as a request's `rune_codepoints`.
+priv fn name_codepoints(names: str) -> str {
+    let out: Vec<str> = []
+    for line in names.lines() {
+        if (try line.split_once(": ")) is .Ok(pair) { out.push("${if pair.before.starts_with("\"") { pair.before } else { "\"${pair.before}\"" }}:${pair.after}") }
+    }
+    "{${std.text.join(out, ",")}}"
+}
+
+test "the fonts compiled from the seeded stores hold the intents of the stores" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let packed = std.sys.Fs.read(kept_package_file("fixtures/kept/stores.json.gz"))?
+        let doc = ams_kernel.parse_json(std.text.from_utf8(ams_sweep.gunzip(packed)?)?)?
+        let runs = ams_sweep.field_of(doc, doc.root, "runs")
+        let shared = ams_sweep.field_of(doc, doc.root, "files")
+        let codepoints = name_codepoints(doc.text(ams_sweep.field_of(doc, shared, "names.yaml")).to_owned())
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-intent-stores")?
+        defer scratch.close()?
+        let (fonts, kerned, attached, dotless, alike): (u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0)
+        for at in 0..doc.len(runs) {
+            let run = doc.item(runs, at)
+            let name = doc.text(ams_sweep.field_of(doc, run, "name")).to_owned()
+            let root = "${scratch.path()}/$at"
+            std.sys.Fs.make_dir_all(root)?
+            for files in [shared, ams_sweep.field_of(doc, run, "files")] {
+                for i in 0..doc.len(files) { std.sys.Fs.write_atomic("$root/${doc.key(files, i)}", kept_input(doc.text(doc.value(files, i)).to_owned().replace("@AT@", root)))? }
+            }
+            let request = ams_kernel.parse_json(std.sys.Fs.read_text("$root/request.json")?)?
+            let held = IntentCheckout { root, glyphs: ams_sweep.json_line(request, ams_sweep.field_of(request, request.root, "glyphs")), codepoints: codepoints.clone(), files: ams_sweep.json_line(request, ams_sweep.field_of(request, request.root, "glyph_files")), names: ams_sweep.json_line(request, ams_sweep.field_of(request, request.root, "glyph_names")) }
+            let refused = checkout_compiled(held)?
+            if refused != "" && !refused.contains("both stand for") { continue }
+            let told = checkout_read_back(held)?
+            if refused != "" {
+                // The intent refuses two glyphs of one proportional name before it looks at their code points.
+                assert told.starts_with("refused: ") && (told.contains("both stand for") || told.contains("both name"))
+                alike += 1
+                continue
+            }
+            if told.starts_with("refused: ") {
+                assert told.contains("both name") && told.contains("of which the compile keeps only the later")
+                continue
+            }
+            assert_kept_text(name, intent_differs(told)?, "")
+            fonts += 1
+            let answer = ams_kernel.parse_json(told)?
+            let report = ams_kernel.parse_json(answer.text(ams_sweep.field_of(answer, answer.root, "summary")))?
+            let latin = ams_sweep.field_of(report, ams_sweep.field_of(report, report.root, "checked"), "latin")
+            if report.text(ams_sweep.field_of(report, latin, "kern_pairs")) != "0" { kerned += 1 }
+            if report.text(ams_sweep.field_of(report, latin, "mark_attachments")) != "0" { attached += 1 }
+            if report.text(ams_sweep.field_of(report, latin, "ccmp_letters")) != "0" { dotless += 1 }
+        }
+        std.test.assert_msg(fonts > 0 && kerned > 0 && attached > 0 && dotless > 0, "$fonts fonts, $kerned kern, $attached attach, $dotless take a dot, $alike refused alike")
+    }
+}
+
+/// One case's checkout, by its name.
+priv fn intent_case(doc: ams_kernel.Json, wanted: str, scratch: str) -> Option<IntentCheckout> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cases = ams_sweep.field_of(doc, doc.root, "cases")
+    for at in 0..doc.len(cases) {
+        let case = doc.item(cases, at)
+        if doc.text(ams_sweep.field_of(doc, case, "name")) == wanted { return .Some(case_checkout(doc, case, "$scratch/$wanted")?) }
+    }
+    .None
+}
+
+test "a read-back given the sources says what one given their intent says, and the ink, the Latin features and the tables besides" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let doc = ams_kernel.parse_json(std.sys.Fs.read_text("${package_file(INTENT_CASES)}/cases.json")?)?
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-intent-sources")?
+        defer scratch.close()?
+        let .Some(subject) = intent_case(doc, "store-proportional-names-and-rune-records-over-glyph-file-ones", scratch.path())? else { assert false }
+        // The font is another checkout's, so the intent finds divergences to compare.
+        let .Some(other) = intent_case(doc, "store-marks-on-both-sides", scratch.path())? else { assert false }
+        assert checkout_compiled(other)? == ""
+        for font in ["R.otf", "B.otf"] { std.sys.Fs.write_atomic("${subject.root}/$font", std.sys.Fs.read("${other.root}/$font")?)? }
+        let with_sources = checkout_read_back(subject)?
+        let request = read_back_request(subject)
+        let field = request.find("\"intent_sources\":")?
+        let with_intent = request_told("${request[..field]}\"intent\":${intent_text(subject)?}}")
+        let (whole, bare) = (ams_kernel.parse_json(with_sources)?, ams_kernel.parse_json(with_intent)?)
+        assert whole.field(whole.root, "intent").is_some() && bare.field(bare.root, "intent").is_none()
+        let report = ams_kernel.parse_json(whole.text(ams_sweep.field_of(whole, whole.root, "summary")))?
+        let given = ams_kernel.parse_json(bare.text(ams_sweep.field_of(bare, bare.root, "summary")))?
+        let checked = ams_sweep.field_of(report, report.root, "checked")
+        let given_checked = ams_sweep.field_of(given, given.root, "checked")
+        let details: u64 = 0
+        for at in 0..report.len(checked) {
+            let key = report.key(checked, at)
+            let held = given.field(given_checked, key)
+            match key {
+                "ink" | "latin" | "table_values" => {
+                    assert held.is_none()
+                    details += 1
+                },
+                "intent_divergences" => {
+                    let more = std.num.parse_u64(report.text(report.value(checked, at))) ?? 0
+                    let fewer = std.num.parse_u64(given.text(ams_sweep.field_of(given, given_checked, key))) ?? 0
+                    assert more > fewer && fewer > 0
+                },
+                _ => {
+                    let .Some(node) = held else { assert false }
+                    assert_kept_text(key.to_owned(), ams_sweep.json_line(given, node), ams_sweep.json_line(report, report.value(checked, at)))
+                },
+            }
+        }
+        assert details == 3 && given.len(given_checked) == report.len(checked) - 3
+        let (lines, given_lines) = (ams_sweep.field_of(report, report.root, "divergences"), ams_sweep.field_of(given, given.root, "divergences"))
+        for at in 0..given.len(given_lines) { assert report.text(report.item(lines, at)) == given.text(given.item(given_lines, at)) }
+    }
+}

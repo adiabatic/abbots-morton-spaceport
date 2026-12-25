@@ -94,25 +94,31 @@ priv fn doctored_text(text: str, from: str, to: str) -> str {
 }
 
 /// Runs every phase over the fixture in `root`, with an inventory or without one, and with `doctor` between the chain and the rest.
-priv fn staged_run(root: str, inventory: bool, ends_at: str, doctor: Doctor) -> StagedRun needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.Malformed, BuildError, std.os.Errno } {
+priv fn staged_run(root: str, inventory: bool, ends_at: str, doctor: Doctor) -> StagedRun needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.Malformed, BuildError, std.os.Errno } { asked_run(root, inventory, ends_at, doctor, NO_DAY_KERN, true)? }
+
+/// The kern of ·Day in the fixture's request, which has none.
+priv const NO_DAY_KERN: str = "\"qsDay\":{\"records\":[],\"inherits\":{}}"
+
+/// [`staged_run`] with this kern of ·Day, and with `--timings` or without it.
+priv fn asked_run(root: str, inventory: bool, ends_at: str, doctor: Doctor, day_kern: str, timed: bool) -> StagedRun needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.Malformed, BuildError, std.os.Errno } {
     let input = "$root/in"
     let out = "$root/out"
     ams_sweep.make_directories("$input/site")?
     ams_sweep.make_directories(out)?
     for entry in std.sys.Fs.list(package_file(MINI_BUILD))? {
         let to = if entry.name.ends_with(".gz.head") { "${entry.name}.aside" } else { entry.name.clone() }
-        if entry.name != "site" { std.sys.Fs.write("$input/$to", std.sys.Fs.read("${package_file(MINI_BUILD)}/${entry.name}")?)? }
+        if entry.name != "site" { std.sys.Fs.write_atomic("$input/$to", std.sys.Fs.read("${package_file(MINI_BUILD)}/${entry.name}")?)? }
     }
-    std.sys.Fs.write("$input/site/the-manual.html", std.sys.Fs.read("${package_file(MINI_BUILD)}/site/the-manual.html")?)?
-    std.sys.write_text("$out/$AFTER_LEFTOVER", "{}\n")?
-    let request = parse_after_request(std.sys.Fs.read_text("${package_file(MINI_BUILD)}/request.json")?.replace("@IN@", input).replace("@OUT@", out))?
+    std.sys.Fs.write_atomic("$input/site/the-manual.html", std.sys.Fs.read("${package_file(MINI_BUILD)}/site/the-manual.html")?)?
+    put_text("$out/$AFTER_LEFTOVER", "{}\n")?
+    let request = parse_after_request(edited_once(std.sys.Fs.read_text("${package_file(MINI_BUILD)}/request.json")?, NO_DAY_KERN, day_kern).replace("@IN@", input).replace("@OUT@", out))?
     if !inventory { request.inventory = .None }
     distinct_files("$input/spec.json", "$input/request.json", request)?
     let noted = std.sync.Shared.new_mutex(NotedRun { input: input.clone(), out: out.clone(), held: names_held(out), steps: [], lines: "", orders: [], ends_at: ends_at.clone(), given_up: false })
     defer std.sync.Shared.release_mutex(move noted)
     let phases: Vec<AfterPhase> = []
     let failure = ""
-    let ended = noted_phases(noted, input, move request, doctor, mut phases, mut failure)?
+    let ended = noted_phases(noted, input, move request, doctor, timed, mut phases, mut failure)?
     let named: Vec<str> = []
     for phase in phases { named.push(phase.name.clone()) }
     let (steps, lines, orders) = noted.with_mutex { mut run => (std.mem.take(mut run.steps), std.mem.take(mut run.lines), std.mem.take(mut run.orders)) }
@@ -120,10 +126,10 @@ priv fn staged_run(root: str, inventory: bool, ends_at: str, doctor: Doctor) -> 
 }
 
 /// Runs the phases with the noting host, and tells an end that is no refusal in `failure`.
-priv fn noted_phases(noted: std.sync.Shared<Mutex<NotedRun>>, input: str, move request: AfterRequest, doctor: Doctor, mut phases: Vec<AfterPhase>, mut failure: str) -> Result<AfterMade, AfterRefusal> needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { BuildError } {
+priv fn noted_phases(noted: std.sync.Shared<Mutex<NotedRun>>, input: str, move request: AfterRequest, doctor: Doctor, timings: bool, mut phases: Vec<AfterPhase>, mut failure: str) -> Result<AfterMade, AfterRefusal> needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { BuildError } {
     let spec = "$input/spec.json"
     let index = after_index(spec, .None)?
-    let asked = AfterAsked { spec, request_name: "the request", modes: SHIPPED_MODES, timings: true }
+    let asked = AfterAsked { spec, request_name: "the request", modes: SHIPPED_MODES, timings }
     provide { AfterHost.Noting(noted) } {
         try { doctored_phases(index, asked, move request, doctor, mut phases)? } catch {
             AfterRefusal { class, message, issues } => .Err(AfterRefusal { class, message, issues }),
@@ -150,7 +156,7 @@ priv fn doctored_phases(index: ams_kernel.Index, asked: AfterAsked, move request
         },
         .Bold => {
             let bytes = std.sys.Fs.read(carried.subject.font) catch { std.sys.IoError { .. } => assert false }
-            std.sys.Fs.write(carried.subject.bold, bytes) catch { std.sys.IoError { .. } => assert false }
+            std.sys.Fs.write_atomic(carried.subject.bold, bytes) catch { std.sys.IoError { .. } => assert false }
         },
     }
     .Ok(later_phases(index, asked, move request, move carried, mut phases)?)
@@ -216,6 +222,66 @@ test "a run that is given up at a wait or a write is no refusal, and places no f
             let run = staged_run(dir.path(), false, at, .Nothing)?
             assert run.failure == "given up" && refusal_of(run) == ("", "")
             assert run.files == [AFTER_LEFTOVER] && run.phases.is_empty()
+        }
+    }
+}
+
+/// A kern record of ·Day before ·Oy.
+priv fn day_record(by: i64, stance: str, at: u64) -> str {
+    let right = "{\"family\":[\"qsOy\"],\"klass\":null,\"stance\":null,\"exit\":null,\"bitmap\":null,\"except_\":[],\"glyph\":[]}"
+    "{\"rune\":\"qsDay\",\"right\":$right,\"by\":$by,\"stance\":$stance,\"entry\":null,\"bitmap\":null,\"why\":null,\"provenance\":[\"qsDay.yaml\",\"kern[$at]\"]}"
+}
+
+test "a run without timings writes its warnings alone, one of them the kern records that decide nothing" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let day = "\"qsDay\":{\"records\":[${day_record(-1, "null", 0)},${day_record(-2, "\"full\"", 1)},${day_record(-2, "\"half\"", 2)}],\"inherits\":{}}"
+        let warned: Vec<str> = []
+        for kern in [NO_DAY_KERN, day] {
+            let dir = std.r#test.TempDir.with_prefix("ams-after-tables")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let run = asked_run(dir.path(), false, "", .Nothing, kern, false)?
+            assert run.ended.is_ok()
+            let told: Vec<str> = []
+            for line in run.lines.split("\n") {
+                if line.is_empty() { continue }
+                assert line.starts_with("[warn] ")
+                told.push(line.clone())
+            }
+            warned.push(std.text.join(told, "\n"))
+        }
+        assert !warned[0].contains("another record decides")
+        let line = "[warn] another record decides every pair these kern records match, so they change nothing: qsDay.yaml:kern[0]"
+        assert warned[1] == (if warned[0].is_empty() { line.clone() } else { "${warned[0]}\n$line" })
+    }
+}
+
+test "a run that passes answers its summary, the emission's counts and the fonts in the file's order" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-after-tables")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let run = staged_run(dir.path(), false, "", .Nothing)?
+        let written = std.sys.Fs.read_text("${dir.path()}/out/pipeline_summary.json")?
+        let place: u64 = 0
+        for key in ["configs", "rules_per_config", "settled_cell_glyphs", "total_glyphs", "gsub_rule_count", "kern_facing_pairs", "kern_rules", "font", "bold_font"] {
+            let at = written.find("\n  \"$key\": ") ?? 0
+            assert at > place
+            place = at
+        }
+        assert written.ends_with("\n  \"font\": \"${dir.path()}/out/Senior-Regular.otf\",\n  \"bold_font\": \"${dir.path()}/out/Senior-Bold.otf\"\n}\n")
+        match move run.ended {
+            .Err(_) => { assert false },
+            .Ok(made) => {
+                assert made.summary.text() == written && !made.ships_every_set
+                let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+                made.summary.pen(mut pen)
+                let summary = pen.take()
+                assert summary.starts_with("{\"configs\":[\"default\",\"ss03\"],")
+                let AfterMade { summary: held, .. } = made
+                let head = "{\"format\":\"ams-after-tables/1\",\"phases\":[],\"summary\":$summary"
+                let plain: Result<AfterMade, AfterRefusal> = .Ok(AfterMade { summary: held, ships_every_set: false })
+                assert after_answer([], plain) == "$head}\n"
+                if move plain is .Ok(again) { assert after_answer([], .Ok(AfterMade { summary: again.summary, ships_every_set: true })) == "$head,\"ships\":\"every-set\"}\n" }
+            },
         }
     }
 }
@@ -300,7 +366,7 @@ test "a shipped order's line counts its bytes, and its file comes whole or not a
         let line = order.header()
         assert line == "{\"format\":\"ams-shipped-order/1\",\"order\":7,\"contexts\":[[\"default\",2],[\"ss03+ss05\",0]]}\n"
         let path = "${dir.path()}/order.bin"
-        std.sys.write_text(path, "earlier\n")?
+        put_text(path, "earlier\n")?
         // The earlier order keeps its bytes under its own inode, so no reader finds a part of the new one there.
         let before = ams_sweep.open_file(path, std.os.O_RDONLY, 0)?
         ShippedOrder { order: order.order.clone(), contexts: [NamedText { name: "default", value: "x\n" }, NamedText { name: "ss03+ss05", value: "" }] }.write(path)?
@@ -341,7 +407,7 @@ test "only a regular file that the path names is removed as a stale order" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let file = "${dir.path()}/order.bin"
         let link = "${dir.path()}/link.bin"
-        std.sys.write_text(file, "stale")?
+        put_text(file, "stale")?
         std.sys.Fs.symlink(file, link)?
         remove_stale_order(link)?
         assert std.sys.Fs.exists(file)? && std.sys.Fs.exists(link)?
@@ -366,13 +432,44 @@ test "the command removes an earlier run's shipped order first, and writes no fi
         let dir = std.r#test.TempDir.with_prefix("ams-after-command")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let root = dir.path()
-        for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" { std.sys.Fs.write("$root/${entry.name}", std.sys.Fs.read("${package_file(MINI_BUILD)}/${entry.name}")?)? } }
+        for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" { std.sys.Fs.write_atomic("$root/${entry.name}", std.sys.Fs.read("${package_file(MINI_BUILD)}/${entry.name}")?)? } }
         let request = whole_text("$MINI_BUILD/request.json").replace("@IN@", root).replace("@OUT@", root)
-        std.sys.write_text("$root/names.yaml", "[]\n")?
-        std.sys.write_text("$root/request.json", request)?
-        std.sys.write_text("$root/shipped-order.bin", "an earlier run's\n")?
+        put_text("$root/names.yaml", "[]\n")?
+        put_text("$root/request.json", request)?
+        put_text("$root/shipped-order.bin", "an earlier run's\n")?
         assert after_tables_command(["$root/spec.json", "$root/request.json"])? == 0 && !std.sys.Fs.exists("$root/shipped-order.bin")?
-        std.sys.write_text("$root/request.json", request.replace("$root/kern.tsv", "$root/letters.yaml"))?
+        put_text("$root/request.json", request.replace("$root/kern.tsv", "$root/letters.yaml"))?
         assert (try after_tables_command(["$root/spec.json", "$root/request.json"])).is_err() && std.sys.Fs.read_text("$root/letters.yaml")? == whole_text("$MINI_BUILD/letters.yaml")
+    }
+}
+
+test "each output is counted as kept, changed or written, in the file that is there for the counts" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-counted")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let counts = "${dir.path()}/counts"
+        let path = "${dir.path()}/file.txt"
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.from([(COUNTS_VARIABLE, counts.clone())])?) } {
+            write_counted(path, "one\n")?
+            assert !std.sys.Fs.exists(counts)?
+            std.sys.write_text(counts, "")?
+            write_counted(path, "one\n")?
+            write_counted(path, "two\n")?
+            write_counted(path, "three\n")?
+            write_counted("/dev/null", "gone\n")?
+        }
+        assert std.sys.Fs.read_text(counts)? == "kept\t4\nchanged\t4\nchanged\t6\nwritten\t5\n"
+    }
+}
+
+test "a write that fails is told" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let pipe = open_pipe()?
+        defer close_file(pipe.1)
+        close_file(pipe.0)
+        // Linux opens no pipe that has lost its reader, and macOS has no full device.
+        let path = if std.os.linux() { "/dev/full" } else { "/dev/fd/${pipe.1}" }
+        assert (try write_counted(path, "text")).is_err() && (try write_chain_output(path, "text")).is_err()
     }
 }

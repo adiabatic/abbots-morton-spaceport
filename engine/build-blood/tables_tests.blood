@@ -13,11 +13,11 @@ priv fn tables_written(directory: str, line: str, stamp: str) -> TablePaths need
     }
     let digest = ams_kernel.sha256_hex(packed)
     let size = packed.len()
-    std.sys.Fs.write(paths.head_file, packed)?
+    std.sys.Fs.write_atomic(paths.head_file, packed)?
     let head = "{\"format\":\"ams-row-delta-head/1\",\"output\":\"windows-default.tsv.gz\",\"generation\":2,\"content\":0,\"stamps\":{\"inputs\":\"$stamp\",\"head_file\":{\"name\":\"windows-default.head.json.gz\",\"size\":$size,\"sha256\":\"$digest\""
     head.push("}},\"base\":{\"name\":\"windows-default.tsv.gz.2.base\",\"size\":0,\"sha256\":\"\",\"rows\":0,\"rows_bytes\":0},\"segments\":[{\"name\":\"windows-default.tsv.gz.2.1.delta\",\"size\":0,\"sha256\":\"\",\"rows\":0,\"rows_bytes\":0}],\"merge\":\"key\"}")
-    std.sys.write_text(paths.head, head)?
-    std.sys.write_text(paths.joins, TABLE_JOINS)?
+    put_text(paths.head, head)?
+    put_text(paths.joins, TABLE_JOINS)?
     paths
 }
 
@@ -81,7 +81,7 @@ test "a table that no build left is refused by name" {
             assert table_refusal(root, TABLE_LINE.replace(from, to), "stamp", .Chain)?.contains(said)
         }
         let paths = tables_written(root, TABLE_LINE, "stamp")?
-        std.sys.Fs.write(paths.head_file, packed_text(root, "other\n", ""))?
+        std.sys.Fs.write_atomic(paths.head_file, packed_text(root, "other\n", ""))?
         let told = ""
         let read = try read_table(paths, "stamp")
         if read is .Err(error) { told = error.message.clone() }
@@ -170,10 +170,10 @@ test "a head's count may be written -0, and no other number that is not a count 
         defer std.r#test.TempDir.close_quiet(move dir)
         let paths = tables_written(dir.path().clone(), TABLE_LINE, "stamp")?
         let head = std.text.from_utf8_lossy(std.sys.Fs.read(paths.head)?)
-        std.sys.write_text(paths.head, head.replace("\"content\":0", "\"content\":-0"))?
+        put_text(paths.head, head.replace("\"content\":0", "\"content\":-0"))?
         assert read_table(paths, "stamp")?.table.rules == 1
         for number in ["-1", "1.0", "1e2"] {
-            std.sys.write_text(paths.head, head.replace("\"content\":0", "\"content\":$number"))?
+            put_text(paths.head, head.replace("\"content\":0", "\"content\":$number"))?
             let told = ""
             let read = try read_table(paths, "stamp")
             if read is .Err(error) { told = error.message.clone() }
