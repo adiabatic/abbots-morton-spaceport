@@ -28,15 +28,13 @@ Git holds the history, so a checked-in note earns its place only by recording th
 
 ## Performance
 
-- The Python and Blood here run against hard CPU and RAM limits: a routine that holds a little more per unit narrows a fan-out and lengthens every cycle after it. `engine/tools/memory_budget.py` has the width policy, and `doc/parallelism.md` the coding guidance.
-  - A change that moves a per-unit peak revises the `*_BYTES` constant and the docstring that argues it at the same call site; nothing else checks the widths derived from it.
+- `doc/parallelism.md` says how to override a fan-out's width for a run and has the coding guidance on speed, working sets and SSD writes.
 
 ## Python
 
 - Whatever agent you are, run `python`, `python3` and `pytest` only as `uv run …`, a one-off script or a heredoc included, and install with `uv add` or `uv pip`, never bare `pip`: a bare one runs outside this checkout's uv environment.
   - Claude Code's hook (`.claude/hooks/bare_python.py`) refuses a bare one before it runs, and the root `conftest.py` refuses a pytest session from another interpreter; under any other agent nothing stops a bare `python`.
 - Run `uv` from the repository root (`[tool.uv] cache-dir` in `pyproject.toml` says why).
-- `engine/tools/fanouts.py` maps each fan-out width to its constant, its call site, and the environment variable that overrides it — never edit the checked-in values for a one-off run.
 
 ## Prose and Markdown style
 

@@ -1,4 +1,4 @@
-"""Tests for the on-demand deep sweep's decisions, with the sweep binary stubbed out: which inputs it refuses, what it records on a pass, what it clears on a failure, the per-edit sweep's green record it writes, the width it runs at and the price per unit that width comes from, the plan-time check that lets a configuration shape only the texts that name a rune it renames and the trigger letters it hands the driver, the progress report's interval, the targeted mode's price and green record, and the boundary with the driver: the request it writes, the summary and peaks it reads, `pass` read from the summary, and a failed or stopped run. The units, their texts and counts, the merges, the report's lines and estimate, and the targeted texts are the sweep binary's driver's, which its tests hold (`engine/sweep-blood/sweep_request_tests.blood`, `sweep_run_tests.blood`, `sweep_report_tests.blood` and `sweep_targeted_tests.blood`); the boundary's process handling, a stop forwarded to the driver among it, is engine/test_sweep_boundary.py's."""
+"""Tests for the on-demand deep sweep's decisions, with the sweep binary stubbed out: which inputs it refuses, what it records on a pass, what it clears on a failure, the per-edit sweep's green record it writes, the width it runs at, the plan-time check that lets a configuration shape only the texts that name a rune it renames and the trigger letters it hands the driver, the progress report's interval, the targeted mode's window ceiling and green record, and the boundary with the driver: the request it writes, the summary and peaks it reads, `pass` read from the summary, and a failed or stopped run. The units, their texts and counts, the merges, the report's lines and estimate, and the targeted texts are the sweep binary's driver's, which its tests hold (`engine/sweep-blood/sweep_request_tests.blood`, `sweep_run_tests.blood`, `sweep_report_tests.blood` and `sweep_targeted_tests.blood`); the boundary's process handling, a stop forwarded to the driver among it, is engine/test_sweep_boundary.py's."""
 
 import contextlib
 import dataclasses
@@ -13,10 +13,8 @@ from engine.pipeline import conform, every_set, fixtures, model, row_delta, spec
 from engine.pipeline.model import ResolvedSpec
 from engine.test_sweep_boundary import build_mini_spec, driver_answer
 from engine.tools import artifact_cycle as ac
-from engine.tools import cycle_paths, deep_sweep, memory_budget, peak_rss, sweep_run_exec
+from engine.tools import cycle_paths, deep_sweep, sweep_run_exec
 
-MACHINE_48_GIB = 51_539_607_552
-MACHINE_HP_DESKTOP = 32_700_000_000
 CHECKS: list = []
 
 
@@ -289,46 +287,6 @@ def test_status_exits_on_whether_the_sweep_is_current(bench, monkeypatch, capsys
     assert deep_sweep.main(["--status", "--max-length", "7"]) == 1
 
 
-def test_every_fleet_machine_sweeps_as_many_units_as_it_has_cores_at_the_window_ceiling():
-    """Every settlement unit is priced at its window ceiling, which its walk memo never passes at any maximum length or on any alphabet, so the width does not depend on either. At DEEP_SWEEP_MEMO_WINDOWS, 7/8 of 2^23, a unit is priced at 0.94 GB, and every fleet machine sweeps as many of the 285 units of maximum length 5 on the alphabet of all 44 letters at once as it has cores, with no shortfall: the 48 GiB MacBook Pro 18 and Mac mini 12, and the HP desktop, at the 32.70 GB it prints, 16. A sweep with fewer units than cores runs them all at once. At the next table size, 7/8 of 2^24, the HP desktop would fit 13, which is why the ceiling is no larger. The suite does not catch a per-window cost that is too low: only a real run's check line, which records each configuration's highest unit peak beside its estimate, does."""
-    ceiling = deep_sweep.DEEP_SWEEP_MEMO_WINDOWS
-    assert ceiling == 7 * 2**23 // 8
-    price = deep_sweep.settlement_unit_bytes(ceiling)
-    assert price == deep_sweep.DEEP_SWEEP_UNIT_BYTES + ceiling * deep_sweep.DEEP_SWEEP_WINDOW_BYTES
-    assert peak_rss.format_gb(price) == "0.94"
-    for cores, total in ((18, MACHINE_48_GIB), (12, MACHINE_48_GIB), (16, MACHINE_HP_DESKTOP)):
-        assert deep_sweep.sweep_width(price, 285, ncores=cores, total_bytes=total) == cores
-        assert deep_sweep.memory_shortfall(price, total_bytes=total) is None
-    assert deep_sweep.sweep_width(price, 16, ncores=18, total_bytes=MACHINE_48_GIB) == 16
-    larger = deep_sweep.settlement_unit_bytes(7 * 2**24 // 8)
-    assert deep_sweep.sweep_width(larger, 285, ncores=16, total_bytes=MACHINE_HP_DESKTOP) == 13
-
-
-def test_a_unit_is_priced_at_its_ceiling_and_a_whole_configuration_within_any_such_price():
-    """A settlement unit's price is DEEP_SWEEP_UNIT_BYTES beside DEEP_SWEEP_WINDOW_BYTES for each window of its ceiling, whatever the maximum length. The overlay's and a cosmetic configuration's process is priced at DEEP_SWEEP_WHOLE_UNIT_BYTES, no more than DEEP_SWEEP_UNIT_BYTES, so even a ceiling of one window prices a settlement unit above it, and a slot priced for a settlement unit holds a unit of any kind."""
-    assert (
-        deep_sweep.settlement_unit_bytes(1_000)
-        == deep_sweep.DEEP_SWEEP_UNIT_BYTES + 1_000 * deep_sweep.DEEP_SWEEP_WINDOW_BYTES
-    )
-    assert deep_sweep.DEEP_SWEEP_WHOLE_UNIT_BYTES <= deep_sweep.DEEP_SWEEP_UNIT_BYTES
-    assert deep_sweep.DEEP_SWEEP_WHOLE_UNIT_BYTES < deep_sweep.settlement_unit_bytes(1)
-
-
-def test_the_overlay_and_the_cosmetic_configurations_take_settlement_units_slots_and_nothing_is_subtracted():
-    """The overlay and the cosmetic configurations run first in slots priced for settlement units, which then take settlement units, so the width is counted in settlement units alone and nothing is subtracted beside them: a machine with room for five settlement units runs five, and one with a byte less runs four. With room to spare, the width is the cores or the units, whichever is fewer, and the plan line's clause says what it divided."""
-    roomy = 1_000_000_000_000
-    need = 10_000_000_000
-    assert deep_sweep.sweep_width(need, 181, ncores=18, total_bytes=roomy) == 18
-    assert deep_sweep.sweep_width(need, 7, ncores=18, total_bytes=roomy) == 7
-    total = 100_000_000_000
-    room = total - memory_budget.os_reserve_bytes(total_bytes=total)
-    assert deep_sweep.sweep_width(room // 5, 181, ncores=18, total_bytes=total) == 5
-    assert deep_sweep.sweep_width(room // 5 + 1, 181, ncores=18, total_bytes=total) == 4
-    derivation = deep_sweep.sweep_width_derivation(need, 181, ncores=18, total_bytes=roomy)
-    assert derivation.startswith("units at a settlement unit's price: 18 at 10.00 GB each")
-    assert "co-resident" not in derivation
-
-
 def _gated_spec(right: tuple[str, ...]) -> ResolvedSpec:
     """A spec of the space, ·Tea with an ss03 unlock row, and ·Fee with an ss03 extend record whose right slot names `right`."""
     tea = model.Rune(
@@ -425,12 +383,6 @@ def test_the_deep_sweep_takes_each_combination_as_one_settlement_priced_unit_no_
         lambda *args, **fields: _answer({"pass": True, "divergences": 0}, peaks, plan.texts),
     )
     assert deep_sweep.main(["--max-length", "6"]) == 0
-    ((_, line),) = CHECKS
-    estimates = line["worker_estimate_bytes"]
-    price = deep_sweep.settlement_unit_bytes(deep_sweep.DEEP_SWEEP_MEMO_WINDOWS)
-    assert list(estimates) == list(plan.configs)
-    assert {estimates[config] for config in conform.combined_configs(spec)} == {price}
-    assert estimates["ss03+ss04+ss05+ss06+ss07"] == deep_sweep.DEEP_SWEEP_WHOLE_UNIT_BYTES
     out = capsys.readouterr().out
     assert "deep sweep[ss03+ss04]: " in out
     assert f"every text up to length {conform.COMBINED_MAX_LENGTH} was settled here" in out
@@ -456,8 +408,8 @@ def _planned(spec: ResolvedSpec, request: dict, units: int = 10) -> dict:
     }
 
 
-def test_a_stated_width_replaces_the_derived_one(bench, monkeypatch, capsys):
-    """`AMS_DEEP_SWEEP_JOBS` states the width and `--jobs` overrides it; either is narrowed to the unit count and checked against nothing else. A value that is not a bare count raises an error naming the variable before anything is swept. With neither, the width is the one this machine's memory fits."""
+def test_a_stated_width_replaces_the_core_count(bench, monkeypatch, capsys):
+    """`AMS_DEEP_SWEEP_JOBS` states the width and `--jobs` overrides it; either is narrowed to the unit count and checked against nothing else. A value that is not a bare count raises an error naming the variable before anything is swept. With neither, the width is the usable cores."""
     swept: list = []
     _stub_sweep(monkeypatch, {"pass": True, "divergences": 0}, swept)
     monkeypatch.setenv(deep_sweep.JOBS_ENV, "2")
@@ -474,14 +426,14 @@ def test_a_stated_width_replaces_the_derived_one(bench, monkeypatch, capsys):
         deep_sweep.main([])
     assert len(swept) == 4
     monkeypatch.delenv(deep_sweep.JOBS_ENV)
-    assert deep_sweep.main([]) == 0
-    assert swept[-1][1] == deep_sweep.sweep_width(
-        deep_sweep.settlement_unit_bytes(deep_sweep.DEEP_SWEEP_MEMO_WINDOWS), units
-    )
+    for cores, width in ((5, 5), (99, units)):
+        monkeypatch.setattr(deep_sweep, "usable_cores", lambda cores=cores: cores)
+        assert deep_sweep.main([]) == 0
+        assert swept[-1][1] == width
 
 
-def test_a_stated_window_ceiling_prices_each_unit_and_reaches_the_plan(bench, monkeypatch, capsys):
-    """Without `AMS_DEEP_SWEEP_MEMO_WINDOWS` the plan carries DEEP_SWEEP_MEMO_WINDOWS. A stated ceiling replaces it in the plan, and a settlement unit is priced at the ceiling, which the plan line and the check line's estimate both show. A value that is not a bare count of at least one raises an error naming the variable before anything is swept."""
+def test_a_stated_window_ceiling_reaches_the_plan(bench, monkeypatch, capsys):
+    """Without `AMS_DEEP_SWEEP_MEMO_WINDOWS` the plan carries DEEP_SWEEP_MEMO_WINDOWS. A stated ceiling replaces it in the plan, and the plan line shows it. A value that is not a bare count of at least one raises an error naming the variable before anything is swept."""
     swept: list = []
     _stub_sweep(monkeypatch, {"pass": True, "divergences": 0}, swept)
     planned: list[int] = []
@@ -496,66 +448,12 @@ def test_a_stated_window_ceiling_prices_each_unit_and_reaches_the_plan(bench, mo
     monkeypatch.setenv(deep_sweep.MEMO_WINDOWS_ENV, "400")
     assert deep_sweep.main([]) == 0
     assert planned == [deep_sweep.DEEP_SWEEP_MEMO_WINDOWS, 400]
-    capped = deep_sweep.settlement_unit_bytes(400)
-    assert capped == deep_sweep.DEEP_SWEEP_UNIT_BYTES + 400 * deep_sweep.DEEP_SWEEP_WINDOW_BYTES
-    assert (
-        f"releases its memos before they pass 400 windows, so it is priced at {peak_rss.format_gb(capped)} GB,"
-        in capsys.readouterr().out
-    )
-    assert CHECKS[-1][1]["worker_estimate_bytes"]["default"] == capped
+    assert "releases its memos before they pass 400 windows" in capsys.readouterr().out
     for stated in ("0", "5e6", "4GB"):
         monkeypatch.setenv(deep_sweep.MEMO_WINDOWS_ENV, stated)
         with pytest.raises(RuntimeError, match=deep_sweep.MEMO_WINDOWS_ENV):
             deep_sweep.main([])
     assert len(swept) == 2
-
-
-def test_each_run_records_every_workers_peak_beside_its_estimate(bench, monkeypatch, capsys):
-    """Green or red, a run writes one `conform-deep` check line with each configuration's highest unit peak footprint and its estimate: the settlement unit's price, which the width was derived from, for a settlement configuration, and DEEP_SWEEP_WHOLE_UNIT_BYTES for the overlay and each cosmetic configuration, whose price the plan line states beside the settlement unit's."""
-    _stub_sweep(monkeypatch, {"pass": True, "divergences": 0})
-    assert deep_sweep.main([]) == 0
-    _stub_sweep(monkeypatch, {"pass": False, "divergences": 2})
-    assert deep_sweep.main([]) == 1
-    assert [outcome for outcome, _ in CHECKS] == ["green", "red"]
-    estimate = deep_sweep.settlement_unit_bytes(deep_sweep.DEEP_SWEEP_MEMO_WINDOWS)
-    for _, kw in CHECKS:
-        assert kw["worker_peak_footprint_bytes"] == PEAKS
-        assert kw["worker_estimate_bytes"] == {
-            config: (
-                estimate if config in conform.SETTLEMENT_CONFIGS else deep_sweep.DEEP_SWEEP_WHOLE_UNIT_BYTES
-            )
-            for config in conform.ACCEPTANCE_CONFIGS
-        }
-    whole = peak_rss.format_gb(deep_sweep.DEEP_SWEEP_WHOLE_UNIT_BYTES)
-    assert (
-        f"and the overlay and a cosmetic configuration at {whole} GB, which run first in slots priced for settlement units"
-        in capsys.readouterr().out
-    )
-
-
-def test_a_unit_that_exceeds_the_machine_is_refused_unless_a_width_is_stated(bench, monkeypatch, capsys):
-    """A settlement unit estimated past a fleet machine's memory in all is refused by `memory_shortfall`, and one past its memory less the reserve but within the memory is only warned about. At the checked-in window ceiling a unit reaches neither, so only a ceiling stated far above it can. `main` refuses such a run before sweeping anything and names the way to run it anyway; a stated width starts it with the warning instead."""
-    beyond = deep_sweep.settlement_unit_bytes(500_000_000)
-    assert (
-        deep_sweep.memory_shortfall(
-            deep_sweep.settlement_unit_bytes(deep_sweep.DEEP_SWEEP_MEMO_WINDOWS), total_bytes=MACHINE_48_GIB
-        )
-        is None
-    )
-    shortfall = deep_sweep.memory_shortfall(beyond, total_bytes=MACHINE_48_GIB)
-    assert shortfall is not None and shortfall[0]
-    shortfall = deep_sweep.memory_shortfall(48_000_000_000, total_bytes=MACHINE_48_GIB)
-    assert shortfall is not None and not shortfall[0] and "may swap" in shortfall[1]
-    swept: list = []
-    _stub_sweep(monkeypatch, {"pass": True, "divergences": 0}, swept)
-    _stub_plan(monkeypatch)
-    monkeypatch.setenv(deep_sweep.MEMO_WINDOWS_ENV, str(10**15))
-    with pytest.raises(SystemExit, match=deep_sweep.JOBS_ENV):
-        deep_sweep.main([])
-    assert swept == []
-    assert deep_sweep.main(["--jobs", "1"]) == 0
-    assert "would swap for its whole length" in capsys.readouterr().out
-    assert [jobs for _, jobs, _ in swept] == [1]
 
 
 def test_the_report_interval_is_twenty_minutes_unless_its_variable_states_one(bench, monkeypatch, capsys):
@@ -747,8 +645,8 @@ def test_the_targeted_mode_follows_the_table_that_ships(bench, monkeypatch, caps
         assert request["texts"]["every_set"] is True
 
 
-def test_a_targeted_unit_is_priced_as_a_settlement_unit_at_the_stated_ceiling(bench, monkeypatch, capsys):
-    """A targeted unit runs in the sweep binary as a settlement unit does, so its plan carries the settlement units' ceiling, DEEP_SWEEP_MEMO_WINDOWS, or the one `AMS_DEEP_SWEEP_MEMO_WINDOWS` states, and each unit is priced at it by `settlement_unit_bytes`, which the plan line and the check line's estimate for every settlement configuration both show."""
+def test_a_targeted_plan_carries_the_stated_window_ceiling(bench, monkeypatch, capsys):
+    """A targeted unit runs in the sweep binary as a settlement unit does, so its plan carries the settlement units' ceiling, DEEP_SWEEP_MEMO_WINDOWS, or the one `AMS_DEEP_SWEEP_MEMO_WINDOWS` states, which the plan line shows."""
     _write_heads(bench, toy_tables())
     _stub_targeted(monkeypatch, {"pass": True, "divergences": 0})
     TARGETED_CEILINGS.clear()
@@ -758,15 +656,7 @@ def test_a_targeted_unit_is_priced_as_a_settlement_unit_at_the_stated_ceiling(be
     assert TARGETED_CEILINGS == [deep_sweep.DEEP_SWEEP_MEMO_WINDOWS, 400]
     out = capsys.readouterr().out
     for ceiling in TARGETED_CEILINGS:
-        price = deep_sweep.settlement_unit_bytes(ceiling)
-        assert (
-            f"releases its memos before they pass {ceiling} windows, so it is priced at {peak_rss.format_gb(price)} GB,"
-            in out
-        )
-    assert [kw["worker_estimate_bytes"] for _, kw in CHECKS] == [
-        {config: deep_sweep.settlement_unit_bytes(ceiling) for config in conform.SETTLEMENT_CONFIGS}
-        for ceiling in TARGETED_CEILINGS
-    ]
+        assert f"releases its memos before they pass {ceiling} windows" in out
 
 
 def test_a_run_that_ends_cleanly_with_pass_false_is_red(bench, monkeypatch):

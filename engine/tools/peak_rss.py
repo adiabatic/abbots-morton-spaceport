@@ -4,11 +4,9 @@
 
 `peak_rss_self_bytes` is this process's own peak. `peak_rss_children_bytes` is the largest peak among the children this process has reaped. `process_peak_rss_bytes` is the larger of the two, which is the figure a `[t]` line for a stage that fans out should carry. A peak only rises, so the difference between two peak readings says nothing about what happened between them; `reap_peak_rss_bytes` gives a per-child figure.
 
-Resident set under-reads a process under memory pressure: on Darwin the pages the compressor holds and the pages swapped out count in neither the resident set nor `ru_maxrss`. `footprint_bytes` and `peak_footprint_bytes` read what the process costs the machine instead, for any live pid this user owns. On Darwin that is `proc_pid_rusage`'s `rusage_info_v4` through `ctypes`: `ri_phys_footprint` now and `ri_lifetime_max_phys_footprint` over the process's life, the figures Activity Monitor and `top` report as memory. On Linux the current figure is `/proc/<pid>/status`'s `VmRSS` plus `VmSwap` and the peak is its `VmHWM`, a resident peak that leaves out what was swapped out. Elsewhere the current figure is None and the peak falls back to `ru_maxrss` for this process and None for another. Another process's peak footprint is readable until it is reaped, so `reap_peaks_bytes` reads a child's between its exit and its reap and returns it beside the resident peak `reap_peak_rss_bytes` reads; `footprint_token` writes it on a `[t]` line beside `rss_token`.
+Resident set under-reads a process under memory pressure: on Darwin the pages the compressor holds and the pages swapped out count in neither the resident set nor `ru_maxrss`. `peak_footprint_bytes` reads the most a process has cost the machine instead, for any live pid this user owns. On Darwin that is `proc_pid_rusage`'s `rusage_info_v4` through `ctypes`: `ri_lifetime_max_phys_footprint`, the peak of the figure Activity Monitor and `top` report as memory. On Linux it is `/proc/<pid>/status`'s `VmHWM`, a resident peak that leaves out what was swapped out. Elsewhere it is `ru_maxrss` for this process and None for another. Another process's peak footprint is readable until it is reaped, so `reap_peaks_bytes` reads a child's between its exit and its reap and returns it beside the resident peak `reap_peak_rss_bytes` reads.
 
-`swap_used_bytes` is the machine's swap in use, for a report to show beside a pool's footprint so a run short of memory is visible in its log: Darwin's `vm.swapusage` through `sysctlbyname`, or `/proc/meminfo`'s `SwapTotal` less `SwapFree` on Linux. It lags and does not fall back when the pressure ends, which is why `memory_budget` never sizes a pool from it. `parse_compressor_bytes` reads the memory Darwin's compressor occupies from a `vm_stat` text, and `parse_swapouts` the pages it has written to swap since boot, for the memory series (`engine/tools/memory_series.py`) to log beside it; a swapout delta, unlike `vm.swapusage`, counts what a step sent to swap whatever the swap held before.
-
-The module imports only the standard library, so the pipeline, the cycle's tools and the root conftest can import it without adding any other module to their import closures.
+The module imports only the standard library, so the pipeline and the cycle's tools can import it without adding any other module to their import closures.
 """
 
 from __future__ import annotations
@@ -22,8 +20,7 @@ import sys
 from typing import NamedTuple
 
 _RUSAGE_INFO_V4 = 4
-_STATUS_KIB = re.compile(r"^(VmRSS|VmSwap|VmHWM):\s*(\d+)\s*kB\s*$", re.MULTILINE)
-_MEMINFO_SWAP_KIB = re.compile(r"^(SwapTotal|SwapFree):\s*(\d+)\s*kB\s*$", re.MULTILINE)
+_STATUS_KIB = re.compile(r"^(VmRSS|VmHWM):\s*(\d+)\s*kB\s*$", re.MULTILINE)
 
 
 class _RusageInfoV4(ctypes.Structure):
@@ -69,16 +66,6 @@ class _RusageInfoV4(ctypes.Structure):
     ]
 
 
-class _XswUsage(ctypes.Structure):
-    _fields_ = [
-        ("xsu_total", ctypes.c_uint64),
-        ("xsu_avail", ctypes.c_uint64),
-        ("xsu_used", ctypes.c_uint64),
-        ("xsu_pagesize", ctypes.c_uint32),
-        ("xsu_encrypted", ctypes.c_int),
-    ]
-
-
 def _darwin_rusage(pid: int) -> _RusageInfoV4 | None:
     try:
         libc = ctypes.CDLL(None, use_errno=True)
@@ -100,24 +87,12 @@ def _linux_status_bytes(pid: int) -> dict[str, int]:
 
 
 def resident_bytes(pid: int | None = None, platform: str = sys.platform) -> int | None:
-    """Return the resident set of `pid` (this process when None) now, in bytes, or None when it cannot be read: `proc_pid_rusage`'s `ri_resident_size` on Darwin and `/proc/<pid>/status`'s `VmRSS` on Linux. It leaves out the compressed and swapped pages `footprint_bytes` counts, so the two side by side show what the compressor holds of a process under pressure."""
+    """Return the resident set of `pid` (this process when None) now, in bytes, or None when it cannot be read: `proc_pid_rusage`'s `ri_resident_size` on Darwin and `/proc/<pid>/status`'s `VmRSS` on Linux. It leaves out the process's compressed and swapped pages."""
     target = os.getpid() if pid is None else pid
     if platform == "darwin":
         info = _darwin_rusage(target)
         return None if info is None else int(info.ri_resident_size)
     return _linux_status_bytes(target).get("VmRSS")
-
-
-def footprint_bytes(pid: int | None = None, platform: str = sys.platform) -> int | None:
-    """Return the memory `pid` (this process when None) costs the machine now, in bytes, or None when it cannot be read: the process is gone, exiting or unreaped, or belongs to another user, or the platform has no source. Unlike a resident set it counts compressed and swapped pages, so it does not fall when the machine is under pressure. The module docstring names the source on each platform. Darwin reads a footprint of 0 from the moment a process starts to exit until it is reaped, while its resident set still reads as before, and no live process has a footprint of 0, so a 0 reads as None."""
-    target = os.getpid() if pid is None else pid
-    if platform == "darwin":
-        info = _darwin_rusage(target)
-        return None if info is None or not info.ri_phys_footprint else int(info.ri_phys_footprint)
-    status = _linux_status_bytes(target)
-    if "VmRSS" not in status:
-        return None
-    return status["VmRSS"] + status.get("VmSwap", 0)
 
 
 def peak_footprint_bytes(pid: int | None = None, platform: str = sys.platform) -> int | None:
@@ -130,46 +105,6 @@ def peak_footprint_bytes(pid: int | None = None, platform: str = sys.platform) -
     if peak is not None:
         return peak
     return peak_rss_self_bytes() if pid is None or pid == os.getpid() else None
-
-
-def meminfo_swap_used_bytes(text: str) -> int | None:
-    """Return the swap in use that a `/proc/meminfo` text states, `SwapTotal` less `SwapFree`, in bytes, or None when it states neither."""
-    fields = {name: int(kib) * 1024 for name, kib in _MEMINFO_SWAP_KIB.findall(text)}
-    if "SwapTotal" not in fields or "SwapFree" not in fields:
-        return None
-    return fields["SwapTotal"] - fields["SwapFree"]
-
-
-def swap_used_bytes(platform: str = sys.platform) -> int | None:
-    """Return the swap this machine has in use now, in bytes, or None when it cannot be read. The module docstring names the source on each platform."""
-    if platform == "darwin":
-        try:
-            libc = ctypes.CDLL(None, use_errno=True)
-            usage = _XswUsage()
-            size = ctypes.c_size_t(ctypes.sizeof(usage))
-            if libc.sysctlbyname(b"vm.swapusage", ctypes.byref(usage), ctypes.byref(size), None, 0) != 0:
-                return None
-        except OSError, AttributeError:
-            return None
-        return int(usage.xsu_used)
-    try:
-        with open("/proc/meminfo", encoding="ascii") as handle:
-            return meminfo_swap_used_bytes(handle.read())
-    except OSError, ValueError:
-        return None
-
-
-def parse_compressor_bytes(vm_stat: str | None) -> int | None:
-    """Return the bytes Darwin's compressor occupies, its page count times the page size a `vm_stat` text states, or None when the text lacks either."""
-    page = re.search(r"page size of (\d+) bytes", vm_stat or "")
-    pages = re.search(r"Pages occupied by compressor:\s+(\d+)", vm_stat or "")
-    return int(page.group(1)) * int(pages.group(1)) if page and pages else None
-
-
-def parse_swapouts(vm_stat: str | None) -> int | None:
-    """Return the swapout count a `vm_stat` text states, the pages Darwin has written to swap since boot, or None when the text lacks the line."""
-    found = re.search(r"^Swapouts:\s+(\d+)", vm_stat or "", re.MULTILINE)
-    return int(found.group(1)) if found else None
 
 
 def maxrss_to_bytes(ru_maxrss: int, platform: str = sys.platform) -> int:
@@ -199,11 +134,6 @@ def format_gb(byte_count: float) -> str:
 def rss_token(byte_count: float) -> str:
     """Return the trailing peak-RSS token of a `[t]` phase line, as in `[t] build_tables_total 243.1s rss_gb=8.94`. `cycle_timings.parse_inner_timings` reads it, and engine/test_peak_rss.py checks the round trip."""
     return f"rss_gb={format_gb(byte_count)}"
-
-
-def footprint_token(byte_count: float) -> str:
-    """Return the peak-footprint token a `[t]` phase line carries beside its resident peak, as in `rss_gb=28.04 footprint_gb=29.50`. `cycle_timings.parse_inner_timings` reads it into `footprint_gb`; run_build's `[t] kernel_build_tables` line carries the table build's (`reap_peaks_bytes`)."""
-    return f"footprint_gb={format_gb(byte_count)}"
 
 
 def reap_peak_rss_bytes(proc: subprocess.Popen) -> int | None:

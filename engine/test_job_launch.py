@@ -28,13 +28,13 @@ def test_the_plist_runs_the_command_under_caffeinate_with_only_the_whitelisted_e
         "SHELL": "/bin/zsh",
         "XAMS_LOOKALIKE": "1",
     }
-    command = ["uv", "run", "python", "-m", "engine.tools.memory_series"]
+    command = ["uv", "run", "python", "-m", "engine.tools.fault_kit"]
 
-    job = job_launch.write_job(command, kind="memory-series", log=log, root=tmp_path, environ=environ)
+    job = job_launch.write_job(command, kind="fault-kit", log=log, root=tmp_path, environ=environ)
 
     root = tmp_path.resolve()
     assert re.fullmatch(
-        rf"local\.ams\.memory-series\.{job_launch.checkout_digest(root)}\.\d{{8}}T\d{{6}}Z", job.label
+        rf"local\.ams\.fault-kit\.{job_launch.checkout_digest(root)}\.\d{{8}}T\d{{6}}Z", job.label
     )
     assert job.plist == root / "var" / "jobs" / f"{job.label}.plist"
     assert plistlib.loads(job.plist.read_bytes()) == {

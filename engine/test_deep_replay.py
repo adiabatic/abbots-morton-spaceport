@@ -9,11 +9,10 @@ import pytest
 from engine.pipeline import conform, every_set, spec_load
 from engine.pipeline.model import ResolvedSpec
 from engine.tools import artifact_cycle as ac
-from engine.tools import cycle_paths, memory_budget
+from engine.tools import cycle_paths
 from engine.tools import deep_replay, deep_sweep
 
 RUNES = {"qsPea": "p1", "qsTea": "t1", "qsIt": "i1"}
-MACHINE_48_GIB = 51_539_607_552
 JOURNAL: list = []
 IMPORTS = {"digest": "imports-1"}
 STRUCTURE = {"stamp": "structure-1"}
@@ -76,12 +75,11 @@ def _stub_walk(
     walked=None,
     disagree=None,
     ceilings=None,
-    peak=None,
     calls=None,
     disagree_on=None,
     short=None,
 ):
-    """Stub `kernel_exec.replay_strings` with a unit's walk as the kernel answers it over `ALPHABET`: one configuration on one thread, every text ending in the unit's symbol walked in one window settle, nothing skipped. `walked` and `ceilings` get one entry a run, from the run's first unit; `calls` gets every unit's configuration and symbol as it starts. `disagree` makes a unit fail with that message, every unit or only the `disagree_on` one. `peak` is every unit's peak, and the `short` unit answers one text fewer than it should."""
+    """Stub `kernel_exec.replay_strings` with a unit's walk as the kernel answers it over `ALPHABET`: one configuration on one thread, every text ending in the unit's symbol walked in one window settle, nothing skipped. `walked` and `ceilings` get one entry a run, from the run's first unit; `calls` gets every unit's configuration and symbol as it starts. `disagree` makes a unit fail with that message, every unit or only the `disagree_on` one. The `short` unit answers one text fewer than it should."""
 
     def fake(
         spec,
@@ -95,7 +93,6 @@ def _stub_walk(
         last,
         every_set=False,
         timings=False,
-        on_peak=None,
     ):
         (config,) = configs
         assert threads == 1
@@ -108,8 +105,6 @@ def _stub_walk(
                 ceilings.append(memo_windows)
         if disagree is not None and disagree_on in (None, (config, last)):
             raise deep_replay.kernel_exec.ReplayDisagreement(disagree)
-        if peak is not None and on_peak is not None:
-            on_peak(peak)
         texts = sum(len(ALPHABET) ** (length - 1) for length in range(1, max_length + 1))
         if (config, last) == short:
             texts -= 1
@@ -514,10 +509,10 @@ def test_the_structure_stamp_hashes_the_kernel_the_semantics_the_structure_and_t
         assert ac.deep_replay_structure_stamp(tmp_path, spec) != before
 
 
-def test_the_width_is_the_machines_memory_capped_at_its_cores_or_the_stated_knob(monkeypatch):
+def test_the_width_is_the_cores_or_the_stated_knob(monkeypatch):
     monkeypatch.delenv("AMS_DEEP_REPLAY_THREADS", raising=False)
-    assert deep_replay.replay_threads(total_bytes=deep_replay.DEEP_REPLAY_PEAK_BYTES, ncores=18) == 1
-    assert deep_replay.replay_threads(total_bytes=deep_replay.DEEP_REPLAY_PEAK_BYTES * 40, ncores=7) == 7
+    monkeypatch.setattr(deep_replay, "usable_cores", lambda: 7)
+    assert deep_replay.replay_threads() == 7
     monkeypatch.setenv("AMS_DEEP_REPLAY_THREADS", "2")
     assert deep_replay.replay_threads() == 2
     monkeypatch.setenv("AMS_DEEP_REPLAY_THREADS", "2GB")
@@ -535,24 +530,6 @@ def test_the_memo_ceiling_is_the_stated_knob_or_the_checked_in_default(monkeypat
         monkeypatch.setenv("AMS_DEEP_REPLAY_MEMO_WINDOWS", stated)
         with pytest.raises(RuntimeError, match="AMS_DEEP_REPLAY_MEMO_WINDOWS"):
             deep_replay.replay_memo_windows()
-
-
-def test_a_walk_at_the_checked_in_ceiling_records_each_configurations_highest_unit_peak(bench, monkeypatch):
-    """A green walk records one `deep-replay-walk` pool record, one observation per settlement configuration, the highest kernel peak among its units, at the width its units walked at, which is capped at the unit count. A walk at another ceiling records nothing, because `DEEP_REPLAY_PEAK_BYTES` does not estimate it."""
-    from engine.tools import cycle_timings
-
-    _stub_walk(monkeypatch, peak=10_000_000_000)
-    assert deep_replay.main(["--families", "qsTea", "--threads", "2"]) == 0
-    monkeypatch.setenv("AMS_DEEP_REPLAY_MEMO_WINDOWS", "2000000")
-    assert deep_replay.main(["--families", "qsTea", "--threads", "2"]) == 0
-    monkeypatch.delenv("AMS_DEEP_REPLAY_MEMO_WINDOWS")
-    assert deep_replay.main(["--families", "qsTea", "--threads", "400"]) == 0
-    records = cycle_timings.load_pool_records(cycle_timings.JOURNAL)
-    per_config = {config: 10_000_000_000 for config in conform.SETTLEMENT_CONFIGS}
-    assert [(r["unit"], r["width"], r["worker_peak_rss_bytes"]) for r in records] == [
-        ("deep-replay-walk", 2, per_config),
-        ("deep-replay-walk", len(conform.SETTLEMENT_CONFIGS) * len(ALPHABET), per_config),
-    ]
 
 
 def test_the_units_partition_every_text_and_each_configuration_merges_its_own(bench, monkeypatch, capsys):
@@ -589,14 +566,13 @@ def _stub_shipped_walk(monkeypatch, calls: list, taken: dict[str, int], wrong: s
         lambda alphabet, groups, length: int(length == 5) * FEW if groups else len(alphabet) ** length,
     )
 
-    def replay(spec, out_dir, configs, *, max_length, last, every_set, on_peak, **_):
+    def replay(spec, out_dir, configs, *, max_length, last, every_set, **_):
         (config,) = configs
         calls.append((config, last, every_set))
         if every_set in (wrong or ()):
             raise deep_replay.kernel_exec.ReplayDisagreement(
                 "replay disagreement at position 1 of qsTea qsPea"
             )
-        on_peak(10)
         if last is None:
             texts, skipped = taken[config], every_text(max_length) - taken[config]
         else:
@@ -644,10 +620,8 @@ def test_a_disagreement_withdraws_only_the_record_of_the_table_it_is_in(bench, m
 
 
 def test_the_table_that_ships_is_walked_beside_the_configurations_own(bench, monkeypatch, capsys):
-    """Where a build ships `every-set`, a walk holds that table to every combination beside each settlement configuration's own table, takes a combination of few texts in one unit and the rest a symbol at a time, and reports each walk and its peak under its own name. A combination whose texts are not the ones it is counted to take records nothing."""
-    from engine.tools import cycle_timings
-
-    few, combined = FEW, COMBINED
+    """Where a build ships `every-set`, a walk holds that table to every combination beside each settlement configuration's own table, takes a combination of few texts in one unit and the rest a symbol at a time, and reports each walk under its own name. A combination whose texts are not the ones it is counted to take records nothing."""
+    few = FEW
     calls: list = []
     taken = {"ss03+ss04": few}
     _stub_shipped_walk(monkeypatch, calls, taken)
@@ -664,11 +638,6 @@ def test_the_table_that_ships_is_walked_beside_the_configurations_own(bench, mon
     )
     assert f"deep replay[every-set, default]: {every_text(5)} texts" in out
     assert f"deep replay[every-set, ss03+ss04]: {few} texts" in out
-    (pool,) = cycle_timings.load_pool_records(cycle_timings.JOURNAL)
-    assert set(pool["worker_peak_rss_bytes"]) == {
-        *conform.SETTLEMENT_CONFIGS,
-        *(f"every-set, {config}" for config in combined),
-    }
     for half in ("deep-replay-green.json", "deep-replay-every-set-green.json"):
         assert (ac.read_green_record(bench / "engine" / "out" / half) or {})["files"] == RUNES
         (bench / "engine" / "out" / half).unlink()
@@ -718,17 +687,6 @@ def test_a_disagreeing_unit_stops_the_units_not_yet_started(bench, monkeypatch, 
     assert calls == [(conform.SETTLEMENT_CONFIGS[0], ALPHABET[0]), second]
     assert JOURNAL == [("red", ["--all", "--threads", "1"])]
     assert "position 1 of qsTea qsPea" in capsys.readouterr().err
-
-
-def test_the_shipped_walk_cost_walks_more_units_than_configurations_on_both_fleet_machines(monkeypatch):
-    """Each fleet machine, 48 GiB with 18 or 12 cores, walks as many units at once as its memory holds at the checked-in `DEEP_REPLAY_PEAK_BYTES`, capped at its cores, and that is more than one walk per settlement configuration. No cycle runs this walk, so the deep-replay-walk row of `make job-costs` watches the constant only when someone runs it. This test fails at 6.22 GB or more, where the 48 GiB machines would walk no more units at once than there are configurations."""
-    monkeypatch.delenv("AMS_DEEP_REPLAY_THREADS", raising=False)
-    for cores in (18, 12):
-        width = deep_replay.replay_threads(total_bytes=MACHINE_48_GIB, ncores=cores)
-        assert width == memory_budget.how_many_fit(
-            deep_replay.DEEP_REPLAY_PEAK_BYTES, cap=cores, total_bytes=MACHINE_48_GIB
-        )
-        assert width > len(conform.SETTLEMENT_CONFIGS)
 
 
 def test_a_green_deep_sweep_refreshes_the_replays_record(tmp_path, monkeypatch):

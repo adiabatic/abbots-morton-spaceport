@@ -18,17 +18,17 @@ PIPELINE_DIR = REPO_ROOT / "engine" / "pipeline"
 EXPANDED_DIRS = (REVIEW_DIR, PIPELINE_DIR)
 
 BUILD_ENTRY_MODULES = ("engine.review.build",)
-# The engine/tools modules a code-closure walk records without expanding, because none can change what the code it stamps produces. The fan-out widths: `artifact_cycle` and `memory_budget` under it and under kernel_exec's own width. `artifact_cycle` also says for a snapshot taken by hand whether a green build stands (`engine/review/settled_build.py`), which the corpus build does not ask. The cost and progress readings: `peak_rss`, the `cycle_timings` pool record, and the `console` phase and progress lines the cycle reads back. A leaf module the fingerprints read: `lock_digest`, the `uv.lock` digest, a leaf because the pyright gate, which the root conftest imports, hashes the lock with it. A leaf module of paths, `cycle_paths`, for the pass's fold claim (`engine/build-blood/windows_route.blood`), which decides whether an output held as a base and segments folds or writes a segment this pass, never its materialized form. The programs' build, `blood_build`, and the record it leaves, `build_record`, which decide whether the binary on disk is the one the sources build: what the stamps hash is the sources, with the compiler's version (`blood_build.key_lines`). The corpus build reaches some of them, so a new module here needs the argument that it cannot move a unit's bytes.
+# The engine/tools modules a code-closure walk records without expanding, because none can change what the code it stamps produces. The fan-out widths: `artifact_cycle` and `cores` under it and under kernel_exec's own width. `artifact_cycle` also says for a snapshot taken by hand whether a green build stands (`engine/review/settled_build.py`), which the corpus build does not ask. The cost and progress readings: `peak_rss`, the `cycle_timings` journal, and the `console` phase and progress lines the cycle reads back. A leaf module the fingerprints read: `lock_digest`, the `uv.lock` digest, a leaf because the pyright gate, which the root conftest imports, hashes the lock with it. A leaf module of paths, `cycle_paths`, for the pass's fold claim (`engine/build-blood/windows_route.blood`), which decides whether an output held as a base and segments folds or writes a segment this pass, never its materialized form. The programs' build, `blood_build`, and the record it leaves, `build_record`, which decide whether the binary on disk is the one the sources build: what the stamps hash is the sources, with the compiler's version (`blood_build.key_lines`). The corpus build reaches some of them, so a new module here needs the argument that it cannot move a unit's bytes.
 WIDTH_AND_TELEMETRY_MODULES = frozenset(
     {
         "engine.tools.artifact_cycle",
         "engine.tools.blood_build",
         "engine.tools.build_record",
         "engine.tools.console",
+        "engine.tools.cores",
         "engine.tools.cycle_paths",
         "engine.tools.cycle_timings",
         "engine.tools.lock_digest",
-        "engine.tools.memory_budget",
         "engine.tools.peak_rss",
     }
 )

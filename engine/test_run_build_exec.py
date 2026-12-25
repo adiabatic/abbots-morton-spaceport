@@ -27,7 +27,7 @@ from engine.pipeline import (
     table_build_exec,
 )
 from engine.test_glyph_chain_exec import kernable_spec
-from engine.tools import memory_budget, sweep_facts_exec
+from engine.tools import sweep_facts_exec
 
 DIGEST = "a" * 64
 
@@ -493,16 +493,10 @@ class TestWidths:
         for name in ("AMS_LIGATURE_OUTGOING_THREADS", "AMS_REPLAY_THREADS", "AMS_KERNEL_THREADS"):
             monkeypatch.delenv(name, raising=False)
 
-    def test_the_outgoing_checks_width_is_memory_capped_at_the_cores(self, monkeypatch):
-        worker = run_build_exec.LIGATURE_OUTGOING_WORKER_BYTES
-        roomy = 1 << 45
-        assert run_build_exec.outgoing_threads(total_bytes=roomy) == 40
-        assert (
-            run_build_exec.outgoing_threads(total_bytes=memory_budget.RESERVE_FLOOR_BYTES + 3 * worker) == 3
-        )
-        assert run_build_exec.outgoing_threads(total_bytes=1) == 1
+    def test_the_outgoing_checks_width_is_the_cores_or_the_stated_one(self, monkeypatch):
+        assert run_build_exec.outgoing_threads() == 40
         monkeypatch.setenv("AMS_LIGATURE_OUTGOING_THREADS", "50")
-        assert run_build_exec.outgoing_threads(total_bytes=1) == 50
+        assert run_build_exec.outgoing_threads() == 50
         monkeypatch.setenv("AMS_LIGATURE_OUTGOING_THREADS", "0")
         assert run_build_exec.outgoing_threads() == 1
         monkeypatch.setenv("AMS_LIGATURE_OUTGOING_THREADS", "many")
@@ -526,7 +520,7 @@ class TestWidths:
         assert [run_build_exec.core_bound_threads(count) for count in (6, 1, 0)] == [2, 1, 1]
 
     def test_the_table_builds_width_is_the_kernels(self, monkeypatch):
-        """A stated width is capped at the configurations and the cores; otherwise the kernel's memory-derived one is asked for the configurations built."""
+        """A stated width is capped at the configurations and the cores; otherwise `kernel_exec.kernel_threads_default` is asked for the configurations built."""
         asked = []
 
         def derived(**given):

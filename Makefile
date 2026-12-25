@@ -1,4 +1,4 @@
-.PHONY: all test test-engine test-slowly typecheck print-job serve review-build review-serve review-cycle artifact-cycle verdict-ready review-accept review-snapshot-remake cycle-timings job-costs kernel-build blood-compare blood-check sweep-build build-build spec-build conform-deep replay-deep fault-kit memory-series prettier draft-release woff2 clean
+.PHONY: all test test-engine test-slowly typecheck print-job serve review-build review-serve review-cycle artifact-cycle verdict-ready review-accept review-snapshot-remake cycle-timings kernel-build blood-compare blood-check sweep-build build-build spec-build conform-deep replay-deep fault-kit prettier draft-release woff2 clean
 
 # Publishes the six shipped fonts into site/ under their shipped file names (engine/tools/build_fonts.py, whose module docstring says what each font reads), then copies Departure Mono beside them and typesets site/print.pdf. Mono and Junior, Regular and Bold, build from the rune files and the glyph files in a few seconds, and Senior is the copy of run_build's build under engine/out/build/, so with that build current the target takes a few seconds. When the build does not cover the inputs on disk, `--build` runs it first (`uv run python -m engine.pipeline.run_build`) and publishes only once it is green; when only runes' `kern:` blocks or the font's non-Quikscript data moved since the last green build, it runs that build's `--kern-only` pass instead, which recompiles the font over the tables on disk in seconds (`build_fonts.kern_only_suffices`). On the M5 Pro MacBook Pro the whole build takes about 2 minutes when its table-reuse record lets it reuse the tables on disk, about 5 minutes when it reuses them but a pipeline code edit makes its string replay walk every text, and about 4 to 6 minutes when it builds the tables, as after a rune edit; `make cycle-timings ARGS='--by-step'` reports what run_build costs on each machine.
 all:
@@ -114,10 +114,6 @@ review-snapshot-remake:
 cycle-timings:
 	uv run python -m engine.tools.cycle_timings $(ARGS)
 
-# Checks whether the checked-in per-unit memory peaks still hold on this machine, printing each constant beside the peak measured here and the width it implies (engine/tools/calibrate_budgets.py); ARGS takes that tool's flags, and ARGS=--help lists them.
-job-costs:
-	uv run python -m engine.tools.calibrate_budgets $(ARGS)
-
 # Builds the kernel in release mode, with the compiler's output on the terminal: the Blood package engine/kernel-blood. It goes through `kernel_exec.build_binary` so that it can run beside a suite or pass: `LOCK_PATH`'s comment in engine/pipeline/kernel_exec.py says what a build without the relink lock does to the kernels they start. The pipeline and the engine suite's spec-echo parity test both run the release binary, so there is no debug target.
 kernel-build:
 	uv run python -m engine.pipeline.kernel_exec
@@ -154,10 +150,6 @@ replay-deep:
 fault-kit:
 	uv run python -m engine.tools.job_launch --kind fault-kit --log tmp/fault-kit.log -- .venv/bin/python -m engine.tools.fault_kit $(ARGS)
 
-# Runs the memory series (engine/tools/memory_series.py) as a one-shot launchd job (engine/tools/job_launch.py), following its log in tmp/memory-series.log and exiting with its status; it measures the table build on the whole alphabet once and writes its line in var/keep/memory-series.txt, making the directory when it is missing. ARGS takes the series' flags, and ARGS=--help lists them. The job runs the venv's interpreter rather than `uv run`, as fault-kit's does, so that the series is the job's own process and the write meter reads the line's writes in the own basis. A run reads the meter a minute before and five minutes after its measured build, so the waits alone add six minutes.
-memory-series:
-	uv run python -m engine.tools.job_launch --kind memory-series --log tmp/memory-series.log -- .venv/bin/python -m engine.tools.memory_series $(ARGS)
-
 # Bumps the font's version, the first step of a release (HACKING.md § Cutting a release): bump-minor takes 17.007 to 17.008 and bump-major takes it to 18.000, in glyph_data/metadata.yaml, pyproject.toml and uv.lock, and either renames FONTLOG.md's `### Unreleased` heading to `### <version>`, or opens an empty entry under that heading when there is none. It refuses, writing nothing, while the version has no release tag, since the bump would skip it; engine/tools/bump_version.py's module docstring gives every refusal and the --check that holds the files to one version.
 .PHONY: bump-minor bump-major
 bump-minor:
@@ -170,9 +162,9 @@ bump-major:
 draft-release:
 	uv run python -m engine.tools.release_fonts $(ARGS)
 
-# Compresses the built OTFs in site/ into WOFF2 files beside them. The compressions are independent, so they run in parallel, one per usable core. The count comes from `usable_cores`, which respects an affinity mask and a cgroup CPU quota that `getconf` and `sysctl` ignore. xargs's own `-P 0` would start as many processes as possible, with no limit.
+# Compresses the built OTFs in site/ into WOFF2 files beside them. The compressions are independent, so they run in parallel, one per usable core. The count comes from `usable_cores`, which respects an affinity mask that `getconf` and `sysctl` ignore. xargs's own `-P 0` would start as many processes as possible, with no limit.
 woff2: all
-	find site -maxdepth 1 -name '*.otf' -print0 | xargs -0 -n1 -P "$$(uv run python -c 'from engine.tools.memory_budget import usable_cores; print(usable_cores())')" woff2_compress
+	find site -maxdepth 1 -name '*.otf' -print0 | xargs -0 -n1 -P "$$(uv run python -c 'from engine.tools.cores import usable_cores; print(usable_cores())')" woff2_compress
 
 # Deletes what `make all` and `make woff2` publish into site/ (the six fonts, Junior Regular's feature file, the Departure Mono copy, the WOFF2 files and print.pdf), the Python bytecode outside .uv-cache/ and .venv/, pytest's cache, and the .ruff_cache/ that a ruff run outside this project's tooling leaves. It keeps the pinned HarfBuzz source (engine/harfbuzz/), and the Blood programs (engine/blood-target/) with the store their compiler keeps under engine/, without which the next build compiles every package from nothing. Leaves engine/out/ in place.
 clean:

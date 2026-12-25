@@ -331,7 +331,6 @@ class _StepState:
     started: float
     last_surfaced: float
     verbatim: bool = False
-    transient: bool = False
     warnings: int | None = None
     adapter: Callable[[str], Event | None] | None = None
     handle: IO[str] | None = None
@@ -397,7 +396,6 @@ class CycleConsole:
         self._t0 = clock()
         self._open: dict[str, _StepState] = {}
         self._closed_starts: dict[str, float] = {}
-        self._substeps: dict[str, str] = {}
         self._numbers: dict[str, int] = {}
         self._name_width = max([_NAME_WIDTH_FLOOR, *(len(name) for name in self.steps)])
         self._terminal: IO[str] | None = None
@@ -490,7 +488,7 @@ class CycleConsole:
         *,
         verbatim: bool = False,
     ) -> None:
-        """Open a step: print its rule line, its description wrapped at `WRAP_COLUMNS`, a blank line, and the argv it will spawn. `verbatim` sends the step's unparsed lines to the terminal as well as the log, for a child whose output a human must act on, such as the job-costs constants diff on a pass where that check fails."""
+        """Open a step: print its rule line, its description wrapped at `WRAP_COLUMNS`, a blank line, and the argv it will spawn. `verbatim` sends the step's unparsed lines to the terminal as well as the log, for a child whose output a human must act on."""
         with self._lock:
             state = self._state_for(name, banner=True)
             state.verbatim = verbatim
@@ -505,7 +503,7 @@ class CycleConsole:
     def step_end(self, name: str, result: StepResult | None, outcome: str, detail: str = "") -> None:
         """Close a step with its outcome, detail, and peak RSS. The elapsed time is the driver's measurement when it has one, so it agrees with the timings journal. A pytest step that emitted warnings closes with `N warnings, see log`; the warnings summary itself stays in the log."""
         with self._lock:
-            state = self._open.get(self._key(name))
+            state = self._open.get(name)
             now = self._clock()
             if state is not None and result is not None:
                 state.started = now - result.elapsed
@@ -533,18 +531,6 @@ class CycleConsole:
         """Surface a line the driver itself says about a step, such as an error it caught or a green it did not record, with the step column and both clocks like every other surfaced line."""
         with self._lock:
             self._one_line(name, text)
-
-    def substep(self, parent: str, name: str) -> None:
-        """Log a sub-step under another step. The job-costs diff belongs to a step without being a plan step, and this sends its lines to the parent's log and column without adding a keyword to the spawn signature."""
-        with self._lock:
-            self._substeps[name] = parent
-
-    def substep_end(self, name: str) -> None:
-        """Close the state a sub-step's lines opened. When a sub-step's lines arrive after its parent has closed, they open a transient state that nothing else closes, which would keep its log open until `stop()` and make the heartbeat report a finished step. A parent that is still open is left alone, because the sub-step did not open it."""
-        with self._lock:
-            state = self._open.get(self._key(name))
-            if state is not None and state.transient:
-                self._close(state)
 
     def child_line(self, name: str, stream: str, line: str) -> Event | None:
         """Log one line of a child's output, surface it if it is an event worth showing, and return the event it parsed.
@@ -574,7 +560,7 @@ class CycleConsole:
     def failure_dump(self, name: str) -> None:
         """Replay a failed step's whole log under its own banner, stderr tags included. Call it before `step_end`, which closes and forgets the step."""
         with self._lock:
-            state = self._open.get(self._key(name))
+            state = self._open.get(name)
             lines = self._recorded_lines(state)
             if lines:
                 self.emit_block(["", *lines])
@@ -640,19 +626,18 @@ class CycleConsole:
             state.pending = event
 
     def _one_line(self, name: str, body: str) -> None:
-        state = self._open.get(self._key(name))
+        state = self._open.get(name)
         if state is not None:
             self._surface(state, body)
             return
         now = self._clock()
-        key = self._key(name)
-        display = self._display(key)
+        display = self._display(name)
         self._surface(
             _StepState(
-                name=key,
+                name=name,
                 display=display,
                 number=self._number(display),
-                started=self._closed_starts.get(key, now),
+                started=self._closed_starts.get(name, now),
                 last_surfaced=now,
             ),
             body,
@@ -681,9 +666,6 @@ class CycleConsole:
             f"step {fmt_duration(now - state.started)}  cycle {fmt_duration(now - self._t0)}"
         )
 
-    def _key(self, name: str) -> str:
-        return self._substeps.get(name, name)
-
     def _display(self, name: str) -> str:
         return self.aliases.get(name, name)
 
@@ -691,27 +673,25 @@ class CycleConsole:
         return self._numbers.get(display)
 
     def _state_for(self, name: str, *, banner: bool) -> _StepState:
-        """Return the state a line belongs to, opening one if needed. A `child_line` for a step that was never started still gets a state, so its output is logged instead of dropped. That state is transient, because no banner opened it and nothing else will close it (`substep_end` closes it). It is dated from the start of the step of that name that already ran, so a line arriving after a step closed shows as late instead of as a new step."""
-        key = self._key(name)
-        state = self._open.get(key)
+        """Return the state a line belongs to, opening one if needed. A `child_line` for a step that was never started still gets a state, so its output is logged instead of dropped. It is dated from the start of the step of that name that already ran, so a line arriving after a step closed shows as late instead of as a new step."""
+        state = self._open.get(name)
         if state is not None:
             if not banner:
                 return state
             self._close_log(state)
         now = self._clock()
-        display = self._display(key)
+        display = self._display(name)
         if banner and display not in self._numbers:
             self._numbers[display] = len(self._numbers) + 1
         state = _StepState(
-            name=key,
+            name=name,
             display=display,
             number=self._number(display),
-            started=now if banner else self._closed_starts.get(key, now),
+            started=now if banner else self._closed_starts.get(name, now),
             last_surfaced=now,
-            transient=not banner,
             adapter=adapter_for(display),
         )
-        self._open[key] = state
+        self._open[name] = state
         return state
 
     def _open_log(self, state: _StepState) -> None:

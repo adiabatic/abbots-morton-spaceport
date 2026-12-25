@@ -1,7 +1,6 @@
 """Tests for `engine/tools/make_test_gate.py`, the `make test` wrapper. It skips when the green record matches and otherwise runs the suite and records a pass. It never writes or keeps a green record that a failing run or a closure change during the run contradicts. It writes the run's check line to the timings journal unless a cycle is recording the same invocation."""
 
 import json
-import os
 from types import SimpleNamespace
 
 import pytest
@@ -114,20 +113,6 @@ def test_runs_unconditionally_without_git(green_store, monkeypatch):
     assert mtg.main([]) == 0
     assert spawned == [mtg.PYTEST_ARGV]
     assert ac.read_make_test_green(green_store) is None
-
-
-def test_the_font_suite_pool_names_itself_in_the_childs_environment(green_store, monkeypatch):
-    """The pool name is set only in the child's environment dict, so the child's controller records its per-worker peaks under `font-suite` and nothing this process spawns later inherits the name."""
-    # Removed first because this suite may run inside a pool that set its own name; the test checks that main() leaves the variable unset.
-    monkeypatch.delenv(ct.POOL_UNIT_ENV, raising=False)
-    _fingerprints(monkeypatch, ["fp-2", "fp-2"])
-    spawned, envs = _pytest_stub(monkeypatch, returncode=0)
-    assert mtg.main([]) == 0
-    assert spawned == [mtg.PYTEST_ARGV]
-    assert envs[0] is not None
-    assert envs[0][ct.POOL_UNIT_ENV] == "font-suite"
-    assert "PATH" in envs[0]
-    assert ct.POOL_UNIT_ENV not in os.environ
 
 
 def test_the_recorded_suite_ignores_options_left_in_the_environment(green_store, monkeypatch):

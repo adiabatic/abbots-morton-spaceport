@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from engine.tools import cycle_timings as ct
-from engine.tools import memory_budget, write_meter
+from engine.tools import write_meter
 from engine.tools.write_meter import Member, WriteReading
 
 
@@ -310,7 +310,6 @@ def test_finish_copies_the_summary_blocks(tmp_path):
     assert entry["run"] == timings.run_id
     assert entry["host"] == timings.host
     assert entry["cpu_count"] == os.cpu_count()
-    assert entry["mem_total_bytes"] == memory_budget.total_memory_bytes()
     assert entry["power_mode"] == ct.power_mode()
     assert entry["started_at"] == timings.started_at
     assert entry["wall_s"] >= 0.0
@@ -460,7 +459,6 @@ def test_power_mode_runs_pmset_once_per_process_and_only_run_and_check_lines_car
     timings.record_step(_result(), ["prog"])
     timings.record_check(_check_result())
     ct.record_check(_check_result(check="engine-contracts"), path=path)
-    ct.record_pool("make-test", width=1, worker_peaks={}, controller_peak_bytes=0, path=path)
     timings.finish({})
     assert ct.power_mode() == 1
     assert len(calls) == 1
@@ -468,7 +466,6 @@ def test_power_mode_runs_pmset_once_per_process_and_only_run_and_check_lines_car
         ("step", "absent"),
         ("check", 1),
         ("check", 1),
-        ("pool", "absent"),
         ("run", 1),
     ]
 
@@ -753,7 +750,6 @@ def test_record_check_writes_one_parentless_check_line(tmp_path):
         "failed_ids": [],
         "host": socket.gethostname(),
         "cpu_count": os.cpu_count(),
-        "mem_total_bytes": memory_budget.total_memory_bytes(),
         "power_mode": ct.power_mode(),
         "finished_at": entry["finished_at"],
         "programs": "blood",
@@ -762,13 +758,12 @@ def test_record_check_writes_one_parentless_check_line(tmp_path):
 
 
 def test_a_check_line_carries_its_own_machine_context(tmp_path):
-    """A check line records its own host, cores, memory, and power mode, because an interactive check has no run line to say which machine it ran on or in which mode."""
+    """A check line records its own host, cores, and power mode, because an interactive check has no run line to say which machine it ran on or in which mode."""
     path = tmp_path / "j.ndjson"
     ct.record_check(_check_result(), path=path)
     (entry,) = _lines(path)
     assert entry["host"] == socket.gethostname()
     assert entry["cpu_count"] == os.cpu_count()
-    assert entry["mem_total_bytes"] == memory_budget.total_memory_bytes()
     assert entry["power_mode"] == ct.power_mode()
 
 
@@ -798,20 +793,6 @@ def test_record_check_carries_the_parent_and_the_cost_when_given_them(tmp_path):
     assert entry["argv"] == ["uv", "run", "pytest", "engine/"]
     assert entry["elapsed_s"] == 112.3
     assert entry["peak_rss_bytes"] == 5_560_000_000
-
-
-def test_record_check_carries_each_workers_peak_footprint_beside_its_estimate(tmp_path):
-    """A check that sizes its own pool records every worker's peak footprint and the need its width assumed, keyed by worker, so a real run can be held against the estimate."""
-    path = tmp_path / "j.ndjson"
-    ct.record_check(
-        _check_result(check="conform-deep"),
-        worker_peak_footprint_bytes={"default": 16_930_000_000, "ss10": 45_000_000},
-        worker_estimate_bytes={"default": 26_600_000_000, "ss10": 200_000_000},
-        path=path,
-    )
-    (entry,) = _lines(path)
-    assert entry["worker_peak_footprint_bytes"] == {"default": 16_930_000_000, "ss10": 45_000_000}
-    assert entry["worker_estimate_bytes"] == {"default": 26_600_000_000, "ss10": 200_000_000}
 
 
 def test_record_check_carries_phase_lines_only_when_given_them(tmp_path):
@@ -917,132 +898,27 @@ def test_load_journal_ignores_check_lines_parented_or_not(tmp_path):
     assert [step["name"] for step in steps["r1"]] == ["gate:make-test"]
 
 
-def _mixed_journal(path):
-    """A journal with one cycle's step and run lines and two pool lines from pytest controllers unrelated to that cycle."""
-    timings = ct.CycleTimings(path)
-    ct.record_pool(
-        "engine-contracts",
-        width=8,
-        worker_peaks={"gw0": 1_900_000_000},
-        controller_peak_bytes=300_000_000,
-        path=path,
+def test_the_readers_pass_over_the_lines_and_fields_an_older_journal_holds(tmp_path, capsys):
+    """An older journal holds `pool` lines and a `mem_total_bytes` on its run and check lines. No reader counts the one or needs the other."""
+    path = tmp_path / "j.ndjson"
+    memory = {"mem_total_bytes": 51_539_607_552}
+    _write_journal(
+        path,
+        [
+            {"kind": "pool", "host": "h1", "unit": "corpus", "worker_peak_rss_bytes": {"gw0": 5_560_000_000}},
+            {"kind": "step", "run": "r1", "host": "h1", "name": "build", "rc": 0, "elapsed_s": 1.0},
+            {"kind": "check", "host": "h1", "check": "conform", "outcome": "green", "elapsed_s": 2.0}
+            | memory,
+            {"kind": "run", "run": "r1", "host": "h1", "cpu_count": 8, "wall_s": 10.5, "exit": "ok"} | memory,
+        ],
     )
-    timings.record_step(_result(), ["uv", "run", "fake"])
-    ct.record_pool(
-        "corpus",
-        width=4,
-        worker_peaks={"gw0": 5_560_000_000, "gw1": 4_980_000_000},
-        controller_peak_bytes=412_000_000,
-        path=path,
-    )
-    timings.finish({})
-    return timings.run_id
-
-
-def test_record_pool_writes_one_pool_line(tmp_path):
-    path = tmp_path / "j.ndjson"
-    ct.record_pool(
-        "corpus",
-        width=3,
-        worker_peaks={"gw10": 4_980_000_000, "gw2": 5_210_000_000, "gw0": 5_560_000_000},
-        controller_peak_bytes=412_000_000,
-        worker_reading="footprint",
-        path=path,
-    )
-    (entry,) = _lines(path)
-    assert entry["format"] == ct.FORMAT
-    assert entry["kind"] == "pool"
-    assert entry["unit"] == "corpus"
-    assert entry["width"] == 3
-    assert entry["controller_peak_rss_bytes"] == 412_000_000
-    assert entry["worker_peak_rss_bytes"] == {
-        "gw0": 5_560_000_000,
-        "gw2": 5_210_000_000,
-        "gw10": 4_980_000_000,
-    }
-    assert list(entry["worker_peak_rss_bytes"]) == ["gw0", "gw2", "gw10"]
-    assert entry["worker_reading"] == "footprint"
-    assert entry["host"]
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", entry["finished_at"])
-
-
-def test_a_pool_record_carries_no_run_id(tmp_path):
-    """A pool belongs to one suite invocation and a cycle pass spawns several, so a pool line has no run id even when the child inherits `CYCLE_RUN_ENV`."""
-    path = tmp_path / "j.ndjson"
-    ct.record_pool("font-suite", width=2, worker_peaks={"gw0": 1}, controller_peak_bytes=1, path=path)
-    (entry,) = _lines(path)
-    assert "run" not in entry
-
-
-def test_record_pool_round_trips_through_load_pool_records(tmp_path):
-    path = tmp_path / "j.ndjson"
-    _mixed_journal(path)
-    records = ct.load_pool_records(path)
-    assert [record["unit"] for record in records] == ["engine-contracts", "corpus"]
-    assert records[0]["worker_peak_rss_bytes"] == {"gw0": 1_900_000_000}
-    assert records[1]["worker_peak_rss_bytes"] == {"gw0": 5_560_000_000, "gw1": 4_980_000_000}
-    assert (records[0]["width"], records[1]["width"]) == (8, 4)
-    assert records[0]["worker_reading"] == "resident"
-
-
-def test_a_conform_sweep_record_keys_its_workers_by_configuration(tmp_path):
-    """The conformance sweep's pool record keys its workers by acceptance configuration, and `gateway_order` sorts those keys by their digits: `default` has none and sorts first, and `ss03+ss05` reads as 305 and sorts last. Match a peak to its configuration by key, not by position."""
-    path = tmp_path / "j.ndjson"
-    configs = ("default", "ss03", "ss04", "ss05", "ss03+ss05", "ss10")
-    peaks = {config: 300_000_000 + index for index, config in enumerate(configs)}
-    ct.record_pool("conform-sweep", width=6, worker_peaks=peaks, controller_peak_bytes=280_000_000, path=path)
-    (record,) = ct.load_pool_records(path)
-    assert record["unit"] == "conform-sweep"
-    assert record["width"] == 6
-    assert record["controller_peak_rss_bytes"] == 280_000_000
-    assert record["worker_peak_rss_bytes"] == peaks
-    assert list(record["worker_peak_rss_bytes"]) == ["default", "ss03", "ss04", "ss05", "ss10", "ss03+ss05"]
-
-
-def test_load_journal_never_sees_a_pool_record(tmp_path):
-    path = tmp_path / "j.ndjson"
-    run_id = _mixed_journal(path)
     runs, steps, order = ct.load_journal(path)
-    assert order == [run_id]
-    assert set(runs) == {run_id}
-    assert [step["name"] for step in steps[run_id]] == ["build"]
-
-
-def test_load_pool_records_skips_a_torn_line(tmp_path):
-    path = tmp_path / "j.ndjson"
-    torn = json.dumps({"kind": "pool", "unit": "torn", "worker_peak_rss_bytes": {"gw0": 3}})[:24]
-    path.write_text(
-        "\n".join(
-            [
-                json.dumps({"kind": "pool", "unit": "first"}),
-                torn,
-                json.dumps({"kind": "pool", "unit": "second"}),
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    assert [record["unit"] for record in ct.load_pool_records(path)] == ["first", "second"]
-
-
-def test_load_pool_records_reads_a_missing_journal_as_no_records(tmp_path):
-    assert ct.load_pool_records(tmp_path / "absent.ndjson") == []
-
-
-def test_record_pool_warns_once_when_the_journal_cannot_be_written(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(ct, "_pool_warn_state", [False])
-    blocker = tmp_path / "notadir"
-    blocker.write_text("")
-    for _ in range(2):
-        ct.record_pool(
-            "font-suite",
-            width=2,
-            worker_peaks={"gw0": 1},
-            controller_peak_bytes=1,
-            path=blocker / "j.ndjson",
-        )
-    err = capsys.readouterr().err
-    assert err.count("warning: failed to append") == 1
+    assert (set(runs), order) == ({"r1"}, ["r1"])
+    assert [step["name"] for step in steps["r1"]] == ["build"]
+    assert [check["check"] for check in ct.load_checks(path)] == ["conform"]
+    for view in ([], ["--by-step"], ["--by-outcome"], ["--critical-path"]):
+        assert ct.main(["--journal", str(path), *view]) == 0
+    assert "1 runs recorded" in capsys.readouterr().out
 
 
 def test_load_journal_missing_file(tmp_path):
@@ -1114,7 +990,6 @@ def _view_journal(tmp_path):
                 "run": "r1",
                 "host": "h1",
                 "cpu_count": 8,
-                "mem_total_bytes": 51_539_607_552,
                 "started_at": "2026-01-01T00:00:00Z",
                 "wall_s": 10.5,
                 "exit": "ok",
@@ -1132,36 +1007,12 @@ def test_main_default_view_lists_steps_slowest_first(tmp_path, capsys):
     assert "1 runs recorded" in out
     assert "host=h1" in out
     assert "cpus=8" in out
-    assert "ram=51.54GB" in out
     assert "wall=10.5s" in out
     assert "exit=ok" in out
     assert out.index("slow") < out.index("fast")
     assert "(rc 1)" in out
     assert "rss=8.94GB" in out
     assert "phase-a" not in out
-
-
-def test_main_default_view_omits_ram_for_a_run_record_that_predates_it(tmp_path, capsys):
-    """A run record without `mem_total_bytes` predates that field, so it shows no `ram=` clause. A missing `cpu_count` shows `cpus=?`, because that key has always been written."""
-    path = tmp_path / "j.ndjson"
-    _write_journal(
-        path,
-        [
-            {
-                "kind": "run",
-                "run": "r1",
-                "host": "h1",
-                "cpu_count": 8,
-                "started_at": "2026-01-01T00:00:00Z",
-                "wall_s": 10.5,
-                "exit": "ok",
-            }
-        ],
-    )
-    assert ct.main(["--journal", str(path)]) == 0
-    out = capsys.readouterr().out
-    assert "cpus=8" in out
-    assert "ram=" not in out
 
 
 def test_main_default_view_prints_what_each_run_and_step_wrote(tmp_path, capsys):
@@ -1680,7 +1531,7 @@ def test_main_by_outcome_reads_check_lines_only(tmp_path, capsys):
 def test_critical_path_names_the_step_that_ended_each_pass_and_groups_passes_by_policy_and_shape(
     tmp_path, capsys
 ):
-    """The last step and its margin come from the step lines alone, leaving out the job-costs step that runs once every lane has joined. The margin runs to the other lane's last step, so a queued gate is measured against the build lane rather than against gate:make-test before it, and a build-lane step against the gates rather than against the build step before it. Passes group by host, power mode, pool policy and pass shape, and a run whose plan block predates `make_test_workers` reads as unrecorded. These run lines carry no power mode, so every row's power column reads unrecorded too."""
+    """The last step and its margin come from the step lines alone, leaving out an older journal's job-costs step, which ran once every lane had joined. The margin runs to the other lane's last step, so a queued gate is measured against the build lane rather than against gate:make-test before it, and a build-lane step against the gates rather than against the build step before it. Passes group by host, power mode, pool policy and pass shape, and a run whose plan block predates `make_test_workers` reads as unrecorded. These run lines carry no power mode, so every row's power column reads unrecorded too."""
 
     def stamp(seconds):
         return (datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=seconds)).strftime(

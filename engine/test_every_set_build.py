@@ -370,7 +370,7 @@ def test_the_deep_replay_holds_the_table_that_ships_to_every_combination(spec, a
 
     def walked(walks) -> tuple[dict[str, dict[str, int]], list[str]]:
         units = deep_replay.walk_units(spec, walks, 5)
-        counts, _peaks, disagreements = deep_replay.run_units(
+        counts, disagreements = deep_replay.run_units(
             spec, units, max_length=5, width=2, memo_windows=1_000_000
         )
         return counts, [error for _walk, error in disagreements]

@@ -33,7 +33,7 @@ BUILD_OUT = REPO_ROOT / "engine" / "out" / "build"
 
 
 def configs_from(requested: str) -> list[str]:
-    """Return the configurations `--configs` names, in its order. An unknown name exits here, before the spec is resolved and dumped, with a message that lists the valid names. `engine/tools/memory_series.py` reads its `--configs` through this too."""
+    """Return the configurations `--configs` names, in its order. An unknown name exits here, before the spec is resolved and dumped, with a message that lists the valid names."""
     offered = dict.fromkeys((*conform.SETTLEMENT_CONFIGS, "default"))
     tokens = [token.strip() for token in requested.split(",") if token.strip()]
     unknown = [token for token in tokens if token not in offered]

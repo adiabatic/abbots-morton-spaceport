@@ -22,7 +22,7 @@ from engine.pipeline import output_sink, spec_load
 from engine.review import build, review_corpus, snapshot
 from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_review_diff_units import _mini_build, _without_tea_extension
-from engine.tools import memory_budget, sweep_binary
+from engine.tools import sweep_binary
 from engine.tools.peak_rss import ReapedPeaks
 
 GOLDEN = Path(__file__).resolve().parent / "fixtures" / "review-corpus"
@@ -430,17 +430,11 @@ def test_the_answer_is_read_strictly():
             review_corpus.read_answer(wrong, _PEAKS, 1)
 
 
-def test_the_width_is_the_cores_the_memory_allows_or_the_stated_one(monkeypatch):
-    """Unstated, the width is as many workers as the memory left after the reserve books at `REVIEW_SCAN_WORKER_BYTES`, capped at the cores; stated, it is the stated count floored at one, and a value that is not a count raises."""
+def test_the_width_is_the_cores_or_the_stated_one(monkeypatch):
+    """Unstated, the width is the usable cores; stated, it is the stated count floored at one, and a value that is not a count raises."""
     monkeypatch.delenv("AMS_REVIEW_SCAN_THREADS", raising=False)
-    monkeypatch.setattr(memory_budget, "usable_cores", lambda: 8)
-    worker = review_corpus.REVIEW_SCAN_WORKER_BYTES
-    floor = memory_budget.RESERVE_FLOOR_BYTES
-    assert review_corpus.scan_threads(total_bytes=64_000_000_000) == 8
-    three_and_a_half = floor + 3 * worker + worker // 2
-    assert memory_budget.os_reserve_bytes(total_bytes=three_and_a_half) == floor
-    assert review_corpus.scan_threads(total_bytes=three_and_a_half) == 3
-    assert review_corpus.scan_threads(total_bytes=floor) == 1
+    monkeypatch.setattr(review_corpus, "usable_cores", lambda: 8)
+    assert review_corpus.scan_threads() == 8
     monkeypatch.setenv("AMS_REVIEW_SCAN_THREADS", "40")
     assert review_corpus.scan_threads() == 40
     monkeypatch.setenv("AMS_REVIEW_SCAN_THREADS", "0")

@@ -20,7 +20,8 @@ from engine.pipeline import fingerprint, kernel_io, spec_exec, spec_load
 from engine.pipeline.alphabet import ALPHABET
 from engine.review import snapshot
 from engine.review.enrich import load_spec
-from engine.tools import memory_budget, sweep_binary
+from engine.tools import sweep_binary
+from engine.tools.cores import usable_cores
 from engine.tools.peak_rss import ReapedPeaks, format_gb, reap_peaks_bytes
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -41,8 +42,6 @@ _BUILT_COUNTS = (
     "sweep_texts",
 )
 _BUILT_KEYS = frozenset({"format", "state", "snapshot", "pruned", "unshown", *_BUILT_COUNTS})
-# What one worker of the candidate scan holds, the divisor of `scan_threads`. The scan runs in threads of one process of the sweep binary, the corpus build's `review-corpus` and the accept's sweep's `accept-sweep`. A worker holds a HarfBuzz shaper over each font, which maps the font file and loads its layout tables at the first text, its scratch runs, and the reductions of the item it is on. The process holds the rest until its scan ends, a share that grows with the diff, with its changed letters times its configurations and with its changed join rows: the request, every configuration's candidates and witnesses packed at once, every item's reductions and every join group's shaped texts, held until the threads finish, and the answer. The constant is an upper bound measured on another kernel, as every reading below is. The readings are the whole process's resident peak on the 18-core M5 Pro 48 GiB MacBook Pro in Low Power Mode, taken from a process that ran the scan alone. Over the table diff of the accepted snapshot 15cd082c53c0 against the build of commit 6d86f180, three runs at each width: 26.3 to 26.4 MB at one worker, 31.6 to 31.8 at two, 41.9 to 42.1 at four, 53.7 to 54.2 at six, 64.0 to 65.1 at eight, 84.9 to 85.3 at twelve and 115.8 at eighteen; each worker past the first adds about 5 MB, most of it the font files' mapped pages. Over a stress diff built by hand for the reading, the snapshot 5e50de8426b4's diff against the same build with three hundred random extra texts a configuration and the after font's GSUB table removed, so that nearly every candidate is a substitution, two runs at each width: 129.3 to 133.1 MB at one worker and 139.3 to 139.4 at eighteen, the process's share there outweighing the workers'. The highest share a worker has of the peak is the one-worker reading, which carries the process's share too, so every worker is booked at the stress diff's, 133.1 MB rounded up to 134 MB, which covers the process over those two diffs at every width measured and bounds no larger diff's. The accept's sweep, by hand or in `make review-accept`, scans at the width this constant derives in its one `accept-sweep` process (`accept_sweep.ensure`), after that process has diffed the tables and each changed configuration's windows rows one after another, and nothing a pool books runs beside it: the accept holds the pass lock while it sweeps. Its peak falls in the window diffs, before the scan starts, and its scan's threads add less than the process gave back once the diffs ended: over the accepted snapshot 15cd082c53c0 against the build whose tables' stamp begins 8ee448ab, 907,476 changed windows in 120 cell changes over six configurations, the process peaked at 0.364 to 0.389 GB resident at one thread (two runs, one at the corpus build's context and one at none) and at 0.392 to 0.422 GB at eighteen (four runs, three at the corpus build's context, one of them an accept's dry run, and one at none), each read as the children's `ru_maxrss` once the binary was reaped or as the highest of `ps` samples taken every 50 to 100 ms through the run, which agree where both were taken, and at 0.256 to 0.300 GB of footprint (the record's `cost.peak_diff_bytes`), none of them with the table for every combination of the stylistic sets, whose windows rows are diffed last where both sides hold it. That table adds its own diff's share: on the 12-core M4 Pro 48 GiB Mac mini, over an edit that no configuration's table shows, its diff and the scan of four combinations peaked at 0.426 GB resident and 0.281 GB of footprint, and over ·Tea's two stances put in the other order, which changes 58 million windows, the sweep peaked at 2.53 GB resident with the table and 2.05 GB without. It sits inside `memory_budget`'s reserve, which no width here books, as the corpus build's Python process does. The corpus build scans in threads of its own `review-corpus` process (`review_corpus.build_corpus`) at the width the cycle's plan gives it (`artifact_cycle.corpus_scan_threads`): one thread beside gate:conform's sweep or gate:engine-contracts' pool, where `CORPUS_BUILD_BYTES` books the whole process, and otherwise as many threads of this constant as fit beside gate:make-test's pool. There a thread past the first adds about 4 MB (the process's peak over the snapshot 15cd082c53c0 against the build whose tables' stamp begins d8047de1: 0.318 to 0.322 GB at one thread, 0.389 to 0.392 GB at eighteen), so the booking covers its threads, and from the third thread the process's table diff and corpus too; the build's Python process and what the first threads' booking leaves of the binary's sit inside `memory_budget`'s reserve. Each build's summary line prints its process's peak and the width it asked for, and each accept sweep's record its process's peaks; re-measure when the diffs the scan meets grow (more changed letters, configurations or join rows, the accept sweep's texts, or its witnesses), when the alphabet grows, since a changed letter's candidates grow with its square, when the accept's window diffs grow, or when an item or the process holds more.
-REVIEW_SCAN_WORKER_BYTES = 134_000_000
 
 _THREADS_ENV = "AMS_REVIEW_SCAN_THREADS"
 
@@ -73,19 +72,17 @@ class CorpusAnswer:
     peaks: ReapedPeaks
 
 
-def scan_threads(*, total_bytes: int | None = None) -> int:
-    """How many threads the candidate scan runs when its caller states no width, in the corpus build's `review-corpus` process (`build_corpus`) or the accept sweep's `accept-sweep` process (`accept_sweep.ensure`): `AMS_REVIEW_SCAN_THREADS` whenever it is set, and otherwise as many workers of `REVIEW_SCAN_WORKER_BYTES` as `memory_budget.how_many_fit` finds room for, capped at the cores this process may run on (`memory_budget.usable_cores`), and at least one. A stated width is floored at one and not capped here, since the binary caps it at the cores and its items, and a value that is not a bare count raises. `total_bytes` is a keyword so a test can compute the width for an invented machine."""
+def scan_threads() -> int:
+    """How many threads the candidate scan runs when its caller states no width, in the corpus build's `review-corpus` process (`build_corpus`) or the accept sweep's `accept-sweep` process (`accept_sweep.ensure`): `AMS_REVIEW_SCAN_THREADS` whenever it is set, and otherwise the cores this process may run on. A stated width is floored at one and not capped here, since the binary caps it at the cores and its items, and a value that is not a bare count raises."""
     stated = os.environ.get(_THREADS_ENV)
     if stated is not None:
         try:
             return max(1, int(stated))
         except ValueError:
             raise RuntimeError(
-                f"{_THREADS_ENV}={stated!r} is not a width: it takes a bare decimal count of threads, and leaving it unset is what asks for the width this machine derives."
+                f"{_THREADS_ENV}={stated!r} is not a width: it takes a bare decimal count of threads, and leaving it unset is what asks for the default."
             ) from None
-    return memory_budget.how_many_fit(
-        REVIEW_SCAN_WORKER_BYTES, cap=memory_budget.usable_cores(), total_bytes=total_bytes
-    )
+    return usable_cores()
 
 
 def repo_head(repo_root: Path) -> str:

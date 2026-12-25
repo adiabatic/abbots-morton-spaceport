@@ -58,7 +58,7 @@ def test_a_bare_command_word_is_found(command, words):
         "uv run python -m engine.tools.build_fonts",
         "uv run pytest engine/ -n auto --dist worksteal",
         "uv pip list",
-        ".venv/bin/python -m engine.tools.memory_series",
+        ".venv/bin/python -m engine.tools.fault_kit",
         'echo "python is not run here"',
         "git commit -m 'Run pytest; then python'",
         'git commit -m "first line\npython on a later line"',

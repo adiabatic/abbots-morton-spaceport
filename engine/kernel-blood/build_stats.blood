@@ -1,4 +1,4 @@
-// The `[c]` lines of a table build that is asked for its caches' sizes (`--cache-stats`): what each table's enumeration, its memos and the rows it keeps for the fold hold, and what the process holds at the moments between them. `engine/tools/memory_series.py` reads them.
+// The `[c]` lines of a table build that is asked for its caches' sizes (`--cache-stats`): what each table's enumeration, its memos and the rows it keeps for the fold hold, and what the process holds at the moments between them.
 //
 // A line says what this program has. No line stands for a table that it does not keep: every configuration is enumerated by itself, so there is no snapshot of one configuration's memo for another, no store of its verdicts and no pool of settled records apart from the engine's.
 namespace ams_kernel

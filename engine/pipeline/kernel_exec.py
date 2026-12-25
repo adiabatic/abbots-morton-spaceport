@@ -4,9 +4,9 @@ The semantics defaults live here beside the flags that pass them to the kernel. 
 
 The build is a release build of the package, through `blood_build.build`, which takes no source's modification time for its content. Release is the only profile anything in the repository runs: the pipeline and the spec-echo test in `engine/test_kernel_io.py` both run the release binary, and a debug binary is too slow to substitute for it. A machine without the compiler gets a `KernelBuildError` that says how to install it. `ensure_built` builds once per process, and every caller in the process shares that build. `make kernel-build` runs the same build by hand through `main`. `binary_sha256` hashes the binary that build left, for the table-reuse record's key (`run_build.table_reuse_lines`).
 
-`build_table_files` runs `build-tables` for this module's `build_tables` and the tests; a build's own is `ams-build`'s (`engine/build-blood/kernel_run.blood`). It hands the kernel the spec dump (`kernel_io.spec_bytes`) through a pipe the kernel inherits (`_InheritedPipes`), which the kernel reads once, front to back, before it opens any payload, so the dump never reaches the disk. One `build-tables` process enumerates every settlement configuration and folds each in place. It writes each configuration's settlement TSV, join TSV and plain window payload, and returns the table digest of each configuration's pair of tables with the kernel's `[t]` lines and the process's own resident peak and peak footprint (`TableBuild`). The Blood kernel enumerates each configuration by itself, as many at once as the build's width, and takes no window from another's memo (`engine/kernel-blood/table_build.blood`). A memo lives only inside the process: every build enumerates cold, and none reads or writes a memo file. Before any table is written, the configurations exchange windows (`engine/kernel-blood/exchange.blood`): each configuration's table takes in the windows another configuration keeps live where its own rules would answer them wrongly ahead of every right answer in the order a font of the configurations' tables alone ships, so a configuration's tables depend on the whole set it was built with. The windows head lists what each table took in (`table.DecisionTable.imports`), and a guard rule that only such a window reaches carries a certificate the witness stage settles under the configuration the window is live in (`witness.GUARD_MARKER`).
+`build_table_files` runs `build-tables` for this module's `build_tables` and the tests; a build's own is `ams-build`'s (`engine/build-blood/kernel_run.blood`). It hands the kernel the spec dump (`kernel_io.spec_bytes`) through a pipe the kernel inherits (`_InheritedPipes`), which the kernel reads once, front to back, before it opens any payload, so the dump never reaches the disk. One `build-tables` process enumerates every settlement configuration and folds each in place. It writes each configuration's settlement TSV, join TSV and plain window payload, and returns the table digest of each configuration's pair of tables with the kernel's `[t]` lines (`TableBuild`). The Blood kernel enumerates each configuration by itself, as many at once as the build's width, and takes no window from another's memo (`engine/kernel-blood/table_build.blood`). A memo lives only inside the process: every build enumerates cold, and none reads or writes a memo file. Before any table is written, the configurations exchange windows (`engine/kernel-blood/exchange.blood`): each configuration's table takes in the windows another configuration keeps live where its own rules would answer them wrongly ahead of every right answer in the order a font of the configurations' tables alone ships, so a configuration's tables depend on the whole set it was built with. The windows head lists what each table took in (`table.DecisionTable.imports`), and a guard rule that only such a window reaches carries a certificate the witness stage settles under the configuration the window is live in (`witness.GUARD_MARKER`).
 
-The table build's width is limited by memory, because a live configuration holds its whole working set until it has emitted. A configuration that has been enumerated and folded from its own rows waits until every configuration has been, so every product is resident beside the last enumeration; from there the cross-configuration exchange and each configuration's finish read those products. `table_build_booking_bytes` is the memory a build at a given width is booked at: `TABLE_BUILD_BASE_BYTES`, `TABLE_BUILD_SLOT_BYTES` for each configuration in flight, and `EVERY_SET_BYTES` in a build that makes the table `every-set`. `kernel_threads_default` is the widest width, up to the configuration count, whose booking fits the machine's memory less the reserve that policy states, floored at one. A larger machine, or a container limited by its cgroup, gets its own width without editing a constant. `AMS_KERNEL_THREADS` overrides the arithmetic in either direction. The artifacts are byte-identical at any width, so the override changes only memory use. Callers cap the width, a stated one included, at the number of settlement configurations (`conform.SETTLEMENT_CONFIGS`; the overlay configuration is never enumerated) and at the usable cores. The string replay after a build has its own divisor, `REPLAY_PEAK_BYTES`, what one configuration's walk holds. `replay_threads_default` divides by it with nothing subtracted first, because the replay's engines are built after the build process has exited, and its answer is how many walks run at once. `AMS_REPLAY_THREADS` overrides it.
+The table build is the one step that holds gigabytes, because a configuration holds its whole working set until it has emitted: one that has been enumerated and folded from its own rows waits until every configuration has been, so every product is resident beside the last enumeration, and from there the cross-configuration exchange and each configuration's finish read those products. So `kernel_threads_default` runs every configuration at once, but one at a time on a machine with less memory than `SMALL_MACHINE_BYTES`. `AMS_KERNEL_THREADS` states the width instead. The artifacts are byte-identical at any width. Callers cap the width, a stated one included, at the number of settlement configurations (`conform.SETTLEMENT_CONFIGS`; the overlay configuration is never enumerated) and at the usable cores. The string replay after a build has a width of its own (`replay_threads_default`), which `AMS_REPLAY_THREADS` states.
 
 `build_tables` is the single-configuration form, and it writes nothing that outlives the call. A single configuration has no other configuration to take windows from, so `build_tables` gives the same windows and joins as a build of the whole set but can give a different settlement table. It hands `build-tables` its spec through a pipe, as `build_table_files` does, runs it into a scratch directory, and reads the two tables back through `table.read_windows` and `table.read_join_tsv`. Only tests call it.
 
@@ -29,9 +29,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
-import functools
 import hashlib
-import io
 import json
 import os
 import signal
@@ -42,12 +40,11 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
 
-from engine.pipeline import conform, every_set, kernel_io, labels, settle, table
+from engine.pipeline import conform, kernel_io, labels, settle, table
 from engine.pipeline.model import (
     CellId,
     GlyphRecord,
@@ -58,85 +55,44 @@ from engine.pipeline.model import (
     kern_glyph_cell,
 )
 from engine.pipeline.table import DecisionTable, JoinTable
-from engine.tools import blood_build, build_record, memory_budget
+from engine.tools import blood_build, build_record
+from engine.tools.cores import usable_cores
 from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = "ams-kernel"
 BINARY = blood_build.binary(PACKAGE)
-# What `build_table_files` and `replay_strings` add to the environment of the `build-tables` and `replay-strings` processes they spawn on macOS (`_allocator_environment`), the pipeline's two kernel verbs whose memos grow through doublings into tables of gigabytes. The string replay and each deep replay unit (`engine/tools/deep_replay.py`) run through `replay_strings`. `MallocLargeCache=0` turns off the allocator's cache of freed large allocations, so a table that a memo, the enumeration's base index or its item table outgrows goes back to the system when it is freed, rather than staying resident and in the footprint until the kernel reclaims it at a time of its own choosing. The tables and a walk's counts are the same either way. The readings behind the table build's terms below, REPLAY_PEAK_BYTES and `deep_replay.DEEP_REPLAY_PEAK_BYTES` are taken with it set.
+# What `build_table_files` and `replay_strings` add to the environment of the `build-tables` and `replay-strings` processes they spawn on macOS (`_allocator_environment`), the pipeline's two kernel verbs whose memos grow through doublings into tables of gigabytes. The string replay and each deep replay unit (`engine/tools/deep_replay.py`) run through `replay_strings`. `MallocLargeCache=0` turns off the allocator's cache of freed large allocations, so a table that a memo, the enumeration's base index or its item table outgrows goes back to the system when it is freed, rather than staying resident and in the footprint until the kernel reclaims it at a time of its own choosing. The tables and a walk's counts are the same either way.
 KERNEL_ALLOCATOR_ENVIRONMENT = {"MallocLargeCache": "0"}
-# What the one `build-tables` process of a table build is booked at whatever its width: the first term of `table_build_booking_bytes`, to which each configuration in flight adds a TABLE_BUILD_SLOT_BYTES. The two are set together, so that the booking lies above every reading of the build's peak, the higher of its resident and footprint lines. The readings, over the whole alphabet with the Blood 0.0.22 kernel on the 18-core M5 Pro 48 GiB MacBook Pro, are of the six configurations without the table `every-set` (`engine/tools/memory_series.py` with `--kernel-threads`), 5.66 GB one wide, 6.18 GB two wide and 7.36 GB six wide, and of whole builds, which make that table too, 8.35 GB six wide at the most (the kernel-build row of `make job-costs`). Three to five wide have no reading of their own. Between two readings the peak rises by at most 0.52 GB a configuration, and the slot is that rounded up to the tenth. The base is the one-wide reading less a slot, 5.06 GB, with a twentieth of that reading for the spread between runs, rounded up to the tenth. Both err high, because a term that errs low can put the machine into swap while one that errs high only narrows a build. Take the readings again when the alphabet grows or a change to the kernel moves the kernel-build row.
-TABLE_BUILD_BASE_BYTES = 5_400_000_000
-# What each configuration in flight adds to a table build's booking: the divisor of `kernel_threads_default`. TABLE_BUILD_BASE_BYTES's comment has the readings and the rule.
-TABLE_BUILD_SLOT_BYTES = 600_000_000
-# What `table_build_booking_bytes` books for a build of the whole settlement set at the configuration count, the width of a bare run_build and of a cycle's on the 48 GiB machines; `engine/test_memory_budget.py` checks that the two agree, so it moves with either term and with EVERY_SET_BYTES. `make job-costs` compares every build step since its commit with it, and an overrun means a build outgrew what its width books, so the terms need re-measuring. The reading it compares is the higher of the build step's resident peak and the table build's peak footprint, which run_build writes on its `[t] kernel_build_tables` line; the resident line leaves out what the memory compressor holds of the build. A record without a footprint, which includes every build on Linux, where an exited process's footprint cannot be read, reads its resident line alone.
-TABLE_BUILD_PEAK_BYTES = 10_400_000_000
-# What one configuration's length-4 string replay holds: one walk of the `replay-strings` process that walks every configuration as a thread (`engine/build-blood/table_gates.blood` starts it in a whole build). `run_build_exec.replay_threads` divides the machine's memory by it for the replay's width, the number of walks that run at once. The walk takes its texts a last symbol at a time (`engine/kernel-blood/replay.blood`), so it holds one unit's walk memo and engine memos, released after each unit, beside the side memo of the windows that cross units; its engine keeps its prospect and candidate memos unbounded within the unit, because only a table build's enumeration sets a ceiling on them. The walks share the parsed spec, and each loads one settlement TSV and builds its own engine. Nothing is subtracted before the division: the replay starts after the `build-tables` process has exited, so no configuration's memo is alive. The readings are the replay-walk row of `make job-costs`, the kernel process's resident peak divided by the walks it ran at once (`run_build._record_pools`): at most 0.05 GB a walk on the 18-core M5 Pro 48 GiB MacBook Pro. A re-measured value is the highest reading plus a quarter, rounded up to the tenth of a gigabyte. This one lies above what that rule gives, and the difference narrows no replay on the fleet machines. It errs high because a per-unit cost that errs low can put the machine into swap while one that errs high only narrows a pool, and the headroom also covers neighbors no term subtracts: the replay shares the build's process tree with the shipped-order walks, one kernel process each with a small, flat working set (`run_build_exec.core_bound_threads` sizes them; the largest reads 0.11 GB), with this Python process, and with `ams-build run` (`engine/build-blood/run_build.blood`), which reads the tables' answer, packs the window rows and makes the fonts: it mints, kerns and gates the glyphs, emits, compiles Senior Regular and Bold, reads both back and keeps or builds the kern inventory. It is spawned with KERNEL_ALLOCATOR_ENVIRONMENT set, so the pages one phase frees go back to the system before the next allocates. Over the live build's tables, reused, on the 18-core M5 Pro 48 GiB MacBook Pro in Low Power Mode, its peaks read 0.57 GB resident and 0.26 GB of footprint. The build-driver row of `make job-costs` keeps the footprint of every build's. The gates that follow it run one process at a time, and the kern inventory's position check among them, one `ams-sweep check-inventory` process, holds about 0.12 GB for a tenth of a second on the same machine (measured under `/usr/bin/time -l`). What the estimate leaves over the readings at six walks, 2.1 GB, holds that process's peaks. The criterion is that both fleet machines replay every settlement configuration in one round, alone and in a gated cycle with gate:make-test's pytest pool running; `engine/test_memory_budget.py` and `engine/test_artifact_cycle.py` check it. Re-measure it whenever the alphabet grows, `run_build_exec.REPLAY_MAX_LENGTH` changes, or what a unit holds changes shape.
-REPLAY_PEAK_BYTES = 400_000_000
+# The memory below which a machine builds one configuration's table at a time (`kernel_threads_default`).
+SMALL_MACHINE_BYTES = 24_000_000_000
 
 
-# What the table `every-set` adds to a build that makes it (`every_set.ASKED`), at any width: its enumeration, its fold and its replay, on a thread of its own in no worker slot, from before the first configuration starts to after the last one is written (`build_all` in `engine/kernel-blood/table_build.blood`). It is enumerated over its own derived alphabet with no memo shared, and takes no part in the exchange, so nothing it holds is in another term. The readings, with TABLE_BUILD_BASE_BYTES's kernel, alphabet and machine, are of `default` alone one wide, 1.44 GB resident, and of `default` with this table beside it, 2.55 GB, so the table adds 1.11 GB; six wide the whole build reads 0.99 GB more with it than without. The value is the higher of the two plus a quarter, rounded up to the tenth. It is a part of TABLE_BUILD_PEAK_BYTES, since a build of the whole settlement set asks for the table, and engine/test_memory_budget.py checks that the two agree.
-EVERY_SET_BYTES = 1_400_000_000
-
-
-def every_set_bytes(configs: int) -> int:
-    """What a table build of `configs` configurations books for the table `every-set`: `EVERY_SET_BYTES` for the whole settlement set once builds ask for the table (`every_set.asked`), and nothing otherwise."""
-    return EVERY_SET_BYTES if every_set.asked(conform.SETTLEMENT_CONFIGS[:configs]) else 0
-
-
-def table_build_booking_bytes(width: int, *, configs: int) -> int:
-    """The memory a table build of `configs` configurations at `width` worker slots is booked at, which `kernel_threads_default` fits to the machine and `TABLE_BUILD_PEAK_BYTES` states for the whole settlement set at the configuration count: `TABLE_BUILD_BASE_BYTES`, a `TABLE_BUILD_SLOT_BYTES` for each configuration in flight, at most `configs` of them, and what the table `every-set` adds in a build that makes it (`every_set_bytes`)."""
-    return TABLE_BUILD_BASE_BYTES + min(width, configs) * TABLE_BUILD_SLOT_BYTES + every_set_bytes(configs)
-
-
-def kernel_threads_default(*, configs: int, total_bytes: int | None = None) -> int:
-    """The number of table-build worker slots this machine has memory for, for a build of `configs` configurations: the widest width up to `configs` whose `table_build_booking_bytes` fits the machine's memory, less the reserve `memory_budget` states, floored at one. It is `memory_budget.how_many_fit` over `TABLE_BUILD_SLOT_BYTES`, with `TABLE_BUILD_BASE_BYTES` and what `every-set` books (`every_set_bytes`) taken off first. `AMS_KERNEL_THREADS` overrides the arithmetic whenever it is set.
-
-    A stated width is floored at one and not capped here, because the configuration count and the usable cores are not memory facts. `table_build_exec.table_build_threads` and the cycle's `artifact_cycle.kernel_threads_budget` apply those caps, since this module names no configuration. A value that is not a bare count (a typo, a `GB` suffix, an empty variable) raises instead of falling back to the arithmetic. `AMS_TOTAL_MEMORY_BYTES` ignores such a value, because it only reproduces another machine. This variable is what someone sets to keep a build out of swap, and a width they did not ask for defeats that. `total_bytes` is a keyword so a test can compute the width for an invented machine. The alternative, `importlib.reload`, re-runs module scope, resets `_BUILT` and deletes the live `_SPEC_DUMPS` directories under a caller still holding a `spec_path`. `configs` comes from the caller for the same reason, so no width is computed at import.
-
-    Nothing runs beside the fan-out, a cycle's table build included, since gate:make-test starts only once the build gate has passed. Callers use this function instead of calling `how_many_fit` themselves, which would duplicate the override branch.
-    """
+def kernel_threads_default(*, configs: int) -> int:
+    """How many of a table build's `configs` configurations run at once: `AMS_KERNEL_THREADS` when it is set, and otherwise all of them, or one on a machine with less memory than `SMALL_MACHINE_BYTES`. A stated width is floored at one and not capped here: `table_build_exec.table_build_threads` and the cycle's `artifact_cycle.kernel_threads_budget` cap either at the settlement configuration count and the usable cores. A value that is not a bare count (a typo, an empty variable) raises instead of falling back to the default, since this variable is what someone sets to keep a build out of swap, and a width they did not ask for defeats that."""
     stated = os.environ.get("AMS_KERNEL_THREADS")
     if stated is not None:
         try:
             return max(1, int(stated))
         except ValueError:
             raise RuntimeError(
-                f"AMS_KERNEL_THREADS={stated!r} is not a width: it takes a bare decimal count of configurations to hold in flight, and leaving it unset is what asks for the width this machine's own memory derives."
+                f"AMS_KERNEL_THREADS={stated!r} is not a width: it takes a bare decimal count of configurations to hold in flight, and leaving it unset is what asks for the default."
             ) from None
-    return memory_budget.how_many_fit(
-        TABLE_BUILD_SLOT_BYTES,
-        coresident_bytes=TABLE_BUILD_BASE_BYTES + every_set_bytes(configs),
-        cap=configs,
-        total_bytes=total_bytes,
-    )
+    memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    return 1 if memory < SMALL_MACHINE_BYTES else configs
 
 
-def describe_kernel_threads(*, configs: int, total_bytes: int | None = None) -> str:
-    """`kernel_threads_default`'s arithmetic for a build of `configs` configurations, with nothing beside it, as one clause for `run_build --help`, so a reader can check where the derived width comes from. `AMS_KERNEL_THREADS` is left out, because the help names it beside the clause."""
-    return memory_budget.describe_fit(
-        TABLE_BUILD_SLOT_BYTES,
-        coresident_bytes=TABLE_BUILD_BASE_BYTES + every_set_bytes(configs),
-        cap=configs,
-        total_bytes=total_bytes,
-    )
-
-
-def replay_threads_default(*, total_bytes: int | None = None) -> int:
-    """The number of settlement configurations the string replay walks at once, as far as memory decides: how many walks its one kernel process runs. `AMS_REPLAY_THREADS` overrides the arithmetic whenever it is set. Otherwise `memory_budget.how_many_fit` divides the machine's memory, less the reserve that policy states, by `REPLAY_PEAK_BYTES`, floored at one. Nothing else is subtracted: a replay loads one settlement TSV and builds its own engine after the `build-tables` process has exited. The configuration-count and usable-core caps are applied by `run_build_exec.replay_threads` and the cycle's `artifact_cycle.replay_threads_budget`, since this module names no configuration. A stated width is floored at one and not capped here, and a value that is not a bare count raises, for the same reason as with `AMS_KERNEL_THREADS`.
-
-    `total_bytes` is a keyword so a test can compute the width for an invented machine. On every fleet machine the configuration count is smaller than the memory answer, so the memory term only matters on a smaller machine.
-    """
+def replay_threads_default() -> int:
+    """How many settlement configurations the string replay walks at once, as threads of its one kernel process: `AMS_REPLAY_THREADS` when it is set, and otherwise all of them. `run_build_exec.replay_threads` and the cycle's `artifact_cycle.replay_threads_budget` cap it at the configuration count and the usable cores. A stated width is floored at one and not capped here, and a value that is not a bare count raises, as with `AMS_KERNEL_THREADS`."""
     stated = os.environ.get("AMS_REPLAY_THREADS")
     if stated is not None:
         try:
             return max(1, int(stated))
         except ValueError:
             raise RuntimeError(
-                f"AMS_REPLAY_THREADS={stated!r} is not a width: it takes a bare decimal count of settlement configurations to replay at once, and leaving it unset is what asks for the width this machine's own memory derives."
+                f"AMS_REPLAY_THREADS={stated!r} is not a width: it takes a bare decimal count of settlement configurations to replay at once, and leaving it unset is what asks for the default."
             ) from None
-    return memory_budget.how_many_fit(REPLAY_PEAK_BYTES, total_bytes=total_bytes)
+    return len(conform.SETTLEMENT_CONFIGS)
 
 
 # How long a kernel call that answers in seconds or minutes at any alphabet size is waited for before `_run_kernel` kills it: `settle-cases`, `guard-sweep`, a whole build's `witness-rules`, `replay-emitted` and `ligature-outgoing` (`run_build_exec.request_document`), a build, and the first run after it. A limit is there to stop a kernel that has hung, not to bound a slow one, and a call it kills records nothing. So `build-tables` and `replay-strings`, whose time grows with the alphabet, derive their limits from it at the call (`build_tables_timeout`, `replay_timeout`), and neither waits less than this.
@@ -149,7 +105,7 @@ MEASURED_SYMBOLS = 37
 BUILD_TABLES_SECONDS = 432.2
 # How the table build's time grows with the alphabet: as the symbol count to this power, the number of slots in a window (its input, its left and four rights). It gives the 35th, 36th and 37th symbols 19.0%, 18.4% and 17.9% more time, against the 16.4%, 15.5–16.3% and 18.8% that fresh builds of the same code grew by when ·Jay, ·Ye and ·Way were added, and from 37 symbols to the full alphabet's 47 it gives 4.2 times, above the 3.6 to 3.8 times that is the pessimistic projection of that growth.
 BUILD_TABLES_GROWTH = 6
-# What one text costs the replay at MEASURED_SYMBOLS: the slowest of five walks over every text at maximum length 5, one configuration each, run at once in one `replay-strings` process at a memo ceiling of 7,340,032 windows on the 18-core M5 Pro 48 GiB MacBook Pro, 71,270,177 texts in 542.3 s (#495). The build's own replay at maximum length 4 costs less a text: 11.3 s for 2,141,490 texts at most, in REPLAY_PEAK_BYTES's wide run with ·He in the alphabet.
+# What one text costs the replay at MEASURED_SYMBOLS: the slowest of five walks over every text at maximum length 5, one configuration each, run at once in one `replay-strings` process at a memo ceiling of 7,340,032 windows on the 18-core M5 Pro 48 GiB MacBook Pro, 71,270,177 texts in 542.3 s (#495). The build's own replay at maximum length 4 costs less a text: 11.3 s for 2,141,490 texts at most, with ·He in the alphabet.
 REPLAY_TEXT_SECONDS = 542.3 / 71_270_177
 # A build replaces the binary whenever it compiles. So a build in one process can make another process's exec miss the file for an instant, and can end the first-exec scan of the file it removes: syspolicyd holds a new file's first run until its scan ends, and a scan that finds the path gone ends in a Gatekeeper termination of every process waiting on it, each an exit of -9 with empty stderr. This lock orders them: a build holds it exclusively for the whole compile and the new binary's first run (`_finish_first_exec_scan`), so no scan is in flight when the next build starts, and an invocation holds it shared for the spawn only, never for the run. `build_binary` is how every build in the repository takes it, `make kernel-build` included; a `blood build` typed by hand takes no lock.
 LOCK_PATH = blood_build.relink_lock(PACKAGE)
@@ -201,7 +157,7 @@ def build_tables_timeout(symbols: int) -> float:
 def replay_timeout(*, symbols: int, max_length: int, configs: int, threads: int, last: bool) -> float:
     """How long one `replay-strings` call is waited for: `KERNEL_TIMEOUT_MARGIN` times what its walks take at `REPLAY_TEXT_SECONDS` a text, and at least `TIMEOUT`. A walk covers every text of length 1 to `max_length` over `symbols` symbols, or with `last` the texts ending in one of them; a family list only narrows that, so the limit counts every text. A call's workers each walk their configurations one after another, so it takes as many walks' time as the most configurations one worker walks: `configs` over the width, rounded up, where the width is the smallest of `threads`, `configs` and the usable cores, as the kernel caps it."""
     texts = sum(symbols ** (length - 1 if last else length) for length in range(1, max_length + 1))
-    width = max(1, min(threads, configs, memory_budget.usable_cores()))
+    width = max(1, min(threads, configs, usable_cores()))
     rounds = -(-configs // width)
     return max(float(TIMEOUT), KERNEL_TIMEOUT_MARGIN * REPLAY_TEXT_SECONDS * texts * rounds)
 
@@ -481,24 +437,18 @@ def _run_kernel_reaped(
     timeout: float,
     env: Mapping[str, str] | None = None,
     pipes: _InheritedPipes | None = None,
-    payloads: PayloadPipes | None = None,
 ) -> tuple[subprocess.CompletedProcess, ReapedPeaks]:
-    """`_run_kernel` with the child's inputs on inherited pipes or none, returning beside the result the child process's own resident peak and peak footprint in bytes (`peak_rss.reap_peaks_bytes`), either None where it cannot be read. `communicate` reaps the child with `waitpid`, which discards its resource usage and its footprint, so this drains each pipe on a thread of its own and, once both are closed, waits for the child's exit, reads its peak footprint and reaps it with `os.wait4`. The kernel starts no process of its own, so both figures are the kernel's. `env` is the child's environment, as `_spawn_kernel` takes it. With `pipes`, the child inherits their read ends and their writers run while it does, and once it is reaped they are joined and checked (`_InheritedPipes`); without them, it inherits this process's standard input. With `payloads`, the child also inherits the write end of each payload's pipe, and this process closes its own copies right after the spawn, and after a failed spawn too, so each payload's reader meets end of file when the child exits (`PayloadPipes`). Raises `KernelRunError` for a missing binary, for a timeout after killing the child, or for an input whose writer failed, or whose pipe broke under a child that exited 0. An interrupt while it waits kills and reaps the child before it propagates, and then closes every write end no writer has taken and joins the writers (`_InheritedPipes.abort`), so no kernel process outlives its caller's cleanup, which for a call with `payloads` includes waiting for each payload's reader (`stream_payloads`), and no writer outlives the call."""
+    """`_run_kernel` with the child's inputs on inherited pipes or none, returning beside the result the child process's own resident peak and peak footprint in bytes (`peak_rss.reap_peaks_bytes`), either None where it cannot be read. `communicate` reaps the child with `waitpid`, which discards its resource usage and its footprint, so this drains each pipe on a thread of its own and, once both are closed, waits for the child's exit, reads its peak footprint and reaps it with `os.wait4`. The kernel starts no process of its own, so both figures are the kernel's. `env` is the child's environment, as `_spawn_kernel` takes it. With `pipes`, the child inherits their read ends and their writers run while it does, and once it is reaped they are joined and checked (`_InheritedPipes`); without them, it inherits this process's standard input. Raises `KernelRunError` for a missing binary, for a timeout after killing the child, or for an input whose writer failed, or whose pipe broke under a child that exited 0. An interrupt while it waits kills and reaps the child before it propagates, and then closes every write end no writer has taken and joins the writers (`_InheritedPipes.abort`), so no kernel process outlives its caller's cleanup, and no writer outlives the call."""
     try:
         process = _spawn_kernel(
             arguments,
             stdin=pipes.stdin if pipes is not None else None,
             env=env,
-            pass_fds=(
-                *(pipes.pass_fds if pipes is not None else ()),
-                *(payloads.pass_fds if payloads is not None else ()),
-            ),
+            pass_fds=pipes.pass_fds if pipes is not None else (),
         )
     finally:
         if pipes is not None:
             pipes.close_read_ends()
-        if payloads is not None:
-            payloads.close_write_ends()
     assert process.stdout is not None and process.stderr is not None
     drained: dict[str, bytes] = {}
 
@@ -636,12 +586,10 @@ def _evict_spec_dumps() -> None:
 
 @dataclass(frozen=True)
 class TableBuild:
-    """What `build_table_files` returns: each configuration's table digest, keyed by configuration, the bytes the kernel wrote of each configuration's window payload (`windows_bytes`), which a caller that read the payload from a pipe checks what it received against, the `[t]` lines the kernel wrote under `--timings`, as `_forward_stderr` copied them to stderr, and the `build-tables` process's own resident peak and peak footprint (`_run_kernel_reaped`)."""
+    """What `build_table_files` returns: each configuration's table digest, keyed by configuration, and the `[t]` lines the kernel wrote under `--timings`, as `_forward_stderr` copied them to stderr."""
 
     digests: dict[str, str]
-    windows_bytes: dict[str, int]
     timings: tuple[str, ...]
-    peaks: ReapedPeaks
 
 
 def build_table_files(
@@ -654,13 +602,12 @@ def build_table_files(
     symbols: int,
     timings: bool = False,
     timings_tag: str | None = None,
-    payloads: PayloadPipes | None = None,
 ) -> TableBuild:
-    """Every named configuration folded in the kernel: its settlement TSV, its join TSV, its plain window payload stamped `inputs`, and the table digest of the pair, returned as `TableBuild.digests` (`{config: digest}`) beside the bytes of each window payload the kernel wrote (`TableBuild.windows_bytes`) and the `[t]` lines `--timings` made the kernel write.
+    """Every named configuration folded in the kernel: its settlement TSV, its join TSV, its plain window payload stamped `inputs`, and the table digest of the pair, returned as `TableBuild.digests` (`{config: digest}`) beside the `[t]` lines `--timings` made the kernel write.
 
     `spec_bytes` is the spec dump (`kernel_io.spec_bytes`). The kernel reads it as its spec positional, `/dev/fd/<number>`, from a pipe it inherits (`_InheritedPipes`), once, front to back, before it opens any payload, so the dump never reaches the disk.
 
-    The fold runs in the enumerating process, on the product the worklist still holds. The windows payload is written uncompressed, and `ams-build` gzips what a build keeps. `payloads` says where it goes. With it (`stream_payloads` hands one to its `run`), each configuration it names writes its payload into a pipe the kernel inherits, named to the kernel as `--windows=<config>=/dev/fd/<number>`, and the payload's reader takes it as the kernel writes it, so it never reaches the disk and stands at no path another process could open. Without it, the kernel writes the file at `windows_payload`, as this module's `build_tables` and the tests want.
+    The fold runs in the enumerating process, on the product the worklist still holds. The windows payload is written uncompressed, at `windows_payload`, and `ams-build` gzips what a build keeps.
 
     One process handles every named configuration, at most `threads` at once, because the configurations exchange windows before any table is written. It enumerates each by itself.
 
@@ -668,7 +615,7 @@ def build_table_files(
 
     `symbols` is the size of the spec's alphabet (`labels.spec_alphabet`), which sets how long the call is waited for (`build_tables_timeout`).
 
-    The process runs through `_run_kernel_reaped`, which reads its peak footprint after it exits and before it is reaped, so `TableBuild.peaks` carries both its resident peak and its peak footprint. The resident line leaves out what the memory compressor holds of the build, and the kernel-build row of `make job-costs` reads the higher of the two (`TABLE_BUILD_PEAK_BYTES`). On macOS it runs with this process's environment and `KERNEL_ALLOCATOR_ENVIRONMENT` (`_allocator_environment`), so the tables a memo outgrows go back to the system as they are freed.
+    On macOS the process runs with this process's environment and `KERNEL_ALLOCATOR_ENVIRONMENT` (`_allocator_environment`), so the tables a memo outgrows go back to the system as they are freed.
 
     The digests are returned on stdout, one JSON object per line in the order the configurations were named, each beside its payload's byte count, because a digest is a value the caller keeps and reports, not a separate artifact. Raises `KernelRunError` for every kind of failure the CLI contract distinguishes, and for a clean exit whose output names a different set of configurations from the one requested.
     """
@@ -683,17 +630,14 @@ def build_table_files(
             f"--threads={threads}",
             *mode_flags(),
         ]
-        if payloads is not None:
-            arguments.extend(payloads.windows_flags(configs))
         if timings:
             arguments.append("--timings")
-        finished, peaks = _run_kernel_reaped(
+        finished, _peaks = _run_kernel_reaped(
             arguments,
             "build-tables",
             timeout=build_tables_timeout(symbols),
             env=_allocator_environment(),
             pipes=pipes,
-            payloads=payloads,
         )
     errors = finished.stderr.decode(errors="replace").strip()
     if finished.returncode == 2:
@@ -708,7 +652,6 @@ def build_table_files(
     except UnicodeDecodeError as error:
         raise KernelRunError(f"the kernel wrote non-UTF-8 build-tables output: {error}") from None
     digests: dict[str, str] = {}
-    windows_bytes: dict[str, int] = {}
     for number, line in enumerate(lines, 1):
         try:
             answer = json.loads(line)
@@ -723,12 +666,11 @@ def build_table_files(
                 f"build-tables line {number} is not a {{config, digest, windows_bytes}} answer"
             )
         digests[answer["config"]] = answer["digest"]
-        windows_bytes[answer["config"]] = answer["windows_bytes"]
     if sorted(digests) != sorted(configs):
         raise KernelRunError(
             f"build-tables answered for {sorted(digests)} where {sorted(configs)} were asked for"
         )
-    return TableBuild(digests, windows_bytes, tuple(forwarded), peaks)
+    return TableBuild(digests, tuple(forwarded))
 
 
 # The keys of one configuration's `build-tables` answer line: its token, its table digest, and the bytes its window payload took.
@@ -736,84 +678,8 @@ TABLE_ANSWER_KEYS = frozenset({"config", "digest", "windows_bytes"})
 
 
 def windows_payload(out_dir: Path, config: str) -> Path:
-    """Where `build-tables` writes one configuration's plain window payload under `out_dir` when the caller names no other place for it (`build_table_files`), and the name a payload read from a pipe goes by in a refusal (`payload_head`)."""
+    """Where `build-tables` writes one configuration's plain window payload under `out_dir`."""
     return Path(out_dir) / f"windows-{config}.tsv"
-
-
-def payload_head(head: bytes, path: Path) -> io.StringIO:
-    """A payload's head line, as a reader of its pipe kept it, as the open text stream `table.read_windows` reads with `windows=False`, named for the payload's path so that a refusal names it."""
-    stream = io.StringIO(head.decode("utf-8"))
-    stream.name = str(path)
-    return stream
-
-
-class PayloadPipes[T]:
-    """One anonymous pipe a payload that a kernel process writes, and one daemon thread reading each as `read(name, stream)`. The kernel inherits every write end at its own number (`pass_fds`) and opens it as `path(name)`, `/dev/fd/<number>`, so a payload has no name in the file system: only this process, which holds the read end, and the kernel it spawns, which inherits the write end, can reach it, and a reader in another process, such as a `grep` over the artifact directory, cannot take bytes from it. Each pipe's two descriptors are ones no child inherits unless they are named to its spawn.
-
-    A reader meets end of file once every write end of its pipe is closed: the kernel's, at its exit, since the descriptor it inherits stays open beside the one it opens, and this process's, at `close_write_ends`, which the spawner calls right after the spawn (`_run_kernel_reaped`) and `stream_payloads` calls again once `run` has ended. So a kernel that never opens a payload gives its reader an empty stream, and so does a `run` that never spawns. A reader closes its descriptor before it reports, so one that fails breaks the kernel's pipe at the kernel's next write instead of leaving it to fill. The threads are daemons so that a reader an interrupted `finish` leaves waiting never holds the interpreter open.
-    """
-
-    def __init__(self, names: Iterable[str], read: Callable[[str, IO[bytes]], T]) -> None:
-        self._write: dict[str, int] = {}
-        self._results: dict[str, Future[T]] = {}
-        try:
-            for name in names:
-                source, self._write[name] = os.pipe()
-                self._results[name] = result = Future()
-                try:
-                    threading.Thread(
-                        target=self._run,
-                        args=(source, functools.partial(read, name), result),
-                        name=f"payload {name}",
-                        daemon=True,
-                    ).start()
-                except BaseException:
-                    os.close(source)
-                    raise
-        except BaseException:
-            self.close_write_ends()
-            raise
-
-    @staticmethod
-    def _run(descriptor: int, read: Callable[[IO[bytes]], T], result: Future[T]) -> None:
-        try:
-            with os.fdopen(descriptor, "rb") as source:
-                value = read(source)
-        except BaseException as error:
-            result.set_exception(error)
-        else:
-            result.set_result(value)
-
-    def path(self, name: str) -> str:
-        """The path the kernel opens one payload's pipe at, while this process holds its write end."""
-        return f"/dev/fd/{self._write[name]}"
-
-    @property
-    def pass_fds(self) -> tuple[int, ...]:
-        """The write ends the kernel inherits at their own numbers."""
-        return tuple(self._write.values())
-
-    def windows_flags(self, configs: Iterable[str]) -> list[str]:
-        """The `build-tables` flags that send each of `configs` this object names to its pipe, `--windows=<config>=<path>`, for pipes named by configuration."""
-        return [f"--windows={config}={self.path(config)}" for config in configs if config in self._write]
-
-    def close_write_ends(self) -> None:
-        """Close this process's copy of every write end, once the kernel has inherited them or will not be spawned. Calling it again does nothing."""
-        while self._write:
-            _name, descriptor = self._write.popitem()
-            os.close(descriptor)
-
-    def finish(self) -> tuple[dict[str, T], Exception | None]:
-        """Wait for every reader, each one even after another has failed, and return what they read beside the first failure among them. Call it once the kernel has exited and `close_write_ends` has run, so that every reader has met end of file."""
-        values: dict[str, T] = {}
-        failure: Exception | None = None
-        for name, result in self._results.items():
-            try:
-                values[name] = result.result()
-            except Exception as error:
-                if failure is None:
-                    failure = error
-        return values, failure
 
 
 _STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
@@ -821,7 +687,7 @@ _STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 @contextlib.contextmanager
 def _stop_signals_interrupt() -> Iterator[None]:
-    """Make SIGINT, SIGTERM and SIGHUP raise `KeyboardInterrupt` in the main thread for the length of the block, where each would otherwise end the process at once or raise it there anyway. A kernel that writes payloads needs that: a stop that reaches only this process, such as the SIGTERM the artifact cycle's driver sends a step's `uv run`, which passes it on, would otherwise end it with no cleanup and leave the kernel running, holding its memory until its first write into a pipe no one reads breaks. Only a signal at its default action or at Python's own SIGINT handler is taken over: one that is ignored stays ignored, as under `nohup`, and a handler a caller installed, such as `artifact_cycle.stop_signals`', keeps doing what it does. Only the first of them raises and later ones are dropped until the block ends, because a stop sent to the process group arrives again as `uv run` forwards it and must not cut short the cleanup the first started. Only the main thread can install handlers, so on any other thread this installs none. The previous handlers are restored on exit."""
+    """Make SIGINT, SIGTERM and SIGHUP raise `KeyboardInterrupt` in the main thread for the length of the block, where each would otherwise end the process at once or raise it there anyway. A caller that waits on a program it started needs that (`build_exec`): a stop that reaches only this process, such as the SIGTERM the artifact cycle's driver sends a step's `uv run`, which passes it on, would otherwise end it with no cleanup and leave that program running. Only a signal at its default action or at Python's own SIGINT handler is taken over: one that is ignored stays ignored, as under `nohup`, and a handler a caller installed, such as `artifact_cycle.stop_signals`', keeps doing what it does. Only the first of them raises and later ones are dropped until the block ends, because a stop sent to the process group arrives again as `uv run` forwards it and must not cut short the cleanup the first started. Only the main thread can install handlers, so on any other thread this installs none. The previous handlers are restored on exit."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
@@ -846,30 +712,6 @@ def _stop_signals_interrupt() -> Iterator[None]:
             signal.signal(signum, handler)
 
 
-def stream_payloads[R, T](
-    names: Iterable[str], read: Callable[[str, IO[bytes]], T], run: Callable[[PayloadPipes[T]], R]
-) -> tuple[R, dict[str, T]]:
-    """Run `run`, which runs a kernel process that writes a payload for each of `names`, with a pipe for each and a thread reading it as `read(name, stream)` (`PayloadPipes`), so each payload goes from the kernel to its reader without reaching the disk or standing at a path, and return what `run` returned beside what each reader returned, keyed as `names` is. `run` takes the pipes: it spawns the kernel with their write ends inherited (`pass_fds`) and names each to the kernel by its path (`path`, or `windows_flags` for a table build), as `build_table_files` does. However `run` ends, this process's write ends are closed and every reader is waited for, so a payload the kernel never opened gives its reader an empty stream. A reader's failure is raised after a clean `run`, and otherwise set as the cause of `run`'s own failure, since a reader that stops early breaks the kernel's pipe; an interrupt is raised as it came. `run` must not end while its kernel still runs, so on an interrupt it kills and reaps the kernel first, as `_run_kernel_reaped` does: a kernel left running holds its write ends, and the wait for the readers would not end.
-
-    Called on the main thread, it makes a SIGTERM or SIGHUP that would end the process at once raise an interrupt instead for its length (`_stop_signals_interrupt`), so a stop that reaches only this process still kills and reaps the kernel. A SIGKILL skips all of this: the kernel it leaves running fails at its first write into a pipe whose reader is gone, and nothing is left on disk.
-    """
-    with _stop_signals_interrupt():
-        pipes = PayloadPipes(names, read)
-        try:
-            ran = run(pipes)
-        except BaseException as error:
-            pipes.close_write_ends()
-            _values, failure = pipes.finish()
-            if failure is not None and isinstance(error, Exception):
-                raise error from failure
-            raise
-        pipes.close_write_ends()
-        values, failure = pipes.finish()
-        if failure is not None:
-            raise failure
-        return ran, values
-
-
 class ReplayDisagreement(KernelRunError):
     """`replay-strings` found a window its rules and its engine settle differently, or one the engine refuses. The message is the kernel's, naming the configuration, the window and the text it was reached in. A separate class lets a build tell this finding, a failed build naming a text, from a kernel interface failure."""
 
@@ -886,7 +728,6 @@ def replay_strings(
     memo_windows: int | None = None,
     last: str | None = None,
     every_set: bool = False,
-    on_peak: Callable[[int], None] | None = None,
 ) -> dict[str, dict[str, int]]:
     """Replay every named configuration's persisted rules under `out_dir` over every text up to `max_length`, in one `replay-strings` process that runs `threads` walks at once, and return `{config: {texts, windows, skipped}}` on a clean walk. Each walk takes its texts a last symbol at a time and releases its memos after each (`engine/kernel-blood/replay.blood`). With `families`, only the texts naming one of those runes are walked. With `last`, one symbol of the spec's alphabet (`labels.spec_alphabet`), only the texts ending in it are walked, as in the deep replay's units (`deep_replay.walk_units`): the walks over every symbol partition the texts between them, and `skipped` counts only the texts ending in it that `families` leaves out. It reaches the subcommand as `--last=` and the symbol's code point, and a string that is not one character raises `ValueError` before anything is spawned. Rules apply first-match with the settled left fed forward, and each window is checked against the kernel's own settlement. `windows` counts window settles: each distinct window once on a walk with no ceiling, and again each time it is met after a ceiling release. The spec is the same memoized dump the settlement functions and the guard sweep read.
 
@@ -896,7 +737,7 @@ def replay_strings(
 
     The walk writes no file. The deep walk (`engine/tools/deep_replay.py`) passes `memo_windows`, which reaches the subcommand as `--memo-windows=`: the most windows a walk keeps memoized before it releases its memos and continues. A ceiling below one window raises `ValueError` before anything is spawned.
 
-    `on_peak`, when given, is called with the kernel process's own peak RSS in bytes once a walk has answered cleanly (`_run_kernel_reaped`), before this returns. The walks are threads of that one process, so the figure covers every walk it ran at once. The deep replay (`engine/tools/deep_replay.py`) records it for `make job-costs`. On macOS the process runs with this process's environment and `KERNEL_ALLOCATOR_ENVIRONMENT` (`_allocator_environment`), so the tables the trace memo and the walk memo outgrow go back to the system as they are freed.
+    On macOS the process runs with this process's environment and `KERNEL_ALLOCATOR_ENVIRONMENT` (`_allocator_environment`), so the tables the trace memo and the walk memo outgrow go back to the system as they are freed.
     """
     if families is not None and not families:
         raise ValueError("replay_strings takes a non-empty family list or None for every text")
@@ -933,13 +774,11 @@ def replay_strings(
         threads=threads,
         last=last is not None,
     )
-    finished, peaks = _run_kernel_reaped(
+    finished, _peaks = _run_kernel_reaped(
         arguments, "replay-strings", timeout=timeout, env=_allocator_environment()
     )
     answered, lines = _replay_answer(finished, arguments, configs, timings=timings)
     _write_lines(lines)
-    if on_peak is not None and peaks.resident:
-        on_peak(peaks.resident)
     return answered
 
 

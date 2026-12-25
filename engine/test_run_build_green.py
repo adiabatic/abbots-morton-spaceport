@@ -32,7 +32,6 @@ from engine.pipeline import (
 )
 from engine.tools import artifact_cycle as ac
 from engine.tools import build_fonts
-from engine.tools import calibrate_budgets as cb
 from engine.tools import console
 from engine.tools import cycle_paths, green_record, sweep_binary, sweep_facts_exec, sweep_run_exec
 from engine.tools import cycle_timings as ct
@@ -318,65 +317,6 @@ def test_a_green_vouches_for_the_fonts_on_disk_as_it_is_recorded(monkeypatch, tm
         font.write_bytes(b"edited")
         assert green_record.artifacts_replaced(ac.read_green_record(cycle_paths.BUILD_GREEN))
         font.write_bytes(b"built")
-
-
-@pytest.mark.parametrize(
-    ("answer", "recorded"),
-    [
-        (
-            _answered(
-                peaks={
-                    "replay": {"walks": 3, "resident": 900, "footprint": 800},
-                    "driver": {"resident": 70, "footprint": 60},
-                }
-            ),
-            [
-                (run_build.REPLAY_POOL_UNIT, 3, {"per walk": 300}, "resident"),
-                (run_build.DRIVER_POOL_UNIT, 1, {"driver": 60}, "footprint"),
-            ],
-        ),
-        (
-            _answered(peaks={"replay": None, "driver": {"resident": 70, "footprint": None}}),
-            [(run_build.DRIVER_POOL_UNIT, 1, {"driver": 70}, "resident")],
-        ),
-        (
-            _answered(
-                peaks={
-                    "replay": {"walks": 3, "resident": 900, "footprint": 800},
-                    "combinations": {"walks": 2, "resident": 1000, "footprint": 800},
-                    "driver": {"resident": 70, "footprint": 60},
-                }
-            ),
-            [
-                (run_build.REPLAY_POOL_UNIT, 3, {"per walk": 300}, "resident"),
-                (run_build.REPLAY_POOL_UNIT, 2, {"per walk": 500}, "resident"),
-                (run_build.DRIVER_POOL_UNIT, 1, {"driver": 60}, "footprint"),
-            ],
-        ),
-        (
-            _answered(
-                _red("glyph_chain"),
-                peaks={
-                    "replay": {"walks": 2, "resident": 900, "footprint": None},
-                    "driver": {"resident": 70, "footprint": 60},
-                },
-            ),
-            [(run_build.REPLAY_POOL_UNIT, 2, {"per walk": 450}, "resident")],
-        ),
-    ],
-    ids=["whole", "nothing walked", "every-set", "red"],
-)
-def test_a_bare_run_records_what_its_processes_held(monkeypatch, tmp_path, answer, recorded):
-    """The replay's kernel is recorded a walk, wherever one walked, and the build's own process where the run passed, under the units `make job-costs` reads."""
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
-    _stub_full_run(monkeypatch, tmp_path, answer=answer)
-    with contextlib.suppress(SystemExit):
-        run_build_gates.main([])
-    records = ct.load_pool_records(ct.JOURNAL)
-    assert [
-        (r["unit"], r["width"], r["worker_peak_rss_bytes"], r["worker_reading"]) for r in records
-    ] == recorded
-    assert {unit for unit, *_rest in recorded} <= {name for unit in cb.UNITS for name in unit.pool_units}
 
 
 def test_an_interactive_run_files_the_gates_result(monkeypatch, tmp_path):
@@ -1450,7 +1390,7 @@ def test_a_hand_conform_only_run_defaults_to_the_conform_sweeps_budget(monkeypat
 
 
 class TestTheConformanceSweep:
-    """The per-edit conformance sweep runs in the binaries (`sweep_run_exec.conform_sweep`: the facts in `ams-build sweep-facts`, the units, the merges and the summary in `ams-sweep sweep-run`), which the packages' tests hold to what they find (engine/sweep-blood/sweep_unit_tests.blood and sweep_run_tests.blood). Here the driver is stubbed, so what is held is what crosses the boundary: what the gate hands the driver, the summary it returns, the `conform-sweep` pool record it writes from the driver's answer, its refusals before the driver runs, and how `main` records each way the run can end as a check line."""
+    """The per-edit conformance sweep runs in the binaries (`sweep_run_exec.conform_sweep`: the facts in `ams-build sweep-facts`, the units, the merges and the summary in `ams-sweep sweep-run`), which the packages' tests hold to what they find (engine/sweep-blood/sweep_unit_tests.blood and sweep_run_tests.blood). Here the driver is stubbed, so what is held is what crosses the boundary: what the gate hands the driver, the summary it returns, its refusals before the driver runs, and how `main` records each way the run can end as a check line."""
 
     def _answer(self, summary: dict, width: int = 3) -> sweep_run_exec.Answer:
         return sweep_run_exec.Answer(
@@ -1500,29 +1440,6 @@ class TestTheConformanceSweep:
                 "conform_summary.json",
             )
         ]
-
-    def test_a_sweep_files_one_conform_sweep_pool_record_from_the_drivers_answer(self, monkeypatch, tmp_path):
-        """A conformance sweep at the per-edit maximum length writes one record under a unit name `calibrate_budgets.UNITS` lists, at the width the driver ran, with each configuration's highest unit peak as the driver answered it and the driver's own resident peak as the controller's; a deeper sweep's units hold more windows, a different load, so it writes none."""
-        self._sweep(
-            monkeypatch,
-            tmp_path,
-            self._answer(
-                {"sequences": 1, "shaping_runs": 1, "divergences": 0, "pass": True, "notes": []}, width=4
-            ),
-        )
-        assert "conform-sweep" in {name for entry in cb.UNITS for name in entry.pool_units}
-        run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=4)
-        (record,) = ct.load_pool_records(ct.JOURNAL)
-        assert record["unit"] == "conform-sweep" and record["width"] == 4
-        assert record["worker_peak_rss_bytes"] == {
-            config: 10 * (rank + 1) for rank, config in enumerate(conform.ACCEPTANCE_CONFIGS)
-        }
-        assert record["controller_peak_rss_bytes"] == 10**9
-        assert record["worker_reading"] == "footprint"
-        run_build_gates.run_font_conformance(
-            out_dir=tmp_path, max_length=conform.SWEEP_MAX_LENGTH + 1, jobs=4
-        )
-        assert len(ct.load_pool_records(ct.JOURNAL)) == 1
 
     def test_a_build_without_its_kern_assignment_is_refused_before_the_driver_runs(
         self, monkeypatch, tmp_path

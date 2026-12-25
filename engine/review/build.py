@@ -907,7 +907,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--scan-threads",
         type=int,
-        help="the candidate scan's width, the threads of the sweep binary's process that scan at once, which the artifact cycle's plan states (`artifact_cycle.corpus_scan_threads`); unstated, AMS_REVIEW_SCAN_THREADS or the width the memory allows (`review_corpus.scan_threads`)",
+        help="the candidate scan's width, the threads of the sweep binary's process that scan at once, which the artifact cycle's plan states (`artifact_cycle.corpus_scan_threads`); unstated, AMS_REVIEW_SCAN_THREADS or the machine's cores (`review_corpus.scan_threads`)",
     )
     args = parser.parse_args(argv)
     refuse_the_served_corpus(args.out)

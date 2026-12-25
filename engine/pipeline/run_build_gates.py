@@ -26,7 +26,6 @@ from engine.pipeline import (
     glyph_chain_exec,
     glyph_facts,
     kern,
-    kernel_exec,
     manual_pins,
     output_sink,
     run_build,
@@ -42,9 +41,7 @@ from engine.tools.cycle_timings import (
     CheckResult,
     parse_inner_timings,
     record_check,
-    record_pool,
 )
-from engine.tools.memory_budget import describe_fit
 from engine.tools.peak_rss import process_peak_rss_bytes, rss_token
 
 
@@ -121,19 +118,8 @@ def _sweep(
     """Sweep every unit at `max_length`, `jobs` at a time and no more than there are units, through the sweep driver (`sweep_run_exec.conform_sweep`), which writes the summary at `out_dir / summary_name`, and return its answer.
 
     Before any unit starts, the build binary writes the facts file every unit reads into a scratch directory removed when the run ends (`ams-build sweep-facts`, over the tables under `out_dir` stamped `inputs` and `kern_classes`), and the sweep binary is built and the spec dumped. Every unit is one `ams-sweep sweep-font` process the driver starts and reaps; a settlement unit's walk settles in its own process with `max_length` as its horizon and shares no memo file with the build: it keeps every window it settles but the ones that spell out a whole text (`engine/kernel-blood/walk.blood`) until its last text, which at the per-edit maximum length holds tens of megabytes. When a unit fails, the units still queued never start and every running process is killed before the driver exits naming it, and each configuration's merged sequences must be every text of its lengths before anything is written, so the summary is the same at any width and in any finishing order. The answer is held here as well to every configuration the sweeps cover (`conform.swept_configs`) and every text it needs, counted apart from the driver (`sweep_run_exec.expected_texts`), so an answer to another run fails the gate (`sweep_binary.SweepRunError`) whatever its summary says.
-
-    At `conform.SWEEP_MAX_LENGTH` this writes the `conform-sweep` pool record (`cycle_timings.record_pool`): one observation per configuration, its units' highest peak footprint as the driver reads each process's between its exit and its reap, beside the driver's own resident peak as the controller's.
     """
-    answer = sweep_run_exec.conform_sweep(spec, out_dir, max_length, jobs, inputs, kern_classes, summary_name)
-    if max_length == conform.SWEEP_MAX_LENGTH:
-        record_pool(
-            "conform-sweep",
-            width=answer.width,
-            worker_peaks=answer.peaks,
-            controller_peak_bytes=answer.driver_peak["resident"],
-            worker_reading="footprint",
-        )
-    return answer
+    return sweep_run_exec.conform_sweep(spec, out_dir, max_length, jobs, inputs, kern_classes, summary_name)
 
 
 def _record_cli_check(result: CheckResult, started: float) -> None:
@@ -548,7 +534,7 @@ def run_conform_only(max_length: int, jobs: int, started: float) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     global _writing_under
-    from engine.tools.artifact_cycle import conform_job_budget, conform_job_derivation
+    from engine.tools.artifact_cycle import conform_job_budget
 
     conform_jobs = conform_job_budget(skip_gates=True, skip_corpus=True)
     parser = argparse.ArgumentParser(description="Run the integration pipeline and its Phase-2 gates.")
@@ -556,7 +542,7 @@ def main(argv: list[str] | None = None) -> None:
         "--jobs",
         type=int,
         default=None,
-        help=f"worker budget for --conform-only: the conformance sweep runs this many of its units at once, one `ams-sweep` process each (the ss10 overlay and each cosmetic configuration whole, and each settlement configuration once per final symbol), and no more than there are units. The default is a budget the artifact cycle derives from the machine rather than a checked-in width, the conformance sweep's own `conform_job_budget()` with the build lane idle, since a hand sweep shares the machine with no corpus build and no make-test pool — on this machine {conform_job_derivation(skip_gates=True, skip_corpus=True)}. `--jobs 1` runs one unit at a time. The table build's own width is --kernel-threads.",
+        help="worker budget for --conform-only: the conformance sweep runs this many of its units at once, one `ams-sweep` process each (the ss10 overlay and each cosmetic configuration whole, and each settlement configuration once per final symbol), and no more than there are units. The default is every usable core, since a hand sweep shares the machine with no corpus build and no make-test pool. `--jobs 1` runs one unit at a time. The table build's own width is --kernel-threads.",
     )
     parser.add_argument(
         "--conform-only",
@@ -588,19 +574,13 @@ def main(argv: list[str] | None = None) -> None:
         "--kernel-threads",
         type=int,
         default=None,
-        help=(
-            "how many settlement configurations the kernel's table build runs at once, capped at the configuration count and the cores this process may actually run on; the ceiling is memory rather than CPU, so the default is derived from this machine rather than checked in — on this one "
-            f"{kernel_exec.describe_kernel_threads(configs=len(conform.SETTLEMENT_CONFIGS))}, the co-resident part being what a build holds at any width with the table every-set — which AMS_KERNEL_THREADS short-circuits and this flag beats in turn; the string replay after the build has its own width, --replay-threads"
-        ),
+        help="how many settlement configurations the kernel's table build runs at once, capped at the configuration count and the cores this process may actually run on; the default is all of them, or one at a time on a machine with less than 24 GB of memory. AMS_KERNEL_THREADS states another default, and this flag beats it. The string replay after the build has its own width, --replay-threads",
     )
     parser.add_argument(
         "--replay-threads",
         type=int,
         default=None,
-        help=(
-            "how many settlement configurations the string replay after the build walks at once, as threads of one kernel process, capped at the configuration count and the cores this process may actually run on; a walk is estimated on its own rather than at the table build's width, so the default is derived from this machine — on this one "
-            f"{describe_fit(kernel_exec.REPLAY_PEAK_BYTES, cap=len(conform.SETTLEMENT_CONFIGS))}, nothing co-resident since the build's process has exited — which AMS_REPLAY_THREADS short-circuits and this flag beats in turn"
-        ),
+        help="how many settlement configurations the string replay after the build walks at once, as threads of one kernel process, capped at the configuration count and the cores this process may actually run on; the default is all of them. AMS_REPLAY_THREADS states another default, and this flag beats it",
     )
     args = parser.parse_args(argv)
     stated = args.jobs if args.jobs is not None else conform_jobs

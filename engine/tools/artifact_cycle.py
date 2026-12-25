@@ -1,10 +1,8 @@
 """Run the commit-time artifact cycle in one command.
 
-The cycle recompiles Senior-Regular.otf and checks it, builds the table-diff review corpus beside the served one (`engine.review.build`: the accepted snapshot of the build, which the tracked engine/review-snapshot.json names and var/keep/review-snapshot/ holds, against engine/out/build), and lands it, carrying the verdict store onto it by unit id (the sweep binary's `ams-sweep land`, `engine/sweep-blood/land.blood`). It then runs the gates. Once they have joined and their pytest controllers have written this pass's per-worker peaks to the timings journal, it compares the checked-in per-unit peaks with what this machine measured (`engine.tools.calibrate_budgets --check`). It always ends with a summary table, even on failure, and a green pass that is not a staging pass ends with the readiness checklist, above which a `review diff` line counts the corpus's unaccepted changes since the snapshot (`readiness_block`, `verdict_ready.diff_summary_line`). The diff is a row and a line, never a red gate: a pass whose corpus holds unaccepted changes ends green and READY, and `make review-accept ARGS=--apply` accepts them.
+The cycle recompiles Senior-Regular.otf and checks it, builds the table-diff review corpus beside the served one (`engine.review.build`: the accepted snapshot of the build, which the tracked engine/review-snapshot.json names and var/keep/review-snapshot/ holds, against engine/out/build), and lands it, carrying the verdict store onto it by unit id (the sweep binary's `ams-sweep land`, `engine/sweep-blood/land.blood`). It then runs the gates. It always ends with a summary table, even on failure, and a green pass that is not a staging pass ends with the readiness checklist, above which a `review diff` line counts the corpus's unaccepted changes since the snapshot (`readiness_block`, `verdict_ready.diff_summary_line`). The diff is a row and a line, never a red gate: a pass whose corpus holds unaccepted changes ends green and READY, and `make review-accept ARGS=--apply` accepts them.
 
 The terminal shows one banner per step with that step's description, the phases and counters its child prints, every warning, and a closing line. All child output is written under var/build-logs/<stamp>-<short sha>/: one log per step with stdout and stderr merged in arrival order, plan.txt, and a copy of the terminal output. var/build-logs/latest points at the newest run, and a failed step's log is replayed under its banner. engine.tools.console defines the line protocol children print and the renderer that reads it.
-
-The job-costs step never fails the pass: a stale constant makes a pool the wrong width, which costs time but makes no artifact wrong. It is reported, and committing the re-measured constant accepts it. When the check reports an overrun, the OVERRUN status quotes each tripped row's proposal (the value its constant's rule sets from the peak and the width that value gives here, or for the kernel-build row which constants to re-measure), and the driver asks `calibrate_budgets --moved` which checked constants differ from their values at `HEAD`, so a constant already re-measured shows up by name.
 
 A pass refuses before it parses its command line while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`), so a shell that leaks it cannot build a small alphabet into the live tree.
 
@@ -18,9 +16,9 @@ This process, not its children, records each check's result in the timings journ
 
 gate:js depends on no build artifact, so it starts at t=0 in a small thread pool while the build steps run in sequence in the main thread. gate:make-test checks the fonts its session publishes into site/, the Senior among them copied from the build run_build leaves (engine/tools/build_fonts.py), so it is submitted to that pool once the build gate passes, and not run when the gate fails. gate:conform (the exhaustive font-versus-settlement sweep at the per-edit maximum length, `run_build --conform-only`) starts after the build gate passes too, beside make-test under the default overlap policy, and behind it under the queue policy and on a pass with no build lane (`gates_queue`). Its deeper form, `make conform-deep`, never runs in the cycle; the summary has one line saying whether the emitted lookup has a shape the last deep run did not shape. gate:engine-contracts runs every test under engine/, and none of them reads a live build artifact (engine/conftest.py's audit hook enforces this). A hand run uses every core. Under a cycle the suite is submitted with the conform lane, right after the build gate passes, and runs at `contracts_pool_width`, set on that one child as PYTEST_XDIST_AUTO_NUM_WORKERS: the cores less the corpus build's one process, and, under the overlap policy on a pass that runs gate:make-test beside the build lane, less that gate's pool. It starts beside the corpus build. The conformance sweep's core cap (`_conform_core_cap`) makes the same subtraction, floored at the acceptance-configuration count, and neither width subtracts the other, so under the overlap policy the sweep and the suite share the cores those processes leave while both run. The suite reads nothing the build lane writes, so it waits for no build output. A suite that is not queued starts at t=0 on a pass where every upstream stage skips.
 
-While a gated pass's build lane runs (run_build, then the corpus build, then the land), the cycle splits the usable cores between that lane and the gate lane (`memory_budget.split_cores`, which gives the build lane the odd core), and gate:make-test's pool takes the gate lane's share (`make_test_pool_width`). gate:make-test starts once the build gate has passed, so the build lane beside it holds the corpus build, one Python process and the one sweep binary process it runs, which diffs the tables, scans the candidates and writes the corpus (CORPUS_BUILD_BYTES), and then the land, and gate:conform's sweep and gate:engine-contracts' pool take the cores the build's one booked core and gate:make-test's pool leave (`_contracts_pool_terms`), beside which the build scans at one thread (`corpus_scan_threads`). A pass that runs neither run_build nor the corpus build gives gate:make-test's pool every core, and when it runs that gate it runs the heavy gates one at a time under either policy (`gates_queue`). Memory is not split: each pool's width subtracts the memory of the pools the plan runs beside it.
+While a gated pass's build lane runs (run_build, then the corpus build, then the land), the cycle splits the usable cores between that lane and the gate lane (`cores.split_cores`, which gives the build lane the odd core), and gate:make-test's pool takes the gate lane's share (`make_test_pool_width`). gate:make-test starts once the build gate has passed, so the build lane beside it holds the corpus build, one Python process and the one sweep binary process it runs, which diffs the tables, scans the candidates and writes the corpus, and then the land, and gate:conform's sweep and gate:engine-contracts' pool take the cores the build's one booked core and gate:make-test's pool leave (`_contracts_pool_terms`), beside which the build scans at one thread (`corpus_scan_threads`). A pass that runs neither run_build nor the corpus build gives gate:make-test's pool every core, and when it runs that gate it runs the heavy gates one at a time under either policy (`gates_queue`).
 
-`--pool-policy` sets how the heavy gate pools share the machine. Under the default overlap policy, gate:conform and gate:engine-contracts start as soon as the build gate passes and run beside gate:make-test's pool, each other, and the build lane. Under the queue policy the gates run make-test, then conform, then engine-contracts, so only one heavy gate pool runs at a time, and the build steps run beside whichever one it is. A pass that runs gate:make-test and neither run_build nor the corpus build queues them so under either policy (`gates_queue`). Each pool's width comes from its budget function: the conformance sweep (`conform_job_budget`) runs its units (each settlement configuration once per final symbol, and the ss10 overlay, each cosmetic configuration and, while `conform.COMBINED_CONFIGS_SWEPT` is on, each combination of stylistic sets whole) one process each, as many at once as CONFORM_SWEEP_UNIT_BYTES fits beside the build lane, capped at the cores the corpus build leaves and never below the acceptance-configuration count; and the corpus build is one Python process and the sweep binary's process it runs, which the sweep's memory budget books at CORPUS_BUILD_BYTES and the sweep's and the suite's core counts at one core, the binary's scan running at one thread beside them (`corpus_scan_threads`). Under the overlap policy, on a pass that runs gate:make-test beside the build lane, the conformance sweep's memory budget and core cap and the engine suite's width also subtract that gate's pool, which holds the gate lane, so the suite and the sweep share the build lane's share less the corpus build's process, the sweep floored at one process per acceptance configuration. When the gates queue, neither subtracts gate:make-test's pool, which has finished by the time they start. Neither of those two widths subtracts the other's pool. `--dry-run` prints every width with its derivation.
+`--pool-policy` sets how the heavy gate pools share the machine. Under the default overlap policy, gate:conform and gate:engine-contracts start as soon as the build gate passes and run beside gate:make-test's pool, each other, and the build lane. Under the queue policy the gates run make-test, then conform, then engine-contracts, so only one heavy gate pool runs at a time, and the build steps run beside whichever one it is. A pass that runs gate:make-test and neither run_build nor the corpus build queues them so under either policy (`gates_queue`). Each pool's width comes from its own function: the conformance sweep (`conform_job_budget`) runs its units (each settlement configuration once per final symbol, and the ss10 overlay, each cosmetic configuration and, while `conform.COMBINED_CONFIGS_SWEPT` is on, each combination of stylistic sets whole) one process each, as many at once as the cores the corpus build leaves and never fewer than the acceptance configurations; and the corpus build is one Python process and the sweep binary's process it runs, which the sweep's and the suite's core counts book at one core, the binary's scan running at one thread beside them (`corpus_scan_threads`). Under the overlap policy, on a pass that runs gate:make-test beside the build lane, the conformance sweep's width and the engine suite's also subtract that gate's pool, which holds the gate lane, so the suite and the sweep share the build lane's share less the corpus build's process, the sweep floored at one process per acceptance configuration. When the gates queue, neither subtracts gate:make-test's pool, which has finished by the time they start. Neither of those two widths subtracts the other's pool. `--dry-run` prints every width with its reason.
 
 The overlap policy is the default because of whole-pass timings of `--fresh` passes under both policies on the 18-core 48 GiB machine, which bare `make cycle-timings` on that machine lists step by step. Those passes ran gate:make-test from t=0, beside run_build, and it finished before run_build did, so under either policy the conformance sweep and the engine suite started beside the corpus build and finished before the build lane, and the build lane ended the pass. gate:make-test starts after the build gate, beside the corpus build and the other two heavy gates, so those timings predate the schedule they argue for, and the comparison is due again. The overlap policy's pass is no slower than the queue policy's, so the timings give no reason to switch. Timed by hand there with no corpus build or gate:make-test running, a narrowed conformance sweep and the full-width engine suite also finished sooner side by side than one after the other (issue #468 records the runs). Under the overlap policy the sweep and the suite subtract gate:make-test's pool even so, because the plan cannot tell whether it will be running when they start, which leaves the suite one worker; that time is off the critical path on those passes. The signal to time both policies again is an overlap-policy pass with gate:make-test's pool at the gate lane's share (its run line's `plan.make_test_workers`) that a `gate:` step ends. `make cycle-timings ARGS='--critical-path'` counts the passes each step ends, but its row for a pass shape also counts passes run at other gate:make-test widths, so such a pass shows there as growth in a `gate:` step's count.
 
@@ -67,7 +65,6 @@ Run as: uv run python engine/tools/artifact_cycle.py.
 from __future__ import annotations
 
 import argparse
-import ast
 import contextlib
 import fnmatch
 import functools
@@ -155,15 +152,8 @@ CAPABILITIES_ATTEMPTS = 3
 CAPABILITIES_RETRY_S = 1.0
 # The gate thread pool's worker count, sized to the tasks the chain submits, not to the cores. When the heavy gates queue (`gates_queue`: under the queue policy, and on a pass that runs gate:make-test with no build lane) a waiting task holds its worker for the whole wait (conform waits on make-test, and contracts on both), so every gate task needs a worker at the same time, with spare workers on top. With fewer workers a waiting task could sit behind an unrelated task's completion, and a width taken from the cores would cause that on a small machine. `test_the_gate_pool_runs_every_gate_task_at_once` in engine/test_artifact_cycle.py checks that this equals the gate task count plus two.
 _GATE_POOL_WORKERS = 6
-# The peak memory of the corpus build (`engine.review.build`): one Python process, which writes the request and reads the answer, and beside it the one sweep binary process it runs (`ams-sweep review-corpus`, `review_corpus.build_corpus`), which diffs both sides' tables and the build's windows heads a configuration at a time, scans the candidates at its width, and holds the corpus's fragments until it writes them, so its peak grows with the units an edit makes and with its scan's width. It runs in the build lane beside gate:conform's sweep, whose memory budget books it (`_conform_build_lane`), and beside that sweep it scans at one thread (`corpus_scan_threads`). The constant books the two processes' peaks summed. Both sides' table for every combination of the stylistic sets is read after the settled configurations', and the combinations' candidates are scanned beside theirs. The constant covers a very wide edit, one that changes every configuration's rows. The corpus-build row of `make job-costs` reads at most 0.06 GB on the 18-core M5 Pro 48 GiB MacBook Pro, over the edits its passes held. An edit that wide has no reading of its own, so the value is an upper bound measured on another kernel, over a scratch build with ·Tea's two stances in the other order: 0.899 GB at one scan thread, the two processes together, plus a quarter, rounded up to the next tenth of a gigabyte. A diff with more units holds more; the corpus-build row of `make job-costs` checks the constant against every pass's step peak, which is the binary's alone (its caveat in `engine/tools/calibrate_budgets.py` says why).
-CORPUS_BUILD_BYTES = 1_200_000_000
 # How the plan lines name the corpus build where a width subtracts its one core.
 CORPUS_BUILD_PROCESS = "the corpus build's process"
-# The peak memory of the land (`ams-sweep land`), the build-lane step after the corpus build that moves the corpus and the store into place: one process of the sweep binary, which spawns nothing. It reads the store whole, which lasts from one accept to the next and holds the verdicts made since on the served corpus's human units, the new corpus's human unit ids, the orphan document it adds to, and, one shard at a time, the replaced corpus's units, for what the verdicts it sets aside showed, so its peak grows with the store and with that corpus's largest shard. The land row of `make job-costs` reads at most 0.004 GB on the 18-core M5 Pro 48 GiB MacBook Pro. The value is an upper bound measured on another kernel, over a store of 630 verdicts, half of them orphaned from a corpus whose largest shard is 1.7 MB: 12.8 MB, plus a quarter, rounded up to the next tenth of a gigabyte. On that kernel a land's peak grew by about 1.1 to 1.4 KB a record of the store, so the constant holds a store of about 70,000 records. It is below the corpus build's CORPUS_BUILD_BYTES, which `test_the_land_holds_less_than_the_build_lane_step_before_it` checks, and the land runs after the corpus build in the same lane, so the build lane's reservation (`_conform_build_lane`), which covers the build, covers it too, and no width depends on it. A pass that finds the binary stale at the land rebuilds it first, outside this booking, as the comment at that build in `_do_land` argues. The land row of `make job-costs` checks the constant against the land step's peak.
-LAND_BYTES = 100_000_000
-# The peak memory of one conformance-sweep unit, the divisor of gate:conform's width (`conform_job_budget`). A unit is one `ams-sweep sweep-font` process, which the sweep's driver starts and reaps (`ams-sweep sweep-run`, which `run_build_gates.run_font_conformance` runs), over one settlement configuration's texts up to `conform.SWEEP_MAX_LENGTH` that end in one symbol, the ss10 overlay whole, a cosmetic configuration whole, or a combination of stylistic sets whole over the texts that hold a letter of each of its sets (`sweep_units` in engine/sweep-blood/sweep_request.blood). It holds the binary, the spec dump, the facts file, the font HarfBuzz shapes with, the engine's memos, which it releases every `ENGINE_WINDOWS` settles (`engine/sweep-blood/sweep.blood`), the split-buffer check's segment memo, which `SEGMENT_MEMO_LENGTH` there bounds whatever the maximum length, and its walk memo, every window its texts reach but the ones that spell out a whole text, kept to its last text. The walk memo grows with the windows a unit's texts reach, not with the texts: a combination's unit walks its texts whole, so it can hold more windows than a settlement unit with more texts, as it does on the mini alphabet; the readings below hold the combinations' units too. The driver, which holds the units' slots, and the Python process that waits on it are not units and sit inside the reserve, as a pytest controller does.
-# The conform-sweep row of `make job-costs` reads at most 0.03 GB a unit on the 18-core M5 Pro 48 GiB MacBook Pro. The constant is that reading plus a quarter, rounded up to the tenth of a gigabyte. At this figure memory limits no fleet machine's width: a hand run is as wide as the cores, and a cycle's width is `_conform_core_cap`'s. The conform-sweep row of `make job-costs` checks it: `run_build_gates.run_font_conformance` writes one kind:"pool" record per conformance sweep at `conform.SWEEP_MAX_LENGTH`, one observation per configuration (its highest unit). The gate:conform step peak is not used, because `peak_rss.reap_peak_rss_bytes` takes the maximum over the tree and so reads the sweep's own process.
-CONFORM_SWEEP_UNIT_BYTES = 100_000_000
 CONFORM_MAX_LENGTH_DEFAULT = 4
 DEEP_SWEEP_MAX_LENGTH_DEFAULT = 5
 # One letter past the build's own replay (`run_build_exec.REPLAY_MAX_LENGTH`), the depth at which a text first puts a letter in the third lookahead slot behind a letter on the left. The deep replay checks that one extra letter, and `make replay-deep ARGS='--max-length 6'` goes deeper on demand.
@@ -266,7 +256,7 @@ MAKE_TEST_RECIPE_PINS = ("FORCE=",)
 def make_test_exempt(path: str) -> bool:
     """Return whether a repo-relative path is outside gate:make-test's input closure. Each exemption follows from what the gate runs: pyright, and pytest test/ site/, whose session publishes the six fonts into site/ before it collects (engine/tools/build_fonts.py).
 
-    Nothing the gate runs reads the exempt trees as files, apart from `MAKE_TEST_ENGINE_FILES` and `MAKE_TEST_COMPARED_FILES`, which the exemption leaves in the closure, and the inputs of the published fonts, which `make_test_font_lines` covers. test/, site/, tools/ and conftest.py read neither a rune file nor the registry (glyph_data/script.yaml), and reach the rest of engine/ through the root conftest's imports of engine/tools/ leaf modules (`CONFTEST_EDGES` in engine/test_contracts_closure.py lists them), through the sweep binary those leaves build and run, and through the publish, which runs in a child. The leaf modules are peak_rss for the summary line, cycle_timings for the pool record, memory_budget for the pool width, pyright_gate for the type check's own skip, and pytest_guards for the refusals a session raises before it runs a test, none of which can change what the suite asserts, and the pin checker's (`MAKE_TEST_ENGINE_FILES`); the engine suite tests each of them. The publish reads the runes and the pipeline, but the fonts it writes change only with what `make_test_font_lines` keys on (the build's Senior, and Mono's and Junior's code and data), so every other edit under engine/ or glyph_data/runes/ or to the registry stays outside the closure; `make_test_font_lines` keys the registry by its parsed document, so a comment in it does not trigger the gate. Markdown is no input of this gate, README.md aside. .vscode/ is editor configuration, which no test reads. .github/ is CI, which runs the suite and is not read by it.
+    Nothing the gate runs reads the exempt trees as files, apart from `MAKE_TEST_ENGINE_FILES` and `MAKE_TEST_COMPARED_FILES`, which the exemption leaves in the closure, and the inputs of the published fonts, which `make_test_font_lines` covers. test/, site/, tools/ and conftest.py read neither a rune file nor the registry (glyph_data/script.yaml), and reach the rest of engine/ through the root conftest's imports of engine/tools/ leaf modules (`CONFTEST_EDGES` in engine/test_contracts_closure.py lists them), through the sweep binary those leaves build and run, and through the publish, which runs in a child. The leaf modules are cores for the pool width, pyright_gate for the type check's own skip, and pytest_guards for the refusals a session raises before it runs a test, none of which can change what the suite asserts, and the pin checker's (`MAKE_TEST_ENGINE_FILES`); the engine suite tests each of them. The publish reads the runes and the pipeline, but the fonts it writes change only with what `make_test_font_lines` keys on (the build's Senior, and Mono's and Junior's code and data), so every other edit under engine/ or glyph_data/runes/ or to the registry stays outside the closure; `make_test_font_lines` keys the registry by its parsed document, so a comment in it does not trigger the gate. Markdown is no input of this gate, README.md aside. .vscode/ is editor configuration, which no test reads. .github/ is CI, which runs the suite and is not read by it.
 
     reference/csur/ and the reference PDFs and PNGs are human reference material that nothing compiles. reference/DepartureMono-Regular.otf stays in the closure, because the font compile bundles it into Mono (engine/build-blood/departure.blood) and test/test_mono_matches_departure_mono.py shapes against it. site/*.svg are images the served pages load, and site/print.typ is the source `make all` typesets; nothing the gate runs reads any of them. site/'s scripts and site/shared.css stay, because test/test_shared.py and test/test_site_pages.py run or read them. The dotfile configs and the OFL text are read by git, the linters and the formatters, not by the suite.
 
@@ -403,7 +393,7 @@ def prior_make_test_fingerprint(green_path: Path | None = None) -> str | None:
 
 
 def make_test_skippable(fingerprint: str | None, recorded: str | None, *, force: bool) -> bool:
-    """Return whether `make test` would check nothing: the pass is not forced and the closure's fingerprint equals the one in the shared green record. A fingerprint of None (no git or no make) never skips. The cycle's plan and engine.tools.make_test_gate both use this predicate. The plan reserves gate:make-test's cores and memory beside the corpus build only when it returns False, and its argv (`make_test_gate_argv`) passes the wrapper --force only when the plan was forced. So both decisions come from one fingerprint and one record, and no pass reserves cores for a gate that then skips."""
+    """Return whether `make test` would check nothing: the pass is not forced and the closure's fingerprint equals the one in the shared green record. A fingerprint of None (no git or no make) never skips. The cycle's plan and engine.tools.make_test_gate both use this predicate. The plan reserves gate:make-test's cores beside the corpus build only when it returns False, and its argv (`make_test_gate_argv`) passes the wrapper --force only when the plan was forced. So both decisions come from one fingerprint and one record, and no pass reserves cores for a gate that then skips."""
     return not force and fingerprint is not None and fingerprint == recorded
 
 
@@ -1196,25 +1186,18 @@ STEP_DESCRIPTIONS = {
     "gate:conform": "Shapes the compiled font with HarfBuzz over the swept texts, up to the pass's maximum length (`CONFORM_MAX_LENGTH_DEFAULT` unless `--conform-max-length` sets it), and checks it against a fresh re-settlement window by window, the split-buffer check included; the ss10 overlay runs its own short-text case (`conform.OVERLAY_MAX_LENGTH`) against the bare rendering. The check that HarfBuzz does what the tables say over every rule shape the lookup emits; that the tables are complete over the same texts is run_build's string replay, on every build.",
     "gate:engine-contracts": "Runs the engine suite: every test whose subject is the code, over checked-in fixtures and the hermetic mini bundle, with pyright beside it when gate:make-test skips or may skip. Reads no live build artifact.",
     "gate:make-test": "Runs `make lint`, the main font suite and pyright over the whole tree, the same make test you run by hand, once the build gate has passed: its session publishes the six fonts into site/, the Senior that build leaves among them, and checks them. Skips when its input closure, the fonts' inputs among it, is unchanged since its last green run.",
-    "job-costs": "Checks the recorded per-worker peaks against the memory-budget constants that size every fan-out. A drift here means a width somewhere is derived from stale numbers.",
     "retention": f"Prunes the build logs a green cycle leaves behind beyond the last {cycle_paths.BUILD_LOGS_KEEP}.",
 }
 
 
 def step_description(name: str) -> str:
-    """Return a step's banner description from `STEP_DESCRIPTIONS`, printed on every run. The descriptions are kept beside the step definitions, not in a document, because a reader wants to know what a step checks while watching it run. Two keys are variants, not steps: `run_build:gates-only` is the gates-only rerun, which spawns under that name and reports under run_build's row, and `gates` is the placeholder --skip-gates leaves in place of the four gates. `_run_step` calls this instead of reading the plan because it receives a name, not a plan, and because one of the things it spawns, the job-costs diff, is a child of a step, for which the empty string is correct."""
+    """Return a step's banner description from `STEP_DESCRIPTIONS`, printed on every run. The descriptions are kept beside the step definitions, not in a document, because a reader wants to know what a step checks while watching it run. Two keys are variants, not steps: `run_build:gates-only` is the gates-only rerun, which spawns under that name and reports under run_build's row, and `gates` is the placeholder --skip-gates leaves in place of the four gates. `_run_step` calls this instead of reading the plan because it receives a name, not a plan."""
     return STEP_DESCRIPTIONS.get(name, "")
-
-
-SUBSTEP_PARENTS = {"job-costs-diff": "job-costs"}
 
 
 @dataclass
 class Step:
-    """One row of the plan. `skipped` is set explicitly instead of derived from `argv`, because `argv is None` also describes the retention step, which do real work in this process, and the `gates` placeholder, which stands for four steps. The run/skip column and the counts line use `skipped`, so a step that runs without spawning anything still shows as running.
-
-    The job-costs diff the job-costs step spawns is a child of a step, not a row of the plan, and SUBSTEP_PARENTS names it. Registering one with the console writes its output to the parent's log, shows its lines under the parent's column, and keeps `_run_step` from opening a second banner for a step that is already open.
-    """
+    """One row of the plan. `skipped` is set explicitly instead of derived from `argv`, because `argv is None` also describes the retention step, which does real work in this process, and the `gates` placeholder, which stands for four steps. The run/skip column and the counts line use `skipped`, so a step that runs without spawning anything still shows as running."""
 
     name: str
     argv: list[str] | None
@@ -1339,41 +1322,27 @@ def jstest_argv() -> list[str]:
     return ["node", "--test", *files]
 
 
-@functools.cache
-def _font_suite_worker_bytes() -> int:
-    """Return the root conftest.py's FONT_SUITE_WORKER_BYTES, the peak memory of one gate:make-test pytest worker, parsed from that file's source with `ast` instead of imported. pytest loads every conftest under the module name `conftest`, so in a run collected under engine/ (every run that tests this module) `import conftest` gets engine/conftest.py, and `import engine.conftest` would execute a second copy of a conftest pytest has already loaded, with its lane-audit hook. Parsing also keeps this build tool from importing pytest or inheriting that file's sys.path edits. A renamed constant raises here instead of silently dropping the memory the cycle sets aside for that pool. The path is resolved from this file, not from ROOT, because a test that points the cycle at an invented root changes where artifacts go, not which test suite the gate runs."""
-    tree = ast.parse((Path(__file__).resolve().parents[2] / "conftest.py").read_text(encoding="utf-8"))
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == "FONT_SUITE_WORKER_BYTES" for target in node.targets
-        ):
-            return int(ast.literal_eval(node.value))
-    raise RuntimeError(
-        "the root conftest.py defines no FONT_SUITE_WORKER_BYTES: the cycle estimates the peak memory of gate:make-test's pytest pool from that constant, and it cannot reserve memory for a pool whose peak it cannot estimate."
-    )
-
-
 def make_test_pool_width(*, build_lane_runs: bool = True, ncores: int | None = None) -> int:
-    """Return the width of gate:make-test's pytest pool under a cycle. The cycle passes this number to the child and reserves memory for it, so both use one value. Without it the pool would be `-n auto`, which the root conftest.py resolves to every core, while the builds beside it are sized to leave room for it. On a pass whose build lane runs (run_build or the corpus build), the width is the gate lane's share of `memory_budget.usable_cores()`, the count the root hook uses, as `memory_budget.split_cores` divides it, and the build lane's share is left to the corpus build's one process and, beside it, to gate:conform's sweep and gate:engine-contracts' pool (`_contracts_pool_terms`). On a pass that runs neither, the pool takes every core, and the heavy gates run one at a time under either policy (`gates_queue`), so the engine suite and the conformance sweep start after it and subtract nothing for it. PYTEST_XDIST_AUTO_NUM_WORKERS overrides both, because the child inherits this environment and will run at that width. It is parsed as the root hook parses it, so an unparseable value raises here, while the plan resolves, instead of inside the gate after the rest of the cycle has run."""
-    from engine.tools import memory_budget
+    """Return the width of gate:make-test's pytest pool under a cycle. The cycle passes this number to the child. Without it the pool would be `-n auto`, which the root conftest.py resolves to every core, while the builds beside it are sized to leave room for it. On a pass whose build lane runs (run_build or the corpus build), the width is the gate lane's share of `cores.usable_cores()`, the count the root hook uses, as `cores.split_cores` divides it, and the build lane's share is left to the corpus build's one process and, beside it, to gate:conform's sweep and gate:engine-contracts' pool (`_contracts_pool_terms`). On a pass that runs neither, the pool takes every core, and the heavy gates run one at a time under either policy (`gates_queue`), so the engine suite and the conformance sweep start after it and subtract nothing for it. PYTEST_XDIST_AUTO_NUM_WORKERS overrides both, because the child inherits this environment and will run at that width. It is parsed as the root hook parses it, so an unparseable value raises here, while the plan resolves, instead of inside the gate after the rest of the cycle has run."""
+    from engine.tools.cores import split_cores, usable_cores
 
     stated = os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS")
     if stated:
         return max(1, int(stated))
-    cores = ncores or memory_budget.usable_cores()
-    return memory_budget.split_cores(cores)[1] if build_lane_runs else cores
+    cores = ncores or usable_cores()
+    return split_cores(cores)[1] if build_lane_runs else cores
 
 
 def make_test_pool_derivation(*, build_lane_runs: bool = True, ncores: int | None = None) -> str:
     """Return `make_test_pool_width`'s width as a clause for the plan's t0 lane line, which names which share of the cores the pool holds. A width set through PYTEST_XDIST_AUTO_NUM_WORKERS is reported as set."""
-    from engine.tools import memory_budget
+    from engine.tools.cores import split_cores, usable_cores
 
     stated = os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS")
     if stated:
         return f"PYTEST_XDIST_AUTO_NUM_WORKERS states {stated.strip()}"
-    cores = ncores or memory_budget.usable_cores()
+    cores = ncores or usable_cores()
     if build_lane_runs:
-        return f"the gate lane's {memory_budget.split_cores(cores)[1]} of {cores} cores (memory_budget.split_cores), beside the build lane"
+        return f"the gate lane's {split_cores(cores)[1]} of {cores} cores (cores.split_cores), beside the build lane"
     return f"all {cores} cores, since neither run_build nor the corpus build runs this pass"
 
 
@@ -1382,62 +1351,27 @@ def gates_queue(pool_policy: str, *, make_test_runs: bool = True, build_lane_run
     return pool_policy == "queue" or (make_test_runs and not build_lane_runs)
 
 
-def _make_test_pool_bytes(*, skip_make_test: bool, ncores: int | None) -> float:
-    """Return the memory gate:make-test's pytest pool holds: FONT_SUITE_WORKER_BYTES times `make_test_pool_width` at the gate lane's share of the cores, the width the pool runs at beside the build lane, or zero when the gate is skipped. The conformance sweep's and the engine suite's widths subtract it; the table build's and the string replay's do not, since gate:make-test starts once the build gate has passed."""
-    return 0 if skip_make_test else _font_suite_worker_bytes() * make_test_pool_width(ncores=ncores)
-
-
 def _wave_cap(ncores: int | None) -> int:
     """Return the width cap that `kernel_threads_budget` and `replay_threads_budget` share: the smaller of the configuration count and the usable cores, the same bounds the build's request applies (`table_build_exec.table_build_threads`, `run_build_exec.replay_threads`)."""
     from engine.pipeline.conform import SETTLEMENT_CONFIGS
-    from engine.tools import memory_budget
+    from engine.tools.cores import usable_cores
 
-    return min(len(SETTLEMENT_CONFIGS), ncores or memory_budget.usable_cores())
+    return min(len(SETTLEMENT_CONFIGS), ncores or usable_cores())
 
 
-def kernel_threads_budget(*, ncores: int | None = None, total_bytes: int | None = None) -> int:
-    """Return the kernel fan-out's width for this cycle, the `--kernel-threads` the plan passes run_build. Memory limits this width because a live configuration holds its whole working set until it emits, and every configuration's fold product stays resident until the last has one. `kernel_exec.kernel_threads_default` does the arithmetic over the settlement configurations: the widest width whose booking (`kernel_exec.table_build_booking_bytes`) fits the machine's memory less the reserve. On the fleet this gives every configuration at once on both 48 GiB machines. Nothing else is subtracted: gate:make-test starts only once the build gate has passed, so no pytest pool runs beside the table build. AMS_KERNEL_THREADS overrides the arithmetic, as it does for a bare run_build.
-
-    The result is capped at the configuration count and the usable cores, as in `replay_threads_budget`. The memory result never exceeds the configuration count, but a stated AMS_KERNEL_THREADS can, and a machine can have fewer cores than configurations, so without the cap the plan line could name a width the build never takes. With it, the plan line, the argv and `cycle_summary.json`'s `plan.kernel_threads` show the real width, and the request's own `min()` changes nothing. A stated AMS_KERNEL_THREADS above the configuration count is cut to it here, as the request would cut it. `ncores` and `total_bytes` are keywords so a test can compute the width for an invented machine.
-    """
+def kernel_threads_budget(*, ncores: int | None = None) -> int:
+    """Return the table build's width for this cycle, the `--kernel-threads` the plan passes run_build: `kernel_exec.kernel_threads_default`, which `AMS_KERNEL_THREADS` states, capped at the configuration count and the usable cores (`_wave_cap`), so the plan line, the argv and `cycle_summary.json`'s `plan.kernel_threads` show the width the build takes. `ncores` is a keyword so a test can compute the width for an invented machine."""
     from engine.pipeline.conform import SETTLEMENT_CONFIGS
     from engine.pipeline.kernel_exec import kernel_threads_default
 
-    derived = kernel_threads_default(configs=len(SETTLEMENT_CONFIGS), total_bytes=total_bytes)
-    return max(1, min(derived, _wave_cap(ncores)))
+    return max(1, min(kernel_threads_default(configs=len(SETTLEMENT_CONFIGS)), _wave_cap(ncores)))
 
 
-def replay_threads_budget(*, ncores: int | None = None, total_bytes: int | None = None) -> int:
-    """Return the string replay's width for this cycle, the `--replay-threads` the plan passes run_build: memory, less the reserve, divided by `kernel_exec.REPLAY_PEAK_BYTES` (one configuration's length-4 walk), the number of walks that run at once. Nothing else is subtracted, since gate:make-test starts only once the build gate has passed, after the replay inside run_build has finished. `kernel_exec.replay_threads_default` does the arithmetic, and `AMS_REPLAY_THREADS` overrides it, as it does for a bare run_build.
-
-    The result is capped at the configuration count and the usable cores, as in `kernel_threads_budget`. On every fleet machine the memory result exceeds the configuration count, so memory binds only on a smaller machine, and without the cap the plan line would name a width the run never takes. With it, the plan line and the argv show the real width, and the request's own `min()` changes nothing. A stated AMS_REPLAY_THREADS above the configuration count is cut to it here, as the kernel and the request would cut it. `ncores` and `total_bytes` are keywords so a test can compute the width for an invented machine.
-    """
+def replay_threads_budget(*, ncores: int | None = None) -> int:
+    """Return the string replay's width for this cycle, the `--replay-threads` the plan passes run_build: `kernel_exec.replay_threads_default`, which `AMS_REPLAY_THREADS` states, capped as `kernel_threads_budget` is."""
     from engine.pipeline.kernel_exec import replay_threads_default
 
-    return max(1, min(replay_threads_default(total_bytes=total_bytes), _wave_cap(ncores)))
-
-
-def replay_threads_derivation(*, ncores: int | None = None, total_bytes: int | None = None) -> str:
-    """Return `replay_threads_budget`'s width as a clause for the plan line, computed from the same terms so the clause always explains the printed width. It gives the number of waves of walks the width makes of the configuration count, then either the AMS_REPLAY_THREADS value the width came from (with the cap or the floor of one, when either changed it) or `memory_budget.describe_fit` over the budget's terms and cap. A stated width is described as stated, because arithmetic that gives a different number would contradict the width printed beside it."""
-    from engine.pipeline.conform import SETTLEMENT_CONFIGS
-    from engine.pipeline.kernel_exec import REPLAY_PEAK_BYTES
-    from engine.tools import memory_budget
-
-    cap = _wave_cap(ncores)
-    width = replay_threads_budget(ncores=ncores, total_bytes=total_bytes)
-    count = len(SETTLEMENT_CONFIGS)
-    waves = (
-        "every settlement configuration in one wave"
-        if width >= count
-        else f"{-(-count // width)} waves over {count} settlement configurations"
-    )
-    stated = os.environ.get("AMS_REPLAY_THREADS")
-    if stated is not None:
-        asked = int(stated)
-        moved = ", floored at one" if asked < 1 else f", cut to the cap of {cap}" if asked > width else ""
-        return f"{waves}; AMS_REPLAY_THREADS states {stated.strip()}{moved}"
-    fit = memory_budget.describe_fit(REPLAY_PEAK_BYTES, cap=cap, total_bytes=total_bytes)
-    return f"{waves}; {fit}"
+    return max(1, min(replay_threads_default(), _wave_cap(ncores)))
 
 
 def _contracts_pool_terms(
@@ -1448,12 +1382,11 @@ def _contracts_pool_terms(
     pool_policy: str,
     build_lane_runs: bool = True,
     ncores: int | None,
-    total_bytes: int | None,
 ) -> tuple[int, int, int]:
     """Return the three terms `contracts_pool_width` and `contracts_pool_derivation` share, which `_conform_core_cap` also subtracts: the usable cores; the corpus build's core count (one, the core its processes hold and its scan runs on beside these pools, `corpus_scan_threads`, or zero when the build does not run); and gate:make-test's pool width on a pass that runs that gate when the heavy gates overlap, which they do under the overlap policy on a pass whose build lane runs. When they queue (`gates_queue`), the suite and the conformance sweep wait for gate:make-test to finish, so nothing is subtracted for that pool."""
-    from engine.tools import memory_budget
+    from engine.tools.cores import usable_cores
 
-    cores = ncores or memory_budget.usable_cores()
+    cores = ncores or usable_cores()
     corpus = 0 if skip_corpus else 1
     make_test = (
         0
@@ -1471,17 +1404,16 @@ def contracts_pool_width(
     pool_policy: str = POOL_POLICY_DEFAULT,
     build_lane_runs: bool = True,
     ncores: int | None = None,
-    total_bytes: int | None = None,
 ) -> int:
-    """Return the width of gate:engine-contracts' pytest pool under a cycle, which the cycle sets on that child as PYTEST_XDIST_AUTO_NUM_WORKERS. Memory does not limit it: no contracts worker holds a live artifact, so no constant measures one, and the width is a count of cores. The suite runs beside the corpus build, so the width is the usable cores, less the build's one process, less gate:make-test's pool on a pass that runs that gate while the heavy gates overlap, as they do under the overlap policy while the build lane runs (`_contracts_pool_terms`, `gates_queue`), floored at one. A pass whose corpus build does not run (skipped, promoted, or assets-refreshed) subtracts nothing for the build, so the suite gets every core unless gate:make-test's pool is subtracted.
+    """Return the width of gate:engine-contracts' pytest pool under a cycle, which the cycle sets on that child as PYTEST_XDIST_AUTO_NUM_WORKERS. The suite runs beside the corpus build, so the width is the usable cores, less the build's one process, less gate:make-test's pool on a pass that runs that gate while the heavy gates overlap, as they do under the overlap policy while the build lane runs (`_contracts_pool_terms`, `gates_queue`), floored at one. A pass whose corpus build does not run (skipped, promoted, or assets-refreshed) subtracts nothing for the build, so the suite gets every core unless gate:make-test's pool is subtracted.
 
-    Each subtraction leaves its cores to the pool that holds them, and the conformance sweep's cap (`_conform_core_cap`) makes the same two subtractions for the same reasons. Under the overlap policy, while the build lane runs, gate:make-test's pool is subtracted: the plan cannot tell whether that pool will still be running when the suite and the sweep start, and while it runs it holds the gate lane's share (`memory_budget.split_cores`), so the subtraction keeps a core from being booked twice. Neither width subtracts the other pool, so under that policy the sweep and the suite share the cores the two subtractions leave while both run, an unbudgeted overlap that `doc/parallelism.md` lists. The suite's controller is not subtracted: it idles while its workers run, and subtracting it would cost the suite a worker on every pass, so the suite runs one process more than its width. The pool's memory comes out of `memory_budget`'s reserve, since no constant measures a worker (`calibrate_budgets.UNITS`).
+    Each subtraction leaves its cores to the pool that holds them, and the conformance sweep's cap (`_conform_core_cap`) makes the same two subtractions for the same reasons. Under the overlap policy, while the build lane runs, gate:make-test's pool is subtracted: the plan cannot tell whether that pool will still be running when the suite and the sweep start, and while it runs it holds the gate lane's share (`cores.split_cores`), so the subtraction keeps a core from being booked twice. Neither width subtracts the other pool, so under that policy the sweep and the suite share the cores the two subtractions leave while both run. The suite's controller is not subtracted: it idles while its workers run, and subtracting it would cost the suite a worker on every pass, so the suite runs one process more than its width.
 
     Beside the corpus build under the overlap policy, on a pass that runs gate:make-test, the arithmetic leaves the suite the build lane's share less the build's process. Under the queue policy, and on a pass that skips gate:make-test, the suite takes every core less the build's process.
 
     A pass that runs gate:make-test and neither run_build nor the corpus build, such as a version bump's, queues the heavy gates under either policy (`gates_queue`, which is why this function takes `build_lane_runs`), so the suite starts once gate:make-test has finished and takes every core. Under the overlap policy the suite would start beside that gate's pool at t=0, and that pool holds every core there (`make_test_pool_width`), so the subtraction would floor the suite at one worker. A version bump edits pyproject.toml and uv.lock, which are global labels (`contracts_closure.GLOBAL_LABELS`), so it reruns the suite's whole lane. On the 18-core machine a version-bump pass with the suite beside gate:make-test at one worker ran the suite well past that gate's end, and the same edit with the gates queued ran it green at every core once that gate had finished; `make cycle-timings` on that machine records both passes.
 
-    PYTEST_XDIST_AUTO_NUM_WORKERS overrides all of this, because the child inherits this environment and will run at that width, as in `make_test_pool_width`. `ncores` and `total_bytes` are keywords so a test can compute the width for an invented machine.
+    PYTEST_XDIST_AUTO_NUM_WORKERS overrides all of this, because the child inherits this environment and will run at that width, as in `make_test_pool_width`. `ncores` is a keyword so a test can compute the width for an invented machine.
     """
     stated = os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS")
     if stated:
@@ -1493,7 +1425,6 @@ def contracts_pool_width(
         pool_policy=pool_policy,
         build_lane_runs=build_lane_runs,
         ncores=ncores,
-        total_bytes=total_bytes,
     )
     return max(1, cores - corpus - make_test)
 
@@ -1506,9 +1437,8 @@ def contracts_pool_derivation(
     pool_policy: str = POOL_POLICY_DEFAULT,
     build_lane_runs: bool = True,
     ncores: int | None = None,
-    total_bytes: int | None = None,
 ) -> str:
-    """Return `contracts_pool_width`'s width as a clause for the plan's lane line. It does not use `memory_budget.describe_fit`: the width is a count of cores, and the clause says which cores are left out. A width set through PYTEST_XDIST_AUTO_NUM_WORKERS is reported as set."""
+    """Return `contracts_pool_width`'s width as a clause for the plan's lane line. The clause says which cores are left out. A width set through PYTEST_XDIST_AUTO_NUM_WORKERS is reported as set."""
     stated = os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS")
     if stated:
         return f"PYTEST_XDIST_AUTO_NUM_WORKERS states {stated.strip()}"
@@ -1519,7 +1449,6 @@ def contracts_pool_derivation(
         pool_policy=pool_policy,
         build_lane_runs=build_lane_runs,
         ncores=ncores,
-        total_bytes=total_bytes,
     )
     width = contracts_pool_width(
         skip_gates=skip_gates,
@@ -1528,7 +1457,6 @@ def contracts_pool_derivation(
         pool_policy=pool_policy,
         build_lane_runs=build_lane_runs,
         ncores=ncores,
-        total_bytes=total_bytes,
     )
     if corpus == 0:
         machine = "the machine" if make_test else "the whole machine"
@@ -1547,19 +1475,6 @@ def contracts_submission_note(*, skip_corpus: bool) -> str:
     return "submitted beside the corpus build"
 
 
-def _conform_build_lane(
-    *,
-    skip_gates: bool,
-    skip_make_test: bool,
-    skip_corpus: bool,
-    build_lane_runs: bool = True,
-    ncores: int | None,
-    total_bytes: int | None,
-) -> tuple[str, int]:
-    """Return the build-lane step the conformance sweep runs beside, by plan step name, and the memory that step holds. The one candidate is the corpus build, its Python process and the sweep binary's process at CORPUS_BUILD_BYTES, which covers the binary's scan at the one thread it runs at beside the sweep (`corpus_scan_threads`), and `("", 0)` when the pass does not run it. The land that follows it is not a candidate: it holds less (LAND_BYTES), which a test checks, and the lane runs it after the corpus build has exited. The conformance sweep's lane is submitted when run_build's gate passes, so it starts beside the corpus build."""
-    return ("", 0) if skip_corpus else ("corpus-build", CORPUS_BUILD_BYTES)
-
-
 def _conform_core_cap(
     *,
     skip_gates: bool,
@@ -1568,9 +1483,8 @@ def _conform_core_cap(
     pool_policy: str,
     build_lane_runs: bool = True,
     ncores: int | None,
-    total_bytes: int | None,
 ) -> tuple[int, str]:
-    """Return the conformance sweep's cap on its width and a clause saying which bound set it. The cap is the usable cores less the corpus build's one process when the pass runs the build, and less gate:make-test's pool on a pass that runs that gate while the heavy gates overlap (`_contracts_pool_terms`, `gates_queue`). These are the two subtractions the engine suite's width makes, and each leaves its cores to the pool that holds them: the corpus build keeps its core, and gate:make-test's pool, which may still hold the gate lane when the sweep starts, keeps its own width. The engine suite's pool is not subtracted, and the suite's width does not subtract the sweep, because each is off the critical path on the `--fresh` passes behind the default (the module docstring); under that policy the two share the cores left while both run, an unbudgeted overlap that `doc/parallelism.md` lists. `contracts_pool_width` gives these reasons in full for both widths. The cap is floored at the acceptance-configuration count, or at the cores where there are fewer, which is the width one process per configuration gives, so a cycle never runs the sweep narrower than that; where the floor binds beside gate:make-test's pool, the sweep and that pool oversubscribe the cores while they overlap, an unbudgeted overlap that `doc/parallelism.md` lists. A hand run (`skip_gates=True, skip_corpus=True`) subtracts nothing and gets every core."""
+    """Return the conformance sweep's width and a clause saying what set it. The width is the usable cores less the corpus build's one process when the pass runs the build, and less gate:make-test's pool on a pass that runs that gate while the heavy gates overlap (`_contracts_pool_terms`, `gates_queue`). These are the two subtractions the engine suite's width makes, and each leaves its cores to the pool that holds them: the corpus build keeps its core, and gate:make-test's pool, which may still hold the gate lane when the sweep starts, keeps its own width. The engine suite's pool is not subtracted, and the suite's width does not subtract the sweep, because each is off the critical path on the `--fresh` passes behind the default (the module docstring); under that policy the two share the cores left while both run. `contracts_pool_width` gives these reasons in full for both widths. The width is floored at the acceptance-configuration count, or at the cores where there are fewer, which is the width one process per configuration gives, so a cycle never runs the sweep narrower than that; where the floor binds beside gate:make-test's pool, the sweep and that pool oversubscribe the cores while they overlap. A hand run (`skip_gates=True, skip_corpus=True`) subtracts nothing and gets every core."""
     from engine.pipeline.conform import ACCEPTANCE_CONFIGS
 
     cores, corpus, make_test = _contracts_pool_terms(
@@ -1580,10 +1494,9 @@ def _conform_core_cap(
         pool_policy=pool_policy,
         build_lane_runs=build_lane_runs,
         ncores=ncores,
-        total_bytes=total_bytes,
     )
     if not corpus and not make_test:
-        return cores, f"the cap is the {cores} usable cores"
+        return cores, f"the {cores} usable cores"
     left = cores - corpus - make_test
     parts = []
     if corpus:
@@ -1593,48 +1506,12 @@ def _conform_core_cap(
     lane = f"{cores} cores " + ", ".join(parts)
     floor = min(cores, len(ACCEPTANCE_CONFIGS))
     if left >= floor:
-        return left, f"the cap is {lane}"
+        return left, lane
     bound = "acceptance configurations" if floor == len(ACCEPTANCE_CONFIGS) else "usable cores"
     return (
         floor,
-        f"the cap is the {floor} {bound}, its floor, since {lane} leave {left if left > 0 else 'none'}",
+        f"the {floor} {bound}, its floor, since {lane} leave {left if left > 0 else 'none'}",
     )
-
-
-def _conform_fit_terms(
-    *,
-    skip_gates: bool,
-    skip_make_test: bool,
-    skip_corpus: bool,
-    pool_policy: str,
-    build_lane_runs: bool = True,
-    ncores: int | None,
-    total_bytes: int | None,
-) -> tuple[int, int, int]:
-    """Return the three arguments of the conformance sweep's width, so `conform_job_budget` and `conform_job_derivation` use one derivation: the per-unit divisor (CONFORM_SWEEP_UNIT_BYTES), the co-resident bytes, and the cap. The co-resident bytes are the build-lane step `_conform_build_lane` names, plus gate:make-test's pool on a pass that runs that gate while the heavy gates overlap. When they queue (`gates_queue`), the conformance sweep waits for make-test to finish, so nothing is subtracted for that pool. The cap is `_conform_core_cap`'s. The budget does not load the spec, so it does not count the units; `run_build_gates.run_font_conformance` caps the width at the unit count at run time, and every fleet machine has fewer cores than units."""
-    _step, build_lane = _conform_build_lane(
-        skip_gates=skip_gates,
-        skip_make_test=skip_make_test,
-        skip_corpus=skip_corpus,
-        build_lane_runs=build_lane_runs,
-        ncores=ncores,
-        total_bytes=total_bytes,
-    )
-    make_test = (
-        0
-        if skip_gates or skip_make_test or gates_queue(pool_policy, build_lane_runs=build_lane_runs)
-        else _font_suite_worker_bytes() * make_test_pool_width(ncores=ncores)
-    )
-    cap, _bound = _conform_core_cap(
-        skip_gates=skip_gates,
-        skip_make_test=skip_make_test,
-        skip_corpus=skip_corpus,
-        pool_policy=pool_policy,
-        build_lane_runs=build_lane_runs,
-        ncores=ncores,
-        total_bytes=total_bytes,
-    )
-    return CONFORM_SWEEP_UNIT_BYTES, build_lane + make_test, cap
 
 
 def conform_job_budget(
@@ -1645,24 +1522,16 @@ def conform_job_budget(
     pool_policy: str = POOL_POLICY_DEFAULT,
     build_lane_runs: bool = True,
     ncores: int | None = None,
-    total_bytes: int | None = None,
 ) -> int:
-    """Return the `--jobs` the cycle passes gate:conform: how many conformance-sweep units run at once, one `ams-sweep` process each (`run_build_gates.run_font_conformance`, whose driver cuts them: `sweep_units` in engine/sweep-blood/sweep_request.blood). It is memory, less the reserve, less what runs beside the conformance sweep, divided by CONFORM_SWEEP_UNIT_BYTES, capped at the cores less the corpus build's process, and less gate:make-test's pool on a pass that runs that gate while the heavy gates overlap (`gates_queue`), but never below the acceptance-configuration count (`_conform_core_cap`), and floored at one (`_conform_fit_terms`); memory can still narrow it below that count. `run_build_gates.run_font_conformance` caps it at the unit count at run time. What runs beside it is the corpus build when this pass runs it (`_conform_build_lane`). gate:make-test's pool is subtracted only on a pass that runs that gate while the heavy gates overlap, since queued gates make the conformance sweep wait for make-test (`gates_queue`). Two things share the machine with no memory estimate, and their bytes come out of the reserve: gate:engine-contracts' pool while the heavy gates overlap and the suite runs, which is limited by cores and measured by no constant (`calibrate_budgets.UNITS`), and the build lane's other steps.
-
-    CONFORM_SWEEP_UNIT_BYTES is measured at the per-edit maximum length (`conform.SWEEP_MAX_LENGTH`) only. A cycle run with a deeper `--conform-max-length` walks longer texts and holds more windows a unit, so the constant is not a measurement for it; deeper sweeps belong to `make conform-deep`. A hand `run_build --conform-only` uses the idle case (`skip_gates=True, skip_corpus=True`). A width of one runs the same units one at a time. `ncores` and `total_bytes` are keywords so a test can compute the width for an invented machine.
-    """
-    from engine.tools import memory_budget
-
-    per_unit, coresident, cap = _conform_fit_terms(
+    """Return the `--jobs` the cycle passes gate:conform: how many conformance-sweep units run at once, one `ams-sweep` process each (`run_build_gates.run_font_conformance`, whose driver cuts them: `sweep_units` in engine/sweep-blood/sweep_request.blood). `_conform_core_cap` gives the count, and `run_build_gates.run_font_conformance` caps it at the unit count at run time. A hand `run_build --conform-only` uses the idle case (`skip_gates=True, skip_corpus=True`). `ncores` is a keyword so a test can compute the width for an invented machine."""
+    return _conform_core_cap(
         skip_gates=skip_gates,
         skip_make_test=skip_make_test,
         skip_corpus=skip_corpus,
         pool_policy=pool_policy,
         build_lane_runs=build_lane_runs,
         ncores=ncores,
-        total_bytes=total_bytes,
-    )
-    return memory_budget.how_many_fit(per_unit, coresident_bytes=coresident, cap=cap, total_bytes=total_bytes)
+    )[0]
 
 
 def conform_job_derivation(
@@ -1673,31 +1542,16 @@ def conform_job_derivation(
     pool_policy: str = POOL_POLICY_DEFAULT,
     build_lane_runs: bool = True,
     ncores: int | None = None,
-    total_bytes: int | None = None,
 ) -> str:
-    """Return `conform_job_budget`'s width as a clause for the plan's Lane conform line and run_build's `--jobs` help: `memory_budget.describe_fit` over the same terms, so the clause opens with the width it explains, then which bound set the cap (`_conform_core_cap`)."""
-    from engine.tools import memory_budget
-
-    per_unit, coresident, cap = _conform_fit_terms(
+    """Return what set `conform_job_budget`'s width as a clause for the plan's Lane conform line."""
+    return _conform_core_cap(
         skip_gates=skip_gates,
         skip_make_test=skip_make_test,
         skip_corpus=skip_corpus,
         pool_policy=pool_policy,
         build_lane_runs=build_lane_runs,
         ncores=ncores,
-        total_bytes=total_bytes,
-    )
-    _cap, bound = _conform_core_cap(
-        skip_gates=skip_gates,
-        skip_make_test=skip_make_test,
-        skip_corpus=skip_corpus,
-        pool_policy=pool_policy,
-        build_lane_runs=build_lane_runs,
-        ncores=ncores,
-        total_bytes=total_bytes,
-    )
-    fit = memory_budget.describe_fit(per_unit, coresident_bytes=coresident, cap=cap, total_bytes=total_bytes)
-    return f"{fit}; {bound}"
+    )[1]
 
 
 def _corpus_scan_terms(
@@ -1711,9 +1565,9 @@ def _corpus_scan_terms(
     ncores: int | None,
 ) -> tuple[int, int, bool, int]:
     """Return the terms `corpus_scan_threads` and `corpus_scan_derivation` share: the usable cores, gate:make-test's pool width on a pass that runs that gate (it runs beside the corpus build under either policy, since both start when the build gate passes), whether gate:conform's sweep or gate:engine-contracts' pool runs on the pass, and the cores the scan may take, which is one while either of those runs, since each takes the cores the corpus build's one process and gate:make-test's pool leave (`_contracts_pool_terms`), and otherwise the cores gate:make-test's pool leaves, at least one."""
-    from engine.tools import memory_budget
+    from engine.tools.cores import usable_cores
 
-    cores = ncores or memory_budget.usable_cores()
+    cores = ncores or usable_cores()
     make_test = (
         0
         if skip_gates or skip_make_test
@@ -1732,9 +1586,8 @@ def corpus_scan_threads(
     skip_corpus: bool = False,
     build_lane_runs: bool = True,
     ncores: int | None = None,
-    total_bytes: int | None = None,
 ) -> int:
-    """Return the width of the corpus build's candidate scan, the `--scan-threads` the plan passes `engine.review.build`, or 0 on a pass that does not run the build. The plan books the corpus build in the build lane as one process: while gate:conform's sweep or gate:engine-contracts' pool runs on the pass, each takes every core that process and gate:make-test's pool leave (`_contracts_pool_terms`, `_conform_core_cap`), and their memory budgets book the process at `CORPUS_BUILD_BYTES`, which covers its scan at one thread, so the scan runs on that one core. On a pass that runs neither, nothing else is booked in the build lane, and the scan takes the cores gate:make-test's pool leaves, the build lane's share (`memory_budget.split_cores`) beside that pool and every core without it, as many as `review_corpus.REVIEW_SCAN_WORKER_BYTES` fits beside that pool's memory (`memory_budget.how_many_fit`), which books each thread of the binary's scan as a scan worker and so covers, past the first thread or two, the binary's process too; the build's Python process, and the part of the binary's that the first workers' booking leaves, are not subtracted there, since no pool beside them divides by what they leave, and they sit inside `memory_budget`'s reserve, as the accept's sweep's one process does while its window diffs run (`review_corpus.REVIEW_SCAN_WORKER_BYTES` says how much). `AMS_REVIEW_SCAN_THREADS` states the width instead, as it does for a bare build (`review_corpus.scan_threads`), floored at one; a value that is not a count raises here, while the plan resolves. `ncores` and `total_bytes` are keywords so a test can compute the width for an invented machine."""
+    """Return the width of the corpus build's candidate scan, the `--scan-threads` the plan passes `engine.review.build`, or 0 on a pass that does not run the build. The plan books the corpus build in the build lane as one process: while gate:conform's sweep or gate:engine-contracts' pool runs on the pass, each takes every core that process and gate:make-test's pool leave (`_contracts_pool_terms`, `_conform_core_cap`), so the scan runs on that one core. On a pass that runs neither, nothing else is booked in the build lane, and the scan takes the cores gate:make-test's pool leaves, the build lane's share (`cores.split_cores`) beside that pool and every core without it. `AMS_REVIEW_SCAN_THREADS` states the width instead, as it does for a bare build (`review_corpus.scan_threads`), floored at one; a value that is not a count raises here, while the plan resolves. `ncores` is a keyword so a test can compute the width for an invented machine."""
     if skip_corpus:
         return 0
     stated = os.environ.get("AMS_REVIEW_SCAN_THREADS")
@@ -1742,10 +1595,7 @@ def corpus_scan_threads(
         from engine.review import review_corpus
 
         return review_corpus.scan_threads()
-    from engine.review.review_corpus import REVIEW_SCAN_WORKER_BYTES
-    from engine.tools import memory_budget
-
-    _cores, make_test, pools, cap = _corpus_scan_terms(
+    return _corpus_scan_terms(
         skip_gates=skip_gates,
         skip_make_test=skip_make_test,
         skip_conform=skip_conform,
@@ -1753,15 +1603,7 @@ def corpus_scan_threads(
         skip_corpus=skip_corpus,
         build_lane_runs=build_lane_runs,
         ncores=ncores,
-    )
-    if pools:
-        return 1
-    return memory_budget.how_many_fit(
-        REVIEW_SCAN_WORKER_BYTES,
-        coresident_bytes=_make_test_pool_bytes(skip_make_test=make_test == 0, ncores=ncores),
-        cap=cap,
-        total_bytes=total_bytes,
-    )
+    )[3]
 
 
 def corpus_scan_derivation(
@@ -1773,15 +1615,11 @@ def corpus_scan_derivation(
     skip_corpus: bool = False,
     build_lane_runs: bool = True,
     ncores: int | None = None,
-    total_bytes: int | None = None,
 ) -> str:
-    """Return `corpus_scan_threads`' width as a clause for the plan's line: the stated width, the corpus build's one booked core beside the pools that take the rest, or `memory_budget.describe_fit` over the cores gate:make-test's pool leaves."""
+    """Return `corpus_scan_threads`' width as a clause for the plan's line: the stated width, the corpus build's one booked core beside the pools that take the rest, or the cores gate:make-test's pool leaves."""
     stated = os.environ.get("AMS_REVIEW_SCAN_THREADS")
     if stated is not None:
         return f"AMS_REVIEW_SCAN_THREADS states {stated.strip()}"
-    from engine.review.review_corpus import REVIEW_SCAN_WORKER_BYTES
-    from engine.tools import memory_budget
-
     cores, make_test, pools, cap = _corpus_scan_terms(
         skip_gates=skip_gates,
         skip_make_test=skip_make_test,
@@ -1793,18 +1631,12 @@ def corpus_scan_derivation(
     )
     if pools:
         return f"{CORPUS_BUILD_PROCESS}'s one core, since gate:conform's sweep or gate:engine-contracts' pool takes the cores it and gate:make-test's pool leave"
-    fit = memory_budget.describe_fit(
-        REVIEW_SCAN_WORKER_BYTES,
-        coresident_bytes=_make_test_pool_bytes(skip_make_test=make_test == 0, ncores=ncores),
-        cap=cap,
-        total_bytes=total_bytes,
-    )
     lane = (
         f"the {cap} of {cores} cores gate:make-test's {make_test} leave"
         if make_test
         else f"all {cores} cores"
     )
-    return f"REVIEW_SCAN_WORKER_BYTES a scan thread on {lane}, no build-lane pool running beside it; {fit}"
+    return f"{lane}, no build-lane pool running beside it"
 
 
 def build_plan(
@@ -1821,7 +1653,6 @@ def build_plan(
     pool_policy: str = POOL_POLICY_DEFAULT,
     review_out: Path | None = None,
     ncores: int | None = None,
-    total_bytes: int | None = None,
     skip_run_build: bool = False,
     rerun_gates_only: bool = False,
     rerun_kern_only: bool = False,
@@ -1842,8 +1673,7 @@ def build_plan(
     recipe_serves: bool = False,
     scratch_dir: Path | None = None,
 ) -> Plan:
-    """Resolve the pass's plan: run_build as a skip, a full build, a gates-only rerun or a kern-only rebuild, the table-diff corpus build into `review.next` beside the served corpus (in place on a first run, into `review_out` on a staging pass), the land that swaps it in and carries the verdict store onto it by unit id, the four gates, the job-costs check and retention."""
-    no_make_test = skip_gates or skip_make_test
+    """Resolve the pass's plan: run_build as a skip, a full build, a gates-only rerun or a kern-only rebuild, the table-diff corpus build into `review.next` beside the served corpus (in place on a first run, into `review_out` on a staging pass), the land that swaps it in and carries the verdict store onto it by unit id, the four gates and retention."""
     build_lane_runs = not (skip_run_build and skip_corpus)
     make_test_workers = make_test_pool_width(build_lane_runs=build_lane_runs, ncores=ncores)
     make_test_reason = make_test_pool_derivation(build_lane_runs=build_lane_runs, ncores=ncores)
@@ -1854,7 +1684,6 @@ def build_plan(
         pool_policy=pool_policy,
         build_lane_runs=build_lane_runs,
         ncores=ncores,
-        total_bytes=total_bytes,
     )
     contracts_reason = contracts_pool_derivation(
         skip_gates=skip_gates,
@@ -1863,7 +1692,6 @@ def build_plan(
         pool_policy=pool_policy,
         build_lane_runs=build_lane_runs,
         ncores=ncores,
-        total_bytes=total_bytes,
     )
     conform_jobs = conform_job_budget(
         skip_gates=skip_gates,
@@ -1872,38 +1700,14 @@ def build_plan(
         pool_policy=pool_policy,
         build_lane_runs=build_lane_runs,
         ncores=ncores,
-        total_bytes=total_bytes,
     )
-    conform_beside, _lane_bytes = _conform_build_lane(
-        skip_gates=skip_gates,
-        skip_make_test=skip_make_test,
-        skip_corpus=skip_corpus,
-        build_lane_runs=build_lane_runs,
-        ncores=ncores,
-        total_bytes=total_bytes,
-    )
-    make_test_beside_conform = not (no_make_test or gates_queue(pool_policy, build_lane_runs=build_lane_runs))
-    if conform_beside == "corpus-build":
-        conform_head = f"CONFORM_SWEEP_UNIT_BYTES a conformance-sweep unit, beside {CORPUS_BUILD_PROCESS}"
-    else:
-        conform_head = (
-            "CONFORM_SWEEP_UNIT_BYTES a conformance-sweep unit, the corpus build not running this pass, so "
-            + (
-                "only gate:make-test's pool co-resident"
-                if make_test_beside_conform
-                else "nothing co-resident"
-            )
-        )
-    if conform_beside and make_test_beside_conform:
-        conform_head += " and gate:make-test's pool"
-    conform_reason = f"{conform_head}; " + conform_job_derivation(
+    conform_reason = conform_job_derivation(
         skip_gates=skip_gates,
         skip_make_test=skip_make_test,
         skip_corpus=skip_corpus,
         pool_policy=pool_policy,
         build_lane_runs=build_lane_runs,
         ncores=ncores,
-        total_bytes=total_bytes,
     )
     scan_terms = {
         "skip_gates": skip_gates,
@@ -1913,15 +1717,14 @@ def build_plan(
         "skip_corpus": skip_corpus,
         "build_lane_runs": build_lane_runs,
         "ncores": ncores,
-        "total_bytes": total_bytes,
     }
     corpus_scan = corpus_scan_threads(**scan_terms)
     corpus_scan_reason = corpus_scan_derivation(**scan_terms) if corpus_scan else ""
     # gate:make-test starts once the build gate has passed (`_run_cycle`), so no pytest pool runs beside the table build or the string replay, and their widths subtract none.
-    kernel_threads = kernel_threads_budget(ncores=ncores, total_bytes=total_bytes)
-    kernel_reason = "the table build's memory ceiling, the one width RAM binds, capped at the configuration count and the cores"
-    replay_threads = replay_threads_budget(ncores=ncores, total_bytes=total_bytes)
-    replay_reason = replay_threads_derivation(ncores=ncores, total_bytes=total_bytes)
+    kernel_threads = kernel_threads_budget(ncores=ncores)
+    kernel_reason = "AMS_KERNEL_THREADS where set, else every configuration at once, or one at a time on a machine with less than 24 GB; capped at the configuration count and the cores"
+    replay_threads = replay_threads_budget(ncores=ncores)
+    replay_reason = "AMS_REPLAY_THREADS where set, else every configuration at once; capped at the configuration count and the cores"
     corpus_dir = review_out if review_out is not None else REVIEW_OUT
     do_retention = not keep_history and not first_run and review_out is None
     live_pass = review_out is None and not first_run
@@ -2114,14 +1917,6 @@ def build_plan(
             )
         else:
             plan.steps.append(Step("gate:make-test", make_test_gate_argv(force=False), lane="make-test"))
-
-    plan.steps.append(
-        Step(
-            "job-costs",
-            ["uv", "run", "python", "-m", "engine.tools.calibrate_budgets", "--check"],
-            "the checked-in per-unit peaks against what this machine measured, once the gates have joined and this pass's own pool records are in the journal — a file read; committing a re-measured constant is the acceptance",
-        )
-    )
 
     if do_retention:
         plan.steps.append(
@@ -2377,7 +2172,7 @@ def _render_concurrency(plan: Plan) -> list[str]:
         )
     else:
         lines.append(
-            f"    run_build --replay-threads          : {plan.replay_threads}  (the string replay's own ceiling, {plan.replay_reason})"
+            f"    run_build --replay-threads          : {plan.replay_threads}  ({plan.replay_reason})"
         )
     return lines + scan_line
 
@@ -2443,8 +2238,6 @@ class CycleReport:
     land_status: str = "not run"
     land: dict | None = None
     land_started: float | None = None
-    job_costs_status: str = "not run"
-    job_costs_ok: bool | None = None
     gate_js: str = "not run"
     gate_js_green: bool | None = None
     gate_contracts: str = "not run"
@@ -2606,7 +2399,7 @@ def _run_step(
 ) -> _StepResult:
     """Run one child to completion, passing every line of both pipes to the console, which logs each line and shows the ones that matter. This opens the step's banner but does not close it: the caller closes it with `_close_step` once it has read the step's detail from the files the child wrote. `env`, when given, is overlaid on this process's environment for this child only.
 
-    `stream` also sends the child's unparsed lines to the terminal. Only the job-costs diff uses it, because it is the one child output a person must read to act on. Other child output reaches the terminal only as console events, and every line reaches the log, so a failed step's full output is replayed under its banner.
+    `stream` also sends the child's unparsed lines to the terminal, which no step of the cycle asks for: child output reaches the terminal only as console events, and every line reaches the log, so a failed step's full output is replayed under its banner.
 
     When the registry has been torn down, a stop signal has already arrived, so the child is not started (or is terminated at once), no banner opens, and the result's return code is 130. The child stays in the cycle's process group, so a signal sent to that group reaches it and everything it spawns. An `uninterruptible` child (the land) starts its own session instead, so neither a Ctrl-C at the terminal nor a signal to the group reaches it, and the registry waits for it rather than signaling it. It also inherits the pass lock's descriptor when this process holds the lock (`pass_lock`), so a driver that dies while its land runs does not let the next pass start before the land has finished. `spawn_lock`, when given, is held around the spawn alone, as a binary's relink lock is held for its spawns (`sweep_binary.spawn_held`); a spawn that fails raises `StepNotStarted`, an `OSError` with the spawn's own error number, message and file, before any banner opens.
     """
@@ -2633,11 +2426,7 @@ def _run_step(
     if not registry.add(proc, uninterruptible=uninterruptible):
         _terminate_child(proc, uninterruptible=uninterruptible)
         return _StepResult(name, 130, "", "", 0.0)
-    substep_of = SUBSTEP_PARENTS.get(name)
-    if substep_of is None:
-        emit.step_start(name, argv, step_description(name), verbatim=stream)
-    else:
-        emit.note(name, f"$ {' '.join(argv)}")
+    emit.step_start(name, argv, step_description(name), verbatim=stream)
     out_buf: list[str] = []
     err_buf: list[str] = []
 
@@ -2645,9 +2434,7 @@ def _run_step(
         for line in pipe:
             line = line.rstrip("\r\n")
             buf.append(line)
-            event = emit.child_line(name, which, line)
-            if event is None and stream and substep_of is not None:
-                emit.emit(line)
+            emit.child_line(name, which, line)
         pipe.close()
 
     threads = [
@@ -2663,13 +2450,8 @@ def _run_step(
     registry.remove(proc)
     elapsed = time.perf_counter() - start
     result = _StepResult(name, returncode, "\n".join(out_buf), "\n".join(err_buf), elapsed, peak_rss)
-    if substep_of is None:
-        if returncode != 0:
-            emit.failure_dump(name)
-    else:
-        outcome = "ok" if returncode == 0 else f"FAILED (exit {returncode})"
-        emit.note(name, f"{name} {outcome}  {console.fmt_duration(elapsed)}")
-        emit.substep_end(name)
+    if returncode != 0:
+        emit.failure_dump(name)
     return result
 
 
@@ -3049,7 +2831,7 @@ def _do_land(
     stale = land_binary_stale()
     if stale is not None:
         emit.note("land", "the sweep binary is not the one its sources build; rebuilding it before the land")
-        # A build here is rare: the binary is stale at the land only when what it is built from changed after the pass built it, an edit made while the pass ran, or when nothing in the pass built it (`land_binary_stale`). It is `build_binary` itself, since `ensure_built` does nothing in a driver that has built once. Its memory is booked nowhere in the build lane: the compile's peak has no reading, a compile of another sweep binary peaked at 1.23 GB resident on the 18-core M5 Pro 48 GiB MacBook Pro, and `memory_budget`'s reserve (at least `RESERVE_FLOOR_BYTES`, 8 GB) is what holds it. The compile runs `blood_build.BUILD_WORKERS` workers beside gate:conform's sweep, which slows the sweep and changes none of its results. Booking it in every pass's lane would narrow the sweep in every pass for a build that runs in almost none.
+        # A build here is rare: the binary is stale at the land only when what it is built from changed after the pass built it, an edit made while the pass ran, or when nothing in the pass built it (`land_binary_stale`). It is `build_binary` itself, since `ensure_built` does nothing in a driver that has built once. The compile runs `blood_build.BUILD_WORKERS` workers beside gate:conform's sweep, which slows the sweep and changes none of its results.
         try:
             sweep_binary.build_binary()
         except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
@@ -3166,53 +2948,6 @@ def _do_corpus_build(
         return False
     _close_step(emit, report, "corpus-build", result)
     return True
-
-
-_MOVED_CONSTANT = re.compile(r"^([A-Z][A-Z0-9_]*): ")
-_TRIPPED_PROPOSAL = re.compile(r"^  proposal  : (?!.*, headroom used, not yet an overrun;)(.+)$")
-
-
-def _do_job_costs(
-    report: CycleReport, *, spawn, emit: console.CycleConsole, registry: _ChildRegistry, plan: Plan
-) -> None:
-    """Compare the checked-in per-unit memory peaks with what this machine has measured (`calibrate_budgets --check`). Several pool widths are the machine's memory divided by one of these constants, so a stale constant makes a pool the wrong width. The step runs after the gates join because it reads the timings journal, which this pass's pools have just appended to.
-
-    It never fails the pass: a wrong width costs wall-clock time or swap but cannot make an artifact wrong. The summary line and `job_costs_ok` report an overrun, and committing the re-measured constant accepts it, A check that cannot run is reported as informational too.
-
-    On an overrun the status quotes each tripped row's proposal line from the check's report: the value the constant's own rule sets from the peak, and the width that value gives here, or for the kernel-build row which constants to re-measure instead. A row that has only used its headroom also prints a proposal, which the status leaves out, because that row did not trip the check. The step then runs `calibrate_budgets --moved`, which prints each checked constant whose working-tree value differs from its value at `HEAD`, and the status names those constants as already moved. The comparison is of values, not of the files' text, so an uncommitted edit elsewhere in a constant's file moves nothing. It runs only on an overrun because only then does the reader need to know whether the acceptance is already drafted.
-    """
-    check = spawn("job-costs", plan.argv("job-costs"), emit=emit, registry=registry, stream=False)
-    if check.returncode == 0:
-        report.job_costs_status = "checked (every measured unit's peak fits its checked-in constant)"
-        report.job_costs_ok = True
-        _close_step(emit, report, "job-costs", check, "ok")
-        return
-    if check.returncode != 1:
-        report.job_costs_status = f"check FAILED (exit {check.returncode}) — informational"
-        report.job_costs_ok = None
-        _close_step(emit, report, "job-costs", check, "ok")
-        return
-    emit.substep(SUBSTEP_PARENTS["job-costs-diff"], "job-costs-diff")
-    diff = spawn(
-        "job-costs-diff",
-        ["uv", "run", "python", "-m", "engine.tools.calibrate_budgets", "--moved"],
-        emit=emit,
-        registry=registry,
-        stream=True,
-    )
-    status = (
-        "OVERRUN (a measured peak outruns its checked-in constant — see above; re-measure the constant and "
-        "commit it, and that commit is the acceptance)"
-    )
-    for line in check.stdout.splitlines():
-        if proposal := _TRIPPED_PROPOSAL.match(line):
-            status += f" — proposal: {proposal[1]}"
-    moved = [match[1] for line in diff.stdout.splitlines() if (match := _MOVED_CONSTANT.match(line))]
-    if diff.returncode == 0 and moved:
-        status += f" — {' and '.join(moved)} {'has' if len(moved) == 1 else 'have'} already moved in the working tree"
-    report.job_costs_status = status
-    report.job_costs_ok = False
-    _close_step(emit, report, "job-costs", check, "ok")
 
 
 def _gate_js_task(
@@ -3587,7 +3322,6 @@ def _run_cycle(
                     {
                         **WHOLE_SUITE_ENV,
                         **({"AMS_RUN_PYRIGHT": "1"} if plan.contracts_type_check() else {}),
-                        "AMS_POOL_UNIT": "engine-contracts",
                         "PYTEST_XDIST_AUTO_NUM_WORKERS": str(plan.contracts_workers),
                     },
                 ),
@@ -3638,7 +3372,6 @@ def _run_cycle(
 
         _join_gates(report, failures, js_fut, contracts_fut, conform_fut, make_fut, emit, timings)
         _record_conform_green(report, plan, conform_key, emit)
-        _do_job_costs(report, spawn=spawn, emit=emit, registry=registry, plan=plan)
         return _finish(report, failures, plan, timings, emit)
     except KeyboardInterrupt as stop:
         if registry.waits_for_uninterruptible():
@@ -3673,8 +3406,6 @@ def _deep_replay_report(root: Path | None = None) -> tuple[str, str]:
     except Exception as exc:
         return "unknown", f"could not be read ({exc!r})"
 
-
-INFORMATIONAL_STEPS = ("job-costs",)
 
 _GATE_STATUS_FIELDS = {
     "gate:js": "gate_js",
@@ -3711,8 +3442,6 @@ def step_detail(report: CycleReport, name: str) -> str:
         return prose(report.assets_status)
     if name == "land":
         return prose(report.land_status)
-    if name == "job-costs":
-        return prose(report.job_costs_status)
     if name == "retention":
         return report.retention_detail
     status = _GATE_STATUS_FIELDS.get(name)
@@ -3739,7 +3468,7 @@ def _close_step(
     result: _StepResult | None,
     outcome: str | None = None,
 ) -> None:
-    """Print a spawned step's closing line with its detail. `outcome` defaults to one derived from the child's exit status; callers that decide it otherwise pass their own (run_build decides from its summaries, and job-costs always passes `ok` because it gates nothing)."""
+    """Print a spawned step's closing line with its detail. `outcome` defaults to one derived from the child's exit status; callers that decide it otherwise pass their own (run_build decides from its summaries)."""
     if outcome is None:
         outcome = "ok" if result is None or result.returncode == 0 else f"FAILED (exit {result.returncode})"
     detail = step_detail(report, STEP_ALIASES.get(name, name))
@@ -3762,7 +3491,7 @@ def _close_gate(
 def _step_outcome(report: CycleReport, plan: Plan, step: Step, *, retention_ran: bool) -> str:
     """Return the table's outcome for one step: `ok`, `FAILED`, `skipped`, or `not run`. The detail column carries anything more, and the plan block says why a step did not run.
 
-    A gate's outcome comes from its status string. Any other step that ran takes its outcome from run_build's failure flag or the child's exit code, since having a recorded time only shows that it ran. A nonzero exit from job-costs (`INFORMATIONAL_STEPS`) is not a failure, because it gates nothing and its detail reports the problem.
+    A gate's outcome comes from its status string. Any other step that ran takes its outcome from run_build's failure flag or the child's exit code, since having a recorded time only shows that it ran.
 
     Retention runs inside `_finish`, so it reads `not run` when an upstream failure ended the pass before retention, or a stop signal ended it before retention finished. It reads `FAILED` when retention raised, which `_finish` records in `retention_outcome`; the pass verdict stays green. A stop signal that lands after retention finished leaves the row reading as retention ended (`ok` or `FAILED`), because `_finish_interrupted` reads the same field. It reads `skipped` only when the plan ruled it out (`--keep-history`, a first run, or a staging pass).
     """
@@ -3787,7 +3516,7 @@ def _step_outcome(report: CycleReport, plan: Plan, step: Step, *, retention_ran:
     if step.name == "build" and report.run_build_failed:
         return "FAILED"
     returncode = report.step_returncodes.get(step.name)
-    if returncode and step.name not in INFORMATIONAL_STEPS:
+    if returncode:
         return "FAILED"
     return "ok" if step.name in report.step_seconds else "not run"
 
@@ -3816,14 +3545,13 @@ def summary_rows(report: CycleReport, plan: Plan, *, retention_ran: bool) -> lis
 def summary_cycle_lines(
     report: CycleReport, plan: Plan, retention_lines: list[str], diff_line: str | None = None
 ) -> list[str]:
-    """Return the summary lines below the table: the table-diff corpus's unaccepted changes (`diff_line`, `verdict_ready.diff_summary_line`, which a green pass's `readiness_block` gives), the job-costs status, what the pass wrote, the deep sweep and deep replay status, the output paths, and what retention pruned."""
+    """Return the summary lines below the table: the table-diff corpus's unaccepted changes (`diff_line`, `verdict_ready.diff_summary_line`, which a green pass's `readiness_block` gives), what the pass wrote, the deep sweep and deep replay status, the output paths, and what retention pruned."""
     deep_status, deep_note = _deep_sweep_report()
     replay_status, replay_note = _deep_replay_report()
     lines = []
     if diff_line is not None:
         lines.append(f"  review diff      : {diff_line.removeprefix('review diff: ')}")
     lines += [
-        f"  job costs        : {report.job_costs_status}",
         *written_lines(report.written),
         f"  deep sweep       : {deep_status} ({deep_note})",
         f"  deep replay      : {replay_status} ({replay_note})",
@@ -3956,8 +3684,6 @@ def cycle_summary_payload(report: CycleReport, failures: list[str], plan: Plan, 
         "assets_status": report.assets_status,
         "land_status": report.land_status,
         "land": report.land,
-        "job_costs_status": report.job_costs_status,
-        "job_costs_ok": report.job_costs_ok,
         "log_dir": _as_str(plan.log_dir),
         "interrupted": report.interrupted,
         "plan": {

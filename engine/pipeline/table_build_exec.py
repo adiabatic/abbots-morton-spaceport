@@ -1,6 +1,6 @@
 """Run `ams-build build-tables` (`engine/build-blood/table_build.blood`, whose opening comment specifies the request, the build, the lines, the answer and the settle), one table build in one process of the build binary, which starts the kernel and writes the windows beside its tables.
 
-`request_document` writes the request, which is also the `tables` section of a whole build's (`run_build_exec.request_document`): the kernel and its relink lock, the spec's dump, the directory, the configurations, the widths this machine's memory gives, the settlement modes, the limits of each wait, the build's record for the timings journal and the table-reuse key. `build` runs one and decodes its answer. `settle` writes the table-reuse record of a build whose run has gone green (`build-tables --settle`). `write_tables` is the build for callers that want the files (the accept's remake and `engine/tools/scratch_build.py`), and `build_tables`, which reads them back, is the tests'.
+`request_document` writes the request, which is also the `tables` section of a whole build's (`run_build_exec.request_document`): the kernel and its relink lock, the spec's dump, the directory, the configurations, the width (`table_build_threads`), the settlement modes, the limits of each wait, the build's record for the timings journal and the table-reuse key. `build` runs one and decodes its answer. `settle` writes the table-reuse record of a build whose run has gone green (`build-tables --settle`). `write_tables` is the build for callers that want the files (the accept's remake and `engine/tools/scratch_build.py`), and `build_tables`, which reads them back, is the tests'.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from engine.pipeline import build_exec, conform, every_set, glyph_chain_exec, ke
 from engine.pipeline import table as table_module
 from engine.pipeline.model import ResolvedSpec
 from engine.tools import console, cycle_paths
-from engine.tools.memory_budget import usable_cores
+from engine.tools.cores import usable_cores
 
 REQUEST_FORMAT = "ams-table-build-request/1"
 ANSWER_FORMAT = "ams-table-build/1"
@@ -61,7 +61,7 @@ class Answer:
 
 
 def table_build_threads(kernel_threads: int | None, configs: int = len(conform.SETTLEMENT_CONFIGS)) -> int:
-    """Return the table build's width for a build of `configs` configurations: `kernel_threads`, or the memory-derived `kernel_exec.kernel_threads_default`, capped at the settlement configuration count and the cores this process may run on. The string replay has a width of its own (`run_build_exec.replay_threads`)."""
+    """Return the table build's width for a build of `configs` configurations: `kernel_threads`, or `kernel_exec.kernel_threads_default`, capped at the settlement configuration count and the cores this process may run on. The string replay has a width of its own (`run_build_exec.replay_threads`)."""
     return max(
         1,
         min(
@@ -88,7 +88,7 @@ def request_document(
     record: Mapping[str, Any] | None = None,
     reuse: Reuse | None = None,
 ) -> dict[str, Any]:
-    """The request for the tables of `configs` over the dump of `spec` at `spec_path`, into `directory`, stamped `inputs`. `kernel_threads` stands in place of the width that this machine's memory gives (`table_build_threads`). `record` is the build's record for the timings journal, and `reuse` the table-reuse key; a build with none runs the kernel and leaves nothing to settle."""
+    """The request for the tables of `configs` over the dump of `spec` at `spec_path`, into `directory`, stamped `inputs`. `kernel_threads` states the width (`table_build_threads`). `record` is the build's record for the timings journal, and `reuse` the table-reuse key; a build with none runs the kernel and leaves nothing to settle."""
     configs = tuple(configs)
     return {
         "format": REQUEST_FORMAT,

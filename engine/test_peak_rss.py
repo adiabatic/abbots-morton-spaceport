@@ -48,61 +48,6 @@ def test_another_live_processs_resident_set_reads_until_it_is_reaped():
     assert peak_rss.resident_bytes(child.pid) is None
 
 
-@pytest.mark.skipif(
-    sys.platform != "darwin" and not sys.platform.startswith("linux"), reason="no footprint source here"
-)
-def test_the_footprint_counts_what_a_process_touches_and_reads_another_live_process():
-    """The current footprint rises by the pages this process touches, the lifetime peak is at least the current figure, and another process this user owns reads the same way while it is alive and reads None once it has exited, before its reap as after it."""
-    before = peak_rss.footprint_bytes()
-    block = bytearray(64 * 1024 * 1024)
-    for offset in range(0, len(block), 4096):
-        block[offset] = 1
-    now = peak_rss.footprint_bytes()
-    assert before is not None and now is not None
-    assert now - before >= 60 * 1024 * 1024
-    peak = peak_rss.peak_footprint_bytes()
-    assert peak is not None and peak >= now
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
-    try:
-        current = peak_rss.footprint_bytes(child.pid)
-        assert current is not None and current > 0
-        child_peak = peak_rss.peak_footprint_bytes(child.pid)
-        assert child_peak is not None and child_peak >= current
-        child.kill()
-        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
-        assert peak_rss.footprint_bytes(child.pid) is None
-    finally:
-        child.kill()
-        child.wait()
-    assert peak_rss.footprint_bytes(child.pid) is None
-
-
-def test_the_swap_in_use_is_what_the_machine_states():
-    """On Linux the swap in use is `/proc/meminfo`'s total less its free, and a text without both fields reads None. Where there is a source, the live reading is a byte count."""
-    meminfo = "MemTotal:       16384000 kB\nSwapTotal:       4194304 kB\nSwapFree:        1048576 kB\n"
-    assert peak_rss.meminfo_swap_used_bytes(meminfo) == 3145728 * 1024
-    assert peak_rss.meminfo_swap_used_bytes("SwapTotal:       4194304 kB\n") is None
-    if sys.platform == "darwin" or sys.platform.startswith("linux"):
-        used = peak_rss.swap_used_bytes()
-        assert used is not None and used >= 0
-
-
-def test_the_compressor_occupancy_is_its_pages_times_the_page_size():
-    """`vm_stat`'s compressor page count times its stated page size, and None when the text lacks either line."""
-    vm_stat = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages occupied by compressor:                 236789.\n"
-    assert peak_rss.parse_compressor_bytes(vm_stat) == 236789 * 16384
-    assert peak_rss.parse_compressor_bytes("Pages occupied by compressor:   5.\n") is None
-    assert peak_rss.parse_compressor_bytes(None) is None
-
-
-def test_the_swapout_count_is_the_pages_vm_stat_states():
-    """`vm_stat`'s swapout count, in pages, and None when the text lacks the line."""
-    vm_stat = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nSwapins:     42967.\nSwapouts:    78296.\n"
-    assert peak_rss.parse_swapouts(vm_stat) == 78296
-    assert peak_rss.parse_swapouts("Swapins:   5.\n") is None
-    assert peak_rss.parse_swapouts(None) is None
-
-
 def test_reap_returns_the_child_peak_and_sets_returncode():
     proc = subprocess.Popen([sys.executable, "-c", "x = bytearray(64 * 1024 * 1024)"])
     peak = peak_rss.reap_peak_rss_bytes(proc)

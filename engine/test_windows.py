@@ -479,7 +479,6 @@ HEAD_NAME_READERS = {
         "engine/review/kern_routes.py",
         "KernRoutes._table_paths",
     ): "the head file whose signature says whether to read the tables again",
-    ("engine/tools/memory_series.py", "counts"): "the head line of a payload read through its pipe",
     (
         "engine/pipeline/glyph_chain_exec.py",
         "request_document",

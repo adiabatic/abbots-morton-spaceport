@@ -207,7 +207,7 @@ class _FakeCheck:
 
 
 class _RootStubConfig:
-    """The parts of a `Config` the root conftest's two hooks read: the argv paths, the invocation directory they resolve against, and `--dist`. It has `workerinput` only when `worker` is set. It is modeled on `_StubConfig` in engine/test_memory_budget.py, whose docstring says why a real `Config` is not built."""
+    """The parts of a `Config` the root conftest's two hooks read: the argv paths, the invocation directory they resolve against, and `--dist`. It has `workerinput` only when `worker` is set."""
 
     def __init__(self, *args: str, dist: str = "load", worker: bool = False) -> None:
         self.args = list(args)
@@ -243,7 +243,7 @@ def _drive_sessionfinish(
 
 
 class TestWhenTheCheckIsJoined:
-    """Drive the root conftest's `pytest_configure` and `pytest_sessionfinish` on the plugin object pytest loaded (`_loaded_conftest` in engine/test_memory_budget.py says why it is not imported). `pyright_gate.begin` is stubbed to return a fake check, the conftest's `subprocess` is stubbed to record the font publish instead of running it, and `sweep_binary.ensure_built` and `sweep_binary.adopt_parent_build` to record the sweep binary's build and a worker's taking of it. `_deferred_pyright` and `_font_cache` are replaced with fresh containers so the test cannot change the state of the session running it."""
+    """Drive the root conftest's `pytest_configure` and `pytest_sessionfinish` on the plugin object pytest loaded (the `root_hook` fixture in engine/test_cores.py says why it is not imported). `pyright_gate.begin` is stubbed to return a fake check, the conftest's `subprocess` is stubbed to record the font publish instead of running it, and `sweep_binary.ensure_built` and `sweep_binary.adopt_parent_build` to record the sweep binary's build and a worker's taking of it. `_deferred_pyright` and `_font_cache` are replaced with fresh containers so the test cannot change the state of the session running it."""
 
     @pytest.fixture
     def root(self, pytestconfig: pytest.Config, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
@@ -378,10 +378,10 @@ class TestWhenTheCheckIsJoined:
         root.pytest_configure_node(node)
         assert node.workerinput == {}
 
-    def test_a_worker_begins_no_check_and_still_reports_its_peak(
+    def test_a_worker_begins_no_check_and_publishes_nothing(
         self, root: ModuleType, builds: list[list[str]], monkeypatch: pytest.MonkeyPatch
     ):
-        """A worker writes its peak RSS into workeroutput before the hook yields, so xdist's wrapper sends it to the controller however the two wrappers nest. That puts every worker in the peak-RSS summary line and the kind:"pool" journal record."""
+        """A worker leaves the check and the fonts to its controller, and takes the sweep binary the controller built rather than building one."""
         self._begin(monkeypatch, _FakeCheck(1))
         config = _RootStubConfig("engine/", worker=True)
         root.pytest_configure(config)
@@ -395,7 +395,6 @@ class TestWhenTheCheckIsJoined:
         session = SimpleNamespace(config=config, exitstatus=pytest.ExitCode.OK)
         gen = root.pytest_sessionfinish(session=session, exitstatus=pytest.ExitCode.OK)
         next(gen)
-        assert isinstance(config.workeroutput.get("peak_rss_bytes"), int)
         with pytest.raises(StopIteration):
             gen.send(None)
 

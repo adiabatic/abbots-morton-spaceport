@@ -82,10 +82,8 @@ EXTERNAL_NAMES: dict[str, str] = {
     "NOTE_EXIT": "a constant of macOS's C library",
     "PATH_MAX": "a constant of the C library",
     "POSIX_SPAWN_CLOEXEC_DEFAULT": "a constant of macOS's C library",
-    "SC_AVPHYS_PAGES": "a sysconf name",
     "USE_HARFBUZZ_REPACKER": "fontTools' option",
     "XPC_SERVICE_NAME": "launchd's environment variable",
-    "UNIT_COSTS": "the central mapping memory_budget.py argues against having",
     "_exit_noentry_fallback": "the old font's scorer, which the prose cites as history",
 }
 

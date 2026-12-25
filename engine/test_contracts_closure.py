@@ -31,8 +31,6 @@ def _write(root: Path, rel: str, text: str = "") -> None:
     path.write_text(text)
 
 
-# The cached functions whose read every test depends on already: the root conftest is a global label.
-CACHED_READS_OF_GLOBAL_LABELS = {"engine/tools/artifact_cycle.py:_font_suite_worker_bytes"}
 READ_CALLS = frozenset({"open", "read_text", "read_bytes", "glob", "rglob", "iterdir", "walk", "listdir"})
 
 
@@ -71,7 +69,7 @@ def test_no_cached_function_reads_a_file():
                     queue.extend(calls.get(current, ()))
             if reached & READ_CALLS:
                 found.add(f"{rel}:{name}")
-    assert found == CACHED_READS_OF_GLOBAL_LABELS
+    assert found == set()
 
 
 class TestHermeticChildren:
@@ -1125,9 +1123,7 @@ def test_the_real_suite_credits_a_session_fixtures_setup_to_every_requester(tmp_
 # Every repo file each conftest imports directly. Both conftests are in every test's closure, so a new conftest import adds an input to every test. The sets are literals so that adding one shows up as a diff to review.
 CONFTEST_EDGES = {
     "conftest.py": {
-        "engine/tools/cycle_timings.py",
-        "engine/tools/memory_budget.py",
-        "engine/tools/peak_rss.py",
+        "engine/tools/cores.py",
         "engine/tools/pins_exec.py",
         "engine/tools/pyright_gate.py",
         "engine/tools/pytest_guards.py",

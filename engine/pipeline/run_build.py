@@ -59,12 +59,7 @@ from engine.pipeline.model import (
 from engine.pipeline.spec_load import load_default_spec
 from engine.pipeline.table import DecisionTable
 from engine.tools import blood_build, console
-from engine.tools.cycle_timings import record_pool
-from engine.tools.peak_rss import (
-    peak_rss_self_bytes,
-    process_peak_rss_bytes,
-    rss_token,
-)
+from engine.tools.peak_rss import process_peak_rss_bytes, rss_token
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OUT_DIR = REPO_ROOT / "engine" / "out" / "build"
@@ -254,10 +249,6 @@ def _run_glyph_chain(
 
 
 REPLAY_SUMMARY = "replay_summary.json"
-# The pool unit a replay that walked any text records its walks' peaks under: its one kernel process's peak over the walks it ran at once (`_record_pools`). The replay-walk row of `make job-costs` holds them against `kernel_exec.REPLAY_PEAK_BYTES`.
-REPLAY_POOL_UNIT = "replay-walk"
-# The pool unit a bare run records its `ams-build run` process's peak footprint under (`_record_pools`), which the build-driver row of `make job-costs` reports without a constant.
-DRIVER_POOL_UNIT = "build-driver"
 RUNE_LABEL_PREFIX = "glyph_data/runes/"
 
 
@@ -363,31 +354,6 @@ def _put_back(out_dir: Path, taken: _TakenBack) -> None:
     run_build_gates._writing_under = None
 
 
-def _record_pools(answer: run_build_exec.Answer) -> None:
-    """Record what the processes of a run held, one observation a pool (`cycle_timings.record_pool`): under `REPLAY_POOL_UNIT`, for a replay that walked any text, its kernel's resident peak divided by the walks it ran at once, since they are threads of that one process and no figure per walk exists, and the same of the kernel that replayed the combinations of the stylistic sets, whose walks take the same width; and under `DRIVER_POOL_UNIT`, for a run that passed, the peak footprint of the build's own process, or its resident peak where the footprint does not read."""
-    driver = answer.peaks.get("driver")
-    for replay in (answer.peaks.get("replay"), answer.peaks.get(every_set.COMBINATIONS)):
-        if replay and replay["resident"] is not None:
-            record_pool(
-                REPLAY_POOL_UNIT,
-                width=replay["walks"],
-                worker_peaks={"per walk": replay["resident"] // replay["walks"]},
-                controller_peak_bytes=peak_rss_self_bytes(),
-            )
-    if answer.red is not None or not driver:
-        return
-    footprint = driver["footprint"]
-    peak = driver["resident"] if footprint is None else footprint
-    if peak is not None:
-        record_pool(
-            DRIVER_POOL_UNIT,
-            width=1,
-            worker_peaks={"driver": peak},
-            controller_peak_bytes=peak_rss_self_bytes(),
-            worker_reading="resident" if footprint is None else "footprint",
-        )
-
-
 def _settle_table_reuse(out_dir: Path, spec: ResolvedSpec, lines: Mapping[str, str], pending: object) -> None:
     """Have the build binary write the table-reuse record of the run that answered `pending`, once every gate has passed (`table_build_exec.settle`), under the key as it is now but for the dump's line, which is the run's own `lines`. A run with nothing to settle, and one whose code moved while it ran, leaves no record. A settle that fails leaves none either, with a warning, and never turns the green run red: a missing record costs one run of the kernel."""
     if pending is None:
@@ -481,7 +447,6 @@ def full_run(
             console.warn(
                 f"the records of the build under {OUT_DIR} could not be put back, so the next pass builds: {error}"
             )
-    _record_pools(answer)
     red = answer.red
     if red is not None:
         if not red.finding:

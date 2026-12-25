@@ -11,7 +11,6 @@ import json
 import os
 import shutil
 import signal
-import stat
 import subprocess
 import sys
 import threading
@@ -55,7 +54,6 @@ from engine.pipeline.settle import (
 )
 from engine.tools import blood_build, build_record
 from engine.tools import cycle_timings as ct
-from engine.tools import memory_budget
 
 SPEC = fixtures.mini_spec()
 STAMP = "kernel-pinned-stamp"
@@ -64,7 +62,6 @@ CONFIG_COUNT = len(conform.SETTLEMENT_CONFIGS)
 
 _INTERRUPTED_RUN = """
 import signal
-import threading
 
 from engine.pipeline import kernel_exec
 
@@ -82,18 +79,10 @@ def spawned(arguments, **rest):
 
 kernel_exec._spawn_kernel = spawned
 try:
-    kernel_exec.stream_payloads(
-        ["default"],
-        lambda _name, source: source.read(),
-        lambda pipes: kernel_exec._run_kernel_reaped(
-            ["/bin/sleep", "120"], "build-tables", timeout=600, payloads=pipes
-        ),
-    )
+    with kernel_exec._stop_signals_interrupt():
+        kernel_exec._run_kernel_reaped(["/bin/sleep", "120"], "build-tables", timeout=600)
 except KeyboardInterrupt:
-    readers = [thread for thread in threading.enumerate() if thread.name.startswith("payload ")]
-    for reader in readers:
-        reader.join(10)
-    print("interrupted", sum(reader.is_alive() for reader in readers), flush=True)
+    print("interrupted", flush=True)
 """
 
 
@@ -185,7 +174,7 @@ class TestTheInvocationInterface:
             waited.append((verb, timeout))
             raise kernel_exec._no_answer(arguments, verb, timeout)
 
-        def reaped(arguments, verb, *, timeout, env=None, pipes=None, payloads=None):
+        def reaped(arguments, verb, *, timeout, env=None, pipes=None):
             return run(arguments, verb, timeout=timeout)
 
         monkeypatch.setattr(kernel_exec, "_run_kernel", run)
@@ -233,7 +222,7 @@ class TestTheInvocationInterface:
         """On macOS, `build_table_files` spawns `build-tables`, and `replay_strings` spawns `replay-strings` for the string replay and for each deep replay unit, with this process's environment and `KERNEL_ALLOCATOR_ENVIRONMENT` (`MallocLargeCache=0`), so the tables a memo outgrows go back to the system as they are freed. Elsewhere each passes no environment, which leaves the child this process's own."""
         environments = []
 
-        def reaped(arguments, verb, *, timeout, env=None, pipes=None, payloads=None):
+        def reaped(arguments, verb, *, timeout, env=None, pipes=None):
             environments.append((verb, env))
             raise kernel_exec._no_answer(arguments, verb, timeout)
 
@@ -335,7 +324,7 @@ class TestTheInvocationInterface:
 
     @pytest.mark.parametrize("stop", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
     def test_an_interrupt_kills_and_reaps_the_child_before_it_propagates(self, stop):
-        """A real stop signal sent to the waiting process alone, as `kill -INT`, `kill -TERM` or `kill -HUP` sends one, reaches its caller as `KeyboardInterrupt` only once `_run_kernel_reaped` has killed and reaped the child, whose exit closes the write end of its payload's pipe, and `kernel_exec.stream_payloads` has waited for that payload's reader, so no kernel outlives the caller's cleanup and no reader is left waiting on a pipe. A SIGTERM or SIGHUP would otherwise end the process with no cleanup at all. A `sleep` that inherits the write end stands in for the kernel. The waiting process starts from the dispositions a run started from a terminal inherits, so the test does not depend on whether the suite was started under `nohup` or in the background."""
+        """A real stop signal sent to the waiting process alone, as `kill -INT`, `kill -TERM` or `kill -HUP` sends one, reaches its caller as `KeyboardInterrupt` only once `_run_kernel_reaped` has killed and reaped the child, so no kernel outlives the caller's cleanup. A SIGTERM or SIGHUP would otherwise end the process with no cleanup at all (`kernel_exec._stop_signals_interrupt`). A `sleep` stands in for the kernel. The waiting process starts from the dispositions a run started from a terminal inherits, so the test does not depend on whether the suite was started under `nohup` or in the background."""
         waiter = subprocess.Popen(
             [sys.executable, "-c", _INTERRUPTED_RUN],
             cwd=kernel_exec.REPO_ROOT,
@@ -354,7 +343,7 @@ class TestTheInvocationInterface:
             if waiter.poll() is None:
                 waiter.kill()
                 waiter.wait()
-        assert out.split() == ["interrupted", "0"], err
+        assert out.split() == ["interrupted"], err
         try:
             os.kill(child, 0)
         except ProcessLookupError:
@@ -377,49 +366,6 @@ class TestTheInvocationInterface:
             )
         assert [thread for thread in threading.enumerate() if thread not in before] == []
 
-    @staticmethod
-    def _answered(monkeypatch, stdout: bytes, payloads=None) -> tuple[kernel_exec.TableBuild, list]:
-        """Run `build_table_files` for `default` against a stubbed `build-tables` process that exits 0 with `stdout`, and return what it returns beside each call's arguments and `payloads`."""
-        from engine.tools.peak_rss import ReapedPeaks
-
-        calls = []
-
-        def reaped(arguments, verb, *, timeout, env=None, pipes=None, payloads=None):
-            calls.append((arguments, payloads))
-            return subprocess.CompletedProcess(arguments, 0, stdout, b""), ReapedPeaks(1, 1, 0.1)
-
-        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
-        built = kernel_exec.build_table_files(
-            kernel_io.spec_bytes(SPEC),
-            Path("tables"),
-            ["default"],
-            inputs=STAMP,
-            threads=1,
-            symbols=1,
-            payloads=payloads,
-        )
-        return built, calls
-
-    def test_each_answer_line_carries_its_payloads_byte_count(self, monkeypatch):
-        """Each `build-tables` answer line is `{config, digest, windows_bytes}`, and `TableBuild.windows_bytes` holds each configuration's count beside its digest. With `payloads`, the kernel is spawned with them and told to write each configuration's payload into its pipe (`--windows=<config>=/dev/fd/<number>`), and a payload it never writes is an empty stream."""
-        pipes = kernel_exec.PayloadPipes(["default"], lambda _name, source: source.read())
-        try:
-            path = pipes.path("default")
-            built, calls = self._answered(
-                monkeypatch, b'{"config":"default","digest":"d0","windows_bytes":12345}\n', pipes
-            )
-        finally:
-            pipes.close_write_ends()
-        assert pipes.finish() == ({"default": b""}, None)
-        assert (built.digests, built.windows_bytes) == ({"default": "d0"}, {"default": 12345})
-        ((arguments, passed),) = calls
-        assert passed is pipes and f"--windows=default={path}" in arguments
-        _built, calls = self._answered(monkeypatch, b'{"config":"default","digest":"d0","windows_bytes":0}\n')
-        ((arguments, passed),) = calls
-        assert passed is None and not [
-            argument for argument in arguments if argument.startswith("--windows=")
-        ]
-
     @pytest.mark.parametrize(
         "line",
         [
@@ -433,11 +379,19 @@ class TestTheInvocationInterface:
         ids=["no count", "a string", "a float", "a boolean", "null", "an extra key"],
     )
     def test_an_answer_line_without_an_integer_byte_count_is_refused(self, monkeypatch, line):
-        """An answer line whose `windows_bytes` is missing or is not an integer, or that carries any other key, raises `KernelRunError`, so a caller never checks what it received against a count the kernel did not state."""
+        """An answer line whose `windows_bytes` is missing or is not an integer, or that carries any other key, raises `KernelRunError`, since the kernel states one on every line."""
+        from engine.tools.peak_rss import ReapedPeaks
+
+        def reaped(arguments, verb, *, timeout, env=None, pipes=None):
+            return subprocess.CompletedProcess(arguments, 0, line + b"\n", b""), ReapedPeaks(1, 1, 0.1)
+
+        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
         with pytest.raises(
             kernel_exec.KernelRunError, match=r"line 1 is not a \{config, digest, windows_bytes\}"
         ):
-            self._answered(monkeypatch, line + b"\n")
+            kernel_exec.build_table_files(
+                kernel_io.spec_bytes(SPEC), Path("tables"), ["default"], inputs=STAMP, threads=1, symbols=1
+            )
 
     def test_a_missing_binary_names_the_recipe_that_builds_one(self, monkeypatch, tmp_path):
         monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "ams-kernel")
@@ -745,7 +699,7 @@ class TestResolveKern:
 
         calls = []
 
-        def reaped(arguments, verb, *, timeout, env=None, pipes=None, payloads=None):
+        def reaped(arguments, verb, *, timeout, env=None, pipes=None):
             assert pipes is not None and pipes.stdin is not None
             descriptors = dict(pipes._read)
             pipes.start()
@@ -996,7 +950,7 @@ class TestKernInventory:
 
         calls = []
 
-        def reaped(arguments, verb, *, timeout, env=None, pipes=None, payloads=None):
+        def reaped(arguments, verb, *, timeout, env=None, pipes=None):
             assert pipes is not None and pipes.stdin is not None
             descriptors = dict(pipes._read)
             pipes.start()
@@ -1414,13 +1368,8 @@ class TestTheTableReuseKey:
             assert "modes" in moved()
 
 
-def _open_descriptors() -> int:
-    """How many descriptors this process holds open, as `/dev/fd` lists them."""
-    return len(os.listdir("/dev/fd"))
-
-
 class TestThePayloadPath:
-    """Tests for where the kernel writes a window payload: at the path a caller that names no other place leaves for it (`kernel_exec.windows_payload`), which the kernel opens for writing, or into the anonymous pipes `kernel_exec.stream_payloads` reads payloads through (`kernel_exec.PayloadPipes`), which stand at no path. `engine/test_memory_series.py` tests the memory series' count through them."""
+    """Tests for where the kernel writes a window payload: at `kernel_exec.windows_payload`, through whatever stands there."""
 
     def test_the_kernel_writes_its_payload_through_what_the_caller_put_at_the_path(self, tmp_path):
         """With nothing at the path, as a test leaves it, the kernel writes the payload as a file whose head reads back under the build's stamp. With a symbolic link to the null device there, as a caller that wants no file there puts, the link is left as it was and nothing is written through it, and the build answers with the same digest and settlement table. The build is `default` over the mini fixture narrowed to ·Tea, ·May and ·It."""
@@ -1451,142 +1400,6 @@ class TestThePayloadPath:
         assert (tmp_path / "null device" / "settlement-default.tsv").read_bytes() == (
             tmp_path / "nothing" / "settlement-default.tsv"
         ).read_bytes()
-
-    @pytest.mark.parametrize("child", [False, True], ids=["no kernel", "a kernel that opens nothing"])
-    @pytest.mark.parametrize("late, runs", [(False, 1), (True, 1), (False, 100)])
-    def test_a_payload_no_kernel_opens_gives_its_reader_an_empty_stream(self, monkeypatch, late, runs, child):
-        """A run that ends without spawning a kernel, or whose kernel exits without opening any payload, as a kernel that fails before it writes does, leaves no reader waiting: each reads an empty stream, the run's answer comes back, and every descriptor the call opened is closed. That holds whether each reader is already waiting in its first read when the run ends or, `late`, reaches it only after every write end is closed, and across `runs` calls in a row. A reader left waiting would hang the call, so it runs on a thread that must finish in time."""
-        if late:
-            run = kernel_exec.PayloadPipes._run
-
-            def late_run(descriptor, read, result):
-                time.sleep(0.2)
-                run(descriptor, read, result)
-
-            monkeypatch.setattr(kernel_exec.PayloadPipes, "_run", staticmethod(late_run))
-        names = [f"payload-{index}" for index in range(6)]
-
-        def exits(pipes):
-            finished, _peaks = kernel_exec._run_kernel_reaped(
-                ["/usr/bin/true"], "build-tables", timeout=60, payloads=pipes
-            )
-            return finished.returncode
-
-        before = _open_descriptors()
-        for _ in range(runs):
-            answer = {}
-            caller = threading.Thread(
-                target=lambda: answer.update(
-                    zip(
-                        ("ran", "read"),
-                        kernel_exec.stream_payloads(
-                            names,
-                            lambda _name, source: source.read(),
-                            exits if child else lambda _pipes: "ran",
-                        ),
-                    )
-                ),
-                daemon=True,
-            )
-            caller.start()
-            caller.join(timeout=30)
-            assert not caller.is_alive(), "a reader of a pipe no kernel opened is still waiting"
-            assert answer == {"ran": 0 if child else "ran", "read": dict.fromkeys(names, b"")}
-        assert _open_descriptors() == before
-
-    def test_a_run_that_fails_before_it_spawns_gives_each_reader_an_empty_stream(self):
-        """A `run` that raises before it spawns anything, as a build whose spawn finds no binary does, raises as it came, with no cause, once each reader has read an empty stream, and every descriptor the call opened is closed."""
-        read: dict[str, bytes] = {}
-
-        def run(_pipes):
-            raise kernel_exec.KernelRunError("no kernel binary")
-
-        before = _open_descriptors()
-        with pytest.raises(kernel_exec.KernelRunError, match="no kernel binary") as raised:
-            kernel_exec.stream_payloads(
-                ["default", "ss03"], lambda name, source: read.setdefault(name, source.read()), run
-            )
-        assert raised.value.__cause__ is None
-        assert read == {"default": b"", "ss03": b""}
-        assert _open_descriptors() == before
-
-    @pytest.mark.parametrize("ending", ["a clean run", "a failing run", "an interrupt"])
-    def test_a_readers_failure_is_raised_after_a_clean_run_and_is_the_cause_of_a_failing_one(self, ending):
-        """A reader that raises fails the call: after a clean run with its own error, and when the run fails, as the cause of the run's error, since a reader that stops early breaks the kernel's pipe; an interrupt is raised as it came, with no cause. Every other reader still reads its payload whole, and every descriptor the call opened is closed. A shell stands in for the kernel, writing each payload through the path its pipe is named by (`PayloadPipes.path`) before it exits, and the run raises once it has exited."""
-        names = ["default", "ss03"]
-        read: dict[str, bytes] = {}
-
-        def reader(name, source):
-            read[name] = source.read()
-            if name == "ss03":
-                raise ValueError("ss03's reader fails")
-            return read[name]
-
-        def run(pipes):
-            script = " && ".join(f"printf '{name} rows\\n' > {pipes.path(name)}" for name in names)
-            finished, _peaks = kernel_exec._run_kernel_reaped(
-                ["/bin/sh", "-c", f"{script} && exit {0 if ending == 'a clean run' else 3}"],
-                "build-tables",
-                timeout=60,
-                payloads=pipes,
-            )
-            if ending == "an interrupt":
-                raise KeyboardInterrupt
-            if finished.returncode:
-                raise kernel_exec.KernelRunError(f"the kernel exited {finished.returncode} on build-tables")
-            return finished.returncode
-
-        before = _open_descriptors()
-        with pytest.raises((ValueError, kernel_exec.KernelRunError, KeyboardInterrupt)) as raised:
-            kernel_exec.stream_payloads(names, reader, run)
-        error = raised.value
-        if ending == "a clean run":
-            assert isinstance(error, ValueError) and str(error) == "ss03's reader fails"
-        elif ending == "a failing run":
-            assert isinstance(error, kernel_exec.KernelRunError) and "exited 3" in str(error)
-            assert isinstance(error.__cause__, ValueError) and str(error.__cause__) == "ss03's reader fails"
-        else:
-            assert isinstance(error, KeyboardInterrupt) and error.__cause__ is None
-        assert read == {name: f"{name} rows\n".encode() for name in names}
-        assert _open_descriptors() == before
-
-    def test_a_payload_streams_through_a_pipe_that_stands_at_no_path(self, tmp_path):
-        """While a kernel writes its payloads, nothing stands at any payload's path in the output directory, neither a FIFO nor a file named `windows-<config>.tsv`, so a reader in another process, here a `cat` over `windows-*.tsv` run there while the payloads stream, has nothing to open and takes no byte, and each payload's reader receives it whole (#627: a FIFO at the payload's path lets such a reader take whole reads). A shell stands in for the kernel: it writes each payload's first line through the path its pipe is named by (`PayloadPipes.path`), waits until the check is done, and writes the rest."""
-        names = ["default", "ss03"]
-        started = {name: threading.Event() for name in names}
-
-        def reader(name, source):
-            first = source.readline()
-            started[name].set()
-            return first + source.read()
-
-        def run(pipes):
-            heads = "; ".join(f"printf '{name} head\\n' > {pipes.path(name)}" for name in names)
-            rows = "; ".join(f"printf '{name} rows\\n' > {pipes.path(name)}" for name in names)
-            child = subprocess.Popen(
-                ["/bin/sh", "-c", f"{heads}; read go; {rows}"], stdin=subprocess.PIPE, pass_fds=pipes.pass_fds
-            )
-            pipes.close_write_ends()
-            try:
-                assert all(event.wait(30) for event in started.values()), "a reader never got its first line"
-                streaming = child.poll() is None
-                standing = [
-                    entry.name
-                    for entry in tmp_path.iterdir()
-                    if entry.name.startswith("windows-") or stat.S_ISFIFO(entry.lstat().st_mode)
-                ]
-                outsider = subprocess.run(
-                    ["/bin/sh", "-c", "cat windows-*.tsv"], cwd=tmp_path, capture_output=True, timeout=30
-                )
-            finally:
-                child.communicate(b"go\n", timeout=30)
-            return streaming, standing, outsider, child.returncode
-
-        (streaming, standing, outsider, code), payloads = kernel_exec.stream_payloads(names, reader, run)
-        assert streaming and standing == [] and code == 0
-        assert outsider.returncode != 0 and outsider.stdout == b""
-        assert payloads == {name: f"{name} head\n{name} rows\n".encode() for name in names}
-        assert not any(kernel_exec.windows_payload(tmp_path, name).exists() for name in names)
 
 
 class TestTheStructureStamp:
@@ -1650,15 +1463,8 @@ class TestTheStructureStamp:
         assert run_build.memo_structure_stamp(SPEC) != base
 
 
-@pytest.fixture
-def configurations_alone(monkeypatch):
-    """A build that makes the settlement configurations' tables and not `every-set`, whatever `every_set.ASKED` is."""
-    monkeypatch.setattr(every_set, "ASKED", False)
-
-
-@pytest.mark.usefixtures("configurations_alone")
-class TestTheMemoryDerivedThreadDefault:
-    """The default table-build width is the widest width, up to the configuration count, whose `table_build_booking_bytes` fits the machine's memory less the OS reserve: the memory less `TABLE_BUILD_BASE_BYTES`, divided by `TABLE_BUILD_SLOT_BYTES` and capped at the configuration count. Its value depends on the machine running the suite, so these tests pass invented totals through the `total_bytes` keyword of `kernel_threads_default` and `replay_threads_default`, with the settlement set's configuration count."""
+class TestTheThreadDefaults:
+    """Tests for the widths a caller that states none gets: `kernel_exec.kernel_threads_default` and `kernel_exec.replay_threads_default`."""
 
     @pytest.fixture(autouse=True)
     def _no_inherited_override(self, monkeypatch):
@@ -1666,102 +1472,33 @@ class TestTheMemoryDerivedThreadDefault:
         monkeypatch.delenv("AMS_KERNEL_THREADS", raising=False)
         monkeypatch.delenv("AMS_REPLAY_THREADS", raising=False)
 
-    def test_the_shipped_default_is_a_startable_width(self):
-        """The width this machine derives for the settlement set is an integer of at least one on any machine, because `how_many_fit` floors at one."""
-        width = kernel_exec.kernel_threads_default(configs=len(conform.SETTLEMENT_CONFIGS))
-        assert isinstance(width, int)
-        assert width >= 1
+    @pytest.mark.parametrize(
+        "memory, wanted", [(23_999_999_999, 1), (24_000_000_000, CONFIG_COUNT), (48 << 30, CONFIG_COUNT)]
+    )
+    def test_a_machine_under_24_gb_builds_one_table_at_a_time(self, monkeypatch, memory, wanted):
+        monkeypatch.setattr(
+            kernel_exec.os, "sysconf", {"SC_PAGE_SIZE": 1, "SC_PHYS_PAGES": memory}.__getitem__
+        )
+        assert kernel_exec.kernel_threads_default(configs=CONFIG_COUNT) == wanted
+        assert kernel_exec.replay_threads_default() == CONFIG_COUNT
+        monkeypatch.setenv("AMS_KERNEL_THREADS", "4")
+        assert kernel_exec.kernel_threads_default(configs=CONFIG_COUNT) == 4
 
     @pytest.mark.parametrize("stated, wanted", [("1", 1), ("3", 3), ("12", 12), ("0", 1), ("-3", 1)])
-    def test_a_stated_width_short_circuits_ahead_of_the_arithmetic(self, monkeypatch, stated, wanted):
-        """`AMS_KERNEL_THREADS` takes precedence over the memory arithmetic. Its value is floored at one and not otherwise capped here; `table_build_exec.table_build_threads` applies the configuration and core caps. The invented total is a terabyte, so the derived width would be the configuration count, which no stated value here equals, and a pass shows the override was used."""
+    def test_a_stated_width_is_floored_at_one_and_not_capped(self, monkeypatch, stated, wanted):
+        """`table_build_exec.table_build_threads` applies the configuration and core caps."""
         monkeypatch.setenv("AMS_KERNEL_THREADS", stated)
-        assert (
-            kernel_exec.kernel_threads_default(configs=CONFIG_COUNT, total_bytes=1_000_000_000_000) == wanted
-        )
+        assert kernel_exec.kernel_threads_default(configs=CONFIG_COUNT) == wanted
 
     @pytest.mark.parametrize("junk", ["", "   ", "banana", "9GB", "2.5"])
     def test_a_value_that_is_not_a_width_says_so_rather_than_being_quietly_ignored(self, monkeypatch, junk):
-        """An unreadable `AMS_KERNEL_THREADS` raises an error naming the variable instead of falling back to the derived width. `AMS_TOTAL_MEMORY_BYTES` ignores a bad value, but this variable is set to keep a build out of swap, so silently using another width would defeat it. An empty or blank value counts as unreadable."""
+        """An unreadable `AMS_KERNEL_THREADS` or `AMS_REPLAY_THREADS`, an empty or blank one included, raises an error naming the variable instead of falling back to the default."""
         monkeypatch.setenv("AMS_KERNEL_THREADS", junk)
-        with pytest.raises(RuntimeError, match="AMS_KERNEL_THREADS"):
-            kernel_exec.kernel_threads_default(configs=CONFIG_COUNT, total_bytes=34_359_738_368)
-
-    @pytest.mark.parametrize("junk", ["", "   ", "banana", "9GB", "2.5"])
-    def test_a_replay_value_that_is_not_a_width_is_refused_the_same_way(self, monkeypatch, junk):
-        """`AMS_REPLAY_THREADS` is read the same way as `AMS_KERNEL_THREADS`: a value that is not a bare count raises an error naming the variable."""
         monkeypatch.setenv("AMS_REPLAY_THREADS", junk)
+        with pytest.raises(RuntimeError, match="AMS_KERNEL_THREADS"):
+            kernel_exec.kernel_threads_default(configs=CONFIG_COUNT)
         with pytest.raises(RuntimeError, match="AMS_REPLAY_THREADS"):
-            kernel_exec.replay_threads_default(total_bytes=34_359_738_368)
-
-    def test_a_build_that_makes_every_set_books_it_beside_everything_else(self, monkeypatch):
-        """The table runs on a thread of its own from the start of the build to its end, so every width's booking has it added, and a machine whose memory it takes a slot's room from runs a narrower build."""
-
-        def bookings(configs: int) -> list[int]:
-            return [
-                kernel_exec.table_build_booking_bytes(width, configs=configs)
-                for width in range(1, CONFIG_COUNT + 1)
-            ]
-
-        def width(total: int) -> int:
-            return kernel_exec.kernel_threads_default(configs=CONFIG_COUNT, total_bytes=total)
-
-        whole, fewer = bookings(CONFIG_COUNT), bookings(CONFIG_COUNT - 1)
-        without = width(17_500_000_000)
-        assert kernel_exec.every_set_bytes(CONFIG_COUNT) == 0
-        monkeypatch.setattr(every_set, "ASKED", True)
-        assert bookings(CONFIG_COUNT) == [booked + kernel_exec.EVERY_SET_BYTES for booked in whole]
-        assert width(17_500_000_000) < without
-        # A build of fewer configurations never makes the table.
-        assert bookings(CONFIG_COUNT - 1) == fewer
-
-    def test_the_booking_lies_above_every_reading_of_a_build(self, monkeypatch):
-        """The readings that the comment on `TABLE_BUILD_BASE_BYTES` gives, each the higher of a build's resident and footprint peaks: a build of the six configurations alone at three widths, and a whole build with the table `every-set`."""
-        for width, reading in ((1, 5_660_000_000), (2, 6_180_000_000), (6, 7_360_000_000)):
-            assert kernel_exec.table_build_booking_bytes(width, configs=6) > reading, width
-        monkeypatch.setattr(every_set, "ASKED", True)
-        assert kernel_exec.table_build_booking_bytes(6, configs=6) > 8_350_000_000
-
-    @pytest.mark.parametrize(
-        "total, wanted",
-        [
-            (4_000_000_000, 1),
-            (14_000_000_000, 1),
-            (14_600_000_000, 2),
-            (15_500_000_000, 3),
-            (16_500_000_000, 5),
-            (64_000_000_000, CONFIG_COUNT),
-        ],
-    )
-    def test_the_width_follows_the_machine_and_never_falls_below_one(self, total, wanted):
-        """With the 8 GB reserve and `TABLE_BUILD_BASE_BYTES` (5.4 GB) off the machine, a 14.6 GB machine fits two slots at `TABLE_BUILD_SLOT_BYTES` (0.6 GB), a 15.5 GB machine three and a 16.5 GB machine five. A machine too small for one configuration gets one, and a 64 GB machine runs every configuration at once, which is as wide as the width goes."""
-        assert kernel_exec.kernel_threads_default(configs=CONFIG_COUNT, total_bytes=total) == wanted
-
-    def test_the_width_is_the_widest_whose_booking_fits(self):
-        """The booking is the base and a slot for each configuration in flight, at most the configurations there are. Over a range of invented machines, the width is the widest one whose booking fits the memory less the reserve, and one where none does."""
-        booked = {
-            width: kernel_exec.table_build_booking_bytes(width, configs=CONFIG_COUNT)
-            for width in range(1, CONFIG_COUNT + 2)
-        }
-        for width in range(1, CONFIG_COUNT + 1):
-            assert booked[width] == (
-                kernel_exec.TABLE_BUILD_BASE_BYTES + width * kernel_exec.TABLE_BUILD_SLOT_BYTES
-            )
-        assert booked.pop(CONFIG_COUNT + 1) == booked[CONFIG_COUNT]
-        seen = set()
-        for total in range(10_000_000_000, 24_000_000_000, 100_000_000):
-            usable = total - memory_budget.os_reserve_bytes(total_bytes=total)
-            wanted = max((width for width, held in booked.items() if held <= usable), default=1)
-            assert kernel_exec.kernel_threads_default(configs=CONFIG_COUNT, total_bytes=total) == wanted
-            said = kernel_exec.describe_kernel_threads(configs=CONFIG_COUNT, total_bytes=total)
-            assert said.startswith(f"{wanted} at ")
-            seen.add(wanted)
-        assert seen == set(booked)
-
-    def test_a_stated_width_outranks_a_machine_too_small_for_it(self, monkeypatch):
-        """A stated `AMS_KERNEL_THREADS` is used as given even on a machine whose memory derives a narrower width."""
-        monkeypatch.setenv("AMS_KERNEL_THREADS", "4")
-        assert kernel_exec.kernel_threads_default(configs=CONFIG_COUNT, total_bytes=4_000_000_000) == 4
+            kernel_exec.replay_threads_default()
 
 
 class TestTheStringReplay:
@@ -1774,8 +1511,6 @@ class TestTheStringReplay:
         return out_dir
 
     def test_a_clean_walk_answers_every_configuration_over_one_text_set(self, tables_dir):
-        """A clean walk also hands `on_peak` the kernel process's own peak RSS, once."""
-        peaks: list[int] = []
         answered = kernel_exec.replay_strings(
             SPEC,
             tables_dir,
@@ -1783,9 +1518,7 @@ class TestTheStringReplay:
             max_length=3,
             families=None,
             threads=2,
-            on_peak=peaks.append,
         )
-        assert len(peaks) == 1 and peaks[0] > 0
         assert sorted(answered) == sorted(conform.SETTLEMENT_CONFIGS)
         texts = {counts["texts"] for counts in answered.values()}
         assert len(texts) == 1
@@ -1861,8 +1594,6 @@ class TestTheStringReplay:
             )
 
     def test_a_table_edited_behind_the_engine_is_refused_naming_the_text(self, tables_dir, tmp_path):
-        """The refusal reaches `on_peak` with nothing, since only a clean walk is a reading of the replay's cost."""
-        peaks: list[int] = []
         for name in ("settlement-default.tsv", "settlement-ss03.tsv"):
             (tmp_path / name).write_text((tables_dir / name).read_text())
         lines = (tmp_path / "settlement-default.tsv").read_text().splitlines()
@@ -1878,9 +1609,7 @@ class TestTheStringReplay:
                 max_length=3,
                 families=None,
                 threads=2,
-                on_peak=peaks.append,
             )
-        assert peaks == []
         assert "default" in str(caught.value)
         assert "replay disagreement" in str(caught.value)
         assert "at position" in str(caught.value)

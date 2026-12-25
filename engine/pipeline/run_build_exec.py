@@ -26,7 +26,7 @@ from engine.pipeline import (
 from engine.pipeline.model import ResolvedSpec
 from engine.pipeline.table_build_exec import STOP_SECONDS, limits
 from engine.tools import console
-from engine.tools.memory_budget import how_many_fit, usable_cores
+from engine.tools.cores import usable_cores
 
 REQUEST_FORMAT = "ams-run-build-request/1"
 OUTGOING_FORMAT = "ams-ligature-outgoing-request/1"
@@ -68,8 +68,6 @@ REPLAY_MAX_LENGTH = conform.SWEEP_MAX_LENGTH
 # How long the glyph chain may take once every head is committed (`seconds.chain`), before the run ends itself: the limit the process that runs the chain alone is given. The chain reads the tables, mints, emits, compiles both fonts, reads them back and writes the inventory. Over the shipped alphabet's tables the timings journal has its three timed parts at 0.5, 1.8 and 1.0 seconds on the 18-core M5 Pro 48 GiB MacBook Pro, and no build's past ten seconds. So the limit is some ninety times the slowest measured run: it stops a chain that has hung, on a slower machine or a swapping one too, where a limit that ended a healthy one would throw a whole table build away.
 CHAIN_SECONDS = float(after_tables_exec.TIMEOUT)
 
-# What one worker of the `ligature-outgoing` process holds, the divisor of `outgoing_threads`. A worker runs one mapping under one configuration at a time: an engine with its trace memo over one projection's windows, then over the other's, beside the two outcome lists it compares, and the mapping's two indexed projections (`engine/kernel-blood/ligature_outgoing.blood`). The process also holds the parsed spec, its index and the window list once. The constant is an upper bound measured on another kernel. The readings are the whole process's resident peak (which `[t] ligature_outgoing` reports as `rss_gb=`) over the real alphabet at 56 runes, 13 mappings under 6 configurations, on the 18-core M5 Pro 48 GiB MacBook Pro in Low Power Mode, three runs at each width: 19.8 MB at one worker, 26.1 to 27.9 at two, 40.1 to 41.5 at four, 57.5 to 72.1 at six, 80.2 to 89.3 at eight, 105.5 to 112.8 at twelve and 122.6 to 128.6 at eighteen. Each worker past the first adds 6 to 11 MB, so the highest share a worker has of the peak is the one-worker reading, which also carries the spec, the index and the windows; every worker is booked at that reading, 19.8 MB rounded up to 20 MB, which covers the process at every width measured. The width this gives on every fleet machine is the cores; the check runs before the table build, beside nothing this module books, so nothing is subtracted. Retake the readings with a bare `run_build` at each width (`AMS_LIGATURE_OUTGOING_THREADS`), whose `[t] ligature_outgoing` line gives the peak to the hundredth of a gigabyte. Re-measure it when the alphabet grows, since the windows grow with the square of the token count, when a mapping or a configuration is added, or when the engine's memos or the check's projections change what a worker holds.
-LIGATURE_OUTGOING_WORKER_BYTES = 20_000_000
 _OUTGOING_THREADS_ENV = "AMS_LIGATURE_OUTGOING_THREADS"
 
 
@@ -111,21 +109,21 @@ class Answer:
     pending: Any
 
 
-def outgoing_threads(*, total_bytes: int | None = None) -> int:
-    """How many units of the outgoing check, one mapping under one configuration each, its kernel runs at once: `AMS_LIGATURE_OUTGOING_THREADS` whenever it is set, and otherwise as many workers of `LIGATURE_OUTGOING_WORKER_BYTES` as `memory_budget.how_many_fit` finds room for, capped at the cores this process may run on, and at least one. The kernel caps it at the units there are. A value that is not a bare count raises, as `AMS_KERNEL_THREADS` does. `total_bytes` is a keyword so a test can compute the width for an invented machine."""
+def outgoing_threads() -> int:
+    """How many units of the outgoing check, one mapping under one configuration each, its kernel runs at once: `AMS_LIGATURE_OUTGOING_THREADS` whenever it is set, floored at one, and otherwise the cores this process may run on. The kernel caps it at the units there are. A value that is not a bare count raises, as `AMS_KERNEL_THREADS` does."""
     stated = os.environ.get(_OUTGOING_THREADS_ENV)
     if stated is not None:
         try:
             return max(1, int(stated))
         except ValueError:
             raise RuntimeError(
-                f"{_OUTGOING_THREADS_ENV}={stated!r} is not a width: it takes a bare decimal count of the check's units to run at once, and leaving it unset is what asks for the width this machine derives."
+                f"{_OUTGOING_THREADS_ENV}={stated!r} is not a width: it takes a bare decimal count of the check's units to run at once, and leaving it unset is what asks for the default."
             ) from None
-    return how_many_fit(LIGATURE_OUTGOING_WORKER_BYTES, cap=usable_cores(), total_bytes=total_bytes)
+    return usable_cores()
 
 
 def replay_threads(stated: int | None) -> int:
-    """Return the string replay's width, the number of walks its kernel runs at once: `stated`, or `kernel_exec.replay_threads_default()` (the machine's memory divided by `REPLAY_PEAK_BYTES`, one walk, with nothing co-resident subtracted), capped at the settlement configuration count and the cores this process may run on, the same three terms as `table_build_exec.table_build_threads`. The replay does not reuse the table build's width because the two stages have different memory costs. The build's width subtracts `default`'s live memo and divides by a delta's peak during enumeration, while each replay walk holds a fraction of a delta and starts after the build's kernel has exited. Where the build's width is below the configuration count, reusing it would split the replay into two rounds. `AMS_REPLAY_THREADS` and `--replay-threads` set this width; `AMS_KERNEL_THREADS` and `--kernel-threads` do not affect it. The caps only narrow a width and never widen one."""
+    """Return the string replay's width, the number of walks its kernel runs at once: `stated`, or `kernel_exec.replay_threads_default()`, capped at the settlement configuration count and the cores this process may run on, as `table_build_exec.table_build_threads` is. `AMS_REPLAY_THREADS` and `--replay-threads` set this width; `AMS_KERNEL_THREADS` and `--kernel-threads`, which someone sets to narrow the table build, do not affect it, since a walk holds a small fraction of what the table build holds for a configuration. The caps only narrow a width and never widen one."""
     return max(
         1,
         min(
@@ -137,7 +135,7 @@ def replay_threads(stated: int | None) -> int:
 
 
 def core_bound_threads(count: int) -> int:
-    """Return the width of a stage that takes one table a thread, a configuration's or `every-set`'s, holds nothing the memory-derived widths account for, and is bound by its CPU: `count`, capped at the cores this process may run on, and at least one. It sizes the witness stage, one kernel with a thread a table, and the shipped-order walks, each a single-threaded kernel that holds the rules and labels and streams the rows, 0.105 GB resident, a small fraction of the table build's peak. `AMS_KERNEL_THREADS` and `--kernel-threads` do not affect it: that setting exists to keep the table build out of swap."""
+    """Return the width of a stage that takes one table a thread, a configuration's or `every-set`'s, and is bound by its CPU: `count`, capped at the cores this process may run on, and at least one. It sizes the witness stage, one kernel with a thread a table, and the shipped-order walks, each a single-threaded kernel that holds the rules and labels and streams the rows. `AMS_KERNEL_THREADS` and `--kernel-threads` do not affect it: that setting exists to keep the table build out of swap."""
     return max(1, min(count, usable_cores()))
 
 

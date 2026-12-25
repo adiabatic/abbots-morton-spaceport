@@ -49,8 +49,8 @@ def _suite_stub(monkeypatch, outcome):
     return spawned
 
 
-def test_the_suite_uses_the_contracts_pool_name():
-    assert rg.POOL_UNIT == "engine-contracts"
+def test_the_suite_uses_the_contracts_check_name():
+    assert rg.CHECK == "engine-contracts"
 
 
 def test_the_lane_skips_without_spawning_when_its_record_matches(green_store, monkeypatch, capsys):
@@ -138,14 +138,6 @@ def test_a_stale_record_format_never_matches(green_store, monkeypatch):
     record = ac.read_green_record(green_store)
     assert record is not None
     assert record["fingerprint"] == "c-1"
-
-
-def test_the_lane_names_its_pool_on_its_own_child(green_store, monkeypatch):
-    """The suite's xdist controller records its per-worker peaks under the pool unit name, which the wrapper sets only on the copy of the environment it passes to the spawn."""
-    _fingerprints(monkeypatch, ["c-1"] * 2)
-    spawned = _suite_stub(monkeypatch, (0, ""))
-    assert rg.main([]) == 0
-    assert spawned[0][1][rg.POOL_UNIT_ENV] == "engine-contracts"
 
 
 def test_the_lane_ignores_options_left_in_the_environment(green_store, monkeypatch):

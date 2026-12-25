@@ -8,9 +8,7 @@ Start here:
 - `verdict_ready.py` (`make verdict-ready`)
 - `probe.py`
 - `cycle_timings.py` (`make cycle-timings`)
-- `calibrate_budgets.py` (`make job-costs`)
 - `deep_sweep.py` (`make conform-deep`)
-- `memory_series.py` (`make memory-series`)
 - `build_fonts.py` (`make all`)
 - `release_fonts.py` (`make draft-release`)
 - `fault_kit.py`

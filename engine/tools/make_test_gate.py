@@ -2,8 +2,6 @@
 
 The closure and its fingerprint come from artifact_cycle. The closure is every tracked or untracked-unignored file the suite (pyright, and pytest test/ site/, whose session publishes the fonts it checks) can read, minus what `make_test_exempt` exempts; that function's docstring argues each exemption. The Makefile is exempt as a file, and its executed rule is hashed instead as the output of `make -n test`. The suite's session publishes the six fonts it checks into site/, so the fingerprint also hashes what those are published from (`make_test_font_lines`): the build's Senior under engine/out/build, its glyph-facts sidecar and whether it is current, and Mono's and Junior's code and data. When the fingerprint matches the shared green record (engine/out/make-test-green.json), the wrapper prints the skip and exits 0. Otherwise it runs the suite and, on green, rewrites the record, so interactive runs and the artifact cycle's gate:make-test each skip on the other's greens. `make test FORCE=1` (--force) runs the suite regardless, and a forced cycle pass (--fresh or --force-make-test) passes FORCE=1. `make_test_skippable` in artifact_cycle is the one predicate both this wrapper and the cycle's plan use, so the plan reserves cores for the gate only when the suite will run. A forced red run whose closure still matches the record deletes the record. A green run during which the closure changed records nothing, because the tested content is no longer on disk.
 
-The suite child gets POOL_UNIT in AMS_POOL_UNIT, which makes its xdist controller append a kind:"pool" line to the cycle-timings journal with every worker's peak. `make job-costs` compares that measurement with FONT_SUITE_WORKER_BYTES. The variable is set on the child's own environment, not on this process's, so nothing spawned later inherits it and records its pool under the font suite's name. This applies to the cycle's gate:make-test too, because that step runs `make test`.
-
 The run holds the machine's gate lock (`artifact_cycle.gate_lock`), so it waits for a gate any checkout on the machine is running, and it decides the skip again once it has waited, since the gate it waited for may have recorded the green it needs; a skip takes no lock. The cycle's gate:make-test runs under the cycle's own lock.
 
 Each run is also recorded as a kind:"check" line in the same journal, under the name the cycle's step uses: green or red from `make_test_result`, or skipped when the green record matched. When AMS_CYCLE_RUN (CYCLE_RUN_ENV) is set, a cycle spawned this process as gate:make-test and records the check line itself, so this process records nothing on any path, the skip included. Otherwise each suite run would be counted twice in `--by-outcome`.
@@ -31,10 +29,9 @@ from engine.tools.artifact_cycle import (
     read_make_test_green,
     record_make_test_green,
 )
-from engine.tools.cycle_timings import CYCLE_RUN_ENV, POOL_UNIT_ENV, CheckResult, record_check
+from engine.tools.cycle_timings import CYCLE_RUN_ENV, CheckResult, record_check
 
 PYTEST_ARGV = ["uv", "run", "pytest", "test/", "site/", "-n", "auto", "--dist", "worksteal"]
-POOL_UNIT = "font-suite"
 CHECK = "make-test"
 
 
@@ -100,9 +97,7 @@ def _skipped(before: str | None, recorded: dict | None, force: bool) -> bool:
 def _run(before: str | None, recorded: dict | None) -> int:
     """Run the suite under the gate lock, and record its green when the closure held still while it ran."""
     started = time.perf_counter()
-    returncode = subprocess.run(
-        PYTEST_ARGV, cwd=ROOT, env={**os.environ, **WHOLE_SUITE_ENV, POOL_UNIT_ENV: POOL_UNIT}
-    ).returncode
+    returncode = subprocess.run(PYTEST_ARGV, cwd=ROOT, env={**os.environ, **WHOLE_SUITE_ENV}).returncode
     _record(make_test_result(returncode), argv=PYTEST_ARGV, elapsed_s=time.perf_counter() - started)
     if returncode != 0:
         if recorded is not None and before is not None and before == recorded["fingerprint"]:

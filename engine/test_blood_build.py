@@ -20,10 +20,8 @@ from engine.tools import (
     artifact_cycle,
     blood_build,
     blood_harfbuzz,
-    calibrate_budgets,
     build_record,
     cycle_timings,
-    memory_series,
     sweep_binary,
 )
 
@@ -876,27 +874,8 @@ def test_a_target_that_cannot_be_written_fails_the_build_in_one_line(name, monke
         target.chmod(0o700)
 
 
-def test_the_memory_series_says_which_kernel_it_measured(monkeypatch, tmp_path):
-    """The line names the programs and the compiler that built them."""
-    monkeypatch.setattr(memory_series, "ROOT", tmp_path)
-    monkeypatch.setattr(memory_series.spec_load, "load_default_spec", fixtures.mini_spec)
-    monkeypatch.setattr(kernel_exec, "build_binary", lambda: None)
-    monkeypatch.setattr(memory_series, "prepare_tree", lambda tree, _binary: tree.mkdir(parents=True))
-    monkeypatch.setattr(memory_series.kernel_io, "write_spec", lambda _spec, _path: None)
-    monkeypatch.setattr(memory_series, "_head", lambda: "head")
-    monkeypatch.setattr(memory_series.os, "sync", lambda: None)
-    monkeypatch.setattr(memory_series.time, "sleep", lambda _seconds: None)
-    monkeypatch.setattr(
-        memory_series, "measure_step", lambda *_, **__: {"written": {"end": None, "after": None}}
-    )
-    monkeypatch.delenv("AMS_RUNES", raising=False)
-    assert memory_series.main(["--configs", "default"]) == 0
-    line = json.loads((tmp_path / memory_series.OUT_PATH).read_text())
-    assert line[cycle_timings.PROGRAMS_LABEL] == f"blood {blood_build.pinned_version(REPO_ROOT)}"
-
-
 def test_each_reader_of_the_journal_leaves_out_lines_over_other_programs(monkeypatch, tmp_path, capsys):
-    """The reporter, the calibration and the write meter's ceiling: a run whose lines do not name these programs moves no figure any of them gives, and the reporter says what it leaves out."""
+    """The reporter and the write meter's ceiling: a run whose lines do not name these programs moves no figure any of them gives, and the reporter says what it leaves out."""
     journal = tmp_path / "timings.ndjson"
     host = "h"
     for run, seconds in (("other", 100.0), ("mine", 900.0)):
@@ -926,7 +905,6 @@ def test_each_reader_of_the_journal_leaves_out_lines_over_other_programs(monkeyp
                 "elapsed_s": 0.0,
                 "inner": [{"label": "readback", "settle_format2": int(seconds)}],
             },
-            {"kind": "pool", "host": host, "unit": "font-suite", "worker_peak_rss_bytes": [int(seconds)]},
         ):
             if run == "mine":
                 assert cycle_timings._append_entry(journal, entry) is None
@@ -941,22 +919,6 @@ def test_each_reader_of_the_journal_leaves_out_lines_over_other_programs(monkeyp
             assert "900.0s" in out and "100.0s" not in out
     readings = cycle_timings.readback_readings(journal)
     assert [reading["settle_format2"] for reading in readings] == [900]
-    read: dict[str, list] = {}
-
-    def rows(pool_records, steps_by_run, **_):
-        read["pools"] = [peak for record in pool_records for peak in record["worker_peak_rss_bytes"]]
-        read["steps"] = [
-            step["peak_rss_bytes"]
-            for steps in steps_by_run.values()
-            for step in steps
-            if "peak_rss_bytes" in step
-        ]
-        return []
-
-    monkeypatch.setattr(calibrate_budgets, "build_rows", rows)
-    calibrate_budgets.main(["--journal", str(journal)])
-    capsys.readouterr()
-    assert read == {"pools": [900], "steps": [900]}
 
     def unread(_device):
         raise OSError("no meter here")

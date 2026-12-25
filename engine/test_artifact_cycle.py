@@ -2,9 +2,7 @@ import argparse
 import ast
 import contextlib
 import fcntl
-import functools
 import hashlib
-import itertools
 import json
 import os
 import re
@@ -26,30 +24,19 @@ from engine.conftest import is_live_artifact_path
 from engine.pipeline import build_lock
 from engine.review import landing
 from engine.tools import artifact_cycle as ac
-from engine.tools import calibrate_budgets as cb
 from engine.tools import blood_build, console
 from engine.tools import build_record, cycle_paths, green_record
 from engine.tools import cycle_timings as ct
 from engine.tools import make_test_gate as mtg
 from engine.tools import sweep_binary, write_meter
-from engine.tools.peak_rss import format_gb
 from engine.tools.cycle_timings import CycleTimings, PassWrites
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-# Width assertions use stated machine sizes, not the host running the suite. The whole table build is booked at `kernel_exec.TABLE_BUILD_PEAK_BYTES`, which 32 GB, 24.0 GB after `memory_budget`'s reserve, fits at the configuration count; 44 GB is `_plan`'s default machine, which the plan and width tests share. Changing a kernel term changes these expectations and can require a different size to keep the memory set aside for the pool visible in a width.
-MACHINE_44_GB = 44_000_000_000
-MACHINE_33_6_GB = 33_600_000_000
-MACHINE_32_GB = 32_000_000_000
-MACHINE_36_GB = 36_000_000_000
-# The fleet's RAM size, for the fleet machines' width assertions.
-MACHINE_48_GIB = 51_539_607_552
-# A stated machine smaller than any fleet machine, for the plan and width tests that are not about a fleet member's width; most pair it with ten cores.
-MACHINE_32_GIB = 34_359_738_368
 
 
 @pytest.fixture(autouse=True)
 def _no_stated_widths(monkeypatch):
-    """Clear the three environment variables that override derived widths, so a value a developer has exported cannot change these assertions. The tests that check the overrides set them themselves."""
+    """Clear the three environment variables that state a width, so a value a developer has exported cannot change these assertions. The tests that check the overrides set them themselves."""
     monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
     monkeypatch.delenv("AMS_KERNEL_THREADS", raising=False)
     monkeypatch.delenv("AMS_REPLAY_THREADS", raising=False)
@@ -297,7 +284,6 @@ def test_dry_run_plan_default():
         first_run=False,
         short_id="abc1234",
         ncores=1,
-        total_bytes=MACHINE_44_GB,
     )
     assert plan.scratch_dir is not None
 
@@ -373,7 +359,6 @@ def test_dry_run_plan_conform_jobs_cap():
             skip_corpus=plan.skip_corpus,
             pool_policy=plan.pool_policy,
             ncores=12,
-            total_bytes=MACHINE_44_GB,
         )
         == len(ACCEPTANCE_CONFIGS)
     )
@@ -405,19 +390,16 @@ def test_the_table_diff_builds_scan_is_booked_as_its_one_core_beside_the_build_l
 
 
 def test_the_table_diff_builds_scan_takes_the_build_lane_when_no_pool_runs_beside_it(monkeypatch):
-    """With neither gate:conform nor gate:engine-contracts running, the scan takes the cores gate:make-test's pool leaves, the build lane's share beside it and every core without it, as many as `REVIEW_SCAN_WORKER_BYTES` fits beside that pool; `AMS_REVIEW_SCAN_THREADS` states it instead; and a pass that does not build the corpus passes no width."""
-    from engine.review import review_corpus
-    from engine.tools import memory_budget
+    """With neither gate:conform nor gate:engine-contracts running, the scan takes the cores gate:make-test's pool leaves, the build lane's share beside it and every core without it; `AMS_REVIEW_SCAN_THREADS` states it instead; and a pass that does not build the corpus passes no width."""
+    from engine.tools.cores import split_cores
 
     monkeypatch.delenv("AMS_REVIEW_SCAN_THREADS", raising=False)
     quiet = {"skip_conform": True, "skip_contracts": True}
     beside = _plan(ncores=18, **quiet)
-    assert beside.corpus_scan_threads == memory_budget.split_cores(18)[0] == 9
+    assert beside.corpus_scan_threads == split_cores(18)[0] == 9
     assert "the 9 of 18 cores gate:make-test's 9 leave" in beside.corpus_scan_reason
     alone = _plan(ncores=18, skip_make_test=True, **quiet)
     assert alone.corpus_scan_threads == 18 and "all 18 cores" in alone.corpus_scan_reason
-    tight = memory_budget.RESERVE_FLOOR_BYTES + 3 * review_corpus.REVIEW_SCAN_WORKER_BYTES
-    assert _plan(ncores=18, skip_make_test=True, total_bytes=tight, **quiet).corpus_scan_threads == 3
     monkeypatch.setenv("AMS_REVIEW_SCAN_THREADS", "5")
     stated = _plan(ncores=18)
     assert stated.corpus_scan_threads == 5 and stated.corpus_scan_reason == "AMS_REVIEW_SCAN_THREADS states 5"
@@ -657,13 +639,12 @@ def _argv(step: ac.Step) -> list[str]:
 
 
 def _plan(**overrides: Any) -> ac.Plan:
-    """Return a resolved plan for a stated machine: `ncores` sets every core-derived width and `total_bytes` every memory-derived one, so the plan is the same on any host. Any keyword can be overridden per test."""
+    """Return a resolved plan for a stated machine: `ncores` sets every width, so the plan is the same on any host of 24 GB or more. Any keyword can be overridden per test."""
     kw: dict[str, Any] = dict(
         skip_gates=False,
         first_run=False,
         short_id="testid",
         ncores=4,
-        total_bytes=MACHINE_44_GB,
     )
     kw.update(overrides)
     return ac.build_plan(**kw)
@@ -715,11 +696,6 @@ def _corpus_ok(report, *, spawn, emit, registry, review_out, **_):
     return True
 
 
-def _job_costs_clean(report, *, spawn, emit, registry, plan):
-    report.job_costs_status = "checked (every measured unit's peak fits its checked-in constant)"
-    report.job_costs_ok = True
-
-
 def _js_ok(argv, spawn, emit, registry):
     return _step("gate:js", 0)
 
@@ -746,7 +722,6 @@ def _patch_gate_fingerprints(monkeypatch):
 
 def _patch_build_chain(monkeypatch):
     monkeypatch.setattr(ac, "_do_corpus_build", _corpus_ok)
-    monkeypatch.setattr(ac, "_do_job_costs", _job_costs_clean)
 
 
 def test_the_executor_spawns_the_argv_the_plan_holds():
@@ -1738,7 +1713,7 @@ def test_a_step_environment_is_an_overlay_and_not_a_replacement():
 
 
 def test_the_plan_passes_a_width_to_the_conformance_sweep_and_none_to_run_build():
-    plan = _plan(ncores=10, total_bytes=MACHINE_48_GIB)
+    plan = _plan(ncores=10)
     by_name = {step.name: step for step in plan.steps}
     assert "--jobs" not in _argv(by_name["build"])
     assert _argv(by_name["gate:conform"])[-2:] == ["--jobs", str(plan.conform_jobs)]
@@ -1750,7 +1725,7 @@ def _lane_conform_line(plan: ac.Plan) -> str:
     return line
 
 
-def _plan_conform_derivation(plan: ac.Plan, *, ncores: int, total_bytes: int) -> str:
+def _plan_conform_derivation(plan: ac.Plan, *, ncores: int) -> str:
     """Return the conformance sweep's derivation over the flags the plan resolved, so the call matches what `build_plan` computed."""
     return ac.conform_job_derivation(
         skip_gates=plan.skip_gates,
@@ -1759,120 +1734,30 @@ def _plan_conform_derivation(plan: ac.Plan, *, ncores: int, total_bytes: int) ->
         pool_policy=plan.pool_policy,
         build_lane_runs=not (plan.skip_run_build and plan.skip_corpus),
         ncores=ncores,
-        total_bytes=total_bytes,
     )
 
 
 class TestTheConformSweepWidth:
-    """The cycle sizes gate:conform's sweep: one spawn process per unit, each holding `CONFORM_SWEEP_UNIT_BYTES`. The conformance sweep is submitted when run_build's gate passes, so it runs beside the build lane's corpus build, whose one process (`CORPUS_BUILD_BYTES`) is subtracted from memory before the division when the pass runs it. Its cap is the cores less the corpus build's process and gate:make-test's pool under the overlap policy, never below the acceptance-configuration count."""
-
-    def test_the_corpus_build_comes_off_the_machine_before_the_division(self):
-        """Checked at the fit terms, where no machine size enters. The corpus term is the build's one process, `CORPUS_BUILD_BYTES`. gate:make-test's pool is added under the overlap policy only, because the queue policy makes the conformance sweep wait for make-test. The cap is `_conform_core_cap`'s in every case."""
-
-        def flags(skip_make_test, skip_corpus, pool_policy) -> dict[str, Any]:
-            return dict(
-                skip_gates=False,
-                skip_make_test=skip_make_test,
-                skip_corpus=skip_corpus,
-                pool_policy=pool_policy,
-                ncores=16,
-                total_bytes=MACHINE_48_GIB,
-            )
-
-        def terms(*, skip_make_test=False, skip_corpus=False, pool_policy="queue"):
-            return ac._conform_fit_terms(**flags(skip_make_test, skip_corpus, pool_policy))
-
-        def cap(*, skip_make_test=False, skip_corpus=False, pool_policy="queue"):
-            return ac._conform_core_cap(**flags(skip_make_test, skip_corpus, pool_policy))[0]
-
-        per_unit, corpus = ac.CONFORM_SWEEP_UNIT_BYTES, ac.CORPUS_BUILD_BYTES
-        assert terms() == (per_unit, corpus, cap())
-        assert terms(skip_corpus=True) == (per_unit, 0, cap(skip_corpus=True))
-        make_test = ac._make_test_pool_bytes(skip_make_test=False, ncores=16)
-        assert make_test > 0
-        assert terms(pool_policy="overlap") == (per_unit, corpus + make_test, cap(pool_policy="overlap"))
-        assert terms(pool_policy="overlap", skip_corpus=True) == (
-            per_unit,
-            make_test,
-            cap(pool_policy="overlap", skip_corpus=True),
-        )
-        assert terms(pool_policy="overlap", skip_make_test=True) == (
-            per_unit,
-            corpus,
-            cap(pool_policy="overlap", skip_make_test=True),
-        )
-        assert terms(skip_make_test=True) == (per_unit, corpus, cap(skip_make_test=True))
-
-    def test_the_corpus_build_is_the_build_lane_step_that_comes_off(self):
-        """The conformance sweep starts beside the corpus build, so a pass that runs the build subtracts its one process, and a pass that skips it subtracts nothing."""
-        machine: dict[str, Any] = dict(
-            skip_gates=False, skip_make_test=False, total_bytes=MACHINE_48_GIB, ncores=40
-        )
-        assert ac._conform_build_lane(**machine, skip_corpus=False) == ("corpus-build", ac.CORPUS_BUILD_BYTES)
-        assert (
-            ac._conform_fit_terms(**machine, skip_corpus=False, pool_policy="queue")[1]
-            == ac.CORPUS_BUILD_BYTES
-        )
-        assert ac._conform_build_lane(**machine, skip_corpus=True) == ("", 0)
-
-    def test_every_fleet_machine_runs_the_conform_sweep_as_wide_as_its_cores_allow(self):
-        """On the fleet machines, the 48 GiB machines at twelve and eighteen cores, under either pool policy, the conformance sweep runs as many units as the machine has cores with the corpus build skipped, and beside a corpus build the cores less the build's process, never fewer than the acceptance configurations; under the overlap policy both widths also lose gate:make-test's pool. The division never limits the width before the cap does. The capped budget cannot distinguish the cap from a division that equals it, so the uncapped division is also checked, and a change to the constant that narrows a fleet machine fails here. The suite does not catch a constant that is too low: only the conform-sweep row of `make job-costs` compares it with the units that ran."""
-        from engine.pipeline.conform import ACCEPTANCE_CONFIGS
-        from engine.tools import memory_budget
-
-        configs = len(ACCEPTANCE_CONFIGS)
-        for ncores, total_bytes in ((12, MACHINE_48_GIB), (18, MACHINE_48_GIB)):
-            corpus = 1
-            for pool_policy, skip_corpus in itertools.product(ac.POOL_POLICIES, (False, True)):
-                make_test = ac.make_test_pool_width(ncores=ncores) if pool_policy == "overlap" else 0
-                gated: dict[str, Any] = dict(
-                    skip_gates=False,
-                    skip_make_test=False,
-                    skip_corpus=skip_corpus,
-                    pool_policy=pool_policy,
-                    ncores=ncores,
-                    total_bytes=total_bytes,
-                )
-                width = max(configs, ncores - (0 if skip_corpus else corpus) - make_test)
-                assert ac.conform_job_budget(**gated) == width
-                assert ac.conform_job_derivation(**gated).startswith(f"{width} at ")
-                _per_unit, coresident, _cap = ac._conform_fit_terms(**gated)
-                assert coresident > 0 or (skip_corpus and pool_policy == "queue")
-                assert (
-                    memory_budget.how_many_fit(
-                        ac.CONFORM_SWEEP_UNIT_BYTES, coresident_bytes=coresident, total_bytes=total_bytes
-                    )
-                    > width
-                )
+    """The cycle sizes gate:conform's sweep, one process per unit. The conformance sweep is submitted when run_build's gate passes, so it runs beside the build lane's corpus build. Its width is the cores less the corpus build's process, and less gate:make-test's pool under the overlap policy, never below the acceptance-configuration count."""
 
     def test_an_idle_build_lane_gives_the_conform_sweep_every_core(self):
-        """A machine with memory to spare and nothing beside the conformance sweep runs one unit per core, since every fleet machine has fewer cores than the sweep has units, and the cores are read through `memory_budget.usable_cores`, so a small cgroup allowance never widens the conformance sweep past the cores it may use."""
+        """With nothing beside it the conformance sweep runs one unit per core, since every fleet machine has fewer cores than the sweep has units."""
         for ncores in (1, 2, 4, 6, 10, 12, 18):
-            assert (
-                ac.conform_job_budget(
-                    skip_corpus=True, pool_policy="queue", ncores=ncores, total_bytes=1_000_000_000_000
-                )
-                == ncores
-            )
-            assert (
-                ac.conform_job_budget(
-                    skip_gates=True, skip_corpus=True, ncores=ncores, total_bytes=1_000_000_000_000
-                )
-                == ncores
-            )
+            assert ac.conform_job_budget(skip_corpus=True, pool_policy="queue", ncores=ncores) == ncores
+            assert ac.conform_job_budget(skip_gates=True, skip_corpus=True, ncores=ncores) == ncores
 
     def test_beside_a_corpus_build_the_conform_sweep_takes_the_cores_the_build_leaves(self):
-        """Beside a corpus build the conformance sweep's cap is the cores less the build's process, and under the overlap policy less gate:make-test's pool as well, the subtraction the engine suite's width makes (`contracts_pool_width` gives the reasons). The cap never falls below the acceptance configurations, the width one process per configuration gives, while memory can still narrow the width below it. The derivation says which of the two bounds set the cap. With the corpus build skipped the sweep takes the build lane's cores beside gate:make-test's gate-lane share, and on a pass that runs neither run_build nor the corpus build the heavy gates queue, so the sweep subtracts nothing for that pool and takes every core after it."""
+        """Beside a corpus build the conformance sweep's width is the cores less the build's process, and under the overlap policy less gate:make-test's pool as well, the subtraction the engine suite's width makes (`contracts_pool_width` gives the reasons). The width never falls below the acceptance configurations, the width one process per configuration gives. The derivation says which of the two bounds set it. With the corpus build skipped the sweep takes the build lane's cores beside gate:make-test's gate-lane share, and on a pass that runs neither run_build nor the corpus build the heavy gates queue, so the sweep subtracts nothing for that pool and takes every core after it."""
         from engine.pipeline.conform import ACCEPTANCE_CONFIGS
 
         configs = len(ACCEPTANCE_CONFIGS)
-        wide: dict[str, Any] = dict(skip_gates=False, skip_make_test=False, total_bytes=1_000_000_000_000)
+        wide: dict[str, Any] = dict(skip_gates=False, skip_make_test=False)
         make_test = ac.make_test_pool_width(ncores=40)
         beside: dict[str, Any] = dict(wide, skip_corpus=False, ncores=40)
         assert ac.conform_job_budget(**beside, pool_policy="queue") == 40 - 1
         assert ac.conform_job_budget(**beside, pool_policy="overlap") == 40 - 1 - make_test
         assert ac.conform_job_derivation(**beside, pool_policy="queue").endswith(
-            f"; the cap is 40 cores less {ac.CORPUS_BUILD_PROCESS}"
+            f"40 cores less {ac.CORPUS_BUILD_PROCESS}"
         )
         assert ac.conform_job_derivation(**beside, pool_policy="overlap").endswith(
             f"less {ac.CORPUS_BUILD_PROCESS}, less gate:make-test's {make_test} (overlap policy)"
@@ -1884,111 +1769,39 @@ class TestTheConformSweepWidth:
         narrow: dict[str, Any] = dict(wide, skip_corpus=False, ncores=10, pool_policy="overlap")
         assert 10 - 1 - ac.make_test_pool_width(ncores=10) < configs
         assert ac.conform_job_budget(**narrow) == configs
-        assert f"the cap is the {configs} acceptance configurations, its floor, since 10 cores less" in (
+        assert f"the {configs} acceptance configurations, its floor, since 10 cores less" in (
             ac.conform_job_derivation(**narrow)
         )
         assert ac.conform_job_budget(**dict(narrow, ncores=4)) == 4
-        assert ac.conform_job_budget(**dict(narrow, total_bytes=10_000_000_000)) < configs
-
-    def test_a_conform_sweep_width_of_one_is_stated_on_the_argv(self, monkeypatch):
-        """A machine where more than one conformance-sweep unit does not fit beside the corpus build floors at one, its units run one at a time, and the argv states that width like any other; without it run_build would use its own default, a width this plan did not budget."""
-        monkeypatch.setattr(ac, "CONFORM_SWEEP_UNIT_BYTES", 10**12)
-        plan = _plan(ncores=12)
-        by_name = {step.name: step for step in plan.steps}
-        assert plan.conform_jobs == 1
-        assert _argv(by_name["gate:conform"])[-2:] == ["--jobs", "1"]
 
     def test_the_plan_prints_the_conform_sweep_width_with_its_derivation(self):
-        """Every Lane conform line that runs the conformance sweep quotes its width, the constant it divides by, and the derivation over the flags the plan resolved. The co-resident term is the corpus build when it runs, plus gate:make-test's pool under the overlap policy. For a pass whose corpus build does not run, the line says so and prints no co-resident term unless gate:make-test's pool runs beside the conformance sweep."""
-        machine: dict[str, Any] = dict(ncores=16, total_bytes=MACHINE_32_GIB)
+        """Every Lane conform line that runs the conformance sweep quotes its width and the derivation over the flags the plan resolved."""
+        idle = {"skip_corpus": True, "corpus_note": "inputs unchanged"}
         cases = {
-            "queued": _plan(pool_policy="queue", **machine),
+            "queued": _plan(ncores=16, pool_policy="queue"),
             "make-test skipped": _plan(
-                skip_make_test=True, make_test_note="closure unchanged", pool_policy="queue", **machine
+                ncores=16, pool_policy="queue", skip_make_test=True, make_test_note="closure unchanged"
             ),
-            "overlap": _plan(pool_policy="overlap", **machine),
+            "overlap": _plan(ncores=16, pool_policy="overlap"),
+            "queued, no corpus build": _plan(ncores=16, pool_policy="queue", **idle),
+            "overlap, no corpus build": _plan(ncores=16, pool_policy="overlap", **idle),
         }
-        assert "QUEUED behind gate:make-test" in _lane_conform_line(cases["queued"])
-        assert "gate:make-test not running, so no queueing" in _lane_conform_line(cases["make-test skipped"])
+        lines = {name: _lane_conform_line(plan) for name, plan in cases.items()}
+        assert "QUEUED behind gate:make-test" in lines["queued"]
+        assert "gate:make-test not running, so no queueing" in lines["make-test skipped"]
         assert (
             "CO-RESIDENT with gate:make-test's pool and gate:engine-contracts' pool (overlap policy)"
-            in _lane_conform_line(cases["overlap"])
+            in lines["overlap"]
         )
-        for plan in cases.values():
-            line = _lane_conform_line(plan)
-            derivation = _plan_conform_derivation(plan, **machine)
-            assert (
-                f"(--jobs {plan.conform_jobs}; CONFORM_SWEEP_UNIT_BYTES a conformance-sweep unit, beside {ac.CORPUS_BUILD_PROCESS}"
-                in line
-            )
-            assert line.endswith(f"; {derivation})")
-            assert f"at {format_gb(ac.CONFORM_SWEEP_UNIT_BYTES)} GB each" in derivation
-            assert "less a reserve of" in derivation
-            assert "GB co-resident" in derivation
-        assert " and gate:make-test's pool; " in _lane_conform_line(cases["overlap"])
-        assert "gate:make-test's pool" not in _lane_conform_line(cases["queued"])
-
-        idle = {"skip_corpus": True, "corpus_note": "inputs unchanged"}
-        alone = _plan(**idle, pool_policy="queue", **machine)
-        line = _lane_conform_line(alone)
-        derivation = _plan_conform_derivation(alone, **machine)
-        assert (
-            f"(--jobs {alone.conform_jobs}; CONFORM_SWEEP_UNIT_BYTES a conformance-sweep unit, the corpus build not running this pass, so nothing co-resident; "
-            in line
-        )
-        assert line.endswith(f"; {derivation})")
-        assert "GB co-resident" not in derivation
-
-        overlap_alone = _plan(**idle, pool_policy="overlap", **machine)
-        line = _lane_conform_line(overlap_alone)
-        assert "so only gate:make-test's pool co-resident; " in line
-        assert "GB co-resident" in _plan_conform_derivation(overlap_alone, **machine)
-
-    def test_the_printed_derivation_is_the_one_that_produced_the_width(self):
-        """The plan line quotes the derivation, and it and the width come from the same three terms, so in every case the clause starts with the width it explains."""
-        for total_bytes in (MACHINE_32_GIB, 20_000_000_000):
-            for skip_make_test in (False, True):
-                for skip_corpus in (False, True):
-                    for pool_policy in ac.POOL_POLICIES:
-                        kw: dict[str, Any] = dict(
-                            skip_gates=False,
-                            skip_make_test=skip_make_test,
-                            skip_corpus=skip_corpus,
-                            pool_policy=pool_policy,
-                            ncores=10,
-                            total_bytes=total_bytes,
-                        )
-                        width = ac.conform_job_budget(**kw)
-                        assert ac.conform_job_derivation(**kw).startswith(f"{width} at ")
-
-
-def test_the_land_holds_less_than_the_build_lane_step_before_it():
-    """The land follows the corpus build in the build lane, and the lane's reservation (`_conform_build_lane`) covers the build, so it covers the land only while the land's constant stays below what the build's process holds."""
-    assert ac.LAND_BYTES < ac.CORPUS_BUILD_BYTES
-
-
-def test_the_job_budgets_answer_the_cgroup_allowance_rather_than_the_hosts_core_count(monkeypatch):
-    """A CPU quota is invisible to `os.cpu_count()`, so the conformance-sweep and gate:make-test budgets read their cores through `memory_budget.usable_cores`. The test runs the real probe over a fixture cgroup root that allows two cores, which is below `len(ACCEPTANCE_CONFIGS)`, so the conformance sweep returns the allowance, and a gated cycle gives gate:make-test the gate lane's share of it (`memory_budget.split_cores`). Each call passes a terabyte of memory so that only the core count limits the width. An explicit `ncores` still takes precedence over the probe."""
-    from engine.pipeline.conform import ACCEPTANCE_CONFIGS
-    from engine.tools import memory_budget
-
-    host = os.process_cpu_count() or os.cpu_count() or 1
-    probe = memory_budget.usable_cores
-    root = REPO_ROOT / "engine" / "fixtures" / "memory_budget" / "container-v2"
-    allowed = probe(root)
-    monkeypatch.setattr(memory_budget, "usable_cores", functools.partial(probe, root))
-    _build_lane, gate_lane = memory_budget.split_cores(allowed)
-    assert allowed == min(host, 2) < len(ACCEPTANCE_CONFIGS)
-    assert ac.make_test_pool_width() == gate_lane
-    assert ac.conform_job_budget(skip_gates=True, skip_corpus=True, total_bytes=1_000_000_000_000) == allowed
-    assert (
-        ac.conform_job_budget(skip_gates=True, skip_corpus=True, ncores=12, total_bytes=1_000_000_000_000)
-        == 12
-    )
+        for name, plan in cases.items():
+            derivation = _plan_conform_derivation(plan, ncores=16)
+            assert lines[name].endswith(f"(--jobs {plan.conform_jobs}; {derivation})")
+            assert (ac.CORPUS_BUILD_PROCESS in derivation) is (not plan.skip_corpus)
+            assert ("gate:make-test's" in derivation) is name.startswith("overlap")
 
 
 def test_make_test_pool_width_is_the_gate_lanes_share_of_the_cores():
-    """While the build lane runs, gate:make-test's pool takes the gate lane's share of the cores (`memory_budget.split_cores`), floored at one, which is the width the budgets reserve for."""
+    """While the build lane runs, gate:make-test's pool takes the gate lane's share of the cores (`cores.split_cores`), floored at one."""
     assert ac.make_test_pool_width(ncores=12) == 6
     assert ac.make_test_pool_width(ncores=6) == 3
     assert ac.make_test_pool_width(ncores=1) == 1
@@ -2000,8 +1813,8 @@ def test_make_test_takes_every_core_when_no_build_lane_runs():
 
 
 def test_the_plan_gives_make_test_every_core_only_when_neither_build_lane_step_runs():
-    """`build_plan` tells the budgets the build lane runs when run_build or the corpus build does. On a roomy 18-core machine gate:make-test's pool is the gate lane's share while either runs and every core when neither does, and the make-test lane line states that width. With no build lane the heavy gates queue under the overlap policy too, so the engine suite and the conformance sweep subtract nothing for that pool and take every core after it, and the lane lines say why they wait; a pass with no build lane that skips gate:make-test does not queue, and its sweep and suite run side by side. The table build's width subtracts nothing for that pool on any pass, because the gate starts once the build gate has passed, and its plan line says so."""
-    machine: dict[str, Any] = dict(ncores=18, total_bytes=MACHINE_48_GIB, pool_policy="overlap")
+    """`build_plan` tells the budgets the build lane runs when run_build or the corpus build does. On an 18-core machine gate:make-test's pool is the gate lane's share while either runs and every core when neither does, and the make-test lane line states that width. With no build lane the heavy gates queue under the overlap policy too, so the engine suite and the conformance sweep subtract nothing for that pool and take every core after it, and the lane lines say why they wait; a pass with no build lane that skips gate:make-test does not queue, and its sweep and suite run side by side."""
+    machine: dict[str, Any] = dict(ncores=18, pool_policy="overlap")
     for shape in ({}, {"skip_run_build": True}, {"skip_corpus": True}):
         plan = _plan(**machine, **shape)
         assert (plan.make_test_workers, plan.gates_queue) == (9, False)
@@ -2024,134 +1837,38 @@ def test_the_plan_gives_make_test_every_core_only_when_neither_build_lane_step_r
     assert no_make.contracts_workers == 18
     assert idle.contracts_workers == 18
     assert idle.contracts_reason == "18 of 18 cores, the whole machine (no corpus build to share it with)"
-    assert idle.conform_reason.endswith("the cap is the 18 usable cores")
-    assert "gate:make-test" not in idle.conform_reason
-    assert (
-        idle.kernel_reason
-        == "the table build's memory ceiling, the one width RAM binds, capped at the configuration count and the cores"
-    )
-    assert "gate:make-test" not in _plan(**machine).kernel_reason
+    assert idle.conform_reason == "the 18 usable cores"
 
 
 def test_a_stated_pool_width_is_the_width_the_cycle_reserves_by(monkeypatch):
-    """The make-test child inherits this process's environment, so a width already set in PYTEST_XDIST_AUTO_NUM_WORKERS is the width its pool takes. The cycle reserves memory for that width beside the gates that run with it, so the memory set aside for the pool matches the pool that runs."""
+    """The make-test child inherits this process's environment, so a width already set in PYTEST_XDIST_AUTO_NUM_WORKERS is the width its pool takes and the cores the cycle leaves it."""
     monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "9")
     assert ac.make_test_pool_width(ncores=1) == 9
-    assert ac._make_test_pool_bytes(skip_make_test=False, ncores=1) == 9 * ac._font_suite_worker_bytes()
-    monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "64")
-    assert ac._make_test_pool_bytes(skip_make_test=False, ncores=12) == 64 * ac._font_suite_worker_bytes()
 
 
-def test_the_kernel_runs_every_configuration_at_once_on_both_fleet_machines(monkeypatch):
-    """The kernel terms (`kernel_exec.table_build_booking_bytes`) are chosen so that on both 48 GiB machines, at eighteen and at twelve cores, the cycle's width equals the configuration count, so the build runs every configuration at once. `AMS_KERNEL_THREADS` is cleared first, because an exported width would pass these assertions whatever the constants are."""
+@pytest.mark.parametrize(
+    ("budget", "variable"),
+    [(ac.kernel_threads_budget, "AMS_KERNEL_THREADS"), (ac.replay_threads_budget, "AMS_REPLAY_THREADS")],
+)
+def test_the_build_widths_are_capped_at_the_configuration_count_and_the_cores(monkeypatch, budget, variable):
+    """The table build and the string replay run every configuration at once where there are cores for them. A stated width replaces that, and is cut to the same cap and floored at one."""
+    from engine.pipeline import kernel_exec
     from engine.pipeline.conform import SETTLEMENT_CONFIGS
-
-    monkeypatch.delenv("AMS_KERNEL_THREADS", raising=False)
-    for ncores in (18, 12):
-        assert ac.kernel_threads_budget(ncores=ncores, total_bytes=MACHINE_48_GIB) == len(SETTLEMENT_CONFIGS)
-
-
-def test_replay_threads_budget_divides_the_machine_and_caps_at_the_configurations_and_the_cores():
-    """The replay width divides the machine's memory, less the reserve, by `REPLAY_PEAK_BYTES`, capped at the configuration count and the cores. The invented machine holds two and a half walks at six cores, so the width is two by division."""
-    from engine.pipeline.kernel_exec import REPLAY_PEAK_BYTES
-
-    assert ac.replay_threads_budget(ncores=2, total_bytes=MACHINE_44_GB) == 2
-    narrow_machine = 8_000_000_000 + 2 * REPLAY_PEAK_BYTES + REPLAY_PEAK_BYTES // 2
-    assert ac.replay_threads_budget(ncores=6, total_bytes=narrow_machine) == 2
-
-
-def test_every_configuration_replays_in_one_wave_on_both_fleet_machines():
-    """`REPLAY_PEAK_BYTES` is chosen so that every settlement configuration replays in one round: on both 48 GiB machines, at eighteen and at twelve cores, the width equals the configuration count."""
-    from engine.pipeline.conform import SETTLEMENT_CONFIGS
-
-    for ncores in (18, 12):
-        width = ac.replay_threads_budget(ncores=ncores, total_bytes=MACHINE_48_GIB)
-        assert width == len(SETTLEMENT_CONFIGS)
-        assert ac.replay_threads_derivation(ncores=ncores, total_bytes=MACHINE_48_GIB).endswith(
-            f"capped at {width}"
-        )
-
-
-def test_replay_threads_budget_cuts_a_stated_width_only_to_the_cap(monkeypatch):
-    """`AMS_REPLAY_THREADS` overrides the memory arithmetic, as `AMS_KERNEL_THREADS` does for the kernel width. The budget only applies the cap that the kernel would apply anyway: a stated width above the configuration count is cut to it, and one below passes through."""
-    from engine.pipeline.conform import SETTLEMENT_CONFIGS
-
-    monkeypatch.setenv("AMS_REPLAY_THREADS", "2")
-    assert ac.replay_threads_budget(ncores=8, total_bytes=MACHINE_44_GB) == 2
-    monkeypatch.setenv("AMS_REPLAY_THREADS", "99")
-    assert ac.replay_threads_budget(ncores=8, total_bytes=MACHINE_44_GB) == len(SETTLEMENT_CONFIGS)
-
-
-def test_the_replay_plan_line_explains_the_width_it_prints_on_every_route(monkeypatch):
-    """The clause printed beside the replay width always explains the width actually used. With no override it is `describe_fit` over the budget's terms. Under `AMS_REPLAY_THREADS` it names the variable and says whether the cap or the floor changed the value. The wave clause counts the rounds that width makes of the configuration count. The rendered plan line carries the same clause."""
-    from engine.pipeline.conform import SETTLEMENT_CONFIGS
-    from engine.pipeline.kernel_exec import REPLAY_PEAK_BYTES
 
     count = len(SETTLEMENT_CONFIGS)
-    derived = ac.replay_threads_derivation(ncores=10, total_bytes=MACHINE_32_GIB)
-    assert derived.startswith(f"every settlement configuration in one wave; {count} at ")
-    assert "AMS_REPLAY_THREADS" not in derived
-    narrow_machine = 8_000_000_000 + 3 * REPLAY_PEAK_BYTES + REPLAY_PEAK_BYTES // 2
-    narrow = ac.replay_threads_derivation(ncores=8, total_bytes=narrow_machine)
-    assert narrow.startswith(f"{-(-count // 3)} waves over {count} settlement configurations; 3 at ")
-    monkeypatch.setenv("AMS_REPLAY_THREADS", "2")
-    stated = ac.replay_threads_derivation(ncores=10, total_bytes=MACHINE_32_GIB)
-    assert (
-        stated
-        == f"{-(-count // 2)} waves over {count} settlement configurations; AMS_REPLAY_THREADS states 2"
-    )
-    assert " at " not in stated
-    text = _plan_text(_plan(ncores=10, total_bytes=MACHINE_32_GIB))
-    assert f"run_build --replay-threads          : 2  (the string replay's own ceiling, {stated})" in text
-    monkeypatch.setenv("AMS_REPLAY_THREADS", "99")
-    assert (
-        ac.replay_threads_derivation(ncores=10, total_bytes=MACHINE_32_GIB)
-        == f"every settlement configuration in one wave; AMS_REPLAY_THREADS states 99, cut to the cap of {count}"
-    )
-    monkeypatch.setenv("AMS_REPLAY_THREADS", "0")
-    assert (
-        ac.replay_threads_derivation(ncores=10, total_bytes=MACHINE_32_GIB)
-        == f"{count} waves over {count} settlement configurations; AMS_REPLAY_THREADS states 0, floored at one"
-    )
+    monkeypatch.setattr(kernel_exec, "SMALL_MACHINE_BYTES", 0)
+    assert [budget(ncores=ncores) for ncores in (18, 12, 2)] == [count, count, 2]
+    for stated, width in (("99", count), ("2", 2), ("0", 1)):
+        monkeypatch.setenv(variable, stated)
+        assert budget(ncores=18) == width
 
 
-def test_kernel_threads_budget_never_narrows_a_stated_kernel_width(monkeypatch):
-    """`AMS_KERNEL_THREADS` is set to keep a build out of swap, so it overrides every derivation here. The budget still caps it at the configuration count and the cores, as `table_build_exec.table_build_threads` does, so a stated width at or below that cap passes through unchanged."""
-    monkeypatch.setenv("AMS_KERNEL_THREADS", "5")
-    assert ac.kernel_threads_budget(ncores=8, total_bytes=MACHINE_44_GB) == 5
+def test_the_table_build_runs_one_configuration_at_a_time_on_a_small_machine(monkeypatch):
+    from engine.pipeline import kernel_exec
 
-
-def test_kernel_threads_budget_holds_its_answer_at_the_configuration_count_and_the_cores(monkeypatch):
-    """The table build's width is capped at the configuration count and the cores, like the replay width. On the 48 GiB machines the memory arithmetic reaches the configuration count, which is as wide as it goes, so the cores bind only on a machine with fewer of them, and a stated `AMS_KERNEL_THREADS` can exceed the count. The test checks that the cores bind when they are smaller, that the rendered line mentions the cap, and that a stated `AMS_KERNEL_THREADS` above the configuration count is cut to it."""
-    from engine.pipeline.conform import SETTLEMENT_CONFIGS
-    from engine.pipeline.kernel_exec import kernel_threads_default
-
-    monkeypatch.delenv("AMS_KERNEL_THREADS", raising=False)
-    count = len(SETTLEMENT_CONFIGS)
-    assert kernel_threads_default(configs=count, total_bytes=MACHINE_48_GIB) == count
-    assert ac.kernel_threads_budget(ncores=18, total_bytes=MACHINE_48_GIB) == count
-    assert ac.kernel_threads_budget(ncores=12, total_bytes=MACHINE_48_GIB) == count
-    assert ac.kernel_threads_budget(ncores=2, total_bytes=MACHINE_48_GIB) == 2
-    plan = _plan(ncores=18, total_bytes=MACHINE_48_GIB)
-    assert plan.kernel_threads == count
-    assert (
-        f"run_build --kernel-threads          : {count}  (the table build's memory ceiling, the one width RAM binds, capped at the configuration count and the cores)"
-        in _plan_text(plan)
-    )
-    monkeypatch.setenv("AMS_KERNEL_THREADS", "99")
-    assert ac.kernel_threads_budget(ncores=18, total_bytes=MACHINE_48_GIB) == count
-
-
-def test_the_table_build_never_reserves_for_the_pytest_pool():
-    """gate:make-test starts once the build gate has passed, so no pytest pool runs beside the table build, and the kernel width is the same whether the gate runs, is auto-skipped, or `--skip-gates` is given."""
-    assert _plan(ncores=8, total_bytes=MACHINE_32_GB).kernel_threads == 6
-    assert (
-        _plan(
-            ncores=8, total_bytes=MACHINE_32_GB, skip_make_test=True, make_test_note="closure unchanged"
-        ).kernel_threads
-        == 6
-    )
-    assert _plan(ncores=8, total_bytes=MACHINE_32_GB, skip_gates=True).kernel_threads == 6
+    monkeypatch.setattr(kernel_exec, "SMALL_MACHINE_BYTES", 1 << 60)
+    assert ac.kernel_threads_budget(ncores=18) == 1
+    assert _plan(ncores=18).kernel_threads == 1
 
 
 def test_dry_run_renders_concurrency():
@@ -2160,7 +1877,6 @@ def test_dry_run_renders_concurrency():
         first_run=False,
         short_id="abc1234",
         ncores=12,
-        total_bytes=MACHINE_44_GB,
     )
     text = _plan_text(plan)
     assert "pool policy: overlap" in text
@@ -2182,12 +1898,8 @@ def test_dry_run_renders_concurrency():
     assert "QUEUED behind gate:make-test (queue policy — one heavy pool at a time)" in queued
     assert "QUEUED behind gate:conform (queue policy — one heavy pool at a time)" in queued
     assert "run_build --kernel-threads          : " in text
-    assert (
-        f"run_build --replay-threads          : {plan.replay_threads}  (the string replay's own ceiling"
-        in text
-    )
-    assert plan.replay_threads == ac.replay_threads_budget(ncores=12, total_bytes=MACHINE_44_GB)
-    assert ac.replay_threads_derivation(ncores=12, total_bytes=MACHINE_44_GB) in text
+    assert f"run_build --replay-threads          : {plan.replay_threads}  ({plan.replay_reason})" in text
+    assert plan.replay_threads == ac.replay_threads_budget(ncores=12)
     auto_skipped = _plan_text(_plan(skip_conform=True, conform_note=ac.CONFORM_SKIP_NOTE))
     assert f"Lane conform                     : SKIPPED ({ac.CONFORM_SKIP_NOTE})" in auto_skipped
     assert "Lane conform                     : SKIPPED (--skip-conform)" in _plan_text(
@@ -2420,7 +2132,7 @@ def test_the_summary_leads_with_the_review_diff_line_when_it_has_one():
     )
     assert lines[0] == "  review diff      : 15 unaccepted changes since 1c562ab7c594 (15 need a verdict)"
     bare = ac.summary_cycle_lines(_green_report(), _plan(), [])
-    assert bare[0].startswith("  job costs ")
+    assert bare[0].startswith("  deep sweep ")
 
 
 def test_cycle_summary_payload_plan_block_and_argv():
@@ -2659,8 +2371,7 @@ def test_make_test_exempt_classification():
         "tmp/scratch.txt",
         "var/build-logs/latest/plan.txt",
         ".claude/settings.json",
-        "engine/tools/memory_series.py",
-        "var/keep/memory-series.txt",
+        "var/keep/notes.txt",
         "Makefile",
         ".vscode/settings.json",
         ".vscode/permissive.schema.json",
@@ -2712,11 +2423,9 @@ def test_make_test_exempt_classification():
         assert ac.make_test_exempt(path), path
 
 
-# The root conftest's leaf modules that cannot change what the font suite asserts, which `make_test_exempt`'s docstring argues: the summary line's, the pool record's and width's, the type check's skip, and the session's refusals.
+# The root conftest's leaf modules that cannot change what the font suite asserts, which `make_test_exempt`'s docstring argues: the pool width's, the type check's skip, and the session's refusals.
 CONFTEST_LEAVES = (
-    "engine/tools/cycle_timings.py",
-    "engine/tools/memory_budget.py",
-    "engine/tools/peak_rss.py",
+    "engine/tools/cores.py",
     "engine/tools/pyright_gate.py",
     "engine/tools/pytest_guards.py",
 )
@@ -3110,7 +2819,7 @@ def test_a_forced_pass_hands_the_make_test_wrapper_force(tmp_path, monkeypatch, 
 def test_the_plan_reserves_make_tests_pool_exactly_when_the_wrapper_runs_it(
     tmp_path, monkeypatch, flags, recorded
 ):
-    """The plan sets the gate widths before `make test` decides anything, so the memory and cores set aside for `make test` are correct only if the plan and the wrapper make the same skip decision. Memory reserved for a gate that then skips on its own green record is lost to the conformance sweep beside it. On a pass whose run_build skips, so that the built Senior stays as it is, every combination of forcing flag and green record ends one of two ways. Either the plan skips the gate, the wrapper would also skip over the same fingerprint and record, and the conformance sweep gets the pool's memory back. Or the plan runs the gate, the argv the live Makefile passes to the wrapper runs the suite, and its pool is subtracted from the conformance sweep's terms under the overlap policy. The table build's width never subtracts it, since the gate starts once the build gate has passed."""
+    """The plan sets the gate widths before `make test` decides anything, so the cores set aside for `make test` are correct only if the plan and the wrapper make the same skip decision. Cores reserved for a gate that then skips on its own green record is lost to the conformance sweep beside it. On a pass whose run_build skips, so that the built Senior stays as it is, every combination of forcing flag and green record ends one of two ways. Either the plan skips the gate, the wrapper would also skip over the same fingerprint and record, and the conformance sweep gets the pool's cores back. Or the plan runs the gate, the argv the live Makefile passes to the wrapper runs the suite, and its pool is subtracted from the conformance sweep's cores under the overlap policy. The table build's width never subtracts it, since the gate starts once the build gate has passed."""
     _settled_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(ac, "make_test_closure_fingerprint", lambda root=None: "fp")
     if recorded is not None:
@@ -3138,69 +2847,50 @@ def test_the_plan_reserves_make_tests_pool_exactly_when_the_wrapper_runs_it(
 
 
 def test_the_contracts_pool_is_the_cores_the_corpus_build_leaves():
-    """The engine suite's width under a cycle is a fan-out that memory does not derive. It runs beside the corpus build, so it gets the cores less the build's one process. Under the overlap policy it also loses gate:make-test's pool. Under the queue policy the suite waits until that pool finishes, so nothing is subtracted for it. With no corpus build it gets every core under the queue policy and every core less gate:make-test's pool under the overlap policy, and it never drops below one."""
-    queue = ac.contracts_pool_width(
-        skip_gates=False, pool_policy="queue", ncores=10, total_bytes=MACHINE_32_GIB
-    )
+    """The engine suite runs beside the corpus build, so its width under a cycle is the cores less the build's one process. Under the overlap policy it also loses gate:make-test's pool. Under the queue policy the suite waits until that pool finishes, so nothing is subtracted for it. With no corpus build it gets every core under the queue policy and every core less gate:make-test's pool under the overlap policy, and it never drops below one."""
+    queue = ac.contracts_pool_width(skip_gates=False, pool_policy="queue", ncores=10)
     assert queue == 9
     assert f"9 of 10 cores, less {ac.CORPUS_BUILD_PROCESS}" == (
-        ac.contracts_pool_derivation(
-            skip_gates=False, pool_policy="queue", ncores=10, total_bytes=MACHINE_32_GIB
-        )
+        ac.contracts_pool_derivation(skip_gates=False, pool_policy="queue", ncores=10)
     )
 
-    overlap = ac.contracts_pool_width(
-        skip_gates=False, pool_policy="overlap", ncores=10, total_bytes=MACHINE_32_GIB
-    )
+    overlap = ac.contracts_pool_width(skip_gates=False, pool_policy="overlap", ncores=10)
     assert overlap == max(1, queue - ac.make_test_pool_width(ncores=10))
     assert (
         f"less gate:make-test's {ac.make_test_pool_width(ncores=10)} (overlap policy)"
-        in ac.contracts_pool_derivation(
-            skip_gates=False, pool_policy="overlap", ncores=10, total_bytes=MACHINE_32_GIB
-        )
+        in ac.contracts_pool_derivation(skip_gates=False, pool_policy="overlap", ncores=10)
     )
 
-    solo = ac.contracts_pool_width(
-        skip_gates=False, skip_make_test=True, ncores=10, total_bytes=MACHINE_32_GIB
-    )
+    solo = ac.contracts_pool_width(skip_gates=False, skip_make_test=True, ncores=10)
     assert solo == 9
 
+    assert ac.contracts_pool_width(skip_gates=False, skip_corpus=True, pool_policy="queue", ncores=10) == 10
     assert (
-        ac.contracts_pool_width(
-            skip_gates=False, skip_corpus=True, pool_policy="queue", ncores=10, total_bytes=MACHINE_32_GIB
-        )
-        == 10
-    )
-    assert (
-        ac.contracts_pool_derivation(
-            skip_gates=False, skip_corpus=True, pool_policy="queue", ncores=10, total_bytes=MACHINE_32_GIB
-        )
+        ac.contracts_pool_derivation(skip_gates=False, skip_corpus=True, pool_policy="queue", ncores=10)
         == "10 of 10 cores, the whole machine (no corpus build to share it with)"
     )
     solo_overlap = ac.contracts_pool_width(
-        skip_gates=False, skip_corpus=True, pool_policy="overlap", ncores=10, total_bytes=MACHINE_32_GIB
+        skip_gates=False, skip_corpus=True, pool_policy="overlap", ncores=10
     )
     assert solo_overlap == 10 - ac.make_test_pool_width(ncores=10)
     assert ac.contracts_pool_derivation(
-        skip_gates=False, skip_corpus=True, pool_policy="overlap", ncores=10, total_bytes=MACHINE_32_GIB
+        skip_gates=False, skip_corpus=True, pool_policy="overlap", ncores=10
     ) == (
         f"{solo_overlap} of 10 cores, the machine (no corpus build to share it with), "
         f"less gate:make-test's {ac.make_test_pool_width(ncores=10)} (overlap policy)"
     )
 
-    assert ac.contracts_pool_width(skip_gates=False, ncores=1, total_bytes=MACHINE_32_GIB) == 1
-    assert ac.contracts_pool_derivation(skip_gates=False, ncores=1, total_bytes=MACHINE_32_GIB).endswith(
-        "floored at one"
-    )
+    assert ac.contracts_pool_width(skip_gates=False, ncores=1) == 1
+    assert ac.contracts_pool_derivation(skip_gates=False, ncores=1).endswith("floored at one")
 
 
 def test_the_plan_names_the_process_of_the_corpus_build_that_will_run(monkeypatch):
-    """The plan's clauses name what they subtract for the corpus build, its one process, so the clause and the width it explains count the same cores. A machine with as many cores as there are acceptance configurations puts the conformance sweep's cap at its floor, so that clause says what the corpus build's process leaves."""
+    """The plan's clauses name what they subtract for the corpus build, its one process, so the clause and the width it explains count the same cores. A machine with as many cores as there are acceptance configurations puts the conformance sweep's width at its floor, so that clause says what the corpus build's process leaves."""
     from engine.pipeline.conform import ACCEPTANCE_CONFIGS
 
     monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
     cores = len(ACCEPTANCE_CONFIGS)
-    kw: dict[str, Any] = dict(skip_gates=False, pool_policy="queue", ncores=cores, total_bytes=MACHINE_32_GIB)
+    kw: dict[str, Any] = dict(skip_gates=False, pool_policy="queue", ncores=cores)
     assert ac.contracts_pool_derivation(**kw).endswith(f"less {ac.CORPUS_BUILD_PROCESS}")
     assert ac.conform_job_derivation(**kw, skip_corpus=False).endswith(
         f"since {cores} cores less {ac.CORPUS_BUILD_PROCESS} leave {cores - 1}"
@@ -3210,18 +2900,17 @@ def test_the_plan_names_the_process_of_the_corpus_build_that_will_run(monkeypatc
 def test_a_stated_contracts_width_is_the_width_the_cycle_hands_the_child(monkeypatch):
     """The engine suite's child inherits this process's environment, as gate:make-test's does, so a width already set in PYTEST_XDIST_AUTO_NUM_WORKERS is the width that pool takes. The plan reports that width instead of printing arithmetic the pool would ignore."""
     monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "9")
-    assert ac.contracts_pool_width(skip_gates=False, ncores=2, total_bytes=MACHINE_32_GIB) == 9
+    assert ac.contracts_pool_width(skip_gates=False, ncores=2) == 9
     assert (
-        ac.contracts_pool_derivation(skip_gates=False, ncores=2, total_bytes=MACHINE_32_GIB)
-        == "PYTEST_XDIST_AUTO_NUM_WORKERS states 9"
+        ac.contracts_pool_derivation(skip_gates=False, ncores=2) == "PYTEST_XDIST_AUTO_NUM_WORKERS states 9"
     )
-    plan = _plan(ncores=2, total_bytes=MACHINE_32_GIB)
+    plan = _plan(ncores=2)
     assert plan.contracts_workers == 9
 
 
 def test_the_plan_states_the_contracts_pool_width_on_its_lane_line():
     """The lane line shows the suite's width and its derivation, and the build lane line shows the suite submitted before the corpus build and the land after it. Beside a corpus build, the queue policy gives the suite every core less the build's process, nine workers on a ten-core machine and eleven on a twelve-core one. Under the overlap policy gate:make-test's pool, the gate lane's share, comes off as well, leaving four and five. When the corpus build is skipped, the plan says the suite is submitted once the build gate passes, not that it runs beside a build the plan shows as SKIPPED."""
-    gated = _plan(pool_policy="queue", ncores=10, total_bytes=MACHINE_32_GIB)
+    gated = _plan(pool_policy="queue", ncores=10)
     text = _plan_text(gated)
     assert (
         "Lane build[main thread]          : build -> submit gate:engine-contracts -> corpus-build -> land\n"
@@ -3232,28 +2921,26 @@ def test_the_plan_states_the_contracts_pool_width_on_its_lane_line():
         in text
     )
     assert gated.contracts_workers == ac.contracts_pool_width(
-        skip_gates=False, pool_policy="queue", ncores=10, total_bytes=MACHINE_32_GIB
+        skip_gates=False, pool_policy="queue", ncores=10
     )
     assert {step.name: step for step in gated.steps}["gate:engine-contracts"].note == (
         "submitted beside the corpus build"
     )
 
-    overlap = _plan(pool_policy="overlap", ncores=10, total_bytes=MACHINE_32_GIB)
+    overlap = _plan(pool_policy="overlap", ncores=10)
     assert overlap.contracts_workers == 4 < gated.contracts_workers == 9
     assert overlap.contracts_reason.endswith("less gate:make-test's 5 (overlap policy)")
     assert f"-n {overlap.contracts_workers} (" in _plan_text(overlap)
     assert "CO-RESIDENT with gate:make-test's pool and gate:conform's sweep (overlap policy)" in _plan_text(
         overlap
     )
-    roomy = _plan(pool_policy="queue", ncores=12, total_bytes=MACHINE_48_GIB)
-    roomy_overlap = _plan(pool_policy="overlap", ncores=12, total_bytes=MACHINE_48_GIB)
+    roomy = _plan(pool_policy="queue", ncores=12)
+    roomy_overlap = _plan(pool_policy="overlap", ncores=12)
     assert roomy_overlap.contracts_workers == 5 < roomy.contracts_workers == 11
     assert roomy_overlap.contracts_reason.endswith("less gate:make-test's 6 (overlap policy)")
     assert f"-n {roomy_overlap.contracts_workers} (" in _plan_text(roomy_overlap)
 
-    solo = _plan(
-        skip_corpus=True, corpus_note="unchanged", pool_policy="queue", ncores=10, total_bytes=MACHINE_32_GIB
-    )
+    solo = _plan(skip_corpus=True, corpus_note="unchanged", pool_policy="queue", ncores=10)
     solo_text = _plan_text(solo)
     assert solo.contracts_workers == 10
     assert (
@@ -3269,9 +2956,7 @@ def test_the_plan_states_the_contracts_pool_width_on_its_lane_line():
         "submitted once the build gate passes (no corpus build this pass)"
     )
 
-    assert "Lane engine-contracts" not in _plan_text(
-        _plan(skip_gates=True, ncores=10, total_bytes=MACHINE_32_GIB)
-    )
+    assert "Lane engine-contracts" not in _plan_text(_plan(skip_gates=True, ncores=10))
 
 
 def test_summary_payload_carries_the_fingerprint_only_while_green(tmp_path):
@@ -3351,10 +3036,8 @@ def test_the_pool_width_is_handed_to_the_make_test_child_and_to_no_other(monkeyp
     assert "PYTEST_XDIST_AUTO_NUM_WORKERS" not in os.environ
 
 
-def test_the_engine_suite_names_its_pool_to_its_own_child(monkeypatch):
-    """The suite's pytest controller records its per-worker peaks in the timings journal under the pool name in `AMS_POOL_UNIT`, and `make job-costs` reports the suite's measurements under that name. The cycle runs the suite as plain pytest, not through `engine_gate.py`, so the cycle sets the name itself. It sets it on the suite's child only, because on `os.environ` every other child would inherit it and record its measurements under the wrong pool. The same child also gets its width, `contracts_pool_width`, which the pool record's `width` then reports."""
-    # When the cycle's contracts gate runs this suite, AMS_POOL_UNIT is already set in this process. Clear it so the `os.environ` check below starts from a known absence.
-    monkeypatch.delenv("AMS_POOL_UNIT", raising=False)
+def test_the_engine_suites_width_is_handed_to_its_own_child(monkeypatch):
+    """The cycle runs the suite as plain pytest and sets its environment on the suite's child only: the suite's width (`contracts_pool_width`), the type check, and no options from the shell. On `os.environ` every other child would inherit them."""
     seen: dict[str, dict[str, str] | None] = {}
 
     def fake_spawn(name, argv, *, emit, registry, stream, env=None):
@@ -3374,15 +3057,9 @@ def test_the_engine_suite_names_its_pool_to_its_own_child(monkeypatch):
     assert seen["gate:engine-contracts"] == {
         "PYTEST_ADDOPTS": "",
         "AMS_RUN_PYRIGHT": "1",
-        "AMS_POOL_UNIT": "engine-contracts",
         "PYTEST_XDIST_AUTO_NUM_WORKERS": str(plan.contracts_workers),
     }
-    assert "AMS_POOL_UNIT" not in os.environ
     assert "PYTEST_XDIST_AUTO_NUM_WORKERS" not in os.environ
-    # artifact_cycle writes the variable and the pool name as literals, so check them against `ct.POOL_UNIT_ENV` and the pool names in `cb.UNITS`. A name no unit reads would be recorded under no unit, and `make job-costs` would report the suite as unmeasured, which looks the same as a machine that has not run it yet.
-    known = {name for unit in cb.UNITS for name in unit.pool_units}
-    assert "engine-contracts" in known
-    assert ct.POOL_UNIT_ENV == "AMS_POOL_UNIT"
 
 
 @pytest.mark.parametrize(
@@ -5847,20 +5524,18 @@ def test_the_review_server_is_named_only_when_one_process_listens_on_its_port(mo
 
 
 def test_a_step_that_came_back_nonzero_never_reads_as_an_ok_row():
-    """The outcome column comes from each step's result (its exit status, or for run_build its gate result), not from whether the step took any time. Filled from seconds, it would read `ok` for every step that ran, including a run_build whose Manual pins failed and a corpus build whose child died. The informational job-costs step is the exception: it gates nothing and reports its failure in its own detail."""
+    """The outcome column comes from each step's result (its exit status, or for run_build its gate result), not from whether the step took any time. Filled from seconds, it would read `ok` for every step that ran, including a run_build whose Manual pins failed and a corpus build whose child died."""
     plan = _plan()
     report = ac.CycleReport()
     report.pins_pass = False
     report.run_build_failed = True
-    report.job_costs_status = "OVERRUN (a measured peak outruns its checked-in constant)"
-    report.step_seconds = {"build": 9.0, "corpus-build": 3.0, "job-costs": 1.0}
-    report.step_returncodes = {"build": 0, "corpus-build": 1, "job-costs": 1}
+    report.step_seconds = {"build": 9.0, "corpus-build": 3.0}
+    report.step_returncodes = {"build": 0, "corpus-build": 1}
 
     rows = {row.name: row for row in ac.summary_rows(report, plan, retention_ran=False)}
     assert rows["build"].outcome == "FAILED"
     assert rows["build"].detail == "PINS FAILED"
     assert rows["corpus-build"].outcome == "FAILED"
-    assert rows["job-costs"].outcome == "ok"
 
 
 def test_every_spawned_step_closes_with_its_own_detail_and_peak(capsys, tmp_path):
@@ -5882,171 +5557,6 @@ def test_every_spawned_step_closes_with_its_own_detail_and_peak(capsys, tmp_path
     closing = [line for line in capsys.readouterr().out.splitlines() if "  cycle " in line]
     assert any(line.endswith("ok  pins pass  rss 19.6G") for line in closing), closing
     assert any("ok  15,903 units, 81,894 rows  rss 1.0G" in line for line in closing), closing
-
-
-def test_do_job_costs_reports_a_clean_check():
-    """When every measured unit's peak still fits its constant, the status says so in one line and nothing else is shown."""
-    calls: list[str] = []
-
-    def spawn(name, argv, *, emit, registry, stream):
-        calls.append(name)
-        return _step(name, 0)
-
-    report = ac.CycleReport()
-    ac._do_job_costs(report, spawn=spawn, emit=ac._Emitter(), registry=ac._ChildRegistry(), plan=_plan())
-    assert calls == ["job-costs"]
-    assert report.job_costs_status == "checked (every measured unit's peak fits its checked-in constant)"
-    assert report.job_costs_ok is True
-
-
-def test_do_job_costs_diffs_the_constants_when_the_check_trips():
-    """When the check trips, the status quotes the tripped row's proposal and leaves out the proposal of a row that has only used its headroom. The step then asks `calibrate_budgets --moved` which constants differ from their values at `HEAD`, to learn whether one has already been re-measured in the working tree (so the commit in hand is already the acceptance), and the status names each one. Unlike the invariant diff, this one runs only on a trip."""
-    calls: list[str] = []
-    seen: dict[str, list[str]] = {}
-    tripped = "CONFORM_SWEEP_UNIT_BYTES at 0.90 GB (max 0.66 GB × 1.25, rounded up to a multiple of 0.10 GB); width here at 0.90 GB: 8 at 0.90 GB each"
-    used = "DELTA_PEAK_BYTES at 1.00 GB (max 0.76 GB × 1.25, rounded up to a multiple of 0.10 GB), headroom used, not yet an overrun; width here at 1.00 GB: 43 at 1.00 GB each"
-
-    def spawn(name, argv, *, emit, registry, stream):
-        calls.append(name)
-        seen[name] = argv
-        if name == "job-costs":
-            return _step(
-                name,
-                1,
-                stdout=f"  OVERRUN   : max 0.70 GB exceeds the constant by 6%\n  proposal  : {tripped}\n  proposal  : {used}\n",
-            )
-        return _step(
-            name,
-            0,
-            stdout="DELTA_PEAK_BYTES: 5.50 GB at HEAD, 6.50 GB in the working tree\nTABLE_BUILD_PEAK_BYTES: 19.00 GB at HEAD, 21.00 GB in the working tree\n",
-        )
-
-    report = ac.CycleReport()
-    ac._do_job_costs(report, spawn=spawn, emit=ac._Emitter(), registry=ac._ChildRegistry(), plan=_plan())
-    assert calls == ["job-costs", "job-costs-diff"]
-    assert seen["job-costs-diff"] == [
-        "uv",
-        "run",
-        "python",
-        "-m",
-        "engine.tools.calibrate_budgets",
-        "--moved",
-    ]
-    assert report.job_costs_status.startswith("OVERRUN")
-    assert "that commit is the acceptance" in report.job_costs_status
-    assert report.job_costs_status.endswith(
-        f" — proposal: {tripped} — DELTA_PEAK_BYTES and TABLE_BUILD_PEAK_BYTES have already moved in the working tree"
-    )
-    assert "DELTA_PEAK_BYTES at 1.00 GB" not in report.job_costs_status
-    assert report.job_costs_ok is False
-
-
-def test_a_tripped_check_over_an_unmoved_tree_says_only_that_it_tripped():
-    """The already-moved clause depends on the constants' values, not on the trip or on other edits to their files: with the constants unchanged and a docstring in one of those files rewritten, the status must not suggest that the acceptance is already drafted."""
-
-    def spawn(name, argv, *, emit, registry, stream):
-        if name == "job-costs":
-            return _step(name, 1)
-        return _step(name, 0, stdout='-    """Old docstring."""\n+    """New docstring."""\n')
-
-    report = ac.CycleReport()
-    ac._do_job_costs(report, spawn=spawn, emit=ac._Emitter(), registry=ac._ChildRegistry(), plan=_plan())
-    assert report.job_costs_status.startswith("OVERRUN")
-    assert "working tree" not in report.job_costs_status
-    assert report.job_costs_ok is False
-
-
-def test_do_job_costs_reports_a_broken_check_without_diffing():
-    """Exit 1 means the tool found an overrun; any other nonzero exit means the tool itself failed. Then there is nothing to diff, and `job_costs_ok` stays None, which is neither green nor an overrun."""
-    calls: list[str] = []
-
-    def spawn(name, argv, *, emit, registry, stream):
-        calls.append(name)
-        return _step(name, 2, stderr="Traceback (most recent call last):")
-
-    report = ac.CycleReport()
-    ac._do_job_costs(report, spawn=spawn, emit=ac._Emitter(), registry=ac._ChildRegistry(), plan=_plan())
-    assert calls == ["job-costs"]
-    assert report.job_costs_status == "check FAILED (exit 2) — informational"
-    assert report.job_costs_ok is None
-
-
-def test_a_tripped_job_costs_check_never_fails_the_cycle(monkeypatch):
-    """A stale divisor makes a pool the wrong width but cannot make an artifact wrong. So a trip shows in the summary and the payload and adds nothing to the failure list of a pass whose artifacts are green."""
-
-    def job_costs_trips(report, *, spawn, emit, registry, plan):
-        report.job_costs_status = "OVERRUN (a measured peak outruns its checked-in constant)"
-        report.job_costs_ok = False
-
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
-    monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
-    monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
-    monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
-    monkeypatch.setattr(ac, "_gate_conform_task", _conform_green)
-    _patch_build_chain(monkeypatch)
-    monkeypatch.setattr(ac, "_do_job_costs", job_costs_trips)
-
-    plan = _plan()
-    report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
-
-    assert rc == 0
-    summary = json.loads(cycle_paths.CYCLE_SUMMARY.read_text())
-    assert summary["failures"] == []
-    assert summary["job_costs_status"].startswith("OVERRUN")
-    assert summary["job_costs_ok"] is False
-    assert "job_costs" not in summary["gates"]
-
-
-def test_the_job_costs_check_runs_in_a_staging_pass_too(monkeypatch, tmp_path):
-    """The job-costs check runs in a staging pass too: every pass appends to the timings journal, and a staging pass's pool measurements are as valid as any."""
-    ran: list[str] = []
-
-    def job_costs_ran(report, *, spawn, emit, registry, plan):
-        ran.append(plan.argv("job-costs")[-1])
-        report.job_costs_status = "checked (every measured unit's peak fits its checked-in constant)"
-        report.job_costs_ok = True
-
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
-    monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
-    monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
-    monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
-    monkeypatch.setattr(ac, "_gate_conform_task", _conform_green)
-    _patch_build_chain(monkeypatch)
-    monkeypatch.setattr(ac, "_do_job_costs", job_costs_ran)
-
-    plan = _plan(review_out=tmp_path / "staged")
-    report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
-
-    assert rc == 0
-    assert plan.runs("job-costs") is True
-    assert ran == ["--check"]
-    assert report.job_costs_ok is True
-
-
-def test_the_plan_checks_job_costs_after_the_gates():
-    """The check reads a journal that this pass's pools append to when they finish, so it runs after the gates join. Placed beside the land, it would report the previous pass's measurements."""
-    plan = _plan()
-    names = [step.name for step in plan.steps]
-    by_name = {step.name: step for step in plan.steps}
-    assert names.index("job-costs") > names.index("gate:engine-contracts")
-    assert names.index("job-costs") > names.index("land")
-    # Retention is a plan step but runs inside _finish, after this check, and the printed plan must list steps in the order they run.
-    assert names.index("job-costs") < names.index("retention")
-    assert _argv(by_name["job-costs"]) == [
-        "uv",
-        "run",
-        "python",
-        "-m",
-        "engine.tools.calibrate_budgets",
-        "--check",
-    ]
-
-
-def test_the_plan_checks_job_costs_even_when_the_gates_are_skipped():
-    """The step is never skipped: --skip-gates suppresses only the `gate:` steps, and this step is not one of them."""
-    assert _plan(skip_gates=True).runs("job-costs") is True
 
 
 def test_the_contracts_suite_is_submitted_before_the_corpus_build_starts(monkeypatch):
@@ -6823,7 +6333,7 @@ def _still_meter(device):
 
 
 def test_green_cycle_journals_steps_then_one_run_line(monkeypatch, tmp_path):
-    """The journal gets one step line per spawned child, then one run line. job-costs spawns a child, so the timing wrapper records it, and a summary claiming the check ran can be matched against the journal. With a write meter, each step line carries its window and the run line the pass's `written` block, and the report keeps both for the summary."""
+    """The journal gets one step line per spawned child, then one run line. With a write meter, each step line carries its window and the run line the pass's `written` block, and the report keeps both for the summary."""
     _patch_timing_cycle(monkeypatch)
 
     journal_path = tmp_path / "timings.ndjson"
@@ -6842,20 +6352,20 @@ def test_green_cycle_journals_steps_then_one_run_line(monkeypatch, tmp_path):
     entries = [json.loads(line) for line in journal_path.read_text(encoding="utf-8").splitlines()]
     steps = [entry for entry in entries if entry["kind"] == "step"]
     runs = [entry for entry in entries if entry["kind"] == "run"]
-    assert [entry["name"] for entry in steps] == ["build", "corpus", "job-costs"]
+    assert [entry["name"] for entry in steps] == ["build", "corpus"]
     assert len(runs) == 1
     assert entries[-1]["kind"] == "run"
     assert entries[-1]["exit"] == "ok"
     assert entries[-1]["interrupted"] is False
     assert {entry["run"] for entry in entries} == {entries[-1]["run"]}
-    assert [(entry["written_bytes"], entry["written_overlap"]) for entry in steps] == [(0, [])] * 3
+    assert [(entry["written_bytes"], entry["written_overlap"]) for entry in steps] == [(0, [])] * 2
     assert (runs[0]["written"]["basis"], runs[0]["written"]["bytes"]) == ("own", 0)
     assert report.step_written["build"] == (0, False)
     assert report.written is not None and report.written.block == runs[0]["written"]
 
 
 def test_an_assets_refresh_journals_under_its_own_name(monkeypatch, tmp_path):
-    """The assets refresh spawns a child in place of the corpus build, so `wrap_spawn` times it under its own step name. That keeps `calibrate_budgets`' sample of "corpus-build" limited to real builds."""
+    """The assets refresh spawns a child in place of the corpus build, so `wrap_spawn` times it under its own step name. That keeps the "corpus-build" lines limited to real builds."""
     _patch_timing_cycle(monkeypatch)
 
     journal_path = tmp_path / "timings.ndjson"
@@ -6875,7 +6385,6 @@ def test_an_assets_refresh_journals_under_its_own_name(monkeypatch, tmp_path):
         "build",
         "assets-refresh",
         "corpus",
-        "job-costs",
     ]
     assert report.assets_status.startswith("refreshed in place")
 
@@ -7087,7 +6596,6 @@ def test_a_stop_during_the_land_still_moves_the_tabs_and_reports_the_land(monkey
 def test_a_promoting_pass_reads_the_staged_corpus_and_lands_it(monkeypatch, tmp_path):
     """A promotion replaces the corpus build: nothing spawns under corpus-build, the reported totals come from the staged manifest, and the land is what moves it in. No corpus-seed or corpus-promote row is planned."""
     monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
-    monkeypatch.setattr(ac, "_do_job_costs", _job_costs_clean)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
     monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
@@ -7261,7 +6769,7 @@ def test_a_promoting_pass_journals_no_corpus_build_line(monkeypatch, tmp_path):
 
     assert rc == 0
     entries = [json.loads(line) for line in journal_path.read_text(encoding="utf-8").splitlines()]
-    assert [entry["name"] for entry in entries if entry["kind"] == "step"] == ["build", "job-costs"]
+    assert [entry["name"] for entry in entries if entry["kind"] == "step"] == ["build"]
     run = entries[-1]
     assert run["kind"] == "run"
     assert run["plan"]["skip_corpus"] is True
