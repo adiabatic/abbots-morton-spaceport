@@ -1,3 +1,19 @@
+// The command line of the spec loader, `ams-spec`, which `engine/pipeline/spec_load.py` runs for every load. Four subcommands load a rune store, each input named on the command line, and write what the forms in `dump.blood` hold:
+//
+// ```text
+// ams-spec <subcommand> <runes-dir> <registry> <schema-dir> --glyphs=<path> (--omissions=<path> | --no-omissions) --root=<path> [--runes=a,b,…]
+// ```
+//
+// - `dump` writes the `ams-spec/1` dump (`spec_bytes`), newline included.
+// - `kern` writes the kern request's `kern` section (`kern_payload_json`) and a newline.
+// - `extras` writes the other fields the dump leaves out (`extras_json`).
+// - `load` writes one `ams-spec-load/1` document with everything a caller needs from one load (`load_document`): the warnings, then either the three documents above or the error.
+//
+// `--glyphs=` is the glyph file the registry's kern glyphs are drawn in, which a registry that lists no kern glyph never opens. `--omissions=` is the ligature-omission ledger the store is held to, and a store with one has to hold a rune file for every family of the registry; `--no-omissions` asks for neither check, for a store other than the checkout's own. `--root=` is the directory file labels are relative to, and a file outside it is labeled by its path. `--runes=` narrows the loaded spec to the named runes: blanks around a name are dropped, and an empty list names no runes. The issues quote the paths as the command line gives them. The program reads no environment variable, so the alphabet switch, `AMS_RUNES`, narrows a load only through `--runes=`.
+//
+// `read-yaml` and `read-glyph-files` take no argument, read a JSON array of texts on stdin and write one document that answers each text (`readers.blood`).
+//
+// stdout carries the answer and nothing else. For `dump`, `kern` and `extras`, each warning goes to stderr as a `warning: <message>` line, in the load's order, and a store that does not load exits 1 with the loader's message on stderr: a `SpecError`'s issues one per line, or a file error's text. `load` writes its document whether or not the store loads, writes nothing to stderr, and exits 1 for a store that does not load. `read-yaml` and `read-glyph-files` exit 0 whatever the texts hold. A usage mistake exits 2.
 namespace ams_spec
 
 priv const USAGE: str = """

@@ -731,7 +731,7 @@ priv fn class_holds(names: Names, owner: Rune, klass: str, family: str) -> Optio
     .None
 }
 
-/// Whether `right`, a condition of `owner`'s on the next letter, is false of `family` whatever follows it, by the rules of `Engine::cond_matches_right` (`engine/kernel-rs/src/engine.rs`) that read the letter's name: its families, its classes and an exception of those alone. An answer that takes more, such as a stroke or a `then:`, is no.
+/// Whether `right`, a condition of `owner`'s on the next letter, is false of `family` whatever follows it, by the rules of `Engine.right` (`engine/kernel-blood/engine.blood`) that read the letter's name: its families, its classes and an exception of those alone. An answer that takes more, such as a stroke or a `then:`, is no.
 priv fn rules_out(right: Condition, family: str, owner: Rune, names: Names) -> bool {
     if right.is_token.is_some() { return true }
     if right.family.len() > 0 && !right.family.contains(family) { return true }
@@ -750,7 +750,7 @@ priv fn rules_out(right: Condition, family: str, owner: Rune, names: Names) -> b
     false
 }
 
-/// Whether `record` is a resolve of `ligature`'s that only ever narrows the cell of the letter before the ligature. A resolve settles a conflict between a letter's prefer and its follower's, one of them its own rune's and the other that of the rune it is `against:`, and narrows the letter's cell with its `when:` read from the letter (`Engine::apply_resolution`). It narrows the ligature's cell only where the rune it is against is the follower, so never where its `right:` rules that rune out.
+/// Whether `record` is a resolve of `ligature`'s that only ever narrows the cell of the letter before the ligature. A resolve settles a conflict between a letter's prefer and its follower's, one of them its own rune's and the other that of the rune it is `against:`, and narrows the letter's cell with its `when:` read from the letter (`Engine.resolution` in `engine/kernel-blood/engine.blood`). It narrows the ligature's cell only where the rune it is against is the follower, so never where its `right:` rules that rune out.
 priv fn picks_for_the_letter_before(record: PolicyRecord, ligature: Rune, names: Names) -> bool {
     if record.against is .Some(against) && record.when.right is .Some(right) {
         return rules_out(right, against.rune, ligature, names)

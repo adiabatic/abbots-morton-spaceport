@@ -1,6 +1,6 @@
 """Put the HarfBuzz source where the Blood sweep package (`engine/sweep-blood`) compiles it from: the `harfbuzz` folder inside the package, which git ignores.
 
-A Blood package names the C sources it compiles in its `package.blood`, and they have to lie inside the package. So the tree that `harfbuzz_source.ensure_source` keeps for the Rust crate, the one `uv.lock` pins, is copied into the package, with a stamp beside it that holds the pin's hash and a digest of the tree's file names and sizes. A call that finds the tree its stamp describes copies nothing; any other tree, one with a file missing among them, is copied again. The copy is made whole beside the crate's store and renamed into place, stamp and all.
+A Blood package names the C sources it compiles in its `package.blood`, and they have to lie inside the package. So the tree that `harfbuzz_source.ensure_source` keeps, the one `uv.lock` pins, is copied into the package, with a stamp beside it that holds the pin's hash and a digest of the tree's file names and sizes. A call that finds the tree its stamp describes copies nothing; any other tree, one with a file missing among them, is copied again. The copy is made whole in that tree's store and renamed into place, stamp and all.
 
 The caller holds the workspace's store lock (`blood_build.store_lock`), as `blood_build.build` and the command here do, so no compile reads the tree while it is replaced and no two copies run at once.
 
@@ -30,7 +30,7 @@ def _stamp_text(pin: harfbuzz_source.SdistPin, tree: Path) -> str:
 
 
 def ensure_package_source(root: Path = harfbuzz_source.ROOT) -> Path:
-    """Return the package's HarfBuzz tree under `root`, copying it from the Rust crate's store first unless the tree there is whole and of the hash `root`'s `uv.lock` pins. The caller holds the store lock."""
+    """Return the package's HarfBuzz tree under `root`, copying it from `harfbuzz_source.STORE` first unless the tree there is whole and of the hash `root`'s `uv.lock` pins. The caller holds the store lock."""
     pin = harfbuzz_source.locked_pin(root / "uv.lock")
     home = root / PACKAGE_HOME
     target = home / "src"

@@ -1,4 +1,4 @@
-"""The review corpus's letter table and the spec it loads: each Quikscript code point's family (`LETTERS`), which the contract checker ranks a human unit's group by (`build.check_shards`, `audit.family_ranks`), and the resolved spec of a checkout (`load_spec`), which spells the new build's rule certificates out. The sweep binary holds the same table and writes a text's letter-name notation from it (`engine/sweep-rs/src/review_fragment.rs`)."""
+"""The review corpus's letter table and the spec it loads: each Quikscript code point's family (`LETTERS`), which the contract checker ranks a human unit's group by (`build.check_shards`, `audit.family_ranks`), and the resolved spec of a checkout (`load_spec`), which spells the new build's rule certificates out. The sweep binary holds the same table and writes a text's letter-name notation from it (`engine/sweep-blood/review_letters.blood`)."""
 
 from __future__ import annotations
 

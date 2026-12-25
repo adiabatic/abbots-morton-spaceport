@@ -6,7 +6,7 @@
 //
 // **`kern.tsv`** is a comment line, the column line and a row for each facing pair in the resolution's order. A row's `record` lists its deciders joined by `, `, its `configs` lists the pair's configurations without `every-set`, which is no configuration, and its `mixed` lists which of its two sides are mixed.
 //
-// **`kern-classes.json`** gives each glyph's leading and following side, in glyph name order, and every facing pair's value, 0 included, in the resolution's order.
+// **`kern-classes.json`** gives each glyph's leading and following side, in glyph name order, and every facing pair's value, 0 included, in the resolution's order: `{"format": "ams-kern-classes/2", "leading": {glyph: side}, "following": {glyph: side}, "values": [[leading side, following side, by], …]}`, with `by` in pixels. The conformance sweep checks every break it shapes against it, and a kern request can carry it (`kern_compile.blood`).
 namespace ams_build
 
 pub const TSV_COMMENT: str = "# kern table: one row per facing pair (engine/pipeline/kern.py gives the columns)"

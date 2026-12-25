@@ -1,4 +1,21 @@
 // Read-back: the compiled fonts read from their files and held to the emission's plan and to what the build intends, as the check that catches a font that is not the one the plan describes. A font that differs from the plan gives a report that lists its divergences; a font, a plan or a request that read-back cannot read at all is refused with an error.
+//
+// **Why it compares structure and shapes nothing.** Between the emission's plan and the written font lie the feature compiler's choice of lookups and formats, the settlement lookup's dispatch and the serializer. The conformance sweep shapes texts through HarfBuzz, but only those it reaches, and it cannot see a rule that never fires, a feature under the wrong tag, or a lookup flag that skips a class no text probes. Rules are compared for each input glyph, or for each first glyph of a ligature, because first-match-wins orders only the rules that share one, and the feature compiler may regroup the others. The sweep relies on read-back in turn: it does not look at the ZWNJ's advance or outline in the texts it shapes.
+//
+// **The order of the checks:** GSUB (`readback_gsub.blood`, `readback_settle.blood`, `readback_budget.blood`); GPOS, the lookups the plan does not own and the variation sequences (`readback_gpos.blood`); the build's intent (`readback_intent.blood` and the files it names); Bold against Regular (`readback_bold.blood`), which carries each check above over to Bold; and the glyph-facts sidecar against the font's glyphs.
+//
+// **What it does not check.** Senior Regular and Bold are read back, and Senior Mono and Junior are not: the tests in `test/` that shape the shipped fonts hold those. A glyph that is drawn wrongly where the intent is computed from reaches the intent and the font alike, and is for the kern stage, the defect gates and the sweep to catch. An outline may be cut into contours in any way that fills its pixels. The fields that only the compile states, `OS/2`'s Unicode ranges and the font's checksums are not held to anything.
+//
+// **The request** of `ams-build readback <request>` is one JSON object, no object in it holding a key twice, with exactly these fields. `readback_exec.request_document` writes it.
+// - `format`: `ams-readback/2`.
+// - `font`: the path of the compiled Regular, which the report names as it is given.
+// - `bold`: the path of the Bold beside it, or null.
+// - `plan`: the path of the emission's plan, `ams-emit-plan/1` (`emit.blood`).
+// - `variation_sequences`: `[[selector, [[code point, glyph], …]], …]`, as the glyph chain answers them.
+// - `coverage`: null, or `{"facts", "runes"}`: the text of the glyph-facts sidecar and the names of the spec's runes.
+// - One of `intent_sources` and `intent`. `intent_sources` is what the intent is computed from: `glyphs`, the glyph chain's records as a compile request carries them, `{"name", "bitmap", "y_offset", "advance_width"}`; `rune_codepoints`, each modeled rune's code point, or null for a rune of none; `glyph_files`, the paths of the glyph files in the order they merge, or null for a font of runes alone; `glyph_names`, the path of the glyph-name map; and `root`, the checkout, which a refusal names a glyph file relative to. `intent` is null, which checks no intent, or the intent itself, `{"advances", "cmap", "glyph_classes"}`: every glyph's advance in font units, from 0 to 65,535; `[code point, glyph]` for each character in ascending order, each once; and the GDEF class, from 1 to 4, of each glyph that has one. With an `intent` the ink, the Latin features and the other tables are not checked.
+//
+// **The answer** is one line of JSON, `{"format": "ams-readback/2", "summary", "coverage"}`. `summary` is the text of `readback_summary.json`: whether the font passes, what was checked, the count of divergences and the first of them. `coverage` is what is wrong with the sidecar, or null. The answer to a request with `intent_sources` also holds `intent`, the one computed, in the form a request gives it. A font that diverges is thus an answer, with exit 0. A refusal exits 1 with its message on standard error and no answer. A glyph name past U+00FF is refused, since no rune file spells one and the messages' form of a name, Python's `repr`, is not written for it.
 namespace ams_build
 
 /// The `format` of the request and of the answer.

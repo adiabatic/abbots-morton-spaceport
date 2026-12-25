@@ -1,4 +1,4 @@
-"""Tests of what the build crate emits for a font of the pipeline's mini fixture (`engine/build-rs/src/emit.rs`, run through `fixtures.emission`), which hold for any alphabet and which no golden text states: every rule of every table ships as one row and no other row ships, each row's outcome is in a lookup of its own kind defined ahead of the settlement lookup, the isolated copies stay out of the join pipeline, and every configuration's windows settle by the shipped rows as their tables settle them. The texts themselves, the refusals and the shapes of single rules are the crate's tests' (engine/build-rs/tests/emit.rs over its goldens, and the unit tests of `emit_gsub.rs` and `emit_gpos.rs`), and that a font compiled from them holds the plan is read-back's (engine/test_mini_fonts.py)."""
+"""Tests of what the build binary emits for a font of the pipeline's mini fixture (`engine/build-blood/emit.blood`, run through `fixtures.emission`), which hold for any alphabet and which no golden text states: every rule of every table ships as one row and no other row ships, each row's outcome is in a lookup of its own kind defined ahead of the settlement lookup, the isolated copies stay out of the join pipeline, and every configuration's windows settle by the shipped rows as their tables settle them. The texts themselves, the refusals and the shapes of single rules are the build package's tests' (engine/build-blood/emit_build_tests.blood over its goldens, and `emit_gsub_tests.blood` and `emit_gpos_tests.blood`), and that a font compiled from them holds the plan is read-back's (engine/test_mini_fonts.py)."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ ROW = re.compile(r"^sub (?:\S+ )?(\S+)' lookup (\S+)(?: \S+)*;$")
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory) -> SimpleNamespace:
-    """The mini fixture (`kernable_spec`), its tables under every settlement configuration on disk and as read, and what the crate emits for them."""
+    """The mini fixture (`kernable_spec`), its tables under every settlement configuration on disk and as read, and what the build binary emits for them."""
     spec, directory = kernable_spec(), tmp_path_factory.mktemp("emission")
     tables, _digests = table_build_exec.build_tables(spec, directory, inputs=STAMP)
     emission = fixtures.emission(spec, directory, CONFIGS, inputs=STAMP)
@@ -39,7 +39,7 @@ def built(tmp_path_factory) -> SimpleNamespace:
 def walked(
     directory: Path, config: str, order: str, context: str, scratch: Path
 ) -> subprocess.CompletedProcess[str]:
-    """The kernel's walk (`ams-kernel replay-emitted`) of `config`'s window rows and settlement table under `directory` against the shipped order `order`, with the labels read by `context`, as a build's table gates run it (`engine/build-rs/src/table_gates.rs`)."""
+    """The kernel's walk (`ams-kernel replay-emitted`) of `config`'s window rows and settlement table under `directory` against the shipped order `order`, with the labels read by `context`, as a build's table gates run it (`engine/build-blood/table_gates.blood`)."""
     head = row_delta.read_head(directory, table_module.windows_output(config))
     assert head is not None
     (base,) = head.parts
@@ -84,7 +84,7 @@ def edit_head(build: Path, config: str, edit: Callable[[dict[str, Any]], object]
 
 
 def context_of(spec: model.ResolvedSpec, config: str, deep_classes: dict[str, list[str]]) -> str:
-    """How the labels of `config`'s rows read in the text a font shapes under it, as the walk's context lists them (`emitted_context_tsv` in engine/build-rs/src/emit_gsub.rs), written from the spec alone: each raw label the configuration's sets rename with the copy it reads as, each letter class the rows name with its members as the table lists them, and each copy of a letter the text cannot hold under it."""
+    """How the labels of `config`'s rows read in the text a font shapes under it, as the walk's context lists them (`emitted_context_tsv` in engine/build-blood/emit_gsub.blood), written from the spec alone: each raw label the configuration's sets rename with the copy it reads as, each letter class the rows name with its members as the table lists them, and each copy of a letter the text cannot hold under it."""
     features = conform.features_for_config(config)
     renames = model.raw_rename_map(spec, features)
     lines = [f"rename\t{label}\t{name}" for label, name in sorted(renames.items())]
@@ -194,7 +194,7 @@ def test_the_contexts_are_the_ones_the_spec_gives(built):
 
 
 def test_a_tag_in_one_table_reaches_the_rows_of_the_configuration_it_names(built, tmp_path):
-    """The tag path from a table through the shipped order to the kernel's walk of it. A table that imports another configuration's window names that configuration's spelling of a letter as a tag (`engine/kernel-rs/src/crossconfig.rs`), and the emission spells the tag as that configuration's copy. The mini fixture's whole build imports nothing, so the tag is put into `default`'s table here, on a copy of one of ss03's rules whose lookahead names ss03's copy of ·Tea. Spelled, the copy folds into ss03's own rule as one shipped row, which every configuration's walk passes; with another of the input's outcomes and one of the backtrack's glyphs, it ships ahead of ss03's rule and the walk of ss03 names it."""
+    """The tag path from a table through the shipped order to the kernel's walk of it. A table that imports another configuration's window names that configuration's spelling of a letter as a tag (`engine/kernel-blood/crossconfig.blood`), and the emission spells the tag as that configuration's copy. The mini fixture's whole build imports nothing, so the tag is put into `default`'s table here, on a copy of one of ss03's rules whose lookahead names ss03's copy of ·Tea. Spelled, the copy folds into ss03's own rule as one shipped row, which every configuration's walk passes; with another of the input's outcomes and one of the backtrack's glyphs, it ships ahead of ss03's rule and the walk of ss03 names it."""
     renames = model.raw_rename_map(built.spec, frozenset({"ss03"}))
     head = json.loads(
         gzip.decompress(table_module.windows_head_file(built.directory, "ss03").read_bytes())

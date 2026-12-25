@@ -1,4 +1,4 @@
-"""Tests for the review server's kerning routes, `engine/review/kern_routes.py`: `GET /kern`'s answer over engine/test_kern.py's small alphabet with tables the test hands it, the `kern:` block each rune file reports, the shape `check_values_payload` holds the answer and the app's fixture to, that answering runs the built kernel binary to resolve the kern records and never cargo or settlement, and both routes on a real server (`engine/test_review_autosave.py`'s harness) on a port of its own, over a tree under `tmp_path`."""
+"""Tests for the review server's kerning routes, `engine/review/kern_routes.py`: `GET /kern`'s answer over engine/test_kern.py's small alphabet with tables the test hands it, the `kern:` block each rune file reports, the shape `check_values_payload` holds the answer and the app's fixture to, that answering runs the built kernel binary to resolve the kern records and builds and settles nothing, and both routes on a real server (`engine/test_review_autosave.py`'s harness) on a port of its own, over a tree under `tmp_path`."""
 
 from __future__ import annotations
 
@@ -214,7 +214,7 @@ class TestTheValues:
     def test_a_missing_kernel_binary_is_the_answer_s_error_and_builds_nothing(
         self, tmp_path, no_kernel, minted, monkeypatch
     ):
-        """The routes run the binary a build left and never cargo, so with no binary the live values are the error that names it, and the fixture sees no build."""
+        """The routes run the binary a build left and build none, so with no binary the live values are the error that names it, and the fixture sees no build."""
         monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "no-such-ams-kernel")
         tree = Tree(tmp_path, {"qsNo": FLIPPED_HALF})
         payload = tree.routes.values_payload()
@@ -468,7 +468,7 @@ def live(reply: dict) -> dict[tuple[str, str], int]:
 @pytest.mark.usefixtures("no_kernel", "minted")
 class TestTheWrites:
     def test_an_edit_with_no_kernel_binary_is_an_error_reply_that_writes_nothing(self, tmp_path, monkeypatch):
-        """The routes run the binary a build left and never cargo, so with no binary an edit cannot be checked: the reply is the JSON error reply naming the binary, the rune file keeps its bytes, and the fixture sees no build."""
+        """The routes run the binary a build left and build none, so with no binary an edit cannot be checked: the reply is the JSON error reply naming the binary, the rune file keeps its bytes, and the fixture sees no build."""
         tree = Tree(tmp_path)
         rune = tree.routes.runes_dir / "qsNo.yaml"
         before = rune.read_bytes()
@@ -1464,7 +1464,7 @@ class TestTheLiveKernFont:
         assert tree.routes.live_font(source) is recovered and len(calls) == 2
 
     def test_a_refusal_the_inputs_give_is_kept(self, tmp_path, no_kernel, minted, monkeypatch):
-        """The crate's refusal of the kern text or of the font's shape (`compile_exec.FontCompileError`) follows from the inputs, so it is kept until they move."""
+        """The build binary's refusal of the kern text or of the font's shape (`compile_exec.FontCompileError`) follows from the inputs, so it is kept until they move."""
         from engine.pipeline import compile_exec
 
         tree = Tree(tmp_path, {"qsNo": FLIPPED_HALF})

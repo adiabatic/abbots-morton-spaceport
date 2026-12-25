@@ -1,4 +1,14 @@
 // The facts a sweep reads that neither the kernel nor HarfBuzz gives it: the font's glyph order with each glyph's advance, outline class and anchors, the kern assignment, the glyph the build minted for each settled cell, and what the overlay and the cosmetic sets draw in place of those glyphs. `ams-build sweep-facts` writes them as one JSON document.
+//
+// The document's fields:
+// - `format`: [`FACTS_FORMAT`].
+// - `glyphs`: the glyph names in the font's order. `advances` and `outlines` have one number for each; two glyphs with the same number in `outlines` are drawn alike.
+// - `anchors`: null, or for each glyph `[entry, exit]`, each `[x, y]` in font units, or null for one the glyph lacks.
+// - `kern`: null, or `{leading, following, values}`. The first two map a glyph's name to its side, and `values` lists `[leading side, following side, value]`.
+// - `boundary_glyphs`: the names of the glyphs that boundary tokens draw. `splitters` and `alphabet` are code points: the boundary tokens that split a run, and every symbol that a text may hold.
+// - `cells`: `[label, name]` for each settled cell that has a glyph.
+// - `overlay`: null, or `{features, labels}`, with a label for each symbol of `alphabet` in its order.
+// - `cosmetic`: `[features, renames]` for each cosmetic configuration, with `renames` a list of `[name, copy]`.
 namespace ams_sweep
 
 /// The `format` of a facts file.

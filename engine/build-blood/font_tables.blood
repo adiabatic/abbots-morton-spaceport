@@ -2,7 +2,7 @@
 //
 // Each table holds what a fontTools build of the same font holds, but where these say otherwise:
 //
-// - `OS/2` is version 4 with `fsSelection` bit 7 (`USE_TYPO_METRICS`) set, the owner's choice: the typographic, `hhea` and Windows metrics are equal in every font, so line spacing does not depend on the bit. Bold keeps weight 400 and width 5. The range bits are those of the blocks that hold a code point the cmap maps, and bit 57 for one past U+FFFF.
+// - `OS/2` is version 4 with `fsSelection` bit 7 (use the typographic metrics) set, the owner's choice: the typographic, `hhea` and Windows metrics are equal in every font, so line spacing does not depend on the bit. Bold keeps weight 400 and width 5. The range bits are those of the blocks that hold a code point the cmap maps, and bit 57 for one past U+FFFF.
 // - `name` has one Windows record for each name and one Macintosh record for each name Mac Roman can encode. A name Mac Roman cannot encode has its Windows record alone, and the font has no `ltag` table.
 // - `OS/2` takes the strikeout line and `post` the underline from the metadata, each the y of the line's top and its thickness.
 // - `cmap` has format 4 at (0, 3) and (3, 1), format 12 at (0, 4) and (3, 10) when a code point is past U+FFFF, and format 14 at (0, 5) when there is a variation sequence, each selector's sequences non-default. Records that hold the same subtable share it.
@@ -348,7 +348,7 @@ priv fn tables_post(variant: Variant, metadata: Metadata) -> FontTable fails { B
 
 priv fn tables_gasp() -> FontTable { FontTable { tag: "gasp", data: [0, 0, 0, 1, 0xFF, 0xFF, 0, 1] } }
 
-/// A number in decimal digits with no exponent, as Rust's `{}` writes it.
+/// A number in decimal digits with no exponent.
 pub fn plain_number(value: f64) -> str {
     let text = ams_spec.float_repr(value)
     let split = text.find("e") ?? text.len()

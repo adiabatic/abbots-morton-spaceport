@@ -1,4 +1,4 @@
-// The witness check: every rule of a table fires on its certificate, the token stream the build wrote for it. Each certificate's text is settled from the run edge and the table's rules are first-matched at each of its letters, as the emitted lookup does, so a rule that can never fire, or one whose left state the build derived wrongly, is reported.
+// The witness check: every rule of a table fires on its certificate, the token stream the build wrote for it. Each certificate's text is settled from the run edge and the table's rules are first-matched at each of its letters, as the emitted lookup does, so a rule that can never fire, or one whose left state the build derived wrongly, is reported. Settling from the run edge derives the left again, so this also tests which tokens the enumeration let into each slot: a slot restricted wrongly gives another left there, and another rule fires.
 //
 // A guard rule's certificate names another configuration, which alone keeps its window live. That text is settled under the named configuration, and each window is then spelled in this one's labels.
 namespace ams_kernel

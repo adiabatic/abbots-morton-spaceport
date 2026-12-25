@@ -1,8 +1,8 @@
-"""Tests the decision and join tables the crate builds (`kernel_exec.build_tables`) from the mini fixture spec: the enumeration's shape, rule ordering, joint flags, per-configuration differences, the deep-class collapse, stable TSV output, and that rewording a refusal's `why` changes no table. A refusal's `why` is the only rune prose the crate reads, and only the ranking shows it.
+"""Tests the decision and join tables the kernel builds (`kernel_exec.build_tables`) from the mini fixture spec: the enumeration's shape, rule ordering, joint flags, per-configuration differences, the deep-class collapse, stable TSV output, and that rewording a refusal's `why` changes no table. A refusal's `why` is the only rune prose the kernel reads, and only the ranking shows it.
 
-The crate builds every table here, and every check is an independent Python reading of it. `replay` implements first-match-wins separately from the crate, so it can catch a fold mistake that the fold's own `assert_outcome_partition` check shares. Claims that need the enumerated rows the artifacts drop, or a fold to mutate, are tested in the crate: `fold::tests::the_reduced_replay_catches_what_the_whole_table_replay_catches`, `the_prospect_pass_raises_joints_and_clears_none`, `join_rows_tying_on_the_triple_are_ordered_by_the_whole_row`, `a_rule_that_holds_part_of_a_deep_class_is_refused` and `a_product_whose_cells_disagree_with_its_rows_is_refused`, and for E-UNACCEPTED-EXIT `engine::tests::a_left_that_committed_a_junction_nothing_accepts_is_an_unaccepted_exit`.
+The kernel builds every table here, and every check is an independent Python reading of it. `replay` implements first-match-wins separately from the kernel, so it can catch a fold mistake that the fold's own replay (`replay_rows` in `engine/kernel-blood/first_rows.blood`) shares. Claims that need the enumerated rows the artifacts drop, or a fold to mutate, are tested in the kernel's package, in `engine/kernel-blood/first_rows_tests.blood`, `enumerate_tests.blood`, `grain_tests.blood`, `fold_tests.blood`, `rulefold_tests.blood` and `table_replay_tests.blood`, and for E-UNACCEPTED-EXIT in `engine_commit_tests.blood`.
 
-The depth-3 and depth-4 classes run over synthetic ·Tea chains that `tea_chain_spec` adds to the mini spec, because the fixture has no chain of its own. The crate checks the live alphabet's own chain records at every table build.
+The depth-3 and depth-4 classes run over synthetic ·Tea chains that `tea_chain_spec` adds to the mini spec, because the fixture has no chain of its own. The kernel checks the live alphabet's own chain records at every table build.
 """
 
 import dataclasses
@@ -70,7 +70,7 @@ def ss03_tables():
 
 
 def replay(decision):
-    """Replays every expanded row against the crate's ordered rules under first-match-wins, and asserts that the rules predict each row's outcome and that every rule is the first match for some row. The crate checks the same two claims as it folds (`fold::assert_outcome_partition`, over one left per block). This implementation is independent, so a fold that derived wrong rules and replayed them with the same mistake would pass its own check and fail this one. It replays the whole table at label grain, which a fixture can afford and a live configuration cannot. The crate replays a subset of these rows, so a rule it found first for some row is first here too."""
+    """Replays every expanded row against the kernel's ordered rules under first-match-wins, and asserts that the rules predict each row's outcome and that every rule is the first match for some row. The kernel checks the same two claims as it folds (`replay_rows` and `check_reached` in `engine/kernel-blood/first_rows.blood`, over one left per block). This implementation is independent, so a fold that derived wrong rules and replayed them with the same mistake would pass its own check and fail this one. It replays the whole table at label grain, which a fixture can afford and a live configuration cannot. The kernel replays a subset of these rows, so a rule it found first for some row is first here too."""
     rules_by_input: dict[str, list] = {}
     for position, rule in enumerate(decision.rules):
         rules_by_input.setdefault(rule.input_glyph, []).append((position, rule))
@@ -279,7 +279,7 @@ def test_cap_and_slot_arity_are_tied():
 
 
 class TestDepthThreeTablesSynthetic:
-    """Tests the lazily enumerated third lookahead slot over the reach-2 chain from `tea_chain_spec`: only the chain-bearing input's windows split the third slot, the split rows compile to three-slot rules ordered ahead of their shallower fallbacks, `replay` passes with the extra slot, and the fourth slot stays unsplit. The live alphabet's own depth-3 and depth-4 chain records are checked in the crate at every `run_build` table build: a prefer conflict raises E-INCOMPARABLE or E-AMBIGUOUS, `fold::assert_outcome_partition` checks first-match-wins, and either failure reaches Python as a `KernelRunError`. The class uses `candidacy_tables` because under the default simulated-prospect mode every input becomes a candidate for deep slots, and this class tests the chain case alone."""
+    """Tests the lazily enumerated third lookahead slot over the reach-2 chain from `tea_chain_spec`: only the chain-bearing input's windows split the third slot, the split rows compile to three-slot rules ordered ahead of their shallower fallbacks, `replay` passes with the extra slot, and the fourth slot stays unsplit. The live alphabet's own depth-3 and depth-4 chain records are checked in the kernel at every `run_build` table build: a prefer conflict raises E-INCOMPARABLE or E-AMBIGUOUS, `replay_rows` checks first-match-wins, and either failure reaches Python as a `KernelRunError`. The class uses `candidacy_tables` because under the default simulated-prospect mode every input becomes a candidate for deep slots, and this class tests the chain case alone."""
 
     @pytest.fixture(scope="class")
     def synthetic_spec(self):
@@ -502,7 +502,7 @@ class TestProspectLiveSlots:
 
 
 class TestDeepClasses:
-    """Tests class-grain enumeration, where deep slots hold outcome fibers that `expanded_transitions` expands back to labels. The `test_class_and_label_expansion_equality_*` tests build one spec with `DEEP_CLASSES_DEFAULT` on and off (off runs the kernel's label-grain path, which uses no fiber code) and assert the same expanded rows, rules, identity-guard count, reachable cells, cited provenance, and join rows. The crate settles every member of every multi-member row at the row's settled left (`fixpoint.rs`'s `every_member_of_a_class_row_settles_as_its_representative_at_the_rows_left`), so a fiber whose members settle differently there fails."""
+    """Tests class-grain enumeration, where deep slots hold outcome fibers that `expanded_transitions` expands back to labels. The `test_class_and_label_expansion_equality_*` tests build one spec with `DEEP_CLASSES_DEFAULT` on and off (off runs the kernel's label-grain path, which uses no fiber code) and assert the same expanded rows, rules, identity-guard count, reachable cells, cited provenance, and join rows. The kernel settles a second member of every class row at the row's own left and refuses one that settles differently (`emit_classes` in `engine/kernel-blood/enumerate.blood`)."""
 
     @pytest.fixture()
     def deep_modes(self, monkeypatch):
@@ -622,7 +622,7 @@ def refusal_sentences(spec, window, scratch):
 
 
 def test_a_refuse_why_rewording_leaves_the_tables_byte_identical_and_reaches_the_explain(tmp_path):
-    """Checks the assumption behind `fingerprint.rune_file_digest` leaving out a refusal's `why`: the crate reads that text only when it builds a ranking. Rewording it leaves the decision TSV, the join TSV, and `table.table_digest` unchanged, while the explain output's refusal message shows the new words and not the old ones. The test compares the TSV bytes as well as the digest, because the artifacts are what a stamp describes."""
+    """Checks the assumption behind `fingerprint.rune_file_digest` leaving out a refusal's `why`: the kernel reads that text only when it builds a ranking. Rewording it leaves the decision TSV, the join TSV, and `table.table_digest` unchanged, while the explain output's refusal message shows the new words and not the old ones. The test compares the TSV bytes as well as the digest, because the artifacts are what a stamp describes."""
     spec = fixtures.mini_spec()
     reworded = refuse_reworded_spec(spec, "qsIt", REFUSE_WHY_MARKER)
     tables = {"before": build_tables(spec, frozenset()), "after": build_tables(reworded, frozenset())}

@@ -1,4 +1,4 @@
-"""The pin checker's glyph-name parser (`GlyphName::parse` in `engine/sweep-rs/src/pin_check.rs`, run through `pins_exec.parse_glyph_names`) against the names the build mints for the live spec: every cell label (`settle.cell_label`) with each of `ADJUSTMENTS`, the raw glyphs and their locked, ss10 and marker copies, and a cosmetic copy. The crate's own tests hold the parser to fixed names; these hold it to the naming functions of `engine/pipeline`, which the crate does not import."""
+"""The pin checker's glyph-name parser (`GlyphName.parse` in `engine/sweep-blood/glyph_name.blood`, run through `pins_exec.parse_glyph_names`) against the names the build mints for the live spec: every cell label (`settle.cell_label`) with each of `ADJUSTMENTS`, the raw glyphs and their locked, ss10 and marker copies, and a cosmetic copy. The sweep package's own tests hold the parser to fixed names; these hold it to the naming functions of `engine/pipeline`, which the package does not import."""
 
 from __future__ import annotations
 

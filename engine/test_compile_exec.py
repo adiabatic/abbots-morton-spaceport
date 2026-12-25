@@ -1,4 +1,4 @@
-"""Tests for `engine/pipeline/compile_exec.py`, the boundary to the build crate's font compile (`engine/build-rs/src/compile.rs`), and for the fonts it compiles, through the binary: the request and the answer, a refusal raised as `FontCompileError`; the mini font, six glyphs of four mini-spec letters and a hand-written settlement lookup, shaped and classified; and the full font, the checked-in runes' raw glyphs and variation glyphs with the namer dot pair and the glyph files, held to Junior, which `build_family` compiles from the same glyph files, and Bold held to Regular through read-back. What the compile writes table by table is the crate's own tests' (`engine/build-rs/tests/compile.rs` and the unit tests of its compile modules)."""
+"""Tests for `engine/pipeline/compile_exec.py`, the boundary to the build binary's font compile (`engine/build-blood/compile.blood`), and for the fonts it compiles, through the binary: the request and the answer, a refusal raised as `FontCompileError`; the mini font, six glyphs of four mini-spec letters and a hand-written settlement lookup, shaped and classified; and the full font, the checked-in runes' raw glyphs and variation glyphs with the namer dot pair and the glyph files, held to Junior, which `build_family` compiles from the same glyph files, and Bold held to Regular through read-back. What the compile writes table by table is the build package's own tests' (`engine/build-blood/kept_answers_tests.blood`, `engine/build-blood/compile_tests.blood` and the tests of its compile modules)."""
 
 import json
 from types import SimpleNamespace
@@ -262,7 +262,7 @@ def _drawing(font, name):
     return tuple(pen.value), font["hmtx"][name]
 
 
-# A plan that plans nothing, for holding a Bold to its Regular through the build crate's read-back, whose Bold check needs no plan.
+# A plan that plans nothing, for holding a Bold to its Regular through the build binary's read-back, whose Bold check needs no plan.
 EMPTY_PLAN = (
     json.dumps(
         {
@@ -293,7 +293,7 @@ EMPTY_PLAN = (
 
 
 def _bold_check(regular, bold) -> tuple[list[str], dict]:
-    """The build crate's check of `bold` against `regular` (`verify_bold` in engine/build-rs/src/readback_bold.rs): its divergences and the report's `bold` counts. The plan plans nothing, so the report's other lines are about the plan, and none of them is Bold's."""
+    """The build binary's check of `bold` against `regular` (`verify_bold` in engine/build-blood/readback_bold.blood): its divergences and the report's `bold` counts. The plan plans nothing, so the report's other lines are about the plan, and none of them is Bold's."""
     report = readback_exec.verify(regular, EMPTY_PLAN.encode(), bold=bold).report
     assert not any(
         line.startswith("\u2026 and ") for line in report["divergences"]
@@ -407,7 +407,7 @@ class TestTheFullFont:
         assert bold["name"].getDebugName(6) == "AbbotsMortonSpaceportSansSenior-Bold"
 
     def test_bold_s_check_finds_an_outline_that_is_not_overstruck(self, full, tmp_path):
-        """A Bold whose ·Pea is drawn as Regular's fails read-back's Bold check (`verify_bold` in engine/build-rs/src/readback_bold.rs), as does one whose GSUB differs from Regular's by a byte."""
+        """A Bold whose ·Pea is drawn as Regular's fails read-back's Bold check (`verify_bold` in engine/build-blood/readback_bold.blood), as does one whose GSUB differs from Regular's by a byte."""
         regular = _open(full.regular)
         bold = _open(full.bold)
         source = regular["CFF "].cff.topDictIndex[0].CharStrings["qsPea"]

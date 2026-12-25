@@ -4,7 +4,7 @@ namespace ams_build
 /// The room every 16-bit offset of the GSUB table has to leave, in bytes.
 pub const HEADROOM_FLOOR: i64 = 16384
 
-/// The most bytes of rules that a packed group may hold.
+/// The most bytes of rules that a packed group may hold: what a 16-bit offset reaches, less [`HEADROOM_FLOOR`]. The packer's own cap on a group lies under it (`OT_GROUP_BYTES_CAP`).
 pub const GROUP_RULE_BYTES: u64 = 65535 - 16384
 
 /// The GSUB features that no rune plans and the full font carries from `glyph_data/`.

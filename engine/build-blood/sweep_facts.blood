@@ -1,4 +1,23 @@
 // `ams-build sweep-facts`: writes the facts file that every unit of `ams-sweep sweep-font` reads for a font: the font's glyph order, advances and outline classes (`sweep_facts_font.blood`), the anchors and the names of the settled cells, minted from a build's tables as the glyph chain mints them, the kern assignment the font was compiled from, and what the sweep reads of the spec's registry. It is code of the gates: nothing the build runs calls it.
+//
+// **The request** of `ams-build sweep-facts <spec> <request> [--timings]` is one JSON object, `ams-sweep-facts-request/1`, no object in it holding a key twice, with exactly these fields beside `format`. `sweep_facts_exec.request_document` writes it.
+// - `inputs`, `tables` and `cosmetic`: the glyph chain's fields of those names. The tables of a font whose rules come from `every-set` include that table, since it has cells that only a combination of the stylistic sets reaches. With no table no cell is minted.
+// - `font`: the compiled font's path.
+// - `kern_classes`: the path of the `kern-classes.json` the font was compiled from, or null, and then the sweep checks no kerned advance.
+// - `output`: the path the facts are written at, which may lead to none of the files read.
+//
+// **The facts** are one line of JSON, `ams-sweep-facts/2`, with these keys after `format`:
+// - `glyphs`, `advances` and `outlines`: the font's glyph order, and each glyph's advance and outline class.
+// - `anchors`: null where no cell was minted, and otherwise each glyph's `[entry, exit]`, each `[x, y]` in font units or null. Both are null for a glyph that is no settled cell's.
+// - `kern`: null, or `leading` and `following`, each glyph's side, and `values`, `[leading side, following side, value]` for each facing pair, in font units.
+// - `boundary_glyphs`: the names of the boundary tokens' glyphs, sorted.
+// - `splitters`: the code points of the boundary tokens that split a run.
+// - `alphabet`: the code points of the modeled runes and the boundary tokens, ascending.
+// - `cells`: `[label, glyph name]` for each settled cell, in label order.
+// - `overlay`: null where the registry has no isolated overlay, and otherwise its `features` and `labels`, the glyph each symbol of the alphabet renders as under them.
+// - `cosmetic`: `[features, [[glyph, copy], …]]` for each configuration of cosmetic sets that the sweep covers, with each settled cell's glyph that a set redraws and the copy it gives way to.
+//
+// **The answer** is one line of JSON, `{"format": "ams-sweep-facts-answer/1", "glyphs", "cells"}`, the counts of the font's glyphs and of the settled cells. The facts are written beside `output` and renamed over it, so a run that fails leaves the file there as it was. A settled cell whose glyph the font lacks is refused: the font and the tables are not one build's.
 namespace ams_build
 
 pub const SWEEP_FACTS_REQUEST_FORMAT: str = "ams-sweep-facts-request/1"

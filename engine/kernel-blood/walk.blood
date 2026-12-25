@@ -1,4 +1,4 @@
-// The settled-window walk: one text's raw tokens formed into ligatures, then settled left to right a window at a time through a memo, each settled cell fed forward as the next window's left. The string replay, the witness check and the kern inventory's witness search all settle their texts here, so they read one settlement of every text.
+// The settled-window walk: one text's raw tokens formed into ligatures, then settled left to right a window at a time through a memo, each settled cell fed forward as the next window's left. The string replay, the witness check, the kern inventory's witness search and the font sweep (engine/sweep-blood/sweep.blood) all settle their texts here, so they read one settlement of every text.
 //
 // A window's key is one word: the letter's code, the codes of the four slots after it, and its left, which is a boundary's code or a settled record's id. Two records with one label are refused when the second is met, so the key tells apart exactly the windows whose six labels differ, which is how the settlement rules tell them apart.
 namespace ams_kernel

@@ -1,4 +1,4 @@
-"""Tests for the review corpus's letter table against doc/glyph-names.md and the order of the content-derived unit ids. The sweep binary writes a text's letter-name notation from its own copy of the table, which its unit tests hold to the same document (`engine/sweep-rs/src/review_fragment.rs`)."""
+"""Tests for the review corpus's letter table against doc/glyph-names.md and the order of the content-derived unit ids. The sweep binary writes a text's letter-name notation from its own copy of the table, which the package's tests hold to the same document (`engine/sweep-blood/review_letters_tests.blood`)."""
 
 import random
 import re

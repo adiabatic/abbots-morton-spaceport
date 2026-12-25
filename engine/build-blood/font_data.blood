@@ -4,7 +4,7 @@
 //
 // A bitmap keeps the identity of the YAML node it was read from, so an alias is the same bitmap as its anchor: a composite finds a combining mark's adjustments through the spacing accent whose bitmap the mark aliases.
 //
-// Whatever else a file holds that no build reads is refused at its line: an unknown key, a key held twice, a key that is not a string, a value of another type than its key's, and a value out of the range its field has.
+// Whatever else a file holds that no build reads is refused at its line: an unknown key, a key held twice, a key that is not a string, a value of another type than its key's, and a value out of the range its field has. So is metadata that lacks a field the compile needs, or whose copyright holds the `© ` a year goes after with no `copyright_year`, or the other way about; and, once the files are merged, a Latin kern rule that names a Quikscript glyph.
 namespace ams_build
 
 /// The top-level keys a glyph file's document may hold, sorted.

@@ -2,6 +2,8 @@
 //
 // The feature text is compiled whole: parsed (`fea_parser.blood`), checked (`fea_validate.blood`, `fea_guard.blood`) and compiled (`fea_compile.blood`, `fea_build.blood`). It is one file, so an `include` is refused, and so is a statement that gives a table other than GDEF, GSUB and GPOS anything to hold, since those tables are written from the font's own data. A warning does not stop the compile. Every refusal is one line; one about the feature text names the first error by its line and column in the feature file, with the text there, and counts the others.
 //
+// The feature compiler makes one rule of two chained rules in a row that differ only in their input glyphs, so a lookup can have fewer subtables than the text has rules, and the count that decides whether it is dispatched is taken after that.
+//
 // `usMaxContext` is the longest context a lookup reads: 1 for a single positioning and a single, multiple or alternate substitution; 2 for a pair positioning; a ligature's component count; a contextual rule's glyph count; a chained rule's input and lookahead glyphs together; one more than a reverse chained substitution's lookahead; and nothing for a cursive or mark attachment.
 namespace ams_build
 

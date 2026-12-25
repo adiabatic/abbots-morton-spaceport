@@ -2,6 +2,10 @@
 //
 // A record that is there answers when its key is the key of these inputs: the current snapshot, the build's tables and font, the context and the method. Otherwise, where the request asks for it, the sweep runs: the table diff names the changed letters of each configuration, the window diffs run one after another, then the scan on at most the threads asked for, and the record is written and renamed into place. Where the snapshot and the build both hold the table for every combination of the stylistic sets and it changed, its windows are diffed last, and each combination that they have a witness for is scanned as a configuration is, for the changes that are its own: what no configuration beneath it shows at the same place of the same text. Where the fonts differ and the combinations are not compared, the record's `unchecked` is the line that says so, and the sweep says it too, again each time the record answers. A table diff that needs the spec, when the request names none, answers `unspelled` before anything is said or written, and the caller asks again with one.
 //
+// The sweep does not find every change that is a combination's own (`window_combined.blood` says which it can miss). A text that shows a missed one is a unit where it is within the corpus build's context or is a changed rule's certificate, and otherwise nothing says that it is there.
+//
+// The request is one JSON object with exactly the fields of [`SWEEP_FIELDS`]: `home`, the snapshots' home; `tables`, the build's directory; `record`, where the record is; `run`, whether to sweep when no record answers; `context`, how many symbols of context the corpus build puts around a letter; and `spec`, the spec dump's path or null.
+//
 // The answer is one line of JSON: `{"format", "state": "unspelled"}`, or `{"format", "state": "answered", "swept", "record"}` with whether this run swept and the record that answers for the inputs, or null.
 namespace ams_sweep
 

@@ -1,4 +1,4 @@
-"""Tests for the review of what changes only with several stylistic sets on together that have no settlement table of their own (`engine/sweep-rs/src/combined.rs`): the corpus build's units, the snapshot without the table for every combination, and the accept's sweep.
+"""Tests for the review of what changes only with several stylistic sets on together that have no settlement table of their own (`engine/sweep-blood/combined.blood`): the corpus build's units, the snapshot without the table for every combination, and the accept's sweep.
 
 The fonts are real builds of the pipeline's mini fixture spec that ship that table, as the full build's do. In the accepted spec ·Tea takes a baseline entry from ·It, so `·Day ~b~ ·It ~b~ ·Tea` joins with ss04 on, the one set that lets ·It join at the baseline on both sides. The edit refuses ·It that exit after ·Day, which breaks the ·It·Tea junction. With `feature="ss03"` the refusal holds only with ss03 on, so the text changes under ss03+ss04 and under every combination that has both, and under no settled configuration. Without a feature it shows under ss04 alone too.
 """

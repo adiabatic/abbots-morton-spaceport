@@ -1,4 +1,10 @@
 // How much room the 16-bit offsets of a compiled GSUB table leave: read from the offsets as they are written in a table that the font compile has repacked, and forecast from the table's structure in any other, whose offsets say nothing about how near a repack would come to a limit.
+//
+// **The floor is an early warning.** An offset that overflows cannot ship, since no serializer writes one, so a table with room under `HEADROOM_FLOOR` is a divergence while it still compiles.
+//
+// **How the font compile lays a table out.** It first writes lookup by lookup, each followed by its subtables and what they point to, and keeps that at any size where no 16-bit offset overflows. So the farthest offset of such a table says only how long the table is. Otherwise it repacks: every lookup right after the lookup list, then the direct subtables of all lookups in one block, which for an Extension lookup are its 8-byte Extension subtables, and then what those point to. The limit is that shared block, not one lookup's list of offsets. An Extension subtable costs 10 bytes of it, so the floor lies about 1,600 Extension subtables of all lookups together short of the overflow.
+//
+// **What the measures leave out**, none of which a font of this project reaches: the Feature and Script tables that a repack lays before the lookups; the extra Extension subtables a repack writes for lookups that share a subtable, where read-back reports the repeated reference instead; and the offsets inside one subtable, except in the settlement dispatch's groups, which no repack splits and `GROUP_RULE_BYTES` bounds (`readback_settle.blood`). The offsets as written can also read low: in a repacked table of plain lookups their subtables fill the block, and the writer makes more of them Extension lookups only when it must. Senior's settlement lookups are Extension lookups, so its offsets as written are its limit.
 namespace ams_build
 
 /// The largest table whose every 16-bit offset is in range however it is laid out, so that only a larger one can have been repacked.
@@ -110,7 +116,7 @@ priv fn BudgetTable.forecast(t: BudgetTable, data: [u8]) -> FarthestOffsets fail
     FarthestOffsets { lookup, subtable, tightest }
 }
 
-/// Whether the table is one the font compile has repacked: larger than any it never repacks, with two lookups or more that hold subtables, and every lookup before every subtable, where the first layout puts a lookup's subtables before the next lookup.
+/// Whether the table is one the font compile has repacked: larger than any it never repacks, with two lookups or more that hold subtables, and every lookup before every subtable, where the first layout puts a lookup's subtables before the next lookup. With one lookup that holds subtables both layouts put it before them, so the order tells nothing, and the table is forecast.
 priv fn BudgetTable.is_repacked(t: BudgetTable, data: [u8]) -> bool fails { BuildError } {
     if data.len() <= FORECAST_BYTES { return false }
     let lookups: Set<u64> = Set.new()

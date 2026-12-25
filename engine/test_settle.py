@@ -1,4 +1,4 @@
-"""Settlement tests over three kinds of spec: the mini spec (`fixtures.mini_spec`, a hand transcription of rune data for a few letters), synthetic specs for ranking stages the real records do not exercise (`fixtures.synthetic_spec`, `fixtures.prospect_spec`), and the loaded rune YAML (`load_default_spec`) for records the mini spec does not transcribe, such as the round-1 verdict records. Every window settles in the crate. Each table of windows below is settled by one guard sweep and one `kernel_exec.settle_sequences` call, so the module costs a few kernel invocations instead of one per row. A test that asks for a window its table does not list gets a KeyError.
+"""Settlement tests over three kinds of spec: the mini spec (`fixtures.mini_spec`, a hand transcription of rune data for a few letters), synthetic specs for ranking stages the real records do not exercise (`fixtures.synthetic_spec`, `fixtures.prospect_spec`), and the loaded rune YAML (`load_default_spec`) for records the mini spec does not transcribe, such as the round-1 verdict records. Every window settles in the kernel. Each table of windows below is settled by one guard sweep and one `kernel_exec.settle_sequences` call, so the module costs a few kernel invocations instead of one per row. A test that asks for a window its table does not list gets a KeyError.
 
 Rows marked AUTHORED-DATA FINDING assert what the authored rune data does where it differs from the old font. They record the runes' behavior for the author to rule on, not kernel bugs.
 """
@@ -206,7 +206,7 @@ def test_entry_extension_suppressed_when_left_junction_already_extended(row_sett
 
 
 def test_a_committed_junction_nothing_accepts_is_unreachable():
-    """A left context forged with an exit at `top`, a height qsIt cannot enter at, is a window the lookahead closure never builds, and the crate returns an error instead of settling it. The error arrives as `settle.SettleError` with bucket `E-UNREACHABLE` and the crate's message. `engine.rs`'s `a_left_that_committed_a_junction_nothing_accepts_is_an_unaccepted_exit` is the crate-side test. `ex-y8` is `top` in the mini registry."""
+    """A left context forged with an exit at `top`, a height qsIt cannot enter at, is a window the lookahead closure never builds, and the kernel returns an error instead of settling it. The error arrives as `settle.SettleError` with bucket `E-UNREACHABLE` and the kernel's message. `engine_commit_tests.blood`'s test “a left that committed a junction nothing accepts is an unaccepted exit” is the kernel's own. `ex-y8` is `top` in the mini registry."""
     forged = LeftContext("letter", Settled(CellId("qsTea", "full", None, "top"), junction="top", extension=0))
     case = kernel_exec.case_line(forged, RightToken("letter", "qsIt"), (EDGE, EDGE, EDGE, EDGE))
     with pytest.raises(SettleError) as caught:
@@ -286,7 +286,7 @@ def test_simulated_prospect_sees_the_follower_yield_the_promised_join(prospect_s
 
 
 def test_simulated_prospect_bottoms_out_at_the_window_edge(prospect_settled):
-    """With two letters and nothing after them, the simulated prospect has no follower transition to run, so both mode sets settle the window the same way. `engine.rs`'s `the_prospect_bottoms_out_at_the_window_edge_where_both_modes_agree` checks that the third term is zero there, which the settled cells returned here do not show."""
+    """With two letters and nothing after them, the simulated prospect has no follower transition to run, so both mode sets settle the window the same way. The kernel's own test “the prospect bottoms out at the window edge where both modes agree” checks that the third term is zero there, which the settled cells returned here do not show."""
     assert prospect_settled[("A B", False)] == prospect_settled[("A B", True)]
 
 
@@ -717,7 +717,7 @@ def test_the_guard_reads_letters_only_and_indexes_the_verdict_map_it_was_given(r
         guard_blocks(real_guard, "qsDay_qsUtter", RightToken("letter", "qsNotARune"), EDGE)
 
 
-# Ligature-transparent left scopes (`expand_ligature_lefts` in `engine/spec-rs/src/resolve.rs`): a family named in an entry `from:` scope also admits every registered ligature whose sequence ends in that family. So the windows the review rejected settle the half ·Pea after ·See+Utter as they do after a bare ·Utter, and the follower's join takes effect. The ·No row checks an approved divergence: full ·Pea joins flipped ·No at the baseline after every qsUtter-trailing left.
+# Ligature-transparent left scopes (`expand_ligature_lefts` in `engine/spec-blood/resolve.blood`): a family named in an entry `from:` scope also admits every registered ligature whose sequence ends in that family. So the windows the review rejected settle the half ·Pea after ·See+Utter as they do after a bare ·Utter, and the follower's join takes effect. The ·No row checks an approved divergence: full ·Pea joins flipped ·No at the baseline after every qsUtter-trailing left.
 
 
 LIGATURE_TRANSPARENT_PEA_ROWS = (
@@ -833,7 +833,7 @@ REAL_WINDOWS = tuple(
 
 @pytest.fixture(scope="module")
 def real_guard(real_spec):
-    """The crate's complete late-formation guard verdict map for the loaded rune YAML, the same memoized sweep `_traces` forms every real-spec window against."""
+    """The kernel's complete late-formation guard verdict map for the loaded rune YAML, the same memoized sweep `_traces` forms every real-spec window against."""
     return kernel_exec.guard_sweep(real_spec)
 
 

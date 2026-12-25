@@ -12,7 +12,7 @@ export function retryAfterMs(header) {
 }
 const WARN_SCAN = ['corpus', 'freshness', 'gates', 'snapshot', 'verdict_store'];
 
-// A remedy is copyable only when the whole string is a shell command. Every command remedy the readiness check emits (the sweep binary's rows, `engine/sweep-rs/src/review_status.rs`, and the not-checked rows of `engine/review/status.py`) starts with `make` or `uv run`; the prose remedies ("reload the page", "Replace the store with a readable one, …") do not.
+// A remedy is copyable only when the whole string is a shell command. Every command remedy the readiness check emits (the sweep binary's rows, `engine/sweep-blood/review_status.blood`, and the not-checked rows of `engine/review/status.py`) starts with `make` or `uv run`; the prose remedies ("reload the page", "Replace the store with a readable one, …") do not.
 export function remedyCommand(remedy) {
   return remedy && /^(make|uv run) /u.test(remedy) ? remedy : null;
 }

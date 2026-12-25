@@ -6,11 +6,15 @@
 //
 // # The glyph order and the cmap
 //
-// `.notdef` and `space` come first, then every other glyph by the code point its name stands for, or failing that the code point of its name's start, up to the first `.` and then the first `_`, or failing that after every glyph that has one, and then by name. The cmap maps U+0020 to `space` and each code point a whole name stands for to its glyph. Two glyphs at one code point are refused, since no text would reach one of them.
+// `.notdef` and `space` come first, then every other glyph by the code point its name stands for, or failing that the code point of its name's start, up to the first `.` and then the first `_`, or failing that after every glyph that has one, and then by name. The cmap maps U+0020 to `space` and each code point a whole name stands for to its glyph. In Mono a glyph of Departure Mono stands for the code point that Departure Mono's cmap gives it, in place of its name's, and no `.prop` record is a glyph of the font. Two glyphs at one code point are refused, since no text would reach one of them.
 //
 // # Outlines and metrics
 //
 // A glyph draws its bitmap's filled pixels. A composite, which has a `base` and no bitmap, draws its base's bitmap with its `top` and then its `bottom` accent laid over it at the base's anchors, each accent moved as the `mark` feature moves the combining mark whose bitmap is the accent's. An advance is the record's, or the bitmap's width and two pixels (seven pixels in Mono), less one in Senior for a Quikscript glyph, whose ink keeps its place. The ink is centered in the advance before that pixel is taken, and on the origin when the advance is 0. Bold widens every pixel to the right by half a pixel before the union, and changes no advance, bearing or anchor.
+//
+// # What it refuses
+//
+// Beside a bitmap that cannot be drawn and a composite whose parts do not fit together: an adjustment for a base that the font has no glyph of, since it would move nothing, and a combining mark whose advance is not 0 in Senior and Junior, since it would move the text after it and set its ink off the anchor that the `mark` feature gives it. In Mono a mark fills a cell, as Departure Mono's marks do.
 namespace ams_build
 
 /// The font a compile makes: one of the two proportional fonts, or Mono, which bundles Departure Mono's glyphs.

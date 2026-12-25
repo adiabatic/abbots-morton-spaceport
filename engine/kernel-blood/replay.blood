@@ -1,4 +1,4 @@
-// The string replay: every text up to a length over the spec's alphabet, settled by the engine a window at a time and held to a table's rules, first match wins. A window whose settled cell is not the matching rule's outcome is a disagreement, and each window is checked once, when it is first settled.
+// The string replay: every text up to a length over the spec's alphabet, settled by the engine a window at a time and held to a table's rules, first match wins. A window whose settled cell is not the matching rule's outcome is a disagreement, and each window is checked once, when it is first settled. What it adds to the checks of the fold and of read-back is completeness: a window the enumeration never listed, or left at `#NA`, meets some default rule in the font, and only this compares that rule's answer with settlement's.
 //
 // The texts are taken by their last symbol, a unit each, and after a unit the walk forgets every window that no text ending in another symbol can hold, so it never holds more than about one unit's windows beside the shared ones.
 namespace ams_kernel

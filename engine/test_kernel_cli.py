@@ -2,7 +2,7 @@
 
 They run the binary of the language `AMS_PROGRAMS` names, so the Rust kernel and the Blood one are held to the same tests. What a function call can show is tested in each kernel's own tests; what is here needs a process, or a promise that both programs make to the callers in `engine/pipeline/kernel_exec.py`. The messages are checked only for the file, feature or rule they name.
 
-The specs are small dumps written here field by field. The kernels' own tests have the same ones (`index::fixtures` in `engine/kernel-rs/src/index.rs`, `spec_fixtures_tests.blood` and `kern_fixtures_tests.blood` in `engine/kernel-blood`).
+The specs are small dumps written here field by field. The kernels' own tests have the same ones (`spec_fixtures_tests.blood` and `kern_fixtures_tests.blood` in `engine/kernel-blood`).
 """
 
 import hashlib

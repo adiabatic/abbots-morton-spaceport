@@ -1,6 +1,24 @@
 // The settlement engine: one window in, one settled cell out. A window is a settled left, the letter, and the four raw slots after it. The engine enumerates the letter's cells that the records admit, scores each by the junctions it commits and the one its follower could then commit, lets the prefers narrow them, and breaks the ties that are left by stance order and by height.
 //
 // An engine belongs to one configuration, the stylistic sets that are on, and holds the memos of what it has settled. The index and the memos of other configurations are read-only and passed to every call ([`Cx`]). A memo entry carries the effects of the evaluation it stands for: which records fired, in the order they first did, and what was read of the spec. A hit replays them into the evaluation around it, so a settlement answers alike whatever the memos already held.
+//
+// This is the only implementation of settlement: every table, replay, check and explanation asks an engine.
+//
+// **The ranking.** Each stage narrows the list the next one reads, so their order decides the result, and the trace names the stage that left one cell:
+//
+// 1. The absolute prefers.
+// 2. The count of junctions: the cell's own, and the one its follower could then commit.
+// 3. The yielding prefers.
+// 4. The order of the stances.
+// 5. The tiebreak: a cell that joins, then the lower junction, then the exit declared first.
+//
+// **What an open condition means.** A right condition that hangs on a slot outside the window counts as met for the scope of an exit, an unlock, a prefer and a resolve. A refusal, an extend and a contract apply only where theirs is met for certain.
+//
+// **The errors:**
+//
+// - `E-AMBIGUOUS`: prefers read at one letter's position leave no cell in common, and none of them is narrower than the rest. No resolve settles this.
+// - `E-INCOMPARABLE`: prefers of the letter and of its follower leave no cell in common and no resolve says which holds, however narrow either is; or the resolves that match pick differently, or leave no cell; or two extends, or two contracts, match one side, neither narrower, and ask for different things; or an extend and a contract bind one side to different drawings.
+// - `E-UNACCEPTED-EXIT`: the left committed a join that the letter has no cell for.
 namespace ams_kernel
 
 /// What every call reads and none changes.
@@ -374,7 +392,7 @@ priv fn Engine.entry_available(mut e: Engine, cx: Cx, stance: StanceForm, height
     if index.row(stance.entries_from, stance.entries_to, height) is .Some(row) {
         if row.selectable {
             if row.scope_from == row.scope_to { return 1 }
-            // The scope is read up to its first match, so a condition after that is never evaluated. An exit's scope is read whole before its verdicts are.
+            // The scope is read up to its first match, so a condition after that is never evaluated. An exit's scope is read whole before its verdicts are. Which windows fail on a flaw of the spec hangs on both.
             for at in row.scope_from..row.scope_to {
                 if e.left(cx, index.forms.scopes[at.to_u64()], left, height)? {
                     e.fire(row.pointer)
@@ -559,7 +577,7 @@ pub fn Engine.cells(mut e: Engine, cx: Cx, left: Left, rune: Token, right1: Toke
 
 // The junction past this one.
 
-/// What the junction past this one is worth if a candidate wins: one when the follower would then commit a junction of its own, zero when it would not or when the text ends first. `kept` says whether the follower's settlement goes into the memo.
+/// What the junction past this one is worth if a candidate wins: one when the follower would then commit a junction of its own, zero when it would not or when the text ends first. `kept` says whether the follower's settlement goes into the memo. A follower that does not settle is no error here, since the candidate may never win: the answer is then the estimate, whether the follower has any cell that joins.
 priv fn Engine.prospect(mut e: Engine, cx: Cx, cell: Candidate, slots: Slots, kept: bool) -> u32 fails { SettleError } {
     let follower = slots.at(0)
     if !follower.is_letter() || !slots.at(1).is_letter() { return 0 }
@@ -804,6 +822,10 @@ priv fn add_once(mut to: Vec<u32>, from: Vec<u32>) {
 }
 
 /// Finds which of several prefers are in force, applying the resolves of the pairs that conflict across the two letters. `open` loses the candidates the resolves rule out, and `counted` gains the records that had a say.
+///
+/// It goes in rounds. The records in force are those that speak for a cell still open, less each one that a narrower record of its own letter disagrees with. If those of one letter leave no open cell in common, the window is ambiguous. Where a record of one letter and a record of the other have none in common, each such pair needs a resolve. Where every pair has one and only all the records together have none, one resolved pair is enough. Every check of a round runs before its resolves apply. The resolves then rule out the cells they do not pick, and both records of each resolved pair are out of force for good, so the rounds end.
+///
+/// The records that had a say are the ones a resolve overrode, the resolves, those that had no cell in common only all together, and the narrower ones that kept a record they disagree with out of force. The caller adds those that narrow the list at the end.
 priv fn Engine.weigh(mut e: Engine, cx: Cx, applied: Vec<Applied>, window: Window, mut open: Mask, mut counted: Vec<u32>, mut notes: Vec<Note>) -> Vec<u32> fails { SettleError } {
     let index = cx.index
     let count = applied.len()
@@ -1024,6 +1046,7 @@ priv fn described_cells(index: Index, cells: Vec<Candidate>) -> str {
     std.text.join(texts, ", ")
 }
 
+/// The message of a conflict between the two letters' prefers that no resolve settles. It ends in a `resolve:` entry that an author pastes into the rune's YAML, so that part has to stay valid there.
 priv fn incomparable_message(index: Index, applied: Vec<Applied>, pairs: Vec<(u32, u32)>, jointly: bool, window: Window) -> str {
     let when_clause = ""
     if window.slots.at(0).is_letter() {
@@ -1067,7 +1090,7 @@ priv fn incomparable_message(index: Index, applied: Vec<Applied>, pairs: Vec<(u3
 
 // The winner's drawing.
 
-/// The extend or contract record that shapes one live side of the winner, by its id plus one, or zero.
+/// The extend or contract record that shapes one live side of the winner, by its id plus one, or zero. Its condition is read against the next two slots alone and has to be met for certain, so no drawing hangs on a slot that the emitted lookup may not see.
 priv fn Engine.adjustment(mut e: Engine, cx: Cx, from: u32, to: u32, winner: Candidate, side: Side, left: Left, pair: Slots) -> u32 fails { SettleError } {
     let height = if side == .Entry { winner.entry() } else { winner.junction() }
     let chosen: u32 = 0
@@ -1128,7 +1151,7 @@ priv fn push_adjustments(index: Index, mut cell: Vec<u64>, side: Side, extend: u
     }
 }
 
-/// Appends the drawings a stance uses for its exits when none of them joins.
+/// Appends the drawings a stance uses for its exits when none of them joins. An exit whose `unjoined:` is `safe` adds none, and where `cells:` compositions name the entry with the exit's unjoined state, the last of them gives the drawing.
 priv fn push_unjoined(index: Index, mut cell: Vec<u64>, at: u64, entry: u32) {
     let stance = index.stance(at)
     let state = index.height_sym(entry)
@@ -1143,7 +1166,7 @@ priv fn push_unjoined(index: Index, mut cell: Vec<u64>, at: u64, entry: u32) {
     }
 }
 
-/// Settles the winner: its cell with the adjustments its records make, as a packed list in `cell`.
+/// Settles the winner: its cell with the adjustments its records make, as a packed list in `cell`. An extend of the entry is left out where the left's exit already carries added pixels, since both would draw the same stretch of the connector; the record still counts as fired.
 priv fn Engine.commit(mut e: Engine, cx: Cx, form: RuneForm, winner: Candidate, locked: bool, left: Left, pair: Slots, mut notes: Vec<Note>, mut cell: Vec<u64>) fails { SettleError } {
     let index = cx.index
     let at = form.stances_from.to_u64() + winner.position().to_u64()
@@ -1209,7 +1232,7 @@ pub fn Engine.trace(mut e: Engine, cx: Cx, left: Left, token: Token, slots: Slot
     e.settle_missed(cx, left, token, slots)?
 }
 
-/// What a prospect is for a cell the probes make up. Its follower's settlement is not kept.
+/// What a prospect is for a cell the probes make up. Its follower's settlement is not kept, since the probes keep their own verdicts and a row's ranking seldom asks for that window.
 pub fn Engine.probe(mut e: Engine, cx: Cx, cell: Candidate, slots: Slots) -> u32 fails { SettleError } { e.prospect(cx, cell, slots, false)? }
 
 /// Settles one window for a caller that only asks what became of it, so an error carries no message.

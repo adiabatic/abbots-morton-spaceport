@@ -143,7 +143,7 @@ pub struct UnitResult {
 
 pub fn UnitResult.new() -> UnitResult { UnitResult { sequences: 0, shaping_runs: 0, kinds: [], exemplars: [], zwnj_dropped: false } }
 
-/// The result as the one JSON document the driver reads.
+/// The result as the one JSON document the driver reads: `config`, `sequences`, `shaping_runs`, `divergences_by_kind`, `first_seen`, `exemplars` and `modes`. `first_seen` gives each kind's first divergence as its text's length, the text's rank among those of that length, and its place among that text's divergences, by which the driver puts the kinds of many units in the sweep's order. A rank can take 128 bits.
 pub fn UnitResult.json(result: UnitResult, config: str) -> str {
     let out: str = "{\"config\":"
     ams_kernel.push_json_str(mut out, config)
@@ -886,6 +886,8 @@ pub fn count_flag(text: str) -> Option<u64> {
 }
 
 /// Reads the arguments of `sweep-font`, or answers None for a usage error. Every flag but `--triggers=` is given at most once.
+///
+/// The texts are every one of up to `--max-length=` symbols, or the ones of `--texts=`, a file or `-` for standard input, each a line of code points as `shape` reads it. With `--last=` a text ends in that symbol, and it holds a letter of each `--triggers=` group. HarfBuzz shapes with `--features=` and the walk settles under `--settle-features=`. `--memo-windows=` is the most windows the walk keeps, and `--config=` the name that the result carries. `--candidacy-prospect` and `--follower-prefer-slots-off` each turn off a mode of the walk that is on without the flag. On standard error `--progress` writes `[p] shaped <count>` after every [`TEXT_CHUNK`] texts and at the end of each length or of the list, and `--cache-stats` the walk's `[c]` lines at the end.
 priv fn plan_sweep(rest: [str]) -> Option<SweepRequest> {
     let positionals: Vec<str> = []
     let max_length: Option<u64> = .None

@@ -3,6 +3,10 @@
 // A slot is live, first, where a record read in the letter's own window has a condition that reaches it and is still open without it. Second, a deep token can reach the letter through its follower: through the junction the follower would commit, or through a prefer of the follower's. A cheap test asks whether either of those changes with the token for some cell the letter could commit; where one does, the letter's own settlement is replayed with each token behind one left of every kind the letter can tell apart, and the slot is live where a settled cell changes. A third slot is also live wherever some letter in it makes the fourth live, since a cell can hang on the two together while each alone changes nothing.
 //
 // Every probe fires the records it reads into the engine that settles the table, and the build reports what fired, so each loop stops exactly where it finds its answer, in one fixed order.
+//
+// The cheap test alone would do, but it opens many windows whose cell never changes. Their rows make the emitted settlement lookup larger, and read-back refuses a font whose subtable offsets come too near their limit (`engine/build-blood/readback_budget.blood`).
+//
+// The third slot asks about the fourth because the tests of the third put only the edge or an unknown token after it. A cell can change under one pair of a third and a fourth letter alone, through two followers, and every test with the edge or an unknown token in the fourth slot then agrees.
 namespace ams_kernel
 
 priv const DEAD: u8 = 0

@@ -1,14 +1,20 @@
 // `ams-build kern-inventory`: the kern inventory, `kern-inventory.json`, which holds the witness texts that the review app's kerning view draws. A build makes its inventory over the glyph chain's minted cells, through the same functions as this command: [`read_inventory_sources`], the keep check and [`write_inventory`].
 //
-// **The request** is one JSON object with the glyph chain's fields but `emit` and `compile`, with every `outputs` path null and `answered` empty, and an `inventory` section: the Manual's `pages`, each a name and a path, the path of the glyph-name map, `glyph_names`, and the `target`. A page or a map that does not exist is read as missing.
+// **The request** is one JSON object, `ams-kern-inventory-request/1`, with the glyph chain's fields but `emit` and `compile`, with every `outputs` path null and `answered` empty, and an `inventory` section of exactly `pages`, the Manual's pages as `{"name", "path"}` in the order of `kern_inventory.MANUAL_PAGES`, `glyph_names`, the path of the glyph-name map, and `target`, the path of the inventory. A page or a map that does not exist is read as missing. The map is read on every run, for the stamp, and parsed only where the spec has kern glyphs, whose code points it gives.
 //
 // **The stamp** is the request's `inputs`, under `tables`, and a digest of the other sources, under `manual`: the SHA-256 of a line for each page and one for the map, each a name, a tab, and the SHA-256 of the bytes or `missing`. `kern_inventory.sources_digest` computes the same digest.
 //
 // **The run**, each step's failure ending it: the request, the pages and the map; the spec; the kern glyphs' code points; the Manual's words; the late-formation guard's whole sweep, unless the texts settle from canned answers; the tables and the minting; the kern request, the breaks and the resolution; the witnesses; the document; its shape check; the file.
 //
-// **The keep check** ([`InventorySources.kept`]) keeps a document that has exactly this run's stamp, holds the inventory's shape and lists the facing pairs that the run's kern stage resolved, in order. A document is only ever renamed into place whole, so one that carries the stamp is what a run over these sources wrote, unless the file was edited or damaged where it lies. A change that leaves the shape and the pairs' names is not found.
+// **The keep check** ([`InventorySources.kept`]) keeps a document that has exactly this run's stamp, holds the inventory's shape and lists the facing pairs that the run's kern stage resolved, in order. A document is only ever renamed into place whole, so one that carries the stamp is what a run over these sources wrote, unless the file was edited or damaged where it lies. A change that leaves the shape and the pairs' names is not found: a list emptied or cut where nothing left refers to what it lost, or a pair's `configs`, `reach`, `members` or witness altered to a value the shape allows. The gates' position check (`run_build_gates.kern_inventory_check_failure`) finds an altered text that the font shapes otherwise than the document says, and none of the rest. Once the file is deleted, the next build writes it anew.
 //
-// **The answer** is one line of JSON: the built document's counts and what writing it did, or `issues`, `internal` or `inventory_error`, with which no file is written. With `--kern-request` it is the kern request in place of an answer, and nothing settles and no file is written. The timings go to standard error after it.
+// **The answer** is one line of JSON, and the exit status is 0 whichever it is. It holds `format` and one of:
+// - `state`, which is `built`, with the counts `texts`, `pairs` and `settled`, `sources`, the count of witnesses each step of the search found, and `file`, what writing it did: `changed`, `written` or `kept`.
+// - `issues`, the kern stage's authoring errors as `[code, message]`, with `configs`, the configurations the breaks were collected over.
+// - `internal`, the message of a broken invariant of the kern stage.
+// - `inventory_error`, the message for a kern glyph that no code point types, a witness that the search or the document refuses, or a document that breaks its own shape.
+//
+// No file is written with the last three. With `--kern-request` it is the kern request in place of an answer, and nothing settles and no file is written. The timings go to standard error after it.
 namespace ams_build
 
 pub const INVENTORY_REQUEST_FORMAT: str = "ams-kern-inventory-request/1"

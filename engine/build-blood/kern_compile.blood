@@ -4,7 +4,14 @@
 //
 // Regular and Bold carry one layout, so the GPOS is compiled once and goes into both, which must hold the same glyph order and the same GPOS. Nothing here checks that the kept tables are current: the caller decides that an edit moved only kern blocks.
 //
-// The request's `kern` is null for no kerned pair, the path of the kern text, or the resolution of the kern records that the text is written from: `classes`, the document `kern-classes.json` holds, and `anchors`, the entry and the exit in pixels of each settled cell's glyph that has one.
+// **What it refuses.** Of the source font: a GPOS with no `curs` or no `kern` feature; a lookup before the cut, or a feature other than `kern`, that names a lookup after it; and a lookup after the cut that nothing reaches. Of the kern text: a feature other than `kern`; a mark filtering set or a mark attachment class, since GDEF numbers those over the whole feature text; a substitution, since GSUB is kept; and a `script` or `language` statement, since the script list is.
+//
+// **The request** is one JSON object, no object in it holding a key twice, with exactly these fields:
+// - `format`: `ams-compile-kern-request/1`.
+// - `fonts`: `{"regular": {"source", "output"}, "bold": …}`, with `bold` the same or null. A source is a font this program compiled, and its output may be the same path, which rewrites it. The two outputs differ.
+// - `kern`: null for no kerned pair, the path of the kern text, or the resolution of the kern records that the text is written from, `{"classes", "anchors"}`, for a caller that holds no text. `classes` is the document `kern-classes.json` holds (`kern_stage.blood`), and a pair of sides it leaves out has no kern. `anchors` gives each settled cell's glyph that has an anchor its `[entry, exit]`, each `[x, y]` in pixels or null. A resolution whose lookup could move a join is refused, as a build refuses it (`emit_gpos.blood`).
+//
+// **The answer** is a compile's, and the fonts are put in place as a compile's are (`compile.blood`), so a source rewritten in place is its old bytes or its new ones whole. The feature compiler's warnings go to standard error, with each line counted in the kern text. With `--timings` come `[t] compile_kern_read` (the request, the fonts and a resolution's text), `compile_kern_features`, `compile_kern_splice`, `compile_kern_write` and `compile_total`.
 namespace ams_build
 
 /// The value of a kern request's `format`.

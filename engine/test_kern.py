@@ -538,7 +538,7 @@ class TestUnmatched:
 
 
 class TestNarrowedSides:
-    """A narrowed alphabet reaches only some of a rune's cells, so its sides can be coarser than the whole alphabet's, and the stage splits a side a record tells apart (`engine/kernel-rs/src/kern_pairs.rs`'s **Errors.** paragraph)."""
+    """A narrowed alphabet reaches only some of a rune's cells, so its sides can be coarser than the whole alphabet's, and the stage splits a side a record tells apart (`narrowed_sides` in `engine/kernel-blood/kern_sides.blood`)."""
 
     # ·Tea's half stance exiting at the x-height has the left edge of the half stance exiting nowhere, and only its padded copy's differs, so the record names a side of an alphabet that settles the padded copy and tells apart the cells of one side of an alphabet that does not.
     HALF_EXITING = {"qsIt": [{"right": {"family": "qsTea", "stance": "half", "exit": "x-height"}, "by": -1}]}
@@ -602,7 +602,7 @@ class TestNarrowedSides:
 
 
 class TestNarrowedPrecedence:
-    """A narrowed alphabet's breaks are not the whole alphabet's, so two records whose match sets nest over the whole alphabet can match the same breaks over a small one, or stop nesting, and a narrowed spec orders two records by their keys before its own breaks (`engine/kernel-rs/src/kern_records.rs`'s **Matching and precedence** paragraph). Each test hands the whole alphabet's breaks to the spec as loaded and a small alphabet's to the same spec narrowed to ·It, ·No and ·Tea."""
+    """A narrowed alphabet's breaks are not the whole alphabet's, so two records whose match sets nest over the whole alphabet can match the same breaks over a small one, or stop nesting, and a narrowed spec orders two records by their keys before its own breaks (`engine/kernel-blood/kern_records.blood`'s **Precedence.** paragraph). Each test hands the whole alphabet's breaks to the spec as loaded and a small alphabet's to the same spec narrowed to ·It, ·No and ·Tea."""
 
     SMALL = ["qsIt", "qsNo", "qsTea"]
     DAY = cell("qsDay", "sole")
@@ -943,7 +943,7 @@ class TestKerningStaysOutOfTheKernel:
         assert kernel_io.spec_bytes(kerned) == kernel_io.spec_bytes(bare)
 
     def test_the_kern_records_reach_the_crate_in_the_kern_request_and_no_table_key(self, tmp_path):
-        """The kern records reach the crate in the kern request (`kernel_io.kern_payload`), and nothing the table build is keyed on moves with them: the spec dump the reuse key hashes, the registry part of the structure stamp, or the stamp itself (`run_build.memo_structure_stamp`)."""
+        """The kern records reach the kernel in the kern request (`kernel_io.kern_payload`), and nothing the table build is keyed on moves with them: the spec dump the reuse key hashes, the registry part of the structure stamp, or the stamp itself (`run_build.memo_structure_stamp`)."""
         from engine.pipeline import run_build
 
         bare = load(tmp_path)
@@ -1016,7 +1016,7 @@ class TestTheZwnjPairs:
     def test_a_head_that_lists_no_cell_on_one_side_of_a_zwnj_is_refused_when_a_letter_can_settle_there(
         self, tmp_path, empty
     ):
-        """A registry with the ZWNJ token and an alphabet with a letter settle a cell on each side of a ZWNJ, so an empty list means the crate missed them, and every pair across a ZWNJ would go unkerned."""
+        """A registry with the ZWNJ token and an alphabet with a letter settle a cell on each side of a ZWNJ, so an empty list means the kernel missed them, and every pair across a ZWNJ would go unkerned."""
         spec = load(tmp_path, registry_text=REGISTRY_WITH_ZWNJ)
         assert "zwnj" in spec.registry.boundary_tokens
         assert any(rune.codepoint is not None for rune in spec.runes.values())
@@ -1062,7 +1062,7 @@ class TestTheZwnjPairs:
 def kerning_of(
     resolution: kern.KernResolution, cells, directory: Path, between: str = ""
 ) -> dict[tuple[str, str], int]:
-    """What the kern lookup the build crate writes for `resolution` adds to the first of two glyphs, in font units, for each ordered pair it moves, over every glyph the resolution puts on a side and the settled cells `cells`, with the text `between` between the two. The font is one of those glyphs alone, with the features a kern request splices a lookup into, and each glyph is typed by a code point of its own."""
+    """What the kern lookup the build binary writes for `resolution` adds to the first of two glyphs, in font units, for each ordered pair it moves, over every glyph the resolution puts on a side and the settled cells `cells`, with the text `between` between the two. The font is one of those glyphs alone, with the features a kern request splices a lookup into, and each glyph is typed by a code point of its own."""
     from fontTools.ttLib import TTFont
 
     from engine.test_shaper import Shaper
@@ -1096,7 +1096,7 @@ def kerning_of(
 
 
 class TestTheKernLookup:
-    """The kern lookup the build crate plans and writes from this module's resolution (`kern.lookup_document`), and the check the review server makes of it in its own process (`KernResolution.check_joins`), whose words are the crate's."""
+    """The kern lookup the build binary plans and writes from this module's resolution (`kern.lookup_document`), and the check the review server makes of it in its own process (`KernResolution.check_joins`), whose words are the binary's."""
 
     def _resolution(self, tmp_path, kerns):
         spec = load(tmp_path, kerns)
@@ -1160,7 +1160,7 @@ class TestTheKernLookup:
 
 
 def _facing_value(document: dict, left: str, right: str) -> int | None:
-    """The kern `document` (`kern.classes_document`) gives `left` before `right` in font units, as the sweep's facts read it (`read_kern_classes` in engine/build-rs/src/sweep_facts.rs): the value of the facing pair of `left`'s leading side and `right`'s following side, or None when either glyph has no side on that face or the two sides never face."""
+    """The kern `document` (`kern.classes_document`) gives `left` before `right` in font units, as the sweep's facts read it (`read_facts_kern` in engine/build-blood/sweep_facts.blood): the value of the facing pair of `left`'s leading side and `right`'s following side, or None when either glyph has no side on that face or the two sides never face."""
     lead, follow = document["leading"].get(left), document["following"].get(right)
     values = {(leading, following): by * fixtures.PIXEL for leading, following, by in document["values"]}
     return None if lead is None or follow is None else values.get((lead, follow))
@@ -1181,7 +1181,7 @@ class TestTheClassesDocument:
         assert _facing_value(document, "qsIt.sole", "qsTea.full") is None
 
     def test_a_break_missing_from_the_stage_s_list_leaves_two_sides_that_never_face(self, tmp_path):
-        """The stage is handed `·No ·It` and `·It ·No` but not `·It ·It`, so ·It has a leading side and a following side, each from another break, and the two never face: the assignment gives the pair no value, so HarfBuzz shaping `·It ·It` reaches a break the conformance sweep reports as `kern-side` (`engine/sweep-rs/src/sweep.rs`'s `check_break_advances`) instead of reading it as an unkerned facing pair, while `·It ·No` is a facing pair with no kern."""
+        """The stage is handed `·No ·It` and `·It ·No` but not `·It ·It`, so ·It has a leading side and a following side, each from another break, and the two never face: the assignment gives the pair no value, so HarfBuzz shaping `·It ·It` reaches a break the conformance sweep reports as `kern-side` (`engine/sweep-blood/sweep.blood`'s `check_break_advances`) instead of reading it as an unkerned facing pair, while `·It ·No` is a facing pair with no kern."""
         spec = load(tmp_path, {"qsNo": [{"right": {"family": "qsIt"}, "by": -1}]})
         rows = breaks((NO_LOOP, IT), (IT, NO_LOOP))
         cells = realized(spec, {IT, NO_LOOP})
@@ -1192,7 +1192,7 @@ class TestTheClassesDocument:
 
 
 class TestTheCrateResolution:
-    """How `kern.resolve` decodes the crate's `resolve-kern` answer (`kernel_exec.resolve_kern`) into a `KernResolution`; every test above holds what the crate resolves, and these hold the decoding itself."""
+    """How `kern.resolve` decodes the kernel's `resolve-kern` answer (`kernel_exec.resolve_kern`) into a `KernResolution`; every test above holds what the kernel resolves, and these hold the decoding itself."""
 
     def test_each_side_is_one_object_and_each_decider_is_the_spec_s_record(self, tmp_path):
         spec = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1}]})
@@ -1207,7 +1207,7 @@ class TestTheCrateResolution:
         assert pair.configs == ("default",) and pair.members == ((IT, TEA_FULL), (entered, TEA_FULL))
 
     def test_the_crate_s_errors_are_raised_in_resolve_s_order(self, tmp_path, monkeypatch):
-        """An internal error comes first, then configurations the crate names otherwise than the stage, then the authoring errors: the configurations are the break collection's, which comes before any record is matched."""
+        """An internal error comes first, then configurations the kernel names otherwise than the stage, then the authoring errors: the configurations are the break collection's, which comes before any record is matched."""
         spec = load(tmp_path)
         rows = breaks((IT, TEA_FULL))
         issues = (("E-KERN-UNMATCHED", "x"),)

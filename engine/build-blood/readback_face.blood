@@ -1,4 +1,6 @@
 // What the build intends the tables beside the glyphs and the layout to say of Regular and of Bold, computed from the glyph data's metadata, the intent and the ink, and each font held to it: the metrics, the bounds, the style's numbers, the names, `gasp`, the cmap's encodings, and the CFF table's own frame. What only the compile states is left out, since a check of it would hold the compile to a copy of itself.
+//
+// Bold's ink reaches half a pixel further right than Regular's, and nothing else of its glyphs differs, which is why some of its bounds and bearings are Regular's moved by that much. The least right side bearing is the least of each inked glyph's advance less where its ink ends, and the average width is the mean of the advances that are not 0, a half rounded up. A name goes to Windows in English always and to the Macintosh only where Mac Roman holds all its characters.
 namespace ams_build
 
 /// The tables that every Senior holds, whatever its glyphs and its features.

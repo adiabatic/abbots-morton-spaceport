@@ -3,15 +3,32 @@
 // A chained-context lookup qualifies when it has at least `OT_MIN_SUBTABLES` subtables, all of format 2 or 3, and every rule has one input slot and substitutes at sequence index 0 alone. The rules of each input glyph are sorted into buckets by the glyph after the input: the followers that allow the same rules share a bucket, and the rules with no lookahead make a last bucket of their own. The lookup becomes the outer lookup, which finds the bucket of an input glyph and its follower and names a nested lookup for it; the nested lookup at each depth, appended to the lookup list, holds every input glyph's bucket of that depth. The bucket whose followers hold the ZWNJ is first, since HarfBuzz skips a ZWNJ that a context slot does not hold.
 //
 // The rules of a lookup are then grouped into format-2 subtables, one family of input glyphs to a group. The slots of a group's rules on one side are unions of atoms, sets that miss each other; an atom is a class, and a rule is written once for each choice of one atom from each of its slots. A rule joins the first group of its family, at or after the group its input glyph's last rule is in, where the cuts it makes cost few enough pieces and bytes. A slot short of the farthest on its side that holds the ZWNJ is never cut, because a piece without the ZWNJ would match texts the rule does not. A rule no group can take whole is kept in a format-3 subtable.
+//
+// **Why the lookup is dispatched on the follower.** A shaper tries an input glyph's rules in order until one matches, and nearly every rule it rejects fails at its first lookahead slot. The rules that can match before a given follower are those whose first slot holds it and those with no lookahead, so a bucket that holds exactly these, in their order, chooses what the whole list chooses. Sorting the rules by equal first slots would not do: such sets can overlap without being equal, and a rule left out of a bucket it can match in loses its place in the order.
+//
+// **Why one lookup stays one pass.** The settlement lookup may be divided into subtables but not into a lookup for each family, because its backtrack reads the neighbors that the same pass from left to right has settled. The outer lookup applies a nested one at the position its own pass has reached, so the nested lookups share that pass. The lookup cannot be written as it is compiled either: with a subtable for each rule its subtable offsets overflow.
+//
+// **What it relies on in a shaper.** A nested lookup has to see the glyphs outside the outer rule's input, which the OpenType specification does not require. HarfBuzz, CoreText, DirectWrite and Uniscribe show them, by the runs of `engine/tools/nested_lookup_kit.py` that issue #639 records, and no other shaper has been asked. HarfBuzz marks the input and its follower unsafe to break wherever an outer rule matches, whether or not a nested rule then does, so a dispatched font has those marks wherever the compiled lookup gives them and in more places. Its glyphs and positions are the same.
+//
+// **A precondition that is not checked here.** Where a glyph has a rule that names `uni200C` in its first lookahead slot, none of its rules may match through a ZWNJ after the input. HarfBuzz would try such a rule on the glyph beyond the ZWNJ in the lookup as compiled, but here the first bucket's outer rule matches at the ZWNJ and the other buckets are not tried. The settlement emission refuses such a rule (`emit_gsub.blood`), and nothing holds another feature file with a lookup this large to it.
+//
+// **Why rules are cut group by group.** A family's sets cut one another most in its farthest lookahead slots, where a broad class cut by every set of the family falls apart into nearly one glyph an atom. Within a group a rule is cut only by the rules beside it. HarfBuzz reads a context class for every piece it rejects, so the pieces before a letter's matching rule are most of its time on the lookup, and each group it enters costs about as much as twenty pieces. The cutting is done here and never in the emission, because the kernel's fold and the witness stage fail a build on a rule that no window first-matches, and many pieces are reached by no text.
+//
+// **Why the outer context ClassDefs are arrays.** Every input glyph scans the outer lookup. HarfBuzz searches a ClassDef of ranges each time it tries a rule, and reads one of an array with one index. A nested lookup rejects few rules for a glyph, so its ClassDefs take the smaller format.
+//
+// **Measured** with harfbuzz 12.3.2 through uharfbuzz 0.53.3, in Low Power Mode on the 18-core M5 Pro 48 GiB MacBook Pro, with the same glyphs and positions each time:
+// - The dispatched Senior Regular against one that packs its settlement lookup as one lookup: random five-symbol texts shape in about a quarter of the time (25.0 µs to 6.3 µs a text), and the OTF is 28% smaller, its GSUB 29% and the WOFF2 7%.
+// - Rules cut group by group against rules cut by their whole family's atoms, in one lookup at 47 symbols: random four- and five-symbol texts shape in 0.77 of the time, texts that spell the contexts of the `settle:bk1-la4` rules in 0.68, the font has about a fifth fewer pieces in a little over twice the groups, and the OTF is about 5% smaller and the WOFF2 about 9%.
+// - Arrays for the context ClassDefs of that lookup: 0.64 of the time, for 0.22 MB more OTF. Arrays in every nested subtable as well make the OTF well over half again as large for about a seventh less time.
 namespace ams_build
 
-/// The fewest subtables of a chained-context lookup that is dispatched.
+/// The fewest subtables of a chained-context lookup that is dispatched. At the shipped alphabet's size the settlement lookup alone has as many. Read-back holds a settlement lookup that keeps its own rules to fewer.
 pub const OT_MIN_SUBTABLES: u64 = 64
 
-/// The most bytes of rules a group takes.
+/// The most bytes of rules a group takes, under the ceiling read-back holds a group to (`GROUP_RULE_BYTES`).
 pub const OT_GROUP_BYTES_CAP: u64 = 48000
 
-/// The most pieces a rule may add to a group beyond the pieces it takes in a group of its own.
+/// The most pieces a rule may add to a group beyond the pieces it takes in a group of its own. A smaller number gives fewer pieces in more groups, each with ClassDefs of its own: at 12, texts shape in 0.70 of the time that rules cut by their whole family's atoms take, against 0.77 at 24, and the OTF is 27% larger (measured as the opening comment's figures are).
 pub const OT_REFINE_SLACK: u64 = 24
 
 /// The most bytes one format-2 chained-context subtable may take: its 16-bit offsets reach 65,535 bytes, and no serializer splits one.

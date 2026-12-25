@@ -2,7 +2,9 @@
 //
 // A glyph is sampled over the seven cells of its advance: a cell is filled when its center lies inside an odd number of contours, and the four points a quarter pixel in from its corners must agree with the center, or the glyph is off the grid and refused. A curve is passed over.
 //
-// `departure_form.blood` reads each layout table glyph by glyph and refuses what the remap does not handle, and `departure_remap.blood` makes the table Mono gets. What is written is read back glyph by glyph and refused unless it holds what the source holds.
+// `departure_form.blood` reads each layout table glyph by glyph and refuses what the remap does not handle, and `departure_remap.blood` makes the table Mono gets. What is written is read back glyph by glyph and refused unless it holds what the source holds. That holds the source to what the remap needs, and not to every rule of the format.
+//
+// A stylistic set's parameters name the label an app shows for the set by the ID of a record in the font's `name` table, so Mono takes those labels too, under the same IDs. A label Departure Mono has no US English Windows name for is refused here, and an ID that Mono's own names take is refused as the `name` table is written.
 namespace ams_build
 
 /// The width of Departure Mono's glyphs, and of Mono's, in pixels.

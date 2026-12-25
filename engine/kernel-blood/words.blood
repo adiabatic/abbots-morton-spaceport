@@ -1,4 +1,4 @@
-// The kernel's own containers. A memo's key is one word, and a list that many entries repeat is stored once and named by an id, so a memo entry is a few bytes and a lookup reads no heap but the table.
+// The kernel's own containers. A memo's key is one word, and a list that many entries repeat is stored once and named by an id, so a memo entry is a few bytes and a lookup reads no heap but the table. The hashes are quick and not proof against chosen keys, which is enough for keys that come from the repository's own rune files.
 namespace ams_kernel
 
 /// A set of token codes ([`Token`]), stance ordinals, class positions or a window's cells by place, each below 128.

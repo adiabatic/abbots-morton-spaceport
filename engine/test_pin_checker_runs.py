@@ -11,7 +11,7 @@ from engine.tools import pins_exec
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
-# What the plain count leaves out of a page, as the crate's scanner skips it: a comment, and a script's or a style's content.
+# What the plain count leaves out of a page, as the pin checker's scanner skips it: a comment, and a script's or a style's content.
 SKIPPED = re.compile(r"<!--.*?-->|<script\b.*?</script>|<style\b.*?</style>", re.S | re.I)
 # A start tag of an element the collector reads a pin from.
 COLLECTIBLE = re.compile(r"<(?:td|span|dd)\b([^>]*)>")
@@ -26,7 +26,7 @@ def _copy_pages(root: Path) -> None:
 
 
 def test_each_pin_page_holds_as_many_pins_as_expect_attributes(tmp_path):
-    """Every collectible element with a non-empty expect attribute on a live pin page is a pin the collector finds, counted by a plain text search that reads the pages without the crate's scanner, so a pin the scanner drops fails here. No live pin sits inside another, which the collector reads as part of the outer pin's text."""
+    """Every collectible element with a non-empty expect attribute on a live pin page is a pin the collector finds, counted by a plain text search that reads the pages without the pin checker's scanner, so a pin the scanner drops fails here. No live pin sits inside another, which the collector reads as part of the outer pin's text."""
     _copy_pages(tmp_path)
     found: dict[str, int] = {}
     for pin in pins_exec.check_pins(tmp_path):
@@ -40,7 +40,7 @@ def test_each_pin_page_holds_as_many_pins_as_expect_attributes(tmp_path):
 
 
 def test_the_crate_checks_the_pin_pages_pins_exec_names_by_default(tmp_path):
-    """`check_pins` given no pages reads the crate's `PIN_PAGES`, which must be `pins_exec.PIN_PAGES` in order, the pages the root conftest collects: a page in one list and not the other fails, the crate's missing page as a run that does not read."""
+    """`check_pins` given no pages reads the pin checker's own `PIN_PAGES`, which must be `pins_exec.PIN_PAGES` in order, the pages the root conftest collects: a page in one list and not the other fails, the pin checker's missing page as a run that does not read."""
     for number, page in enumerate(pins_exec.PIN_PAGES, start=1):
         (tmp_path / page).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / page).write_text(f'<span data-expect="·Pea">{chr(0xE650) * number}</span>\n')

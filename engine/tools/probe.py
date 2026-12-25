@@ -3,7 +3,7 @@
 usage: uv run python engine/tools/probe.py <window>... [--features ss03,ss07]
 For example: uv run python engine/tools/probe.py E653:E666:E652 E652:E67A
 
-Every argument is a window, and the output is one `=== window X ===` block per argument, in argument order, each what that window prints when probed alone. The windows settle from the rune files as they stand, never from a build's tables, so `--features` takes any combination. `ams-build probe` (`engine/build-rs`) reads the windows, settles and writes the blocks; its `probe.rs` gives the output. This script hands the binary the dump of the rune files the spec loader loads, narrowed by the alphabet switch when it is set (`spec_load.default_dump`, `build_exec.run_command_line`).
+Every argument is a window, and the output is one `=== window X ===` block per argument, in argument order, each what that window prints when probed alone. The windows settle from the rune files as they stand, never from a build's tables, so `--features` takes any combination. `ams-build probe` reads the windows, settles and writes the blocks; the head of `engine/build-blood/probe.blood` gives the output. This script hands the binary the dump of the rune files the spec loader loads, narrowed by the alphabet switch when it is set (`spec_load.default_dump`, `build_exec.run_command_line`).
 """
 
 import sys

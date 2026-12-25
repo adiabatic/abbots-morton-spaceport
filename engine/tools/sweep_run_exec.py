@@ -1,6 +1,6 @@
-"""Run the sweep driver in the sweep binary, `ams-sweep sweep-run` (`engine/sweep-rs/src/sweep_run.rs`, whose module doc specifies the request, the run, its stops and the answer): gate:conform's sweep (`run_build_gates.run_font_conformance`) and `make conform-deep`'s, exhaustive and targeted (`engine/tools/deep_sweep.py`).
+"""Run the sweep driver in the sweep binary, `ams-sweep sweep-run` (`engine/sweep-blood/sweep_run.blood`, whose head describes the run and its stops; `sweep_request.blood` beside it reads the request, and `sweep_merge.blood` writes the answer): gate:conform's sweep (`run_build_gates.run_font_conformance`) and `make conform-deep`'s, exhaustive and targeted (`engine/tools/deep_sweep.py`).
 
-`facts_written` writes the facts file every unit reads into a scratch directory it removes when its block ends, through the build binary (`sweep_facts_exec.sweep_facts`, over the settlement tables a build left and the kern assignment beside its font). `request_document` writes the request over those facts, `plan` asks the binary for the units it would run (`--plan`), and `run` runs it and returns its answer, which `Answer.of` reads and refuses unless every field the crate's module doc specifies is there and its counts agree with one another. `conform_sweep` is gate:conform's whole sweep: the facts, the request and the run.
+`facts_written` writes the facts file every unit reads into a scratch directory it removes when its block ends, through the build binary (`sweep_facts_exec.sweep_facts`, over the settlement tables a build left and the kern assignment beside its font). `request_document` writes the request over those facts, `plan` asks the binary for the units it would run (`--plan`), and `run` runs it and returns its answer, which `Answer.of` reads and refuses unless every field the driver writes is there and its counts agree with one another. `conform_sweep` is gate:conform's whole sweep: the facts, the request and the run.
 
 `run` passes the binary a lifeline (`--lifeline`), the read end of a pipe whose write end this process holds until the binary is reaped and passes to no other child, so however this process ends the binary stops and kills its units, and each unit stops through a lifeline of its own if the binary itself is killed outright. Each line the binary writes to stderr that is not its error, the `[progress]` lines and the deep sweep's report, goes to `say` as it arrives, `console.say` by default, so the lines reach this process's stdout as the run makes them. An exception that ends the wait, a stop signal's `KeyboardInterrupt` among them (`artifact_cycle.CycleStopped`, which `artifact_cycle.stop_signals` raises), forwards the stop to the binary by closing the lifeline and then the request's standard input, so a binary still reading its request meets the end of it, and gives the binary `STOP_GRACE_SECONDS` to kill its units, wait for their pipes to close and exit before it is killed, and the exception then propagates.
 
@@ -47,7 +47,7 @@ FONT_NAME = "Senior-Regular.otf"
 STOP_GRACE_SECONDS = 5.0
 # The exits a stop signal that reached the binary gives it: 128 plus the signal's number.
 STOP_EXITS = {128 + int(stop): int(stop) for stop in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
-# The fields of the answer, of its summary, which holds `divergence_exemplars` too when a unit kept an exemplar, of each configuration's merged result and of each exemplar, as the crate's `answer_text` and `push_result` write them.
+# The fields of the answer, of its summary, which holds `divergence_exemplars` too when a unit kept an exemplar, of each configuration's merged result and of each exemplar, as `answer_line` and `write_result` in `engine/sweep-blood/sweep_merge.blood` write them.
 ANSWER_KEYS = frozenset(
     {
         "format",
@@ -224,7 +224,7 @@ def request_document(
     report_seconds: float | None = None,
     unit_program: Path | None = None,
 ) -> dict:
-    """The request for one run over the facts file `facts` for `font_path`, its summary written at `summary`, as the crate's module doc specifies it; the spec dump is `kernel_exec._spec_dump`'s and the settlement flags this process's."""
+    """The request for one run over the facts file `facts` for `font_path`, its summary written at `summary`, as `parse_run_request` in `engine/sweep-blood/sweep_request.blood` reads it; the spec dump is `kernel_exec._spec_dump`'s and the settlement flags this process's."""
     return {
         "format": REQUEST_FORMAT,
         "driver": driver,
@@ -463,13 +463,13 @@ def _misshapen(document: Mapping) -> list[str]:
 
 
 def _exemplar_line(config: str, exemplar: Mapping) -> str:
-    """An exemplar as the summary's `divergence_exemplars` spells it (`Report::exemplar_lines` in the crate)."""
+    """An exemplar as the summary's `divergence_exemplars` spells it (`exemplar_line` in `engine/sweep-blood/sweep_merge.blood`)."""
     points = ":".join(f"{ord(symbol):04X}" for symbol in exemplar["text"])
     return f"{config} {points} position {exemplar['position']} [{exemplar['kind']}] expected {exemplar['expected']} got {exemplar['got']}"
 
 
 def _contradictions(document: Mapping) -> list[str]:
-    """Where an answer in shape disagrees with itself. Its results are what the units found, so its counts of texts and its summary must be what the crate's merge makes of them (`merge_conformance_results`): the first configuration's texts, or the texts of every one in the targeted mode, the shaping runs and the divergences summed, `pass` exactly when no divergence is counted, the results' notes and then their modes, and the first exemplars, one at least when there is any. The units and the width must be able to have shaped those texts, and the targeted counts must give each configuration the texts it shaped."""
+    """Where an answer in shape disagrees with itself. Its results are what the units found, so its counts of texts and its summary must be what the driver's merge makes of them (`summarize_results` in `engine/sweep-blood/sweep_merge.blood`): the first configuration's texts, or the texts of every one in the targeted mode, the shaping runs and the divergences summed, `pass` exactly when no divergence is counted, the results' notes and then their modes, and the first exemplars, one at least when there is any. The units and the width must be able to have shaped those texts, and the targeted counts must give each configuration the texts it shaped."""
     summary, results, targeted = document["summary"], document["results"], document["targeted"]
     texts = [(result["config"], result["sequences"]) for result in results]
     configs = [config for config, _ in texts]
@@ -526,7 +526,7 @@ class Answer:
 
     @classmethod
     def of(cls, document: Mapping) -> Answer:
-        """The answer `document` holds. Raises `sweep_binary.SweepRunError` naming what is wrong with one that lacks a field the crate's module doc specifies, holds another, gives one a value of another kind (`_misshapen`), or whose summary or counts are not what its own results add up to (`_contradictions`), so no answer passes with a result missing its counts or reporting a divergence."""
+        """The answer `document` holds. Raises `sweep_binary.SweepRunError` naming what is wrong with one that lacks a field the driver writes, holds another, gives one a value of another kind (`_misshapen`), or whose summary or counts are not what its own results add up to (`_contradictions`), so no answer passes with a result missing its counts or reporting a divergence."""
         _refuse("answered", _misshapen(document) or _contradictions(document))
         return cls(
             summary=dict(document["summary"]),

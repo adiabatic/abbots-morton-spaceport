@@ -2,9 +2,25 @@
 //
 // The command `glyph-chain <spec> <request> [--timings]` writes the files the request names and answers with one line of JSON. `after-tables` and `run` take the same steps for themselves: [`begin_chain_read`], [`ChainSources.read_next`] for each table, once its files are there, and [`run_chain_stages`].
 //
-// **The request** is one JSON object: the shared fields ([`read_chain_request`]), `emit` where the chain is to emit ([`read_emit_request`]), and `compile`, null or `{"glyph_files", "glyph_names", "outputs": {"regular", "bold"}, "fea"}`, which needs an emission. No two outputs name one path. A mid-word list that is null comes from the compile's glyph files, so without them it is refused.
+// **The request** is one JSON object: the shared fields ([`read_chain_request`]), `emit` where the chain is to emit ([`read_emit_request`]), and `compile`, null or `{"glyph_files", "glyph_names", "outputs": {"regular", "bold"}, "fea"}`, which needs an emission: Senior is compiled from the minted glyphs and the emission's text, with the glyph files and the glyph-name map as a compile request names them, and the feature file goes to `fea`, a path or null. No two outputs name one path. A mid-word list that is null comes from the compile's glyph files, so without them it is refused.
 //
-// **The answer** holds every glyph by its cell, the copies' sources, the summary, the gates' findings, the texts asked for, the kern stage's resolution as the kernel answers it, the emission's counts and texts or its refusal, and the compile's fonts and warnings, its refusal, or null where the emission refused. A kern stage that refuses answers with `kern_issues` or `kern_internal` alone, and no file is written. Any other failure is a message on standard error and exit status 1, before any file is written unless writing is what failed.
+// **The files.** Every stage runs before a file is written. A file whose path already holds the same bytes is left in place, and a path that is no regular file, such as the `/dev/fd/<number>` of a pipe the caller hands the program, is written as it is. The `summary` file holds the fields of `pipeline_summary.json` that the stages before the emission decide, so none of `gsub_rule_count`, `kern_rules`, `font` and `bold_font`, indented by two spaces. The two fonts and the feature file are all replaced or none is ([`write_files`]).
+//
+// **The answer** is one line of JSON with these fields after its `format`:
+//
+// - `glyphs`: every glyph by its group, `cells` (the settled cells), `bare`, `copies`, `cosmetic`, `variation`, `dots` and `realized`, each a list of `{"cell": [rune, stance, entry, exit, [adjustments]], "record"}` in minting order. A record holds `name`, `bitmap` (rows top first), `y_offset`, `entry`, `exit` and `entry_curs_only` (each `[x, y]` or null), `advance_width` and `exit_ink_y` (an integer or null), `convention_exempt` (sides), `safety_checks` (`[side, height]` pairs) and `provenance`. The font's glyphs are the groups in this order without `realized`, a later group's glyph in place of an earlier one's of the same cell. `realized` holds the cells that the kern stage drew for the ss10 overlay, which only that stage and the gates read.
+// - `ss10_copies`, `{rune: copy}`, and `ss10_sources`, `{copy: cell}`, the letter's isolated cell; `cosmetic_substitutions`, `{set: {glyph: copy}}`, and `cosmetic_sources`, `{copy: cell}`. A copy kerns as the cell it is a copy of.
+// - `variation_sequences`: `[[selector, [[code point, glyph], …]], …]`.
+// - `summary`: the object the file of that name holds.
+// - `defects`: the lists `errors`, `flags` and `blessed` of `[code, signature, message]`, and `unused_records` and `waiting_on_absent_family`, all in report order.
+// - `texts`: the text of each file that `answered` names.
+// - `resolution`: the kern stage's resolution as the kernel's `resolve-kern` answers it, over `cells`, `realized` and then the kern glyphs.
+// - `emission`, where the request asks for one (`emit.blood`).
+// - `compile`, where the request asks for one: null where the emission refused; `{"refused": message}`; or `{"fonts", "warnings"}`, the fonts as a compile's answer lists them and the feature compiler's warnings, each one line.
+//
+// A kern stage that refuses answers after `format` with `kern_issues`, its authoring errors as `[[code, message], …]`, or `kern_internal`, the message of an invariant that fails, alone; no file is written and the exit status is 0. Any other failure is a message on standard error and exit status 1, before any file is written unless writing is what failed.
+//
+// With `--timings` a `[t] <stage> <secs>s` line for each stage that ran goes to standard error after the answer.
 namespace ams_build
 
 priv const CHAIN_ANSWER_FORMAT: str = "ams-glyph-chain/1"

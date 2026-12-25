@@ -7,7 +7,7 @@
 //
 // The refusals come in this order: a glyph-file record that is no mapping, or that names the same glyph as another; an `advance_width` that is no integer; two glyphs at one code point.
 //
-// Rust computes in 128-bit integers. Here a sum or a product past 64 bits stays at the end of the range, where Rust puts the result when it leaves it for a table field.
+// A sum or a product past 64 bits stays at the end of the range.
 namespace ams_build
 
 /// The pixel size of a font of runes alone.

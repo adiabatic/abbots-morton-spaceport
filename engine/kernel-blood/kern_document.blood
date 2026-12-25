@@ -1,8 +1,22 @@
-// The kern inventory's document: the runes, glyphs, sides, facing pairs, joined groups, texts and rune pairs of a request, as one line of compact JSON. `kern_document.rs`'s module docstring lays out its keys.
+// The kern inventory's document: the runes, glyphs, sides, facing pairs, joined groups, texts and rune pairs of a request, as one line of compact JSON.
+//
+// **The keys**, in the order the document has them. An entry names another entry by its place in that entry's list.
+//
+// - `format`, `stamp` (`tables` and `manual`, from the request) and `ink_x`, the blank pixels left of a glyph's drawing.
+// - `configs`: the configurations without `every-set`, and then each combination of the stylistic sets that a text settles under.
+// - `runes`: each one's `name`, its `label` in letter-name notation and its `letters` as code points. A kern glyph has as its label the character it is typed with, or its glyph name where that has a `.` or the character is in the Private Use Area ([`glyph_label`]); that character's code point as its letters; and `glyph` true.
+// - `glyphs`: each one's `name`, its `rune`, its `rows` from top to bottom, the glyph-space `y` of the bottom row, and `adv`, the compiled advance in pixels.
+// - `sides`: each one's `facing`, its `name`, its `rune`, the `stance`, `state` and `bitmap` that name it, whether it is `mixed`, and the glyphs of its `cells`.
+// - `pairs`, the facing pairs: the sides `lead` and `follow`; `configs`, those that reach the pair, with the combination its text settles under; `reach`, some of `word` for a break inside a word, `zwnj` for one across a ZWNJ and `ss10` for the overlay; `members`, how many pairs of cells it has; `member`, the two glyphs its text shows, or those of its first pair of cells when it has no text; `witness` and `at`, the text and the gap in it, or null; and, only when a side is mixed, `drawings`, one member for each distinct pair of facing edges.
+// - `joined`, the groups of join rows of two stances at one height: `lead`, `lead_stance`, `follow`, `follow_stance`, `height`, and then `configs`, `members`, `member`, `witness` and `at` as a facing pair has them.
+// - `texts`: `cp`, the code points; `config`; `glyphs`; `x`, each glyph's pen position in pixels; for each gap between two glyphs, `gaps` with its facing pair, or -1 at a join, and `joins` with its joined group, or null at a break; `zwnj`, the gaps that hold a ZWNJ; `manual`, whether the text is the Manual's; and `notation`, the text in letter-name notation.
+// - `rune_pairs`: the runes `lead` and `follow`; their facing `pairs`; `rep`, the facing pair that represents them, and `rep_member`, the two glyphs the letters settle to alone where they break, or else that pair's `member`, both null when there is no facing pair; their `joined` groups; and `manual`, the Manual's texts the two runes meet in.
 //
 // The runes are the spec's by order key and then name, and after them the kern glyphs in the request's order. The glyphs are the request's cells by glyph name, ties keeping the cells' order. The sides are the leading ones and then the following ones, each by order key and then name. The facing pairs keep the resolution's order, and the rune pairs come by their two runes' places.
 //
 // The parts are worked out in this order, and the first that fails is what the command reports: the facing pairs, the joined groups, the texts, the rune pairs, the runes, the glyphs, the sides.
+//
+// The document is one line of compact JSON with characters past ASCII as themselves, as Python's `json.dumps(document, ensure_ascii=False, separators=(",", ":"))` writes it, and a newline.
 namespace ams_kernel
 
 pub const INVENTORY_FORMAT: str = "ams-kern-inventory/1"

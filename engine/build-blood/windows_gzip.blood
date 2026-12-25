@@ -1,6 +1,6 @@
 // Gzip as a stream, for the windows parts and the head files: a writer that packs one member into a file as its bytes arrive, and a reader that unpacks one member as it is asked for, so that a part of gigabytes passes through either in a buffer's worth of memory.
 //
-// The writer's header is the one Python's `gzip.GzipFile` writes at level 1 with no time. A member that is named holds the last component of the name as Latin-1 without a trailing `.gz`, and a name that Latin-1 cannot spell names nothing. The deflate stream is miniz_oxide's at level 2.
+// The writer's header is the one Python's `gzip.GzipFile` writes at level 1 with no time. A member that is named holds the last component of the name as Latin-1 without a trailing `.gz`, and a name that Latin-1 cannot spell names nothing. The deflate stream is miniz_oxide's at level 2, the lowest at which it packs a payload into no more bytes than zlib does at level 1.
 //
 // The reader takes any header RFC 1952 allows. At the end of the deflate stream it holds the trailer to the bytes it handed on, and it refuses anything after the member. A reader that stops early checks no trailer. A head file is read whole instead ([`unpack_member`]).
 namespace ams_build

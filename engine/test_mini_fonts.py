@@ -1,6 +1,6 @@
-"""Tests over the pipeline's mini fixture compiled as the build compiles it, from what the build crate emits (`fixtures.built_emission`) through its compile (`compile_exec.build_font`), the path the tests that compile a font of their own take: what the compiled fonts hold and how HarfBuzz shapes them (the conformance sweep's cases over a mini build are the sweep crate's tests, engine/sweep-rs/tests/sweep_font.rs), and that each reads back clean through the build crate's read-back (`readback_exec.verify`) against the plan the crate emitted for it. Read-back's own checks, the corruptions of these fonts among them, are the crate's tests (engine/build-rs/tests/readback.rs and its cases).
+"""Tests over the pipeline's mini fixture compiled as the build compiles it, from what the build binary emits (`fixtures.built_emission`) through its compile (`compile_exec.build_font`), the path the tests that compile a font of their own take: what the compiled fonts hold and how HarfBuzz shapes them (the conformance sweep's cases over a mini build are the sweep package's tests, engine/sweep-blood/sweep_unit_tests.blood), and that each reads back clean through the build binary's read-back (`readback_exec.verify`) against the plan the binary emitted for it. Read-back's own checks, the corruptions of these fonts among them, are the build package's tests (engine/build-blood/whole_read_backs_tests.blood and its cases).
 
-The fixtures are of the mini fixture whose letters all kern alone (`engine/test_glyph_chain_exec.py`'s `kernable_spec`), which the glyph chain takes: `built`, under `default` and `ss03`, its settlement lookup dispatched on the glyph after the input; `undispatched`, narrowed to an alphabet whose settlement lookup is too small to dispatch; `kerned`, with two kern records, compiled with and without its kern lookup; and `full`, the same records and a variation sequence compiled as run_build compiles the shipped font, Bold beside it. `engine/build-rs/tests/fixtures/make_readback_fixtures.py` builds its `full` and `undispatched` cases as these fixtures are built.
+The fixtures are of the mini fixture whose letters all kern alone (`engine/test_glyph_chain_exec.py`'s `kernable_spec`), which the glyph chain takes: `built`, under `default` and `ss03`, its settlement lookup dispatched on the glyph after the input; `undispatched`, narrowed to an alphabet whose settlement lookup is too small to dispatch; `kerned`, with two kern records, compiled with and without its kern lookup; and `full`, the same records and a variation sequence compiled as run_build compiles the shipped font, Bold beside it. `engine/fixtures/make_readback_fixtures.py` builds its `full` and `undispatched` cases as these fixtures are built.
 """
 
 import dataclasses
@@ -40,12 +40,12 @@ from engine.tools import gsub_rules
 
 CONFIGS = ("default", "ss03")
 
-# An alphabet of the mini spec whose settlement lookup the feature compiler compiles into fewer subtables than the dispatch's minimum (`MIN_SUBTABLES` in engine/build-rs/src/pack_gsub.rs), so the compile leaves it undispatched. It holds a ligature, as every build must (`test_every_rows_alphabet_narrows_the_store_and_holds_a_manual_pin_and_a_ligature` in `engine/test_fault_kit.py`).
+# An alphabet of the mini spec whose settlement lookup the feature compiler compiles into fewer subtables than the dispatch's minimum (`OT_MIN_SUBTABLES` in engine/build-blood/pack_gsub.blood), so the compile leaves it undispatched. It holds a ligature, as every build must (`test_every_rows_alphabet_narrows_the_store_and_holds_a_manual_pin_and_a_ligature` in `engine/test_fault_kit.py`).
 UNDISPATCHED_ALPHABET = ("qsTea", "qsOy", "qsTea_qsOy")
 
 
 def compiled(spec, directory, name="SeniorMini.otf", *, whole=False) -> SimpleNamespace:
-    """Build `spec`'s tables for `CONFIGS` under `directory`, run the build crate's glyph chain and emission over them (`fixtures.built_emission`), and compile the font they make there. With `whole` it is compiled as a build compiles the shipped font: with the non-Quikscript part of glyph_data/ (`compile_exec.font_data`), the namer dot's mid-word glyphs, the variation glyphs, and Bold beside Regular. Returns the spec, the emission, the fonts, what the crate computes the build's intent for the font from (`readback_exec.intent_sources`), and the names of the glyphs minted for it."""
+    """Build `spec`'s tables for `CONFIGS` under `directory`, run the build binary's glyph chain and emission over them (`fixtures.built_emission`), and compile the font they make there. With `whole` it is compiled as a build compiles the shipped font: with the non-Quikscript part of glyph_data/ (`compile_exec.font_data`), the namer dot's mid-word glyphs, the variation glyphs, and Bold beside Regular. Returns the spec, the emission, the fonts, what the binary computes the build's intent for the font from (`readback_exec.intent_sources`), and the names of the glyphs minted for it."""
     midword = fixtures.midword_glyphs() if whole else ()
     emission = fixtures.built_emission(spec, directory / "tables", CONFIGS, midword=midword)
     bold = directory / "Senior-Bold.otf" if whole else None
@@ -134,7 +134,7 @@ def _held(font_path) -> SimpleNamespace:
 
 
 def _read_back(font_path, emission, **arguments) -> readback_exec.Answer:
-    """The build crate's read-back of `font_path` against the plan it emitted for the font."""
+    """The build binary's read-back of `font_path` against the plan it emitted for the font."""
     return readback_exec.verify(font_path, emission.texts["plan"].encode(), **arguments)
 
 
@@ -192,7 +192,7 @@ class TestTheCompiledMiniFonts:
         assert set().union(*mappings) == set(first_seen)
 
     def test_each_compiled_mini_font_reads_back_clean_through_the_crate(self, built, undispatched):
-        """The dispatched and the undispatched mini fonts read back clean against the plans the crate emitted for them and the build's intent, each in the form its settlement lookup takes, and the report the crate answers counts every plan rule, every glyph and every code point. The crate computes the intent it counts, so the glyphs and code points are the ones the fixture minted and its spec types, which the font, read without the crate, holds too."""
+        """The dispatched and the undispatched mini fonts read back clean against the plans the binary emitted for them and the build's intent, each in the form its settlement lookup takes, and the report the binary answers counts every plan rule, every glyph and every code point. The binary computes the intent it counts, so the glyphs and code points are the ones the fixture minted and its spec types, which the font, read without the binary, holds too."""
         for build, dispatched in ((built, True), (undispatched, False)):
             glyphs = build.minted | BOUNDARIES
             typed = {code: name for name, code in _codepoints(build.spec).items() if code is not None}
@@ -248,7 +248,7 @@ def _boundary_kinds_spec():
 
 
 def test_the_font_tells_apart_the_boundaries_a_record_tells_apart(tmp_path):
-    """Every text of up to four symbols, the space, the ZWNJ and the namer dot among them, shapes in HarfBuzz as it settles in the crate where records name one kind of boundary. A ZWNJ in front of a namer dot is the case a class without `uni200C` would get wrong, since HarfBuzz would skip it."""
+    """Every text of up to four symbols, the space, the ZWNJ and the namer dot among them, shapes in HarfBuzz as it settles in the kernel where records name one kind of boundary. A ZWNJ in front of a namer dot is the case a class without `uni200C` would get wrong, since HarfBuzz would skip it."""
     spec = _boundary_kinds_spec()
     build = compiled(spec, tmp_path, "Boundaries.otf")
     rules = build.emission.settle_rules()
@@ -405,7 +405,7 @@ class TestTheFullFont:
     """The mini fixture compiled as the shipped font: the Latin features the plan does not own, the namer dot's mid-word row and the lowering row after a ZWNJ that comes with it, a variation sequence, and Bold."""
 
     def test_the_full_font_reads_back_clean_through_the_crate_with_bold_and_the_sidecar(self, full):
-        """The full font, Bold beside it, reads back clean against the plan the crate emitted for it with its variation sequence and against the build's intent, every glyph of the font among it and the Latin marks and bases classed, all of them the ones minted and the ones the glyph files hold, and the crate's coverage check holds a sidecar to its glyph order: one that names every rune glyph passes, and one that misses a rune glyph and names a glyph the font lacks is answered with both."""
+        """The full font, Bold beside it, reads back clean against the plan the binary emitted for it with its variation sequence and against the build's intent, every glyph of the font among it and the Latin marks and bases classed, all of them the ones minted and the ones the glyph files hold, and the binary's coverage check holds a sidecar to its glyph order: one that names every rune glyph passes, and one that misses a rune glyph and names a glyph the font lacks is answered with both."""
         from fontTools.ttLib import TTFont
 
         order = TTFont(str(full.font)).getGlyphOrder()

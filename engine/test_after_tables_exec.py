@@ -1,4 +1,4 @@
-"""Tests for the boundary between the build and the build crate's after-tables run (`engine/pipeline/after_tables_exec.py`): the request it writes, the console lines it passes on, the answer it decodes, the exception each refusal is raised as, the deadline, and what a process that dies leaves. What a run writes, in which order, and which files stand when each refusal ends it are held by the crate's own tests (`engine/build-rs/tests/after_tables.rs` and the unit tests of `engine/build-rs/src/after_tables.rs`).
+"""Tests for the boundary between the build and the build binary's after-tables run (`engine/pipeline/after_tables_exec.py`): the request it writes, the console lines it passes on, the answer it decodes, the exception each refusal is raised as, the deadline, and what a process that dies leaves. What a run writes, in which order, and which files stand when each refusal ends it are held by the build package's own tests (`engine/build-blood/after_tables_tests.blood` and `engine/build-blood/after_read_back_tests.blood`).
 
 The first tests run the binary over a kernel build of the pipeline's mini fixture. The rest hand the module a stand-in process: a Python script that writes lines and an answer as its test says, and exits or does not.
 """
@@ -86,7 +86,7 @@ def _checkout(directory: Path, edits: dict[str, str]) -> Path:
 
 
 def test_the_request_names_what_the_run_reads_and_where_it_writes(build, tmp_path):
-    """The request is after_tables.rs's: the glyph chain's request, writing and answering nothing of its own, with the emission the run needs (the plan, and the order and contexts only for a whole build, which hands them to its walks in memory), the compile over every glyph file, each file's path under the build directory, the leftover, the commit, the checkout and the kern inventory's section."""
+    """The request is after_tables.blood's: the glyph chain's request, writing and answering nothing of its own, with the emission the run needs (the plan, and the order and contexts only for a whole build, which hands them to its walks in memory), the compile over every glyph file, each file's path under the build directory, the leftover, the commit, the checkout and the kern inventory's section."""
 
     def document(**rest: Any) -> dict[str, Any]:
         return after_tables_exec.request_document(
@@ -436,7 +436,7 @@ def test_a_line_is_passed_on_as_it_comes(stand_in):
     ]
 
 
-# Each way a run refuses, as `chain_phase`, `later_phases` and `phases` in engine/build-rs/src/after_tables.rs return it: the class, and how many phases have ended by then. It restates the crate's run, and takes nothing from the tables the decoder holds an answer to.
+# Each way a run refuses, as `chain_phase`, `later_phases` and `after_phases` in engine/build-blood/after_tables.blood return it: the class, and how many phases have ended by then. It restates the binary's run, and takes nothing from the tables the decoder holds an answer to.
 REFUSALS_ANSWERED = [
     ("GlyphChainError", 0),
     ("KernError", 0),
@@ -472,7 +472,7 @@ def _refusing(name: str, phases: int) -> str:
     + [(*case, True) for case in INVENTORY_REFUSALS_ANSWERED],
 )
 def test_each_refusal_is_raised_as_its_class(stand_in, name, phases, inventory):
-    """Every class the crate answers is raised as the exception of that name, with its message, after the phases it comes after, with or without an inventory asked for; a refusal the process answered leaves whatever summary it wrote."""
+    """Every class the binary answers is raised as the exception of that name, with its message, after the phases it comes after, with or without an inventory asked for; a refusal the process answered leaves whatever summary it wrote."""
     summary = stand_in.out / "readback_summary.json"
     summary.write_text("the process's own\n")
     with pytest.raises(after_tables_exec.REFUSED) as raised:
@@ -559,7 +559,7 @@ def test_a_process_that_does_not_answer_is_a_run_error(stand_in, script, said):
     ],
 )
 def test_an_answer_outside_the_specification_is_a_run_error(stand_in, script):
-    """Anything but one line of the answer's form is refused: another shape, a summary of another run or whose fields a gate would read as clean, a field given twice, of which a reader would keep the last, a count or a time that is no count or no time, phases its ending does not come after, and a refusal of a class or a shape the crate does not answer."""
+    """Anything but one line of the answer's form is refused: another shape, a summary of another run or whose fields a gate would read as clean, a field given twice, of which a reader would keep the last, a count or a time that is no count or no time, phases its ending does not come after, and a refusal of a class or a shape the binary does not answer."""
     stand_in.fails(f"{script}")
 
 

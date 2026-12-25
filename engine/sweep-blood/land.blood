@@ -5,6 +5,10 @@
 // Under the lock a tree is only renamed. The tree that was swapped out is deleted after the lock is let go, or left for a caller that asks for it.
 //
 // A land that refuses says why in its report and on standard output and exits 1, with nothing moved. A failure to read, write or rename once the section has begun exits 1 and writes no report.
+//
+// **The arguments.** `--autosave` is the verdict store, `--corpus` the corpus that is landed, and `--run-dir` where the report goes. `--staged` and `--live` are the two trees that change places; without them the store alone is carried. `--keep-discard` leaves the tree that was swapped out, and `--now=` fixes the time that is stamped, for a test.
+//
+// **The report**, `land-report.json`: `landed`; `reason`, why the land refused, or an empty text; `old_stamp` and `new_stamp`, the store's stamp as it was found and the corpus's, each null where there is none; `carried`, whether the store moved to another stamp; `records`, how many verdicts it holds after; `orphaned`, how many went to the orphan document because their units are gone; `skips_dropped`; `discard`, where the tree that was swapped out is left, or null; and `locked_s`, how many seconds the section took. A refusal has null stamps and counts of 0.
 namespace ams_sweep
 
 /// The report's name under the run directory.

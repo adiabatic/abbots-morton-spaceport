@@ -225,7 +225,7 @@ def test_the_namer_dots_stand_in_refuses_a_font_it_cannot_patch(tmp_path):
 
 
 def test_the_namer_dots_stand_in_keeps_the_dot_lowering_that_reads_the_next_letter(tmp_path):
-    """Senior lowers the namer dot before a Short letter by a rule that reads the letter after the dot (`namer_dot_lookup` in engine/build-rs/src/emit_gsub.rs). Chromium ends a shaping run at U+00B7, so in the app the dot alone would be shaped and drawn unlowered; the stand-in keeps the sample in one run, so the rule sees the follower. This fails once the dot's form no longer depends on the letter after it, when the run split changes nothing and the stand-in has nothing left to keep; then the stand-in, its tests here and in engine/review/jstests/render.test.js, and the /fonts/browser/ `@font-face` sources in engine/review/static/app.css can go."""
+    """Senior lowers the namer dot before a Short letter by a rule that reads the letter after the dot (`namer_dot_lookup` in engine/build-blood/emit_gsub.blood). Chromium ends a shaping run at U+00B7, so in the app the dot alone would be shaped and drawn unlowered; the stand-in keeps the sample in one run, so the rule sees the follower. This fails once the dot's form no longer depends on the letter after it, when the run split changes nothing and the stand-in has nothing left to keep; then the stand-in, its tests here and in engine/review/jstests/render.test.js, and the /fonts/browser/ `@font-face` sources in engine/review/static/app.css can go."""
     feature = """
         feature calt {
             ignore sub periodcentered' uni200C;

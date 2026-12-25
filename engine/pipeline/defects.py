@@ -1,6 +1,6 @@
 """The defect gates over the alphabet.
 
-`run_gates` checks the decision and join tables and the realized glyph records before any font exists. Errors fail the build and flags are only reported. Every build runs them in the build crate (`engine/build-rs/src/defects.rs`, in its glyph chain). This module checks kerned breaks for the review server's kern routes (`check_kerned_breaks`), and `run_gates` is the tests' second statement of the gates, which engine/test_glyph_chain_exec.py holds the crate's findings to. Every defect carries a signature. A defect whose signature is in the `allow` set (the reviewed entries of `engine/contact-allow.yaml`) is reported as blessed instead of as an error or flag. The dead-policy check produces lists, not defects, and takes no allow set.
+`run_gates` checks the decision and join tables and the realized glyph records before any font exists. Errors fail the build and flags are only reported. Every build runs them in `ams-build` (`engine/build-blood/defects.blood`, in its glyph chain). This module checks kerned breaks for the review server's kern routes (`check_kerned_breaks`), and `run_gates` is the tests' second statement of the gates, which engine/test_glyph_chain_exec.py holds the binary's findings to. Every defect carries a signature. A defect whose signature is in the `allow` set (the reviewed entries of `engine/contact-allow.yaml`) is reported as blessed instead of as an error or flag. The dead-policy check produces lists, not defects, and takes no allow set.
 
 A signature names its fault's size where an edit to a drawing can make the same fault worse, so an allow-list entry blesses the fault as large as it was reviewed, and a larger or a smaller one is asked about again: the pixels of a dangle (`dangle:G:exit:baseline:reach2`) and the blank between them and the rest of the letter, when there is any (`dangle:G:exit:baseline:reach2:apart1`), an anchor's distance from its ink (`anchor:G:exit:off+1`, or `no-ink`), a junction's gap (`unrealized:L:R:baseline:gap-1`, or, where a side has no ink on the junction row, the smallest gap of any row, `unrealized:L:R:baseline:unread:gap-1`), an extension (`band:L:R:baseline:3`), the pixels of an overlap (`contact:L:R:overlap:px4`), and the pixel edges a kern makes touch and the pixels it carries one letter past the other (`contact:L:R:touch:edges3:kern-1`, `contact:L:R:past:px6:kern-4`). A joined pair's contact at a row (`contact:L:R:y1`) carries none: the row either touches or does not, one more row is a finding of its own, and ink that goes on into the neighbor's is an overlap.
 
@@ -14,7 +14,7 @@ The allow-list signatures no finding matched are listed (`DefectReport.unmatched
 
 E-ANCHOR is checked only here. `_check_anchors` checks the live, non-exempt sides of every realized record against the drawing that record ships. `_check_coverage_only_anchors` checks the `selectable: false` rows, which realize into no cell, against their stance's base drawing. A row's `x_off_convention` flag exempts that side alone, and a `trim` adjustment exempts the side it trimmed. An `anchor:` signature in the allow set blesses an E-ANCHOR finding like any other.
 
-The crate runs one gate that this module does not, E-ADJUSTMENT (`check_adjustments`), which holds each glyph whose name carries `ext`, `con` or `trim` tokens to the drawing without them, changed by the tokens' pixels in the name's order and by nothing else.
+The binary runs one gate that this module does not, E-ADJUSTMENT (`DefectReport.check_adjustments`), which holds each glyph whose name carries `ext`, `con` or `trim` tokens to the drawing without them, changed by the tokens' pixels in the name's order and by nothing else.
 
 The dead-policy check splits unexercised records by scope. A record is exercised when its provenance is cited. The settlement engine cites the provenance of every record that fired while tabulating a configuration (refusals that removed a candidate, including inside the lookahead closure, unlocks that granted a capability, row scopes that admitted a side, and extends, contracts, prefers, and resolves that shaped a committed cell), and the table exposes them as `DecisionTable.cited_provenance`. Rule and join-row provenance strings are added to the cited set too. An unexercised record is waiting on an absent family when one of its `when:` conditions names only families that are not modeled runes, as happens under a narrowed alphabet (the alphabet switch, `spec_load.RUNES_ENV`, or the fixture spec). A row scope is waiting on an absent family when every one of its conditions names only such families. Otherwise the record or scope is unused: it waits on no absent family and still never fires. `run_build` writes both lists to `pipeline_summary.json`, as `waiting_on_absent_family` and `unused_records`, and neither fails the build.
 """
@@ -345,7 +345,7 @@ def _check_contact(report, allow, left: GlyphRecord, right: GlyphRecord, join, k
             left.advance_width
             if left.advance_width is not None
             else len(max(left.bitmap, key=len, default="")) + 2 - 1
-        )  # the compile (engine/build-rs/src/assembly.rs) advances a Senior Quikscript letter with no explicit advance one pixel narrower than width + 2
+        )  # the compile (`engine/build-blood/assembly.blood`) advances a Senior Quikscript letter with no explicit advance one pixel narrower than width + 2
         offset = advance + kern
         junction_y = None
     left_ink = geometry.ink_cells(left)
@@ -533,7 +533,7 @@ def run_gates(
     kern: Mapping[tuple[CellId, CellId], int] | None = None,
     extra_records: Mapping[CellId, GlyphRecord] | None = None,
 ) -> DefectReport:
-    """Run every gate, for the tests, which hold the build crate's findings to this one's. `kern` maps each break a kern record moves to its value in pixels (`kern.KernResolution.member_values`) and `extra_records` holds the records of the cells such a break names that `glyphs` does not (the overlay's source cells the kern stage realized), so E-CONTACT places every kerned break where the font draws it."""
+    """Run every gate, for the tests, which hold `ams-build`'s findings to this one's. `kern` maps each break a kern record moves to its value in pixels (`kern.KernResolution.member_values`) and `extra_records` holds the records of the cells such a break names that `glyphs` does not (the overlay's source cells the kern stage realized), so E-CONTACT places every kerned break where the font draws it."""
     report = DefectReport()
     _check_dangle(report, allow, glyphs)
     _check_anchors(report, allow, glyphs)

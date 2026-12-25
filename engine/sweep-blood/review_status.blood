@@ -3,6 +3,19 @@
 // The caller gives what is Python's or git's to know: the components of the build's inputs as they are now, and which commit last changed the tracked pointer. The rest is read here: the corpus's manifest, the artifact cycle's summary, the pointer and the current snapshot, the verdict store and its orphan documents, and who holds the cycle's pass lock.
 //
 // The answer is one line of JSON, `{"format", "status"}`. A status says whether the corpus is ready, which corpus it is, the rows, each a level, a detail, a remedy and what the row adds, and what the orphan documents hold. The corpus is ready when each row but `blanks` and `diff` is there and none of them fails. A file that is not as its writer writes it fails its row and never stops the check.
+//
+// **The request** is one JSON object with exactly the fields of [`STATUS_FIELDS`]. `repo_root`, `review_dir`, `build_out`, `autosave`, `cycle_summary`, `pointer` and `snapshot_home` are the paths of the checkout, the served corpus, the build, the verdict store, the cycle's summary, the tracked pointer and the snapshots' home. `components` gives each component of the build's inputs its value now, a string or null, or is null where the caller could not compute them. `human_ids` is the corpus's human units, or null to have the manifest read for them. `git` is `{commit, digest}`: the last commit that changed the pointer and the digest it names there, each null where git tells of none.
+//
+// **The status** is `{ready, corpus, checks, orphans, conflicts}`. `corpus` is its `dir` and the manifest's `generated_at`, `repo_head` and `mode`. `orphans` and `conflicts` are each `{count, newest_at, file, recent}`, with `recent` a list of pairs of a name and a count ([`summarize_orphans`]). `checks` has the rows:
+// - `corpus`: the manifest reads and has the form a build writes.
+// - `freshness`: the manifest's components are the ones now, its new font is the built one, and its shards are there. It warns where the app's copied files alone are stale. Its `components` says of each whether it is fresh, stale or unknown.
+// - `gates`: the cycle's summary is of this corpus, and every gate is green or was skipped as already proved.
+// - `snapshot`: the current snapshot reads and is the one the pointer names.
+// - `verdict_store`: the store reads and is on this corpus. It warns where there is no store.
+// - `blanks`: how many human units have no verdict but a skip, its `count`, or null where that is not known.
+// - `diff`: how many changes are not accepted, by who has to look at them. It warns once the accept is due, and while the combinations of the stylistic sets were not checked.
+//
+// A manifest that does not read has no `freshness` and no `diff` row. While a pass holds the cycle's lock, a row whose remedy is `make artifact-cycle` says to wait for that pass, but for the `corpus` row.
 namespace ams_sweep
 
 priv const STATUS_REQUEST_FORMAT: str = "ams-review-status-request/1"

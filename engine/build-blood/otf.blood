@@ -1,6 +1,8 @@
 // Reads the layout tables of a compiled font for read-back into the lists of `otf_model.blood`, from bytes that are held to what a shaper reads. `otf_font.blood` reads the font file's directory, its cmap and its metrics.
 //
 // The reader refuses what a shaper would read otherwise than it does: a field or an array past the end of its table, a NULL offset where the compile writes a table, a glyph past the glyph order, a coverage or a ClassDef out of order, a count that is not its coverage's, and a glyph or a sequence of which a shaper takes the first of two. A table's fixed fields that do not fit give read-fonts' message, and anything after them that does not fit "runs past the end of its data".
+//
+// It also refuses a font that holds a table the font compile does not write, since a shaper may read one in place of another: an AAT `morx` or `mort` instead of GSUB and GPOS. The reader shares no code with the font compile, so read-back stays an independent check of what the compile wrote. It holds a table to what a shaper reads, not to what the build meant: a well-formed table that maps or moves a glyph otherwise than intended reads without complaint, and read-back's comparisons find it.
 namespace ams_build
 
 pub fn otf_unread(what: str, why: str) -> BuildError { build_failure("$what does not read: $why") }

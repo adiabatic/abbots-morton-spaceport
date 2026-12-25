@@ -13,7 +13,7 @@ A case is one gzipped JSON object:
 
 The answer of a run is `refused`, whether the program ends with another status than 0, `printed` (standard output) and `wrote`, the files it wrote. What it says on standard error is not kept. A feature file is kept as a string, as the inputs are. A font is kept as its `size`, its `sha256` and its `tables` by tag in the order of the file, each as its bytes in hexadecimal, or as its length and SHA-256 when it is longer than WHOLE bytes.
 
-The checked-in answers are those of the Rust program `ams-build` built from commit 0ce1e4de (`engine/build-rs/`). To move an answer on purpose, run this with a new build of the Blood program and read every line `--show` prints against the change.
+The checked-in answers are those of the Rust program `ams-build` built from commit 0ce1e4de (`engine/build-rs/`). To move an answer on purpose, run this with a new build of the Blood program and read every line `--show` prints against the change. Then run the package's tests: this writes an answer without looking at any test, and the tests hold what is stated by hand.
 """
 
 import gzip

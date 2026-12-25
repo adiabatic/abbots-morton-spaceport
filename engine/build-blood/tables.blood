@@ -3,6 +3,10 @@
 // The windows head is a small JSON object that names the output's parts, carries the build's stamp, and says which head file belongs to it by name, size and SHA-256. The head file is checked against that before it is unpacked, so a head file that a stopped build left without its head is refused. It unpacks to one line: a marker, and a JSON object of megabytes with the reachable cells, the rules and what the checks read beside them. That line is read front to back and only what its reader uses is kept. The parts, which hold the window rows, are not opened here.
 //
 // Four readers take different things from the line. [`read_table`] takes what the glyph chain reads, [`read_shipping_table`] the rules too, whole, for the emission, [`read_context_table`] the deep classes in place of the rules, and [`read_gate_table`] what the table gates read.
+//
+// **The head** has exactly the fields `format`, `output`, `generation`, `content`, `stamps`, `base`, `segments` and `merge`, as `row_delta.Head.document` writes them. Of its stamps this reader wants `inputs`, the build's stamp, which has to be the caller's, and `head_file`, `{"name", "size", "sha256"}`.
+//
+// **The head file's object** always has `config`, `inputs`, `cells`, `rules`, `identity_guard_rules`, `cited_provenance` and `deep_classes`, and the first two have to be the configuration and the head's stamp. A key that only some lines have is read as empty where the line lacks it, except the lists of cells beside a boundary, which are then absent, since the kern stage tells a list that is missing from one that is empty. A label is written into the feature text as a glyph's name, so it has to be printable ASCII with no space, quotation mark or backslash.
 namespace ams_build
 
 /// A windows head's format.

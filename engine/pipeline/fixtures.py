@@ -2,23 +2,23 @@
 
 Bitmaps, anchors, bindings, pairings, and policy records are transcribed from glyph_data/runes/*.yaml, so tests of settlement and realization can use these families' real geometry without depending on spec_load. spec_load is the real loader. When the two differ, report the difference instead of quietly editing either one to match.
 
-Each rune transcribes spec_load's resolved output for this rune set, not the raw YAML. Left-facing family transparency (`expand_ligature_lefts` in `engine/spec-rs/src/resolve.rs`) is therefore applied throughout, over this fixture's own ligatures. A `when.left` or entry `from:` scope naming qsUtter also names qsDay_qsUtter. Adding a ligature to this fixture means updating the left-facing conditions of every rune already here.
+Each rune transcribes spec_load's resolved output for this rune set, not the raw YAML. Left-facing family transparency (`expand_ligature_lefts` in `engine/spec-blood/resolve.blood`) is therefore applied throughout, over this fixture's own ligatures. A `when.left` or entry `from:` scope naming qsUtter also names qsDay_qsUtter. Adding a ligature to this fixture means updating the left-facing conditions of every rune already here.
 
 There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests the plain type-4 formation lookup. qsDay, qsUtter, qsLow, qsSee, and qsDay_qsUtter carry the late-formation guard's worked example, so the guard's FEA rows and the raw labels it changes can be tested without the loaded spec. That second set leaves out every policy record whose `when:` has a `then:` chain. A chained record opens a depth-3 or depth-4 window, and the mini spec stays at depth 2 so its table builds stay cheap; engine/test_conform.py's deep-slot tests use the real spec. The records that are kept carry their real YAML indices in `Provenance.path`, so gaps in the indices show which were left out. Apart from those chained records, a record is left out of `mini_spec` only where it is vacuous over its alphabet: without qsTea's full-baseline-entry refusal, ·Tea·Tea, ·Pea·Tea and an entered ·It·Tea would join, contradicting the rune files.
 
-`mint_cosmetic_glyphs` and `mint_variation_glyphs` mint the cosmetic copies and the glyphs the variation sequences select from a spec alone, with no table, for the tests of the full font's compile and of Junior's (engine/test_compile_exec.py, engine/test_build_family.py). The build mints them in the build crate (`engine/build-rs/src/mint.rs`), and engine/test_glyph_chain_exec.py holds these to the crate's records over a kernel build of `mini_spec`.
+`mint_cosmetic_glyphs` and `mint_variation_glyphs` mint the cosmetic copies and the glyphs the variation sequences select from a spec alone, with no table, for the tests of the full font's compile and of Junior's (engine/test_compile_exec.py, engine/test_build_family.py). The build mints them in `ams-build` (`engine/build-blood/mint.blood`), and engine/test_glyph_chain_exec.py holds these to its records over a kernel build of `mini_spec`.
 
-`kern_resolution` decodes the kern stage's resolution in a glyph chain's answer into a `kern.KernResolution`, for the tests that hold the crate's resolution to `kern.resolve` (engine/test_glyph_chain_exec.py).
+`kern_resolution` decodes the kern stage's resolution in a glyph chain's answer into a `kern.KernResolution`, for the tests that hold the kernel's resolution to `kern.resolve` (engine/test_glyph_chain_exec.py).
 
-`midword_glyphs` gives the namer dot's mid-word glyphs the glyph files hold, as the build crate takes them for a build, for the tests that compile the whole font.
+`midword_glyphs` gives the namer dot's mid-word glyphs the glyph files hold, as `ams-build` takes them for a build, for the tests that compile the whole font.
 
-`emission` runs the build crate's glyph chain and emission over tables on disk, and `built_emission` over tables it has the kernel build first, for the tests that compile a font of their own: the substitutions, the joins, the kerning and the glyphs they give (`Emission`) are the ones a build ships for those tables.
+`emission` runs `ams-build`'s glyph chain and emission over tables on disk, and `built_emission` over tables it has the kernel build first, for the tests that compile a font of their own: the substitutions, the joins, the kerning and the glyphs they give (`Emission`) are the ones a build ships for those tables.
 
-`build_binary_held` keeps the build crate's binary built and in place for the length of a block, for the tests that ask it for the review app's kern preview.
+`build_binary_held` keeps the build binary built and in place for the length of a block, for the tests that ask it for the review app's kern preview.
 
 `put_head` puts a windows head in place, for the tests that write an output's parts themselves.
 
-`synthetic_spec` and `prospect_spec` are a different kind of fixture: three and four invented letters with no rendered geometry, each built to isolate one ranking stage that the real records leave unexercised. They live here because the crate has matching fixtures (`ranking_spec` and `prospect_spec` in `engine.rs`) and because several test modules settle them.
+`synthetic_spec` and `prospect_spec` are a different kind of fixture: three and four invented letters with no rendered geometry, each built to isolate one ranking stage that the real records leave unexercised. They live here because the kernel's tests have matching fixtures (`ranking_index` in `engine/kernel-blood/engine_prefers_tests.blood` and `prospect_dump` in `engine/kernel-blood/table_fixtures_tests.blood`) and because several test modules settle them.
 """
 
 from __future__ import annotations
@@ -1228,7 +1228,7 @@ def mini_spec() -> ResolvedSpec:
 
 
 def synthetic_spec(prefer_a=(), prefer_b=(), contract_b=()) -> ResolvedSpec:
-    """Three letters for testing the final tiebreak and prefer records. A exits at the x-height. B enters at the x-height and exits at the baseline, and a pairing stops an entered B from exiting. C enters at the baseline. In A·B·C, joining at the A·B junction and the prospect of B's onward join each count one join in the window, so they tie. The crate's version of this fixture is `ranking_spec` in `engine.rs`, which names A, B, and C qsPea, qsTea, and qsMay."""
+    """Three letters for testing the final tiebreak and prefer records. A exits at the x-height. B enters at the x-height and exits at the baseline, and a pairing stops an entered B from exiting. C enters at the baseline. In A·B·C, joining at the A·B junction and the prospect of B's onward join each count one join in the window, so they tie. The kernel's version of this fixture is `ranking_index` in `engine/kernel-blood/engine_prefers_tests.blood`, which names A, B, and C qsPea, qsTea, and qsMay."""
     a = Rune(
         name="A",
         codepoint=0xE001,
@@ -1293,7 +1293,7 @@ def synthetic_spec(prefer_a=(), prefer_b=(), contract_b=()) -> ResolvedSpec:
 
 
 def prospect_spec() -> ResolvedSpec:
-    """Four letters with the shape of ·No·No·Tea·Day from issue 28. A exits at both heights and prefers the x-height exit over the baseline one, as a prefer that yields to joins. B enters at both heights, has no exit when entered at the x-height, and prefers no exit over its baseline exit before C·D. An entered C has no exit, so B joining C prevents the C·D join, and B declining allows it. The optimistic prospect scores A's baseline candidate as if B will join onward, but B's own settlement one position later declines that join. The simulated prospect sees this from A's position. The crate's version of this fixture is `prospect_spec` in `engine.rs`."""
+    """Four letters with the shape of ·No·No·Tea·Day from issue 28. A exits at both heights and prefers the x-height exit over the baseline one, as a prefer that yields to joins. B enters at both heights, has no exit when entered at the x-height, and prefers no exit over its baseline exit before C·D. An entered C has no exit, so B joining C prevents the C·D join, and B declining allows it. The optimistic prospect scores A's baseline candidate as if B will join onward, but B's own settlement one position later declines that join. The simulated prospect sees this from A's position. The kernel's version of this fixture is `prospect_dump` in `engine/kernel-blood/table_fixtures_tests.blood`."""
     a = Rune(
         name="A",
         codepoint=0xE011,
@@ -1400,7 +1400,7 @@ def prospect_spec() -> ResolvedSpec:
 def mint_cosmetic_glyphs(
     spec: ResolvedSpec, cell_glyphs: Mapping[CellId, GlyphRecord]
 ) -> tuple[dict[CellId, GlyphRecord], dict[str, dict[str, str]]]:
-    """Return the cosmetic copies and, for each cosmetic set, the map from cell glyph to copy that its lookup substitutes (`engine/build-rs/src/emit_gsub.rs`), as the build crate mints them for the build. A copy (`model.cosmetic_copies`) is its cell's record under the copy's name with the cosmetic record's drawing: the cell has no anchor, so neither has the copy, and `spec_load` holds the drawing to its stance's width and `y_offset`, so the copy keeps the cell's advance. Copies are keyed under the synthetic `minting.RAW_STANCE`, after the cell's own adjustments, then the feature and the copy's name, so no cosmetic record or settled-cell reader takes one for a cell, and a locked cell's copy keeps the `locked` adjustment that gives it the cell's coverage-only cursive registrations (`cursive_registrations` in engine/build-rs/src/emit_gpos.rs)."""
+    """Return the cosmetic copies and, for each cosmetic set, the map from cell glyph to copy that its lookup substitutes (`engine/build-blood/emit_gsub.blood`), as `ams-build` mints them for the build. A copy (`model.cosmetic_copies`) is its cell's record under the copy's name with the cosmetic record's drawing: the cell has no anchor, so neither has the copy, and `spec_load` holds the drawing to its stance's width and `y_offset`, so the copy keeps the cell's advance. Copies are keyed under the synthetic `minting.RAW_STANCE`, after the cell's own adjustments, then the feature and the copy's name, so no cosmetic record or settled-cell reader takes one for a cell, and a locked cell's copy keeps the `locked` adjustment that gives it the cell's coverage-only cursive registrations (`cursive_registrations` in `engine/build-blood/emit_gpos.blood`)."""
     names = {cell: record.name for cell, record in cell_glyphs.items()}
     copies: dict[CellId, GlyphRecord] = {}
     substitutions: dict[str, dict[str, str]] = {}
@@ -1425,7 +1425,7 @@ class VariationGlyphs:
 def mint_variation_glyphs(
     spec: ResolvedSpec, cell_glyphs: Mapping[CellId, GlyphRecord], font: str = "senior"
 ) -> VariationGlyphs:
-    """Mint the glyph each variation sequence of `font` selects (`model.ScriptRegistry.variation_sequences`): the unjoined cell (no entry, no exit, no adjustment) of the stance the registry names, drawn as `surface.resolve_cell` binds it, or the stance's base drawing where the stance has no unjoined cell (a stance whose surface requires an exit, as ·Utter's `alternate` does), the choice `surface.variation_plan` makes for Junior's sequences too (`build_family`). Either way the glyph is named by the cell's label and carries no anchor, so no cursive lookup attaches it, and it is no settled cell: settlement reads only the raw cmap glyphs, so a sequence selects its glyph and no settlement rule names it, which read-back checks (`check_variation_glyphs` in engine/build-rs/src/readback_gpos.rs). A cell some table reaches is a settled cell the build mints already (`cell_glyphs`); its sequence names that glyph, and read-back then reports it, because the glyph is in settlement's classes. A rune the alphabet leaves out has no sequence. The build crate mints Senior's for the build."""
+    """Mint the glyph each variation sequence of `font` selects (`model.ScriptRegistry.variation_sequences`): the unjoined cell (no entry, no exit, no adjustment) of the stance the registry names, drawn as `surface.resolve_cell` binds it, or the stance's base drawing where the stance has no unjoined cell (a stance whose surface requires an exit, as ·Utter's `alternate` does), the choice `surface.variation_plan` makes for Junior's sequences too (`build_family`). Either way the glyph is named by the cell's label and carries no anchor, so no cursive lookup attaches it, and it is no settled cell: settlement reads only the raw cmap glyphs, so a sequence selects its glyph and no settlement rule names it, which read-back checks (`check_variation_glyphs` in `engine/build-blood/readback_gpos.blood`). A cell some table reaches is a settled cell the build mints already (`cell_glyphs`); its sequence names that glyph, and read-back then reports it, because the glyph is in settlement's classes. A rune the alphabet leaves out has no sequence. `ams-build` mints Senior's for the build."""
     glyphs: dict[CellId, GlyphRecord] = {}
     sequences: dict[int, dict[int, str]] = {}
     report: list[dict] = []
@@ -1561,7 +1561,7 @@ def kern_resolution(spec: ResolvedSpec, chain):
 
 
 def _orthodox_letter_or_digit(codepoint: int | None) -> bool:
-    """An ASCII or Latin letter or digit, as `orthodox_letter_or_digit` in engine/build-rs/src/junior.rs takes one."""
+    """An ASCII or Latin letter or digit, as `is_orthodox_letter_or_digit` in `engine/build-blood/junior.blood` takes one."""
     if codepoint is None:
         return False
     in_latin_range = (
@@ -1587,7 +1587,7 @@ def _code_point(name: str, glyph_names: dict[str, int]) -> int | None:
 
 
 def midword_glyphs() -> tuple[str, ...]:
-    """The namer dot's mid-word glyphs this checkout's glyph files (`compile_exec.font_data`) give, as the build crate takes them for a build (`midword_glyphs` in engine/build-rs/src/junior.rs), for the tests that compile the whole font: every glyph name the proportional fonts hold whose code point is an ASCII or Latin letter or digit, sorted. A key that ends in `.prop`, or holds `.prop.`, names its glyph less that `.prop`, and a plain key whose name such a key takes is left out. engine/test_build_family.py holds them to the crate's."""
+    """The namer dot's mid-word glyphs this checkout's glyph files (`compile_exec.font_data`) give, as `ams-build` takes them for a build (`midword_glyphs` in `engine/build-blood/junior.blood`), for the tests that compile the whole font: every glyph name the proportional fonts hold whose code point is an ASCII or Latin letter or digit, sorted. A key that ends in `.prop`, or holds `.prop.`, names its glyph less that `.prop`, and a plain key whose name such a key takes is left out. engine/test_build_family.py holds them to `ams-build`'s."""
     import yaml
 
     from engine.pipeline import compile_exec
@@ -1618,7 +1618,7 @@ class SettleRule:
 
 @dataclass(frozen=True)
 class Emission:
-    """What the build crate gives for one build's tables (`emission`): the glyph chain, the emission's texts by name (`after_tables_exec.EMITTED`), each table's label context for the shipped-order walk, and the row and rule counts it answers; or, for an emission it refuses, the refusal's class and message, with no text."""
+    """What `ams-build` gives for one build's tables (`emission`): the glyph chain, the emission's texts by name (`after_tables_exec.EMITTED`), each table's label context for the shipped-order walk, and the row and rule counts it answers; or, for an emission it refuses, the refusal's class and message, with no text."""
 
     chain: Any
     texts: Mapping[str, str]
@@ -1634,13 +1634,13 @@ class Emission:
         return {cell: record for group in groups for cell, record in self.chain.glyphs[group].items()}
 
     def features(self, *, kern: bool = True) -> str:
-        """The rune feature text, as `engine/build-rs/src/emit.rs` joins its texts, or that text without the kern lookup."""
+        """The rune feature text, as `engine/build-blood/emit.blood` joins its texts, or that text without the kern lookup."""
         parts = [self.texts["substitution"], self.texts["cursive"]]
         return "\n".join([*parts, self.texts["kern"]] if kern and self.texts["kern"] else parts)
 
     @property
     def plan(self) -> dict[str, Any]:
-        """The plan read-back checks a font of these texts against, as `engine/build-rs/src/emit.rs` specifies it."""
+        """The plan read-back checks a font of these texts against, as `engine/build-blood/emit.blood` specifies it."""
         return json.loads(self.texts["plan"])
 
     def settle_rules(self) -> list[SettleRule]:
@@ -1669,7 +1669,7 @@ def emission(
     ships: str | None = None,
     extras: Mapping[str, Any] | None = None,
 ) -> Emission:
-    """Run the build crate's glyph chain and emission (`ams-build glyph-chain`, `engine/build-rs/src/glyph_chain.rs` and `emit.rs`) over `configs`' tables under `directory`, which a table build left there with the stamp `inputs`, and return what it gives, for the tests that compile a font of their own and for the fixtures' writers. `midword` names the glyphs after which the namer dot keeps its height, `ships` the table `every-set` when its rules ship in place of the configurations', and `extras` request fields in place of the ones `spec` gives. The chain refuses what a build's does, a letter whose isolated cell has a live side among it, which ·May's has in `mini_spec`. Raises as `glyph_chain_exec.decode_answer` does for a refusal of the chain."""
+    """Run `ams-build`'s glyph chain and emission (`ams-build glyph-chain`, `engine/build-blood/glyph_chain.blood` and `engine/build-blood/emit.blood`) over `configs`' tables under `directory`, which a table build left there with the stamp `inputs`, and return what it gives, for the tests that compile a font of their own and for the fixtures' writers. `midword` names the glyphs after which the namer dot keeps its height, `ships` the table `every-set` when its rules ship in place of the configurations', and `extras` request fields in place of the ones `spec` gives. The chain refuses what a build's does, a letter whose isolated cell has a live side among it, which ·May's has in `mini_spec`. Raises as `glyph_chain_exec.decode_answer` does for a refusal of the chain."""
     from engine.pipeline import after_tables_exec, build_exec, every_set, glyph_chain_exec, kernel_exec
 
     request = glyph_chain_exec.request_document(
@@ -1713,7 +1713,7 @@ def built_emission(spec: ResolvedSpec, directory: Path, configs: Sequence[str], 
 
 @contextlib.contextmanager
 def build_binary_held() -> Iterator[None]:
-    """Build the build crate's binary when its sources have moved, wait out any build that holds its relink lock, and hold that lock shared for the length of the block. The preview's kern request (`compile_exec.with_kern`, and `kern_routes.with_live_kern` over it) does not wait for a relink, and another worker of the suite may start one at any moment, so a test that makes the request over the real binary makes it inside this block."""
+    """Build the build binary when its sources have moved, wait out any build that holds its relink lock, and hold that lock shared for the length of the block. The preview's kern request (`compile_exec.with_kern`, and `kern_routes.with_live_kern` over it) does not wait for a relink, and another worker of the suite may start one at any moment, so a test that makes the request over the real binary makes it inside this block."""
     from engine.pipeline import build_exec
 
     build_exec.ensure_built()
@@ -1722,5 +1722,5 @@ def build_binary_held() -> Iterator[None]:
 
 
 def put_head(directory: Path, head: row_delta.Head) -> None:
-    """Write `head` where the readers of its output find it, in the text the build crate writes a head in (`engine/build-rs/src/windows_parts.rs`)."""
+    """Write `head` where the readers of its output find it, in the text `ams-build` writes a head in (`engine/build-blood/windows_parts.blood`)."""
     row_delta.head_path(directory, head.output).write_text(json.dumps(head.document(), indent=1) + "\n")

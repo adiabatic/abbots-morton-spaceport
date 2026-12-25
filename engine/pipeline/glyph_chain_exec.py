@@ -1,4 +1,4 @@
-"""Run `ams-build glyph-chain` (`engine/build-rs/src/glyph_chain.rs`, whose module docs specify the request, the files and the answer): glyph minting, the kern stage, the defect gates and the glyph-facts sidecar over a build directory's tables. A `--gates-only` pass runs it for the defect gates' findings (`run_build.crate_glyph_chain`); a build and a `--kern-only` pass run the chain inside the after-tables run (`engine/pipeline/after_tables_exec.py`), whose request holds the one `request_document` writes.
+"""Run `ams-build glyph-chain` (`engine/build-blood/glyph_chain.blood`, whose opening comment specifies the request, the files and the answer): glyph minting, the kern stage, the defect gates and the glyph-facts sidecar over a build directory's tables. A `--gates-only` pass runs it for the defect gates' findings (`run_build.crate_glyph_chain`); a build and a `--kern-only` pass run the chain inside the after-tables run (`engine/pipeline/after_tables_exec.py`), whose request holds the one `request_document` writes.
 
 `request_document` writes the request: the windows heads, head files and join tables of the configurations under a build directory, named as `table.windows_head_path`, `table.windows_head_file` and `run_build` name them, the stamp they carry, and the inputs the spec dump leaves out, each from the spec as `spec_load` built it (`kernel_io.kern_payload`, each rune's `cosmetic:` records, the registry's variation sequences), with the two the stages read from YAML beside the spec: the namer dot's drawings (`namer_dot_glyphs`) and the contact allow-list's signatures (`defects.read_allow`), and the emission's `emit` and the compile's `compile` for the after-tables run, which alone asks for them. `run` hands the binary the spec's dump (`kernel_io.write_spec`, once a spec, `kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, through `build_exec.spawn`, drains the binary's stdout and stderr at once, reaps the process with its resident peak (`peak_rss.reap_peaks_bytes`), and decodes its answer strictly into `GlyphChain`.
 
@@ -98,7 +98,7 @@ class GlyphChainError(build_exec.RunError):
 
 
 class GlyphChainAnswerError(build_exec.RunError):
-    """The binary answered something other than what `glyph_chain.rs` specifies, or failed other than by refusing its input."""
+    """The binary answered something other than what `engine/build-blood/glyph_chain.blood` specifies, or failed other than by refusing its input."""
 
 
 @dataclass(frozen=True)

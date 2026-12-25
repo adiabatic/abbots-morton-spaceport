@@ -1,6 +1,6 @@
 // The `CFF ` table writer: one name-keyed CFF 1 font (Adobe Technical Note #5176) whose glyphs are rectilinear polygons, drawn by Type 2 charstrings (Technical Note #5177) of six operators. It writes no curves, hints, subroutines or custom encoding.
 //
-// The table holds, in this order, the header, the Name INDEX, the Top DICT INDEX, the String INDEX, an empty Global Subr INDEX, the charset and the CharStrings INDEX. The Private DICT is empty, at the table's end. The Top DICT's three offsets are always five bytes long, so its size does not depend on them. A string that is none of the standard strings goes into the String INDEX in the order first used: the full name, the family name, then the glyph names in glyph order. The charset takes whichever of its three formats is smallest.
+// The table holds, in this order, the header, the Name INDEX, the Top DICT INDEX, the String INDEX, an empty Global Subr INDEX, the charset and the CharStrings INDEX. The Private DICT is empty, at the table's end. The Top DICT's three offsets are always five bytes long, so its size does not depend on them and the table is laid out in one pass. A value that is the format's default is left out. A string that is none of the standard strings goes into the String INDEX in the order first used: the full name, the family name, then the glyph names in glyph order. The charset takes whichever of its three formats is smallest.
 //
 // A charstring is the glyph's advance as the first operand of its first operator, then each contour, then `endchar`. A contour is a move to its first point and then runs of alternating horizontal and vertical edges. The edge back to the first point is left to the reader, so the current point stays at the contour's last point.
 namespace ams_build
@@ -8,7 +8,7 @@ namespace ams_build
 /// How many standard strings there are, which is the first custom string's number.
 priv const CFF_STANDARD_COUNT: u64 = 391
 
-/// The most operands one run takes, one less than the Type 2 argument stack holds, so a subroutinizer can still put a call's operand on the stack.
+/// The most operands one run takes, one less than the Type 2 argument stack holds, as fontTools' specializer stops a run, so a subroutinizer can still put a call's operand on the stack.
 priv const CFF_RUN_OPERANDS: u64 = 47
 
 /// The Type 2 operators the charstrings use.
@@ -142,7 +142,7 @@ priv fn cff_push_wide(mut out: std.bytes.Bytes, value: u32) {
     out.push_u32_be(value)
 }
 
-/// Appends one part of a number, up to 65,535, as a real operand of a DICT: eight significant digits, the last rounded to even on a tie, as an integer and a power of ten, in half bytes. 1/550 is `18181818E-10`.
+/// Appends one part of a number, up to 65,535, as a real operand of a DICT: eight significant digits, the precision fontTools and the AFDKO write, the last rounded to even on a tie, as an integer and a power of ten, in half bytes. 1/550 is `18181818E-10`.
 priv fn cff_push_reciprocal(mut out: std.bytes.Bytes, whole: u64) {
     let scaled: u64 = 1
     let power: i64 = 0

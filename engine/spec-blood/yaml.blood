@@ -1,13 +1,13 @@
 // The YAML composer: the parser's events built into nodes, each with its line and its span, and each scalar typed by the YAML 1.2 core schema as `saphyr` 0.4.1 types it. A plain scalar is null (`~`, `null`, empty), a boolean (`true`, `false` in three casings), an integer (decimal, `0x` hexadecimal, `0o` octal) or a float (`.inf`, `.nan`, decimal with an optional exponent), and a string otherwise; a quoted scalar is a string. The YAML 1.1 forms a YAML 1.1 reader types (`yes`/`no`/`on`/`off`, `1_000`, `1:30`, timestamps, `<<` merge keys) are strings here.
 //
-// `compose` refuses what YAML 1.1 and 1.2 read differently or the store never writes: a plain integer with a leading zero (`017`, octal 15 in YAML 1.1 and 17 in 1.2), an integer outside the 64-bit range, a tag on any node (`!!str`, `!local`) and a `%` directive. It refuses, too, a second document when it reads a single one, a document nested past `MAX_DEPTH` levels and an alias to a collection that holds it, and the walk in lines.blood refuses a key a mapping already holds and a document whose aliases expand past `MAX_NODES` nodes. Each is a `YamlError` at a line, as is any syntax error the parser reports.
+// `compose` refuses what YAML 1.1 and 1.2 read differently or the store never writes: a plain integer with a leading zero (`017`, octal 15 in YAML 1.1 and 17 in 1.2), an integer outside the 64-bit range, a tag on any node (`!!str`, `!local`) and a `%` directive. It refuses, too, a second document when it reads a single one, a document nested past `MAX_DEPTH` levels and an alias to a collection that holds it, and the walk in lines.blood refuses a key a mapping already holds and a document whose aliases expand past `MAX_NODES` nodes. Each is a `YamlError` at a line, as is any syntax error the parser reports. One of those is a multi-line quoted scalar whose closing line is indented no deeper than its key, a form other readers accept and PyYAML's emitter writes.
 //
 // An alias is the node its anchor names, so two places of a document can hold one node.
 namespace ams_spec
 
 /// The deepest nesting of collections a document may have.
 pub const MAX_DEPTH: u64 = 1000
-/// The most nodes a document may expand to through its aliases, a key counted as a node: about a hundred times the store's largest file.
+/// The most nodes a document may expand to through its aliases, a key counted as a node: about a hundred times the store's largest file. It is counted before any value is built, so a small file of aliases to aliases cannot fill the memory.
 pub const MAX_NODES: u64 = 200000
 
 /// Why a text is not a document the loader reads: the message, the line (1-based) it is at, and the key path of the mapping it names, empty for the document or for no mapping.

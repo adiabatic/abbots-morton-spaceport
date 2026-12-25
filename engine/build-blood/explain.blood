@@ -1,6 +1,14 @@
 // The `explain` report: one text settled under one configuration, and for each position the candidate table, every elimination with the record that caused it, and the ranking stage that chose the winner.
 //
-// The first line gives the text's code points before formation and the configuration, and the second every position's label. A block for each position follows, after an empty line. In a candidate table `->` marks the settled cell, and an absent height is `none`.
+// A report is these lines:
+//
+// - `sequence <code points>   config <configuration>`: the text's code points before formation, each in uppercase hexadecimal of four digits or more, with colons between them, and the configuration's name.
+// - `settled: <labels>`: each position's label, with a space between two. A boundary's is the glyph it ships as.
+// - For each position, counted from 0, an empty line, `position <n>: <name>`, the name of its rune or its kind of boundary, and its block.
+//
+// A boundary's block is one line that says whether it splits the run, and so is that of a letter under an isolated overlay, where nothing settles. Another letter's block has the candidates in the order they rank, each with its stance, entry, junction, join count and prospect, and `->` before the settled cell; the candidates eliminated before the ranking, each with the stage, what happened, and in brackets the record that did it, `[<file>:<path>]`, where there is one; `decided by:` the stage that chose the winner, with the runner-up; the `joint:` line of a realization tie; each `note:`; and `settled:` the label, the junction and the connector pixels on it. An absent height is `none`. The words for the stages, the eliminations and the notes are the engine's.
+//
+// `ams-build explain` leaves an empty line between two reports.
 namespace ams_build
 
 /// The label of a boundary: the glyph it ships as.

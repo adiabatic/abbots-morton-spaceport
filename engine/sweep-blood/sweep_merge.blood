@@ -1,6 +1,10 @@
 // What the units of `sweep-run` answer, merged: each configuration's units in unit order, then the configurations in the request's order, the summary file and the answer. So neither depends on how many units ran at once or on the order they ended in.
 //
 // Every sum of counts is checked. One that passes 64 bits, or a summary's that passes 63, fails the run with the unit and the field it names.
+//
+// **The summary file** is an indented JSON object: `font`, `sequences`, `shaping_runs`, `divergences`, `divergences_by_kind`, `pass` and `notes`, the comparison modes that the units used. Every configuration of an exhaustive sweep is counted as sweeping the same texts, so `sequences` is the first one's; in the targeted mode it is the sum.
+//
+// **The answer** is one line of JSON. `summary` is the summary file's `sequences`, `shaping_runs`, `divergences`, `pass` and `notes`, with the kept divergences as lines in `divergence_exemplars` where there are any. `sequences_by_config` and `results` give each configuration's own count and merged result, a result as a unit answers it ([`UnitResult.json`]) with an empty `notes`. `peaks` is each configuration's highest unit peak and `driver_peak` the driver's `footprint` and `resident`, all in bytes. `units` and `width` are how many units ran, and how many at once. `targeted` is as a plan answers it (`sweep_request.blood`).
 namespace ams_sweep
 
 /// The `format` of a run's answer.

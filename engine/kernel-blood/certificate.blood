@@ -1,4 +1,8 @@
 // A certificate for every rule: a text in which that rule is the one that fires. It shows that settlement itself reaches the rule. The replay cannot show that, because it reads the table's own rows, and a row is reachable only if its left is. Each certificate is written from a row its rule matches first: the letters of the row's chain, then whatever the formation of ligatures needs after them.
+//
+// The chain is the shortest one (`chains.blood`), not the one the enumeration came by, whose worklist is a stack and reaches some rows through very long texts. What comes after the chain is found one token at a time, each one the first unmet need of the text asks for. Where a boundary would do, it is tried before any letter, since it brings no need of its own. A completed text can make an earlier rule match first, so several are kept for a row.
+//
+// A certificate does not show that a shaper applies the rule. `gate:conform` checks that on the compiled font.
 namespace ams_kernel
 
 /// How many tokens completing a text may add before it is given up. Every constraint reads at most two tokens past the letters that raise it, so a text that needs more follows a chain of pairs no reachable row has.
@@ -444,7 +448,7 @@ pub struct Guards {
     pub receiver: u64,
 }
 
-/// The first token of a guard rule's certificate. The second names the configuration it settles under, and the rest are its text.
+/// The first token of a guard rule's certificate. The second names the configuration it settles under, and the rest are its text. The rule exists only because that configuration has the window.
 pub const GUARD_MARKER: str = "#guard"
 
 /// A guard rule's certificate, from the imported rows it matches first: a row's text in the configuration it is live in, completed as an own row's is, when the window there, spelled as the receiver spells it, is the rule's to answer.

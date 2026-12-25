@@ -1,6 +1,6 @@
-"""Run the `data-expect` pin checker in `ams-sweep` and decode its answers strictly. `check_pins` collects the pins of the pin pages and checks each against the fonts it is given, and `parse_glyph_names` parses glyph names as the checker reads them (`engine/sweep-rs/src/check_pins.rs` specifies the two); `check_texts` shapes texts as the checker does and checks each against candidate expect strings (`engine/sweep-rs/src/check_texts.rs`), and `TextChecker` holds one font's arguments to it. The root conftest's pin items and the build's pin gate (`engine/pipeline/manual_pins.py`) check the pins through `check_pins`, and the font suite's regression checks and `tools/manual_letters_prefill.py` shape through `check_texts`.
+"""Run the `data-expect` pin checker in `ams-sweep` and decode its answers strictly. `check_pins` collects the pins of the pin pages and checks each against the fonts it is given, and `parse_glyph_names` parses glyph names as the checker reads them (`engine/sweep-blood/check_pins.blood` specifies the two answers); `check_texts` shapes texts as the checker does and checks each against candidate expect strings (`engine/sweep-blood/check_texts.blood`), and `TextChecker` holds one font's arguments to it. The root conftest's pin items and the build's pin gate (`engine/pipeline/manual_pins.py`) check the pins through `check_pins`, and the font suite's regression checks and `tools/manual_letters_prefill.py` shape through `check_texts`.
 
-Each answer is one versioned JSON document on one line. The decoders refuse anything else, and the shapes the crate never writes, with `PinAnswerError`: a document of another format, an object with a key missing or extra, a value of another type, a status the pin's failures, faults and pending mark do not give, a pin with no runs or with more runs checked and skipped than it has, a raw glyph's parse with heights or adjustments, a shaped text whose slots, clusters, positions or junctions do not line up with it or whose candidates' failures do not end where its match is, and a glyph table that does not list the texts' glyphs in the order they first appear or numbers their outlines out of that order. `check_pins` and `check_texts` refuse with `ValueError`, before they run anything, the arguments the command line or a request line cannot carry. The binary is built and spawned through `engine/tools/sweep_binary.py`, a leaf like this module, which imports no pipeline code; `engine/test_pins_exec.py` tests the decoders and the refusals.
+Each answer is one versioned JSON document on one line. The decoders refuse anything else, and the shapes the binary never writes, with `PinAnswerError`: a document of another format, an object with a key missing or extra, a value of another type, a status the pin's failures, faults and pending mark do not give, a pin with no runs or with more runs checked and skipped than it has, a raw glyph's parse with heights or adjustments, a shaped text whose slots, clusters, positions or junctions do not line up with it or whose candidates' failures do not end where its match is, and a glyph table that does not list the texts' glyphs in the order they first appear or numbers their outlines out of that order. `check_pins` and `check_texts` refuse with `ValueError`, before they run anything, the arguments the command line or a request line cannot carry. The binary is built and spawned through `engine/tools/sweep_binary.py`, a leaf like this module, which imports no pipeline code; `engine/test_pins_exec.py` tests the decoders and the refusals.
 """
 
 from __future__ import annotations
@@ -17,17 +17,17 @@ import yaml
 from engine.tools import sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-# The map from each glyph name to its code point that the crate's grammar embeds for an escaped character (`glyph_characters`).
+# The map from each glyph name to its code point that the checker's grammar embeds for an escaped character (`glyph_characters`).
 GLYPH_NAMES = REPO_ROOT / "postscript_glyph_names.yaml"
 PIN_ANSWER_FORMAT = "ams-pin-answer/1"
 GLYPH_NAME_ANSWER_FORMAT = "ams-glyph-name-answer/1"
 TEXT_ANSWER_FORMAT = "ams-text-answer/1"
-# The attribute that marks a pin the engine disagrees with, as the crate's collector reads it (`engine/sweep-rs/src/pins.rs`); its value says why.
+# The attribute that marks a pin the engine disagrees with, as the checker's collector reads it (`engine/sweep-blood/pins.blood`); its value says why.
 PENDING_ATTRIBUTE = "data-expect-pending"
-# The pages `check_pins` checks when it is given none, as the crate's collector names them (`PIN_PAGES` in `engine/sweep-rs/src/pins.rs`).
+# The pages `check_pins` checks when it is given none, as the checker's collector names them (`PIN_PAGES` in `engine/sweep-blood/pins.blood`).
 PIN_PAGES = ("site/index.html", "site/the-manual.html")
 RUN_FONTS = ("senior", "junior")
-# A pin's status, as the crate names it (`Status` in `engine/sweep-rs/src/pin_check.rs`): `derived_status`'s values, and `error` for a shaping the checker refuses.
+# A pin's status, as the checker names it (`PinOutcome.status` in `engine/sweep-blood/pin_check.blood`): `derived_status`'s values, and `error` for a shaping the checker refuses.
 STATUSES = ("pass", "fail", "pending", "pending-passes", "invalid", "error")
 PIN_KEYS = (
     "page",
@@ -215,7 +215,7 @@ def check_pins(
     junior: Path | None = None,
     skip_reasons: Mapping[str, str] | None = None,
 ) -> list[CheckedPin]:
-    """Collect the pins of `pages` under `root` (the crate's `PIN_PAGES` when None) and check each with `ams-sweep check-pins`, a Senior run against `senior` (its joins read from its `curs` lookups unless `glyphs_only`, its traits, bitmaps and isolated glyphs from the sidecar `glyph_facts`) and a Junior run against `junior` (glyph identity only). A run whose font is not given is skipped with `skip_reasons`' reason for that font. Returns each pin with what the checker found, in page order and document order; an empty `pages` returns no pins without running the binary. Raises `ValueError` for arguments the command line cannot carry (`_check_arguments`), `sweep_binary.SweepRunError` for a failed run, and `PinAnswerError` for an answer the decoder refuses."""
+    """Collect the pins of `pages` under `root` (the checker's `PIN_PAGES` when None) and check each with `ams-sweep check-pins`, a Senior run against `senior` (its joins read from its `curs` lookups unless `glyphs_only`, its traits, bitmaps and isolated glyphs from the sidecar `glyph_facts`) and a Junior run against `junior` (glyph identity only). A run whose font is not given is skipped with `skip_reasons`' reason for that font. Returns each pin with what the checker found, in page order and document order; an empty `pages` returns no pins without running the binary. Raises `ValueError` for arguments the command line cannot carry (`_check_arguments`), `sweep_binary.SweepRunError` for a failed run, and `PinAnswerError` for an answer the decoder refuses."""
     _check_arguments(pages, senior, glyph_facts, glyphs_only, skip_reasons or {})
     if pages is not None and not pages:
         return []
@@ -242,14 +242,14 @@ def check_pins(
 
 
 def glyph_characters(path: Path = GLYPH_NAMES) -> dict[str, str]:
-    """Return each glyph name of `postscript_glyph_names.yaml` (`GLYPH_NAMES`), the map the crate's grammar embeds, and the character it names."""
+    """Return each glyph name of `postscript_glyph_names.yaml` (`GLYPH_NAMES`), the map the checker's grammar embeds, and the character it names."""
     names = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     return {name: chr(codepoint) for name, codepoint in names.items()}
 
 
 @dataclass(frozen=True)
 class GlyphName:
-    """A compiled glyph's name as the checker parses it (`GlyphName::parse` in `engine/sweep-rs/src/pin_check.rs`): its base, and a cell's stance, entry and exit heights and adjustments, the stylistic sets a raw copy stands for or a cosmetic copy is drawn for, and whether it is a locked form."""
+    """A compiled glyph's name as the checker parses it (`GlyphName.parse` in `engine/sweep-blood/glyph_name.blood`): its base, and a cell's stance, entry and exit heights and adjustments, the stylistic sets a raw copy stands for or a cosmetic copy is drawn for, and whether it is a locked form."""
 
     name: str
     base: str
@@ -280,7 +280,7 @@ def _boolean(value: object, what: str) -> bool:
 
 
 def _glyph_name(name: str, value: object) -> GlyphName | str:
-    """One parse of `name` as the crate writes it, or the parser's message."""
+    """One parse of `name` as the binary writes it, or the parser's message."""
     if isinstance(value, dict) and list(value) == ["error"]:
         return _string(value["error"], "glyph-name error")
     entry = _object(value, GLYPH_NAME_KEYS, "a glyph name's parse")
@@ -468,7 +468,7 @@ def check_texts(
     glyph_facts: Path | None = None,
     glyphs_only: bool = False,
 ) -> TextAnswer:
-    """Shape each request's text in `font` with `ams-sweep check-texts`, its joins read from its `curs` lookups unless `glyphs_only`, its traits, bitmaps and isolated glyphs from the sidecar `glyph_facts`, and check each request that gives candidates against them in order. An empty `requests` returns an empty answer without running the binary. Raises `ValueError` for a request the request line cannot carry (`_request_line`), `sweep_binary.SweepRunError` for a failed run (a candidate the grammar refuses or whose check stops short, among others: `engine/sweep-rs/src/check_texts.rs` lists them), and `PinAnswerError` for an answer the decoder refuses."""
+    """Shape each request's text in `font` with `ams-sweep check-texts`, its joins read from its `curs` lookups unless `glyphs_only`, its traits, bitmaps and isolated glyphs from the sidecar `glyph_facts`, and check each request that gives candidates against them in order. An empty `requests` returns an empty answer without running the binary. Raises `ValueError` for a request the request line cannot carry (`_request_line`), `sweep_binary.SweepRunError` for a failed run (a candidate the grammar refuses or whose check stops short, among others), and `PinAnswerError` for an answer the decoder refuses."""
     payload = "".join(_request_line(request) + "\n" for request in requests).encode()
     if not requests:
         return TextAnswer((), {})

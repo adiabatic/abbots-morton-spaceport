@@ -1,6 +1,6 @@
 """Tests for the review corpus's contract checks, each run against a corpus that breaks one predicate, and for a build with nothing to show, which writes a corpus instead of refusing.
 
-`check_unit`, `check_shards` (through `_CorpusCheck`), `check_manifest` and the file predicates (`_check_output_files`) are the review corpus's contract, which `check_output_dir` runs over a written corpus, a real table-diff build among them in `engine/test_review_diff_units.py`; the sweep binary runs the same per-unit and per-shard predicates over what it writes before it writes the manifest (`engine/sweep-rs/src/review_check.rs`), and its own tests hold the check that a font copy is the font the build loaded. A violation appears only as one line in a `contract check failed` list, not as a named failing test, so this module tests the checker itself. It runs `check_manifest` and `check_shards` over the checked-in fixture corpus, which passes as shipped and carries no fonts or index page, and then with one field broken at a time. It runs the file predicates over small corpora under tmp_path with one file missing or wrong.
+`check_unit`, `check_shards` (through `_CorpusCheck`), `check_manifest` and the file predicates (`_check_output_files`) are the review corpus's contract, which `check_output_dir` runs over a written corpus, a real table-diff build among them in `engine/test_review_diff_units.py`; the sweep binary runs the same per-unit and per-shard predicates over what it writes before it writes the manifest (`engine/sweep-blood/review_check.blood`), and its own tests hold the check that a font copy is the font the build loaded. A violation appears only as one line in a `contract check failed` list, not as a named failing test, so this module tests the checker itself. It runs `check_manifest` and `check_shards` over the checked-in fixture corpus, which passes as shipped and carries no fonts or index page, and then with one field broken at a time. It runs the file predicates over small corpora under tmp_path with one file missing or wrong.
 """
 
 import copy
@@ -129,7 +129,7 @@ def test_a_missing_or_empty_shard_fails_the_build(tmp_path):
     _expect_error(_check_output_files(tmp_path, manifest), "is empty")
 
 
-# --- hand edits the binary's own check refuses too (`engine/sweep-rs/src/review_check.rs`) -------------
+# --- hand edits the binary's own check refuses too (`engine/sweep-blood/review_check.blood`) -------------
 
 
 def test_a_class_record_whose_no_verdict_is_an_integer_fails_the_check():

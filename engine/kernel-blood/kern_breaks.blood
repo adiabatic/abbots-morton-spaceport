@@ -3,6 +3,8 @@
 // They come from four places. A join row whose junction is `break` is one, in each configuration whose table holds it. Every cell a windows head lists before a ZWNJ meets every cell it lists after one. Under each overlay configuration every ordered pair of the letters' ss10 source cells meets. And a kern glyph stands beside the cells its boundary lists: a mark follows every cell listed before the run edge and leads every cell listed after it, and the same for a ZWNJ; the namer dot's two glyphs stand beside the namer dot's cells in place of the edge's; the lowered dot leads only the cells of the `shorts` runes, and none across a ZWNJ. Two marks meet in every configuration, the lowered dot leading none.
 //
 // The merged breaks keep the order the breaks are first met in: the join rows, the ZWNJ, the overlay, then the kern glyphs. A break is two cell indexes, as the request counts its cells (kern_input.blood).
+//
+// The stage rests on invariants, such as that a join row is a break exactly when neither of its facing sides is live. They are checked in the order of the join rows, the ss10 source cells, the ZWNJ's cells and the kern glyphs', and the first that does not hold is the command's `{"internal":…}` answer.
 namespace ams_kernel
 
 /// The predicate class whose runes the font lowers the namer dot before.

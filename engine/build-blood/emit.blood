@@ -1,8 +1,25 @@
-// The emission of the rune feature text and of what describes it, for the glyph chain ([`run_emission`]): the substitution half, the cursive registrations and the kern lookup, the three parts of the feature text; the behavior classes; the order the settlement rows ship in; and the plan that the read-back compares a compiled font with. A request says which of the texts go to files and which into the answer, whether the answer carries each table's label context, and whether the table `every-set` ships in place of the fold of the configurations' tables.
+// The emission of the rune feature text and of what describes it, for the glyph chain ([`run_emission`]): the substitution half, the cursive registrations and the kern lookup, the three parts of the feature text; the behavior classes; the order the settlement rows ship in; and the plan that the read-back compares a compiled font with.
+//
+// **The request**, the `emit` of a glyph chain's request, is null for no emission, or an object of these fields:
+//
+// - `midword`: the glyphs after which a `·` is a mid-word middot and keeps its height, or null for those the glyph files of the request's `compile` give ([`midword_glyphs`]).
+// - `outputs`: `{"substitution", "cursive", "kern", "behavior_classes", "emitted_order", "plan"}`, each the path that text is written at, or null. No two outputs of the whole request are one path.
+// - `answered`: the texts the answer carries, a list of those names in that order, none of them one that `outputs` names a path for.
+// - `contexts`: whether the answer carries each table's label context.
+// - `ships`, which may be null or left out: `"every-set"` for the rules of the table of that name, which the request's `tables` then list, in place of the fold of the configurations' tables, whose request lists no such table. The other tables then give the emission their contexts alone.
+//
+// **The texts.** The rune feature text is `substitution`, a newline, `cursive`, and where a pair is kerned a newline and `kern`, which is empty otherwise ([`RuneFeatureTexts.joined`]). `behavior_classes` is `behavior_classes.json`: `{"format", "classes"}`, the sorted tokens of the shapes the substitution half and the kern lookup ask of a shaper. `emitted_order` is the shipped settlement order ([`emitted_order_tsv`]), and a context is [`emitted_context_tsv`]'s, both for the kernel's replay.
+//
+// **The answer's `emission`** is `{"refused": [exception, message]}`, or `{"gsub_rule_count", "kern_rules", "texts", "contexts"}`: how many settlement rows and kern rules there are, `{name: text}` for the texts `answered` names, and `{configuration: context}`, empty where the request asks for none.
 //
 // An emission that refuses its input names the Python exception it stands for: `KernPlanError` for the kern rules, which are planned first, and `EmitError` for the rest.
 //
-// **The plan** is one line of JSON. Its `classes` are lists of glyph names, each a set in name order, in the order the settlement rows first name them. `gsub` holds the parts of the substitution half, whose `settle_rules` are the rows in the order they ship: the input, its backtrack's class or null, its lookahead's classes nearest first, the outcome, and the table rules it folds. `cursive` lists each height with its glyphs and anchors, and `kern` the kern rules.
+// **The plan** is one line of JSON, `{"format", "classes", "gsub", "cursive", "kern"}`. It and its `gsub` have their fields in the order given here, a mapping keyed by glyph or by stylistic set is in key order, and every set of glyphs is a sorted list.
+//
+// - `classes`: each set of glyphs that a slot of a settlement row names, in the order the rows first name them. A row names a class by its place here.
+// - `gsub`: `rule_count`, the settlement rows; `marker_glyphs`, `{marker copy: rune}`; `locked_glyphs`, `{lock output: lock input}`; `named_glyphs`, a set; `ss10_input`, `{cmap glyph: ss10 copy}`; `formation_guarded_rows`, `[[sequence], [lookahead set, …], ligature or null]` in the order they ship; `formation_plain`, `[[components], ligature]` in that order; `marker_lines`, `{set: {glyph: marker copy}}`; `settle_rules`, the rows in the order they ship, each `[input, backtrack class or null, [lookahead class, …], outcome, [[configuration, rule index], …]]`, its lookahead nearest first and its last list the table rules it folds; `namer_dot_stage`, `[dot, lowered dot, followers]` or null; `namer_midword`, a set; `calt_stages`, the names of the lookups of `calt` in order; and `cosmetic_lines`, `{set: {glyph: copy}}`.
+// - `cursive`: `[[y, [[glyph, entry, exit], …]], …]`, the heights ascending, `y` in pixels and each anchor `[x, y]` in font units or null.
+// - `kern`: `[[lead class, [glyph, …], follow class, [glyph, …], value], …]` in the order of the kern lookup's rules, the value in font units.
 namespace ams_build
 
 /// The texts of the emission, in the order a request lists them.

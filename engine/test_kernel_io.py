@@ -1,6 +1,6 @@
 """Tests for the serialization at the kernel interface in `engine/pipeline/kernel_io.py`, the resolved-spec dump and the kern request.
 
-The resolved-spec dump is how the Rust kernel reads a spec, and the kern request how its kern break collection reads the kern stage's inputs beside it; `TestTheCrateEchoesTheKernRequestByteForByte` sends a request through the crate's `kern-echo`. These tests cover the value round trip, canonical form, the collection order the dump preserves, and the errors that stop a wrong dump from parsing as a partial one. They run on the mini fixture, widened by `_reaching_mini` so the encoder meets every shape it meets on the live alphabet, which `TestTheMiniReachesEveryShapeTheLiveDumpDoes` checks. The live alphabet is used there and in `TestTheCrateEchoesTheDumpByteForByte`, where the dump goes through the crate's `spec-echo` and must come back byte for byte; that is where a Rust model lagging a `model.py` change shows up.
+The resolved-spec dump is how the kernel reads a spec, and the kern request how its kern break collection reads the kern stage's inputs beside it; `TestTheCrateEchoesTheKernRequestByteForByte` sends a request through the kernel's `kern-echo`. These tests cover the value round trip, canonical form, the collection order the dump preserves, and the errors that stop a wrong dump from parsing as a partial one. They run on the mini fixture, widened by `_reaching_mini` so the encoder meets every shape it meets on the live alphabet, which `TestTheMiniReachesEveryShapeTheLiveDumpDoes` checks. The live alphabet is used there and in `TestTheCrateEchoesTheDumpByteForByte`, where the dump goes through the kernel's `spec-echo` and must come back byte for byte; that is where a kernel's model lagging a `model.py` change shows up.
 """
 
 import dataclasses
@@ -258,7 +258,7 @@ class TestFieldsOutsideTheKernel:
         assert "kern" not in json.loads(kernel_io.spec_json(kerned))["runes"][rune.name]
 
     def test_a_specs_narrowing_never_reaches_the_dump(self, spec):
-        """A narrowed alphabet's spec dumps as the same runes unmarked would, so the mark moves no byte the crate reads and no stamp over the dump, and a spec read back from a dump is never marked."""
+        """A narrowed alphabet's spec dumps as the same runes unmarked would, so the mark moves no byte the kernel reads and no stamp over the dump, and a spec read back from a dump is never marked."""
         marked = dataclasses.replace(spec, narrowed=True)
         assert kernel_io.spec_json(marked) == kernel_io.spec_json(spec)
         assert not kernel_io.spec_of(kernel_io.spec_json(marked)).narrowed
@@ -317,7 +317,7 @@ class TestTheMiniReachesEveryShapeTheLiveDumpDoes:
 
 @pytest.mark.parametrize("case", ["mini", "live"])
 class TestTheCrateEchoesTheDumpByteForByte:
-    """Checks that the crate's spec ingest loses nothing: `spec-echo` parses the dump into the crate's model and emits it again from that model alone, so a field the model does not carry, a reordered mapping, or a differently escaped string shows up as a byte difference. A `model.py` change the crate has not followed fails here. The mini case runs beside the live one because it is cheap and exercises the crate's `against`, `mono`, and `when: null` emit paths even if the live alphabet has none of those shapes. The spawn goes through `kernel_exec._run_kernel` so the binary relink lock orders it against a concurrent `ensure_built`."""
+    """Checks that the kernel's spec ingest loses nothing: `spec-echo` parses the dump into the kernel's model and emits it again from that model alone, so a field the model does not carry, a reordered mapping, or a differently escaped string shows up as a byte difference. A `model.py` change the kernel has not followed fails here. The mini case runs beside the live one because it is cheap and exercises the kernel's `against`, `mono`, and `when: null` emit paths even if the live alphabet has none of those shapes. The spawn goes through `kernel_exec._run_kernel` so the binary relink lock orders it against a concurrent `ensure_built`."""
 
     def test_the_dump_comes_back_out_of_the_binary_unchanged(self, case, live_spec, tmp_path):
         subject = SPEC if case == "mini" else live_spec
@@ -418,7 +418,7 @@ def _kern_request(subject: ResolvedSpec, inventory: dict | None = None) -> str:
 
 class TestTheKernRequest:
     def test_the_inventory_section_follows_the_copies_and_is_null_for_a_resolution(self):
-        """The request's keys come in the crate's order, the inventory section last: `null` for a resolution, and for an inventory the Manual's words as code point lists, each kern glyph's code point and the stamp's two parts."""
+        """The request's keys come in the kernel's order, the inventory section last: `null` for a resolution, and for an inventory the Manual's words as code point lists, each kern glyph's code point and the stamp's two parts."""
         assert list(json.loads(_kern_request(_kerned_mini()))) == [
             "format",
             "kern",
@@ -481,7 +481,7 @@ class TestTheLigatureOutgoingAnswers:
 
 @pytest.mark.parametrize("case", ["mini", "inventory", "live"])
 class TestTheCrateEchoesTheKernRequestByteForByte:
-    """Checks that the crate's kern request ingest loses nothing, as the spec-echo test checks the dump's: `kern-echo` parses the request into the crate's model and emits it again from that model alone, so a `KernRecord`, `KernFollower`, `KernGlyph`, `KernGroup` or `GlyphRecord` field the crate does not carry, or a request key it reads otherwise, shows up as a byte difference. The mini case carries a kern record of every key, a kern glyph and a kern group (`_kerned_mini`); the inventory case the same with an inventory section (`INVENTORY`); the live case every kern record of the live alphabet."""
+    """Checks that the kernel's kern request ingest loses nothing, as the spec-echo test checks the dump's: `kern-echo` parses the request into the kernel's model and emits it again from that model alone, so a `KernRecord`, `KernFollower`, `KernGlyph`, `KernGroup` or `GlyphRecord` field the kernel does not carry, or a request key it reads otherwise, shows up as a byte difference. The mini case carries a kern record of every key, a kern glyph and a kern group (`_kerned_mini`); the inventory case the same with an inventory section (`INVENTORY`); the live case every kern record of the live alphabet."""
 
     def test_the_request_comes_back_out_of_the_binary_unchanged(self, case, live_spec, tmp_path):
         subject = live_spec if case == "live" else _kerned_mini()

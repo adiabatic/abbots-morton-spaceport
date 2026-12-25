@@ -1,6 +1,33 @@
 // The command `compile`: a request in, OpenType fonts out. It reads the runes' glyph records from the request and the font's other glyphs from the files the request names (`font_data.blood`), assembles the glyphs (`assembly.blood`), compiles or copies the layout tables, writes Regular and, when asked, Bold with the one layout (`font_tables.blood`), and answers one line of JSON.
 //
-// Every font is made in memory before a file is written, so a run that fails writes nothing. Each file is then written beside its path and renamed over it once all are written, so a path holds its old bytes or its new ones whole.
+// Every font is made in memory before a file is written, so a run that fails writes nothing. Each file is then written beside its path and renamed over it once all are written, so a path holds its old bytes or its new ones whole. The temporary files of a run that is killed stay beside the paths, and the next run that writes there removes them, once they are older than a few seconds and no process holds them locked. The same request gives the same bytes on every run.
+//
+// `ams-build compile <request> [--timings]` reads one JSON object. `compile_exec.request_document` writes it. A request of [`KERN_REQUEST_FORMAT`] is a kern request instead (`kern_compile.blood`), which has the same answer.
+//
+// # The request
+//
+// These fields and no others, no object holding a key twice:
+//
+// - `format`: [`COMPILE_REQUEST_FORMAT`].
+// - `variant`: `senior`, `junior` or `mono`.
+// - `glyphs`: the runes' glyph records, each `{"name", "bitmap", "y_offset", "advance_width"}`: the rows top first, an integer, and an integer or null, all in pixels. A Senior record has its glyph's own name, and a Junior or Mono one its key in the glyph data (`assembly.blood`).
+// - `variation_sequences`: `[[selector, [[code point, glyph], …]], …]`, no selector and no code point of one twice.
+// - `glyph_files`: the paths of the glyph files in the order they merge (`font_data.blood`), or null for a Senior of the runes alone, whose metadata is [`Metadata.senior_default`]'s.
+// - `glyph_names`: the path of the glyph-name map.
+// - `layout`: where the layout tables come from. Regular and Bold take the same ones. It is one of:
+//   - null, for no layout tables and a `usMaxContext` of 0;
+//   - `{"compile": {"features", "fea"}}`, for the tables compiled from the font's feature file, which is the Latin features its glyph data gives, a blank line and the Quikscript feature code, an empty part left out. `features` is null for no Quikscript code; a path, for one file that holds it whole; `{"substitution", "cursive", "kern"}`, the paths of the emission's three texts, `kern` null when no pair is kerned; or, for Junior alone, `{"junior": {"letters", "cosmetic", "cosmetic_sets", "isolated_sets", "shorts"}}`, the parts of [`JuniorCode`], with `letters` as `[[glyph, letter], …]` and `cosmetic` as `[[set, [[letter, copy], …]], …]`. `fea` is the path the feature file is written at, with a newline after it, or null for none. A font with no feature text has no layout tables and no feature file;
+//   - `{"copy": <font>}`, for the GDEF, GSUB and GPOS of the font at that path, as their bytes stand, and its `usMaxContext`;
+//   - `{"departure": <font>}`, which every Mono compile has and no other: the path of Departure Mono, whose glyphs Mono bundles and whose layout tables it takes in its own glyph order (`departure.blood`).
+// - `outputs`: `{"regular": <path>, "bold": <path> or null}`. No two of these paths and the feature file's are one path.
+//
+// # The answer
+//
+// One line of JSON on standard output, `{"format": "ams-compile/1", "fonts": […]}`, an entry for each font written, Regular first: `{"style", "path", "glyphs", "bytes", "tables"}`, how many glyphs and bytes it has and each table's `[tag, length]` in file order.
+//
+// After it, on standard error, comes a `[warn] the feature text: …` line for each warning of the feature compiler, and with `--timings` a `[t] <stage> <secs>s` line for each stage: `compile_read` (the request and every file it names), `compile_assembly`; for a layout that is compiled `compile_feature_text`, `compile_features` (the feature compiler), `compile_pack` (the dispatch of the settlement lookup, with counts of what it wrote) and `compile_layout_write`; for Mono `compile_departure`; then `compile_write` (the fonts made in memory) and `compile_total`.
+//
+// A request that is not as said here, a file that cannot be read or written, and data that no font can be made of end the run with exit status 1, a one-line message on standard error and no answer.
 namespace ams_build
 
 /// The value of every request's `format`.
@@ -516,7 +543,7 @@ priv fn compile_staged_pid(name: str) -> Option<u32> {
     let split = tail.find("-") ?? tail.len()
     if split == 0 || split + 1 >= tail.len() { return .None }
     for place in split + 1..tail.len() { if !std.text.is_ascii_digit(tail.byte(place)) { return .None } }
-    // A number may carry a plus sign, as Rust reads one.
+    // A number may carry a plus sign.
     let digits = if tail.byte(0) == '+' { tail[1..split] } else { tail[0..split] }
     if digits.is_empty() { return .None }
     let pid: u64 = 0
@@ -578,7 +605,7 @@ priv fn compile_remove_abandoned(files: [OutputFile]) needs { ams_sweep.Posix, s
     }
 }
 
-/// The file a path names, to tell two paths of one file whatever their spelling: a file that exists by its number, and one still to be made by its directory's number and its name in lower case, since a file system that ignores case holds `X.otf` and `x.otf` as one.
+/// The file a path names, to tell two paths of one file whatever their spelling: a file that exists by its number, and one still to be made by its directory's number and its name in lower case, since a file system that ignores case holds `X.otf` and `x.otf` as one. On one that tells them apart, two new files whose names differ only in case are refused as well.
 @derive(Eq)
 priv struct CompileIdentity { device: u64, file: u64, name: str }
 

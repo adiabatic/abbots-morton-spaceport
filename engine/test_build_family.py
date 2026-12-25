@@ -1,4 +1,4 @@
-"""Tests for `engine/pipeline/build_family.py`: Mono's and Junior's Quikscript glyphs, variation sequences and features over the checked-in spec, the checks `family_glyphs` makes, and the fonts the build crate compiles from them."""
+"""Tests for `engine/pipeline/build_family.py`: Mono's and Junior's Quikscript glyphs, variation sequences and features over the checked-in spec, the checks `family_glyphs` makes, and the fonts the build binary compiles from them."""
 
 from __future__ import annotations
 
@@ -110,7 +110,7 @@ class TestTheFamilyGlyphs:
 
 @pytest.fixture(scope="module")
 def junior_fea(tmp_path_factory) -> str:
-    """The `.fea` sidecar the build crate writes beside Junior Regular, built from the checked-in spec and glyph files: the Latin features, a blank line, and Junior's Quikscript feature code from the parts `compile_exec.junior_features` gives."""
+    """The `.fea` sidecar the build binary writes beside Junior Regular, built from the checked-in spec and glyph files: the Latin features, a blank line, and Junior's Quikscript feature code from the parts `compile_exec.junior_features` gives."""
     directory = tmp_path_factory.mktemp("junior")
     regular, _bold = build_family.build_mono_and_junior(directory, ["junior"])
     return regular.with_suffix(".fea").read_text()

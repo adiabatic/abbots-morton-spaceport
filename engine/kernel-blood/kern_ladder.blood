@@ -3,10 +3,12 @@
 // The steps run in this order, each over the configurations in request order, and the first text to witness a pair or a group keeps it.
 //
 // 1. The Manual's words, under the first configuration. Every one that settles joins the inventory, whether or not it witnesses anything.
-// 2. The two letters alone. SettledUnder the first configuration every rune pair is typed, because the facing pair its two letters settle to there represents the rune pair. SettledUnder another one, only the rune pairs that still wait for something are.
+// 2. The two letters alone. Under the first configuration every rune pair is typed, because the facing pair its two letters settle to there represents the rune pair. Under another one, only the rune pairs that still wait for something are.
 // 3. The two letters with a letter before, after or on both sides, taken from the join rows of the configuration, in rounds that try more letters each (`CONTEXT_WIDTHS`).
 // 4. For a pair a ZWNJ separates, a word that ends in its leading cell, a ZWNJ, and a word that starts with its following cell.
 // 5. For a pair the overlay reaches, its two letters under the first overlay configuration, which settles nothing: each letter is its ss10 copy.
+//
+// A pair or a group that no step reaches has no text, and the document shows its first pair of cells instead.
 //
 // The table `every-set` is no configuration. What it alone holds is looked for under the combinations of sets that have no table of their own: steps 2 and 3 after the configurations' own, and step 4 after theirs. The letters of context come from that table's rows, and what a combination's text settles to has to be among its breaks and joins.
 //

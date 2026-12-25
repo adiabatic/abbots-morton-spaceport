@@ -1,14 +1,21 @@
-// The `data-expect` grammar: [`Grammar.parse`] turns an expect string into tokens and the connections between them, [`reading_at`] gives each reading of its maybe-ligatures, and [`token_char_spans`] maps each token onto the characters of the text it describes. `doc/data-expect.md` explains what each form asserts.
+// The `data-expect` grammar: [`Grammar.parse`] turns an expect string into tokens and the connections between them, [`reading_at`] gives each reading of its maybe-ligatures, and [`token_char_spans`] maps each token onto the characters of the text it describes. `doc/data-expect.md` explains what each form asserts. This comment specifies the grammar, and [`Grammar.parse`] is the authority on the notation.
 //
-// An expect string, less the whitespace at its ends, is empty or a token followed by any number of a connection and a token. Whitespace is Unicode's White_Space. A position in a message counts code points of the stripped string.
+// An expect string, less the whitespace at its ends, is empty, with no tokens, or is read left to right as a token followed by any number of a connection and a token. Whitespace is Unicode's White_Space, which leaves out the information separators U+001C to U+001F.
 //
 // A token is the first of these that matches:
 //
-// - `\X`: a plain token for the character X, which is neither whitespace nor a control character. Its base is X's name in `postscript_glyph_names.yaml`, or `uniXXXX`.
+// - `\X`: a plain token for the character X, which is neither whitespace nor a control character: a backslash before one of those escapes nothing. Its base is X's name in `postscript_glyph_names.yaml`, or `uniXXXX`, with at least four uppercase hexadecimal digits, for a character the map lacks.
 // - `◊space` or `◊ZWNJ`: a plain token with the base `space`. `◊` before any other ASCII letters is an error.
-// - `·` and a letter's name, which is `-ing`, `Jai` with an optional apostrophe, or an ASCII capital and any lowercase letters. A ligature partner may follow: `+`, or `+?` or `+|` for a maybe-ligature, and a capitalized name. Then any number of assertions: `.name`, `.!name`, or `.∅`, which stands alone and appears once.
+// - `·` (U+00B7) and a letter's name, then an optional ligature partner, then any number of assertions.
+//   - The name is the first of these that matches: `-ing`; `J`, an optional `'` or `’`, and `ai`; an ASCII capital and any ASCII lowercase letters. The base is `qsIng` for `-ing`, and for any other name `qs` and the name without its apostrophe.
+//   - The partner is `+`, or `+?` or `+|` for a maybe-ligature, and an ASCII capital with any ASCII lowercase letters. A `+` before anything else is no part of the token.
+//   - An assertion is `.name`, `.!name` for its negation, or `.∅` (U+2205) for the isolated glyph, which stands alone and appears once. A name is an ASCII lowercase letter and any ASCII lowercase letters, digits and hyphens. A `.` before anything else is no part of the token.
 //
 // A connection is the first of these that matches, with any whitespace around it: `~x~`, `~b~`, `~t~` or `~6~` for a join at height 5, 0, 8 or 6; `|?|` for a break that the isolation check leaves alone; `?` for a maybe; `|` for a break; and whitespace alone for a join at any height.
+//
+// Anything else where a connection belongs is an error, and so is anything but a token where a token belongs, the end of the string included. The message gives the position, which counts code points of the stripped string, and quotes the rest of that string as Python's `repr` does ([`repr`]).
+//
+// A maybe-ligature is read kept, as one ligature, or split into its two letters, with a maybe between them for `+?` and a break for `+|`, and without the token's assertions. A run holds at most [`MAX_MAYBE_LIGATURES`] of them, and its readings are tried in the order of [`reading_at`]'s combinations: every one kept comes first, and the last one varies fastest. A token covers one character of the text, or two for a ligature, and the variation selectors (U+FE00 to U+FE0F) after it, and the tokens fit a text when together they cover all of it but any variation selectors it starts with ([`token_char_spans`]).
 namespace ams_sweep
 
 /// Whether Unicode's White_Space holds of a character.

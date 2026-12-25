@@ -3,6 +3,8 @@
 // Key order inside a record is not checked; key order inside a mapping is kept, because settlement reads it. Four refusals are stricter than Python's, and no canonical dump meets one: an integer outside `i64`, JSON nested past 127 levels, a lone surrogate escape, and a ligature `sequence` of exactly one component.
 //
 // `Parser` is also what the kern request and the ligature outgoing request are read with.
+//
+// The fields are listed here by hand. A field added to a dataclass of `model.py` is in the dump that Python writes at once, and this parser refuses that dump until the field is added here, to the model and to `emit.blood`.
 namespace ams_kernel
 
 pub const SPEC_FORMAT: str = "ams-spec/1"

@@ -10,6 +10,8 @@
 // **What a commit checks.** The head in place must still be the one the pass was planned over, and the staged head file, the part this pass wrote and each part of the prior head must be the files they were, by device, inode, size and time of writing.
 //
 // **The fold.** A cycle runs several writers one after another, and only one output folds in the whole of it. The claim is a hard link: a writer writes `fold-claim.json.<run>.<pid>.<count>.partial` whole and links it to `fold-claim.json.<run>`, which one writer alone can do, and then records itself in `fold-claim.json`. A writer stopped between the two leaves the record to the next one that finds its claim. Outside a cycle the first output to claim holds the fold for the life of the [`FoldClaims`].
+//
+// **What the caller has to do.** It keeps one route at a time for each configuration, over a directory that no other pass writes to, and plans the routes after any copy or restore of the part files, since a route knows each part by its device and inode. Before [`pack_config`] it compares the bytes received with the count the kernel says it wrote ([`Taken`]): a payload that ends early reads as a whole one here. After an error it gives up every route of the pass ([`WindowRoute.discard`]). An error of [`pack_config`] does not say that nothing was written: where the route's state is [`RouteState.Committed`], the head is in place.
 namespace ams_build
 
 /// The record of a cycle's fold.

@@ -1,4 +1,4 @@
-"""Tests for the boundary to the build crate's read-back in a process of its own (`engine/pipeline/readback_exec.py`, which the tests that compile a font of their own run): the request, the answer and its decoding, the refusals and failures it raises, the limit on how long it waits, the summary a caller writes when the binary gives no report, and the scratch directory `verify` writes the plan into. What read-back checks is held by the crate's own tests (`engine/build-rs/tests/readback.rs` over the cases of `engine/build-rs/tests/fixtures/readback/`, and the unit tests of `readback.rs` and the modules it names); engine/test_mini_fonts.py reads freshly compiled mini fonts back through it."""
+"""Tests for the boundary to the build binary's read-back in a process of its own (`engine/pipeline/readback_exec.py`, which the tests that compile a font of their own run): the request, the answer and its decoding, the refusals and failures it raises, the limit on how long it waits, the summary a caller writes when the binary gives no report, and the scratch directory `verify` writes the plan into. What read-back checks is held by the build package's own tests (`engine/build-blood/whole_read_backs_tests.blood` over the cases of `engine/build-blood/fixtures/whole-read-backs/`, and the tests beside it); engine/test_mini_fonts.py reads freshly compiled mini fonts back through it."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def test_the_request_names_the_fonts_the_plan_the_sequences_and_the_coverage():
 
 
 def test_the_request_carries_the_intent_s_sources():
-    """A request for a read-back held to the build's intent carries what the crate computes it from, in the place of the null `intent` of one that is not: the glyph records as a compile request carries them, the runes' code points, and the glyph files, the glyph-name map and the checkout as paths, with no glyph file for a font of runes alone."""
+    """A request for a read-back held to the build's intent carries what the binary computes it from, in the place of the null `intent` of one that is not: the glyph records as a compile request carries them, the runes' code points, and the glyph files, the glyph-name map and the checkout as paths, with no glyph file for a font of runes alone."""
     from engine.pipeline.model import GlyphRecord
 
     records = [GlyphRecord(name="qsTea", bitmap=("##", "#"), y_offset=-3, advance_width=4)]
@@ -89,7 +89,7 @@ def test_the_request_carries_the_intent_s_sources():
 
 
 def test_an_answer_to_a_request_with_sources_holds_the_computed_intent():
-    """The answer to a request that carried the intent's sources holds the intent the crate computed after the three keys every answer holds, and one of another shape is refused, in its keys, in what each holds, or in an advance, a code point's pair or a glyph class."""
+    """The answer to a request that carried the intent's sources holds the intent the binary computed after the three keys every answer holds, and one of another shape is refused, in its keys, in what each holds, or in an advance, a code point's pair or a glyph class."""
     peaks = ReapedPeaks(None, None)
     summary = json.dumps({"pass": True}, indent=2) + "\n"
     intent = {"advances": {".notdef": 350}, "cmap": [[32, "space"]], "glyph_classes": {}}
@@ -213,7 +213,7 @@ def test_a_binary_that_answers_no_json_raises_a_run_error(monkeypatch, tmp_path)
 
 
 def test_the_crate_reads_a_font_back_and_answers_its_report(tmp_path):
-    """The review app's mini Senior read back against a plan that plans nothing: the crate answers the summary `readback_summary.json` holds, which names the font as the request does, does not pass, and lists what the plan does not plan; the coverage check answers a sidecar that names a glyph the font lacks. `verify` leaves nothing behind."""
+    """The review app's mini Senior read back against a plan that plans nothing: the binary answers the summary `readback_summary.json` holds, which names the font as the request does, does not pass, and lists what the plan does not plan; the coverage check answers a sidecar that names a glyph the font lacks. `verify` leaves nothing behind."""
     font = tmp_path / "Senior-Regular.otf"
     font.write_bytes(MINI_FONT.read_bytes())
     facts = json.dumps({"glyphs": {"qsGone": {}}})
@@ -229,7 +229,7 @@ def test_the_crate_reads_a_font_back_and_answers_its_report(tmp_path):
 
 
 def test_a_font_the_crate_refuses_raises_its_message(tmp_path):
-    """A file that is not a font the compile writes is refused with the crate's one-line message, without its `ams-build: ` prefix, and so is a plan of another format."""
+    """A file that is not a font the compile writes is refused with the binary's one-line message, without its `ams-build: ` prefix, and so is a plan of another format."""
     font = tmp_path / "Senior-Regular.otf"
     font.write_bytes(b"\0\x01\0\0 a TrueType header")
     with pytest.raises(readback_exec.ReadbackRunError) as refused:
@@ -296,7 +296,7 @@ def test_a_binary_that_gives_no_answer_in_time_is_killed_and_raises_a_run_error(
 
 
 def test_a_failure_summary_does_not_pass_and_names_the_refusal_or_the_failure():
-    """The summary a caller writes when the binary gives no report: a report that does not pass, in the crate's indentation, with the refusal under `refused` or any other failure under `error`."""
+    """The summary a caller writes when the binary gives no report: a report that does not pass, in the binary's indentation, with the refusal under `refused` or any other failure under `error`."""
     refused = readback_exec.failure_summary(Path("font.otf"), readback_exec.ReadbackRunError("its cmap"))
     assert refused == (
         '{\n  "pass": false,\n  "font": "font.otf",\n  "refused": "its cmap",\n  "checked": {},\n'

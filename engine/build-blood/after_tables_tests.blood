@@ -1,4 +1,6 @@
 // The tests of `after-tables` over `fixtures/mini-build`, the tables of a few runes with a request whose marks `@IN@` and `@OUT@` stand for its two directories: what a run writes and in which order, what it leaves when it ends early, and what it answers.
+//
+// The spec, the join tables, the Manual's page and the glyph-name map are those of `fixtures/kern-inventory/mini-kernable/`, and the head files hold the lines of its `head-default.txt` and `head-ss03.txt`. The glyph files (`letters.yaml`, `metadata.yaml`, `names.yaml`) and the request are edited by hand. `engine/test_after_tables_cli.py` runs the program over the same build and holds it to `fixtures/mini-build-golden/`, the program's own output with the paths and the seconds masked (`uv run python -m engine.tools.goldens mini-build`).
 namespace ams_build
 
 priv const MINI_BUILD: str = "fixtures/mini-build"

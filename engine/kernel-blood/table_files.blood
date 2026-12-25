@@ -1,7 +1,7 @@
 // The files of a table build besides the windows: the settlement and join tables, each replaced whole. A table whose text has not changed is left alone, so its modification time says when it last did.
 namespace ams_kernel
 
-/// What a table's name gains while its new text is being written.
+/// What a table's name gains while its new text is being written. It is always the same, so that the next write of a table finds what a killed one left, which allows one build at a time in a directory.
 priv const STAGING_SUFFIX: str = ".partial"
 
 /// The file a table's new text is written to before it takes the table's name.

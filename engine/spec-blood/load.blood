@@ -643,7 +643,7 @@ priv fn check_resolve_targets(contexts: Vec<FileContext>, runes: Map<str, Rune>,
     }
 }
 
-/// The runes whose cell the resolve's `pick:` may be, by their places. The kernel (`Engine::apply_resolution`) reads a resolve's `when:` and its `pick:` from the first of the two letters, whichever letter's file holds it: this rune is the first where the `right:` condition can be the `against:` rune, and the `against:` rune is the first where it can be this one. A condition that can be both, or neither, leaves both.
+/// The runes whose cell the resolve's `pick:` may be, by their places. The kernel (`Engine.resolution` and `Engine.weigh` in `engine/kernel-blood/engine.blood`) reads a resolve's `when:` and its `pick:` from the first of the two letters, whichever letter's file holds it: this rune is the first where the `right:` condition can be the `against:` rune, and the `against:` rune is the first where it can be this one. A condition that can be both, or neither, leaves both.
 priv fn picked_letters(at: u64, target_at: u64, runes: Map<str, Rune>, record: PolicyRecord, names: Names) -> Vec<u64> {
     if at == target_at { return [at] }
     let rune: view Rune = runes.values_view()[at]

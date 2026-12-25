@@ -19,7 +19,7 @@ pub fn resident_kb() -> u64 needs { std.sys.Process } {
     parse_count(output.stdout.trim()) ?? 0
 }
 
-/// One stage's `[t]` line: its label and its seconds to one decimal place, the exact half rounded to even as Rust writes it.
+/// One stage's `[t]` line: its label and its seconds to one decimal place, the exact half rounded to even.
 pub fn timing_line(label: str, elapsed: u64) -> str {
     let tenths = elapsed / 100_000_000
     let rest = elapsed % 100_000_000

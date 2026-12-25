@@ -1,4 +1,4 @@
-"""Tests for the deep replay's decisions, with the walk stubbed out: which runes it walks after an edit, which inputs it refuses, what its structure stamp covers, what it records on a pass and withdraws on a failure, how the cycle reports its status, the units it walks in and the width it walks them at, and the memo ceiling it passes to the crate. Each unit's walk is a `kernel_exec.replay_strings` call. The build's own length-4 replay exercises it everywhere except the `memo_windows` and `last` keywords, which the build never passes. `TestTheStringReplay` in engine/test_kernel_exec.py tests both through the subcommand."""
+"""Tests for the deep replay's decisions, with the walk stubbed out: which runes it walks after an edit, which inputs it refuses, what its structure stamp covers, what it records on a pass and withdraws on a failure, how the cycle reports its status, the units it walks in and the width it walks them at, and the memo ceiling it passes to the kernel. Each unit's walk is a `kernel_exec.replay_strings` call. The build's own length-4 replay exercises it everywhere except the `memo_windows` and `last` keywords, which the build never passes. `TestTheStringReplay` in engine/test_kernel_exec.py tests both through the subcommand."""
 
 import json
 from types import SimpleNamespace
@@ -39,7 +39,7 @@ def every_text(max_length: int, symbols: int = len(ALPHABET)) -> int:
 
 @pytest.fixture
 def bench(tmp_path, monkeypatch):
-    """A stub repo root: rune digests come from `RUNES`, the tables stamp counts as current, the tables' imported windows hash to `IMPORTS["digest"]`, the structure stamp reads `STRUCTURE["stamp"]`, each rune's closure is itself, a build makes no table `every-set`, the crate counts as built, `AMS_DEEP_REPLAY_MEMO_WINDOWS` and `AMS_DEEP_REPLAY_THREADS` are unset so the walk uses the default ceiling and width whatever the developer's shell sets, and every record is redirected into tmp_path."""
+    """A stub repo root: rune digests come from `RUNES`, the tables stamp counts as current, the tables' imported windows hash to `IMPORTS["digest"]`, the structure stamp reads `STRUCTURE["stamp"]`, each rune's closure is itself, a build makes no table `every-set`, the kernel counts as built, `AMS_DEEP_REPLAY_MEMO_WINDOWS` and `AMS_DEEP_REPLAY_THREADS` are unset so the walk uses the default ceiling and width whatever the developer's shell sets, and every record is redirected into tmp_path."""
     store = tmp_path / "engine" / "out" / "deep-replay-green.json"
     monkeypatch.setattr(every_set, "ASKED", False)
     monkeypatch.delenv("AMS_DEEP_REPLAY_MEMO_WINDOWS", raising=False)
@@ -81,7 +81,7 @@ def _stub_walk(
     disagree_on=None,
     short=None,
 ):
-    """Stub `kernel_exec.replay_strings` with a unit's walk as the crate answers it over `ALPHABET`: one configuration on one thread, every text ending in the unit's symbol walked in one window settle, nothing skipped. `walked` and `ceilings` get one entry a run, from the run's first unit; `calls` gets every unit's configuration and symbol as it starts. `disagree` makes a unit fail with that message, every unit or only the `disagree_on` one. `peak` is every unit's peak, and the `short` unit answers one text fewer than it should."""
+    """Stub `kernel_exec.replay_strings` with a unit's walk as the kernel answers it over `ALPHABET`: one configuration on one thread, every text ending in the unit's symbol walked in one window settle, nothing skipped. `walked` and `ceilings` get one entry a run, from the run's first unit; `calls` gets every unit's configuration and symbol as it starts. `disagree` makes a unit fail with that message, every unit or only the `disagree_on` one. `peak` is every unit's peak, and the `short` unit answers one text fewer than it should."""
 
     def fake(
         spec,
@@ -292,7 +292,7 @@ def test_a_disagreeing_bare_walk_withdraws_the_moved_runes_and_their_readers(ben
 
 
 def test_the_walk_hands_the_crate_its_memo_ceiling(bench, monkeypatch, capsys):
-    """Every walk passes the crate a memo ceiling: `DEEP_REPLAY_MEMO_WINDOWS` when `AMS_DEEP_REPLAY_MEMO_WINDOWS` is unset, its value when set, and a `RuntimeError` before any walk when the value is not a count. The per-configuration line reports `windows` as window settles, because a window can be settled again after a memo release. The journal line records the walk's peak RSS beside its elapsed time, which `make cycle-timings ARGS='--by-step'` prints for `check:replay-deep`."""
+    """Every walk passes the kernel a memo ceiling: `DEEP_REPLAY_MEMO_WINDOWS` when `AMS_DEEP_REPLAY_MEMO_WINDOWS` is unset, its value when set, and a `RuntimeError` before any walk when the value is not a count. The per-configuration line reports `windows` as window settles, because a window can be settled again after a memo release. The journal line records the walk's peak RSS beside its elapsed time, which `make cycle-timings ARGS='--by-step'` prints for `check:replay-deep`."""
     ceilings: list = []
     _stub_walk(monkeypatch, ceilings=ceilings)
     checks: list = []
@@ -537,7 +537,7 @@ def test_the_memo_ceiling_is_the_stated_knob_or_the_checked_in_default(monkeypat
 
 
 def test_a_walk_at_the_checked_in_ceiling_records_each_configurations_highest_unit_peak(bench, monkeypatch):
-    """A green walk records one `deep-replay-walk` pool record, one observation per settlement configuration, the highest crate peak among its units, at the width its units walked at, which is capped at the unit count. A walk at another ceiling records nothing, because `DEEP_REPLAY_PEAK_BYTES` does not estimate it."""
+    """A green walk records one `deep-replay-walk` pool record, one observation per settlement configuration, the highest kernel peak among its units, at the width its units walked at, which is capped at the unit count. A walk at another ceiling records nothing, because `DEEP_REPLAY_PEAK_BYTES` does not estimate it."""
     from engine.tools import cycle_timings
 
     _stub_walk(monkeypatch, peak=10_000_000_000)

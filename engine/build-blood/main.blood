@@ -1,4 +1,16 @@
 // The font builder's command line. An answer goes to standard output and nothing else does; a usage mistake exits 2 with the usage on standard error, and a run that fails exits 1 with its message there.
+//
+// **The commands**, each with the file whose opening comment gives its request and its answer:
+// - `explain` (`explain.blood`) and `probe` (`probe.blood`): how sequences and windows settle. Both read a spec dump (`ams-spec/1`) and settle in this process, with no table.
+// - `check-sets` (`check_sets.blood`), `ligature-outgoing` (`outgoing.blood`): checks of the spec before any table is built. Given a directory, `check-sets` checks the `every-set` table in it too.
+// - `build-tables` and `build-tables --settle` (`table_build.blood`), `table-gates` and `table-gates --plan` (`table_gates.blood`): the settlement tables and the checks of them.
+// - `glyph-chain` (`glyph_chain.blood`), `compile` (`compile.blood`, and `kern_compile.blood` for a kern request), `readback` (`readback.blood`), `kern-inventory` (`kern_inventory.blood`): one phase each of what follows the tables.
+// - `after-tables` (`after_tables.blood`): those phases in one process. `run` (`run_build.blood`): a whole build.
+// - `sweep-facts` (`sweep_facts.blood`): the facts the conformance sweep reads. The usage does not list it, since it is code of the gates.
+//
+// **Texts on the command line.** A sequence of `explain` is positions between colons, each a family's name, a boundary token's name or a code point in hexadecimal, with or without `U+` or `0x`. A window of `probe` is code points between colons. Every text settles before anything is written, so an answer is whole or there is none.
+//
+// **Flags.** Every argument that starts with `-` is a flag, and no command has one for help. `--candidacy-prospect` and `--follower-prefer-slots-off` each turn off a way of settling that a build uses by default.
 namespace ams_build
 
 priv const USAGE: str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build probe <spec> <window>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build glyph-chain <spec> <request> [--timings]\n       ams-build readback <request>\n       ams-build compile <request> [--timings]\n       ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]\n       ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n       ams-build build-tables <request> [--timings]\n       ams-build build-tables --settle <request>\n       ams-build table-gates <request> [--timings]\n       ams-build table-gates --plan <request>\n       ams-build ligature-outgoing <request> [--settle-answers=<path>] [--timings]\n       ams-build run <request>\n       ams-build check-sets <spec> <derived spec> [<table directory>]"

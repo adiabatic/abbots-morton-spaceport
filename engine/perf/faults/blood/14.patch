@@ -41,7 +41,7 @@
 +    out
 +}
 +
- /// What a prospect is for a cell the probes make up. Its follower's settlement is not kept.
+ /// What a prospect is for a cell the probes make up. Its follower's settlement is not kept, since the probes keep their own verdicts and a row's ranking seldom asks for that window.
  pub fn Engine.probe(mut e: Engine, cx: Cx, cell: Candidate, slots: Slots) -> u32 fails { SettleError } { e.prospect(cx, cell, slots, false)? }
  
 --- a/engine/kernel-blood/enumerate.blood

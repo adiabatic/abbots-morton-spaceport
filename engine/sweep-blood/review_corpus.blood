@@ -4,7 +4,7 @@
 //
 // Build: the table diff runs one configuration at a time, and its changes are kept in the book (`review_rows.blood`). Then come the candidate scan, the only part that `--threads` widens; the units of the glyphs that differ, of what else in the fonts does (`review_rest.blood`) and of the kern values that moved; the merge; and the corpus itself (`corpus_manifest.blood`).
 //
-// Answer: one JSON line, `{"format", "state": "unspelled"}` where a configuration changed and the request names no spec, after which nothing is written and the caller asks again with one, and else the corpus's totals.
+// Answer: one JSON line, `{"format", "state": "unspelled"}` where a configuration changed and the request names no spec, after which nothing is written and the caller asks again with one, and else `"state": "built"` and the corpus's totals: `units`, `rows` and `batches`; `snapshot`, the snapshot's digest or null; `texts` and `scan_ms`, how many texts the scan shaped and how long it took; `threads`; `sweep_texts`, how many texts the accept's sweep gave it; `pruned`, the shards deleted because their classes have no unit; and `unshown`, the lines of the differences that no unit shows.
 //
 // With `--lifeline` the build stops at once when its caller ends (`lifeline.blood`). The manifest is its last file, so a build that is stopped leaves none.
 namespace ams_sweep

@@ -1,4 +1,4 @@
-"""Tests that a review corpus says everything two fonts differ in (`engine/sweep-rs/src/review_corpus/rest.rs`): whole corpora of the mini fixture alphabet, whose font is given what the shipped font has beside its letters (kerning, mark attachment and composition outside Quikscript, a set that settles nothing, a second character map and variation sequences), compared with one accepted snapshot of it. Each edit of the font is a unit or a line the corpus build prints, and a font that differs only in its stamps is neither."""
+"""Tests that a review corpus says everything two fonts differ in (`engine/sweep-blood/review_rest.blood`): whole corpora of the mini fixture alphabet, whose font is given what the shipped font has beside its letters (kerning, mark attachment and composition outside Quikscript, a set that settles nothing, a second character map and variation sequences), compared with one accepted snapshot of it. Each edit of the font is a unit or a line the corpus build prints, and a font that differs only in its stamps is neither."""
 
 from __future__ import annotations
 

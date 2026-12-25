@@ -1,4 +1,4 @@
-"""Tests for how `engine/tools/scratch_build.py` handles `--configs` and the out dir: which configurations reach the build and what the JSON line reports, the two errors raised before the spec is loaded, and one build of the mini fixture whole and one narrowed, into the files a build leaves. `engine/test_kernel_exec.py` tests a narrowed table build against the crate."""
+"""Tests for how `engine/tools/scratch_build.py` handles `--configs` and the out dir: which configurations reach the build and what the JSON line reports, the two errors raised before the spec is loaded, and one build of the mini fixture whole and one narrowed, into the files a build leaves. `engine/test_kernel_exec.py` tests a narrowed table build against the kernel."""
 
 import json
 import re

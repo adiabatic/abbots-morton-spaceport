@@ -1,8 +1,12 @@
 // The documents `ligature-outgoing` reads beside the spec, with the parser the spec is read with and as strictly: an object carries exactly its fields.
 //
-// The request, which engine/build-rs/src/outgoing.rs writes, has the configurations to check, each a token in `--configs=` form, and one entry for each ligature stance to check with what the spec does not hold of its `outgoing:` declaration. The order of both is the order of the check. A configuration, a stance or an exception named twice is refused; whether the names fit the spec is the check's to say (ligature_outgoing.blood).
+// The request, which engine/build-blood/outgoing.blood writes, has the configurations to check, each a token in `--configs=` form, and one entry for each ligature stance to check with what the spec does not hold of its `outgoing:` declaration. The order of both is the order of the check. A configuration, a stance or an exception named twice is refused; whether the names fit the spec is the check's to say (ligature_outgoing.blood). Its keys:
 //
-// The canned answers, which `--settle-answers=` names, stand in for the engine: for each mapping, each configuration and each of the two projections, the result of every case in the check's order, or `null`.
+// - `format`: `ams-outgoing-request/1`.
+// - `configs`: the configuration tokens.
+// - `mappings`: for each ligature stance, `ligature` and `stance`; `source`, the trailing component's stance it maps to, or `null` for that component's first; `exceptions`, the paths of the source's rows, unlocks and records that the declaration leaves out; and `replacements`, an object from the path of an excepted record to that of the ligature's own record in its place.
+//
+// The canned answers, which `--settle-answers=` names, stand in for the engine: for each mapping, each configuration and each of the two projections, the result of every case in the check's order, or `null`. The document is `{"format":"ams-outgoing-answers/1","answers":[[[actual, expected], …], …]}`, and [`canned_outcome`] reads one result.
 namespace ams_kernel
 
 pub const OUTGOING_REQUEST_FORMAT: str = "ams-outgoing-request/1"

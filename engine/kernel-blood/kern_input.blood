@@ -1,4 +1,14 @@
-// The kern request: the document `resolve-kern` and `kern-inventory` read beside the spec dump. `kernel_io.kern_request_json` writes it and `kern-echo` writes it back from the model here. `kern_input.rs`'s module docstring lays out its keys.
+// The kern request: the document `resolve-kern` and `kern-inventory` read beside the spec dump. `kernel_io.kern_request_json` writes it and `kern-echo` writes it back from the model here.
+//
+// **The keys**, in order:
+//
+// - `format`.
+// - `kern`: whether the spec is `narrowed`; `runes`, each rune's `records` and `inherits` by its name, in the spec's order; `kern_glyphs`, each mark's `name`, its drawing as a `record` and its own `kern` records, in the registry's order; and `kern_groups`, each group's `name`, `glyphs` and `kern`, in the glyph file's order.
+// - `cells`: each minted cell as `[rune, stance, entry, exit, [adjustments]]`, with its glyph's `record`.
+// - `realized`: the same for each source cell of the overlay that no settlement minted.
+// - `tables`: for each configuration, its name (`config`), the path of its join table (`joins`), and `beside`, the lists of cell labels under [`BESIDE_KEYS`], each sorted, or null when the head lacks it. `beside` itself is null for a join table that comes alone.
+// - `ss10`: the name of each letter's ss10 copy, with the index of the cell it is drawn from.
+// - `inventory`: null for a resolution. For the inventory, the Manual's `words` as code points; `marks`, the code point each kern glyph is typed with; and the `stamp` the document carries, its `tables` and its `manual`.
 //
 // The reader is as strict as the dump's, and it also refuses what `kernel_io` never writes: a cell listed twice, two tables of one configuration, a beside list out of order, a copy named twice or drawn from no cell, a number past the last code point, and marks that do not name the kern glyphs in the payload's order.
 //

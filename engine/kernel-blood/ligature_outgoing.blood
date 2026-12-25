@@ -4,6 +4,8 @@
 //
 // The windows are every pair of tokens, a token being a rune of the spec or one of the four boundaries, and then for every record with a right condition the windows its `then:` chains name, as they are when they fill three slots or four, and behind the record's rune when they fill two or three. Each is settled after each of the four boundaries, so a record that waits for a letter on the left applies in none.
 //
+// Some changes to an outgoing join therefore go unseen. The spec loader refuses a refuse, prefer or resolve of the ligature's own that waits for the left and can move an inherited join (`refuse_unseen_conditions` in engine/spec-blood/resolve.blood). Three things neither catches: an exit that the ligature's own unlock grants only after a letter, an exit that its `pairings` or `require` tie to a joined entry, and a record of a neighbor that waits for a letter before the ligature.
+//
 // One mapping under one configuration is a unit. The units are taken in order, by mapping and then by configuration, and the verdict is the first unit's that does not come out clean, whatever the number of threads. Within a unit the first refusal of the actual projection comes before the first of the expected one, and both before a mismatch. A window that no stance can settle is no refusal: it joins at no height under the actual projection, and it is not compared under the expected one. A worker keeps the two projections of the mapping it is at.
 namespace ams_kernel
 
@@ -384,7 +386,7 @@ priv fn set_list(mut policy: Policy, kind: RecordKind, move list: Vec<PolicyReco
     }
 }
 
-/// Whether a source record bears on the outgoing stroke alone, so that the ligature carries it: it names no other stance and no entry, reads nothing to the left, and names an exit height of the source. An extend or a contract has to name one; a refuse may name none; and a prefer's `cell:`, and its `over:` if it has one, name an exit and nothing else, which may be `none`. The spec's loader applies the same rule (`outgoing_policy_record` in engine/spec-rs/src/resolve.rs).
+/// Whether a source record bears on the outgoing stroke alone, so that the ligature carries it: it names no other stance and no entry, reads nothing to the left, and names an exit height of the source. An extend or a contract has to name one; a refuse may name none; and a prefer's `cell:`, and its `over:` if it has one, name an exit and nothing else, which may be `none`. The spec's loader applies the same rule (`is_outgoing` in engine/spec-blood/resolve.blood).
 priv fn carries_over(index: Index, record: PolicyRecord, source: Stance) -> bool {
     if record.stance is .Some(name) { if name != source.name { return false } }
     if record.entry.is_some() || waits_on_the_left(record.when) { return false }
@@ -660,7 +662,7 @@ priv fn OutgoingCheck.stance_label(check: OutgoingCheck, index: Index, mapping: 
 
 // The answer.
 
-/// The answer line: a clean check's counts, or an object with where a mismatch or a refusal fell and what it was. engine/build-rs/src/outgoing.rs reads it.
+/// The answer line: a clean check's counts, or an object with where a mismatch or a refusal fell and what it was. engine/build-blood/outgoing.blood reads it.
 pub fn OutgoingCheck.answer_line(check: OutgoingCheck, index: Index, verdict: OutgoingVerdict) -> str {
     let e = Emitter.new()
     e.open("{")

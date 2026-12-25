@@ -1,4 +1,17 @@
-// The fields of the glyph chain's request that other commands' requests hold as well: the build's stamp, where each configuration's tables are, the kern records, the drawings the spec dump leaves out, the allowed defects and the files to write. `glyph_chain_exec.request_document` writes them. The chain's own `emit` and `compile` are read by the chain.
+// The fields of the glyph chain's request that other commands' requests hold as well. `glyph_chain_exec.request_document` writes them. The chain's own `emit` and `compile` are read by the chain.
+//
+// - `format`: the format of the request that holds the fields.
+// - `inputs`: the stamp that every configuration's windows head must carry.
+// - `tables`: `{"config", "head", "head_file", "joins"}` for each configuration in the build's order, each once: its name, and the paths of its windows head, its head file and its join table.
+// - `kern`: the kern records, as the `kern` of a kern request (`kern_input.blood` of `ams_kernel`).
+// - `cosmetic`: each modeled rune's `cosmetic:` records, `{rune: [{"feature", "stance", "bitmap", "y_offset"}, …]}`. A rune with none is left out.
+// - `variation_sequences`: the registry's variation sequences, each `{"selector": <code point>, "fonts": [<font>, …], "runes": {rune: stance}}`, a selector once.
+// - `namer_dots`: the drawings of `periodcentered` and `periodcentered.lowered`, in that order, each `{"name", "bitmap", "y_offset"}`.
+// - `allow`: the signatures of the defects that `engine/contact-allow.yaml` blesses, strictly ascending.
+// - `outputs`: `{"kern_tsv", "kern_classes", "glyph_facts", "summary"}`, each the path that file is written at, or null for one that is not. No two are one path.
+// - `answered`: which of `kern_tsv`, `kern_classes` and `glyph_facts` the answer carries the text of, in that order, none of them one that `outputs` names a path for.
+//
+// The spec dump leaves out what `kern`, `cosmetic` and `variation_sequences` hold (`model.KERNEL_FIELD`), and `namer_dots` and `allow` come from YAML files beside the spec, so the request carries all five.
 namespace ams_build
 
 pub const CHAIN_REQUEST_FORMAT: str = "ams-glyph-chain-request/1"

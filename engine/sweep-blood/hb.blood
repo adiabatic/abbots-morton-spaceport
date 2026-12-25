@@ -59,7 +59,7 @@ pub struct GlyphPosition {
     pub spare: u32,
 }
 
-/// How the clusters of a shaped text may merge, with HarfBuzz's own numbers.
+/// How the clusters of a shaped text may merge, with HarfBuzz's own numbers. `shape`, `sweep-font` and `check-inventory` shape with [`ClusterLevel.MonotoneCharacters`], as the engine suite's shaper does (`engine/test_shaper.py`), under which a ZWNJ's slot can still be told. The review, `check-pins` and `check-texts` shape with HarfBuzz's default.
 @derive(Copy, Eq)
 pub enum ClusterLevel {
     /// HarfBuzz's default: a grapheme's later characters join the cluster of its first.

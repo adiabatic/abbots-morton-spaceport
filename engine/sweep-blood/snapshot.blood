@@ -5,6 +5,8 @@
 // The digest is the SHA-256 of `configs`, `files` with only their SHA-256s, `format`, `tables_stamp` and `windows`, as JSON with sorted keys and no spaces.
 //
 // The home's `current` file names the current snapshot. A take writes into a staging directory `.taking-<suffix>` under the home, beside a lock file that it holds locked until it ends, so that a later take can tell what a killed one left. An install checks everything first. Then, where no stop can cut it short, it renames the directory, points `current` at it, and deletes every other snapshot but the one that was current. Where `current` named no snapshot that is there, it deletes none, since nothing says what the lost name kept.
+//
+// A take's request is one JSON object with exactly these fields: `format`; `tables`, the build's directory; `home`, the snapshots' home; `spec`, the dump of the spec that the build was loaded from, over which the certificates are spelled; `configs`, the configurations to take, each once; and `source` and `python`, which the record carries as they are given. Each command answers one line of JSON: `{"format", "directory", "record"}` for a take and an install, and `{"format", "record"}` for a load.
 namespace ams_sweep
 
 /// The format of the record that a take writes. A snapshot in it may list the table for every combination of the stylistic sets ([`ams_kernel.EVERY_SET`]) among its configurations.
@@ -697,7 +699,7 @@ priv fn names_the_file(path: str, file: std.os.Fd) -> bool needs { std.sys.Fs } 
     false
 }
 
-/// Removes what killed takes left under a home, as far as it can: each staging directory whose lock file is missing or free, and each free lock file whose directory is gone. A stopped take's directory may have `.gone` after its name. A lock file that is there and does not open says nothing of its take, so its directory stays, and standard error tells of it.
+/// Removes what killed takes left under a home, as far as it can: each staging directory whose lock file is missing or free, and each free lock file whose directory is gone. A stopped take's directory may have `.gone` after its name. A lock file that is there and does not open says nothing of its take, so its directory stays, and standard error tells of it. The lock alone tells a take that is running, since a slow take outlives any age that would mark a directory as left, and another process can have a killed take's pid.
 priv fn remove_stale_staging(home: str) needs { Posix, std.sys.Fs } {
     let names = names_under(home) catch { SweepError { .. } => { return } }
     for name in names {

@@ -1,6 +1,8 @@
 // The tables beside a compiled font's layout and outlines, as read-back checks them: the number fields of `head`, `hhea`, `OS/2` and `post`, the name records, `gasp`, the cmap's encoding records and `hmtx`'s side bearings.
 //
 // A field goes by the name the OpenType specification gives it. A 16.16 number is its 32 bits, a field of flags all its 16, and `hhea`'s four reserved words are one number. A table the font lacks is left to the check that expects it; one that is there and does not read is refused.
+//
+// Fields that no check of read-back states are not read: `head`'s times, `checksumAdjustment`, `lowestRecPPEM`, `fontDirectionHint` and `glyphDataFormat`; `OS/2`'s subscript and superscript fields, family class, PANOSE bytes, Unicode ranges, vendor and code page ranges; and `post`'s memory fields.
 namespace ams_build
 
 /// Where the value of a number field lies in its table and how it is written.

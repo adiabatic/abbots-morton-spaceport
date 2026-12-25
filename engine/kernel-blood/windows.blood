@@ -1,6 +1,21 @@
 // The windows file of a table, uncompressed, and the digest that says whether two builds of one configuration agree. The file is a head line, the format's mark and a JSON object, and then either every class row under a line of column names, or, against the rows of an earlier build, only the rows that differ.
 //
 // The head holds the rules again, with what a reader needs beside them: the cells some text reaches, the classes' members, the certificates, the imported windows, where the rules are expected in the font, and the cells beside each boundary. The digest covers the rules, the rows, the joins, the cells, the cited records and the count of identity guards. The rest is evidence about the rules, or follows from the rows, and is left out of it.
+//
+// **The head line** is `# ams-windows/3`, a tab and one JSON object with these keys in this order:
+//
+// - `config`, and `inputs`, the stamp of the sources the table was built from.
+// - `identity_guard_rules`, the count of rules that leave their input as it is, and `cited_provenance`, the records that fired while the table was made or that a rule cites.
+// - `cells`, each `[rune, stance, entry, exit, [adjustment, …]]`, a height `null` where the side does not join.
+// - `deep_classes`, each `[token, [member, …]]`.
+// - `rules`, each `[input, left, lookahead1, lookahead2, lookahead3, lookahead4, outcome, [provenance, …], joint]`, a slot the list of its labels, or `null` where the rule does not read it.
+// - `certificates`, one a rule, each a list of tokens (`certificate.blood`).
+// - `imports`, the rows taken from other configurations.
+// - `fold_order`, the configurations in the order the emission is expected to visit them, and `buckets`, where it is expected to ship each rule (`crossconfig.blood`).
+// - `zwnj_before`, `zwnj_after`, `edge_before`, `edge_after`, `namer_dot_before` and `namer_dot_after`, the cells settled right before and right after each boundary.
+// - `passed_over`, in the table `every-set` alone: how many windows do not settle and are in no text, so they have no row.
+//
+// **The rows** come in key order, the first six fields being the key. A file of differences has no line of column names; a row that is new or changed is `+`, a tab and the row, and the key of a row that is gone is `-`, a tab and its six fields.
 namespace ams_kernel
 
 priv const WINDOWS_FORMAT: str = "ams-windows/3"

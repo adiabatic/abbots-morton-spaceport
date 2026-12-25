@@ -1,4 +1,6 @@
-// A layout table read glyph by glyph: every lookup, subtable, Coverage, rule, record and anchor it holds, each glyph by the rank of its name, a covered glyph with what it maps to. Departure Mono's tables are read this way before the remap, and refused by the first part that does not read whole or is of a kind the remap does not handle; what the remap writes is read the same way and must be the same.
+// A layout table read glyph by glyph: every lookup, subtable, Coverage, rule, record and anchor it holds, each glyph by the rank of its name, a covered glyph with what it maps to. Departure Mono's tables are read this way before the remap, and refused by the first part that does not read whole or is of a kind the remap does not handle, so a release of Departure Mono with another kind of lookup fails loudly; what the remap writes is read the same way and must be the same.
+//
+// It handles what Departure Mono holds: GSUB's single (formats 1 and 2), alternate, ligature and chained-context (formats 1 and 3) substitutions, GPOS's mark-to-base and mark-to-mark attachments, features with no parameters or a stylistic set's, and GDEF's glyph classes and mark glyph sets.
 //
 // The reader accepts and refuses what read-fonts does, in the same order: a table's fixed part must lie in the file, and a list that runs past the end is an empty one.
 namespace ams_build

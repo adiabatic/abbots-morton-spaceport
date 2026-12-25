@@ -98,6 +98,8 @@ priv fn lowest_config(bits: u64) -> u64 {
 /// Two configurations that keep a common window live, the first through `one` and the second through `other`, two rows of one input and one left in the receiver's labels; None when the rows have no common window. They have one when they agree on every slot both carry, up to the first either leaves open, and some configuration of the open row can spell every label the other carries from there on.
 ///
 /// A letter's glyph under other sets is no continuation of an open slot: the open row's configuration renames that letter before it settles anything, so its texts never hold the glyph.
+///
+/// Every label a configuration of the open row can spell counts as a continuation, even one that no text of its brings there, as it does in the walk of the shipped order (`shipped_order.blood`). Counting fewer here alone would only move the error to that walk, which runs after the tables are built and names the fault less directly. Counting fewer in both would need the labels each source reaches behind each open slot, worked out while the build holds every configuration's rows.
 pub fn overlapping(labels: CommonLabels, receiver: u64, n: LabelOrder, one: LiveKey, other: LiveKey) -> Option<(u64, u64)> {
     let a: [u16; 4] = [one.key.right1, one.key.right2, one.key.right3, one.key.right4]
     let b: [u16; 4] = [other.key.right1, other.key.right2, other.key.right3, other.key.right4]

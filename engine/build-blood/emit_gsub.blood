@@ -1,14 +1,14 @@
 // The substitution half of the feature text, with its structured copy for the read-back, its behavior classes, the settlement order it ships and each configuration's label context for the kernel's replay. The settlement tables become rules whose backtrack reads settled glyphs, since a lookup's backtrack sees what the pass has already replaced, and whose lookahead reads raw ones.
 //
-// **The lookups**, in the order they apply, which is the order they are defined in:
+// **The lookups**, in the order they must apply, which is the order they are defined in: that order fixes their places in the font's lookup list, and both HarfBuzz and CoreText apply the lookups of different features in the list's order.
 //
-// 1. Under ss10, each letter to its `.ss10` copy, which nothing later names: under ss10 no ligature forms and nothing settles.
-// 2. Formation. A ligature that the late-formation guard ever blocks is formed by a contextual lookup of its own, which runs first. HarfBuzz skips a ZWNJ in a context, so the rows that form a ligature before a ZWNJ come ahead of the rows that block it.
+// 1. Under ss10, each letter to its `.ss10` copy, which nothing later names but the namer dot's lookup: under ss10 no ligature forms, nothing settles, and each letter keeps a cluster of its own.
+// 2. Formation. A ligature that the late-formation guard ever blocks is formed by a contextual lookup of its own, which runs first. HarfBuzz skips a ZWNJ in a context, so the rows that form a ligature before a ZWNJ come ahead of the rows that block it. The guard's verdicts are the same under every configuration, so formation can come ahead of the marker substitutions.
 // 3. The marker substitutions, one lookup for each stylistic set, after formation so that a set never undoes a ligature.
-// 4. The ZWNJ lock: after a ZWNJ every letter and marker copy becomes its `.noentry` copy.
+// 4. The ZWNJ lock: after a ZWNJ every letter, ligature and marker copy becomes its `.noentry` copy, so none settles from its raw glyph there. A rune that enters in some stance settles from that copy to its `.locked` cells, which have no entry anchor.
 // 5. The outcome lookups, which no feature names and the settlement rows call by name. Lookup `k` holds each input's `k`th outcome. A row that wrote its outcome in place would make the feature compiler look through every earlier row of the family.
 // 6. Settlement: one lookup of contextual rows, with a subtable break between families. It uses extension offsets, because its subtables pass what a 16-bit offset reaches.
-// 7. The namer dot, which is lowered before a Short letter ([`namer_dot_lookup`]).
+// 7. The namer dot, which is lowered before a Short letter, its `.ss10` copy among them ([`namer_dot_lookup`]). After a Latin letter or digit a `·` is a mid-word middot, as in Catalan `l·l`, and keeps its height; a ZWNJ between the two ends the word.
 // 8. One lookup for each cosmetic set, last, since nothing reads the copies.
 //
 // **The fold.** Without the table `every-set`, the configurations' rules fold into one list, the configurations in the order of their lists of sets. A rule's labels are spelled as the configuration's marker copies, and rules with one input and equal slots are one row, whose outcome must agree. With the table `every-set`, its rules alone are the rows, and its labels name their sets. Either way the table says which bucket each rule ships in, and a rule that sorts into another here is refused.
@@ -1277,7 +1277,7 @@ priv fn check_row_gap(labels: Labels, fold: GsubFold, tables: [GsubTable], row: 
     }
 }
 
-/// The class tokens of every shape the plan asks of a shaper, sorted, or a refusal of a shape that has no token. The keys of the conformance sweeps hash them. A token names a shape and never a rule.
+/// The class tokens of every shape the plan asks of a shaper, sorted, or a refusal of a shape that has no token. The keys of the conformance sweeps hash them, so a shape that no token covers would leave those keys as they were. A token names a shape and never a rule.
 pub fn behavior_classes(labels: Labels, plan: GsubPlan, fold: GsubFold) -> Vec<str> fails { EmitRefusal } {
     let tokens: Set<str> = Set.new()
     if !plan.ss10_input.is_empty() { tokens.insert("ss10-input") }

@@ -1,4 +1,4 @@
-"""A whole build that makes, checks and ships the table `every-set` (`ams-build run`, `engine/build-rs/src/run_build.rs`), over six letters of the rune files with the real kernel, asked for by the switch a build reads (`every_set.ASKED`): what it answers and writes, that it reuses the table, and that a build which does not ask for it afterward leaves what one over an empty directory does. The crate's own tests hold the refusals and what goes wrong, over a stand-in for the kernel, and engine/test_run_build_exec.py the request and the answers taken."""
+"""A whole build that makes, checks and ships the table `every-set` (`ams-build run`, `engine/build-blood/run_build.blood`), over six letters of the rune files with the real kernel, asked for by the switch a build reads (`every_set.ASKED`): what it answers and writes, that it reuses the table, and that a build which does not ask for it afterward leaves what one over an empty directory does. The build package's own tests hold the refusals and what goes wrong, over a stand-in for the kernel, and engine/test_run_build_exec.py the request and the answers taken."""
 
 import hashlib
 import itertools
