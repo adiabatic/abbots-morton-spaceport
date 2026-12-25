@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -265,6 +266,10 @@ pub struct Pair {
 """
 
 
+# The seconds a test waits before it edits a source that a build is reading. Linux stamps a file with the time of its last clock tick, so an edit within the same few milliseconds as the write before it leaves the times a build compares as they were.
+CLOCK_TICK = 0.02
+
+
 def write_kernel_source(root: Path, text: str) -> None:
     """Write a source of the kernel's package, from which every program is compiled."""
     (root / "engine" / "kernel-blood" / "main.blood").write_text(text, encoding="utf-8")
@@ -472,6 +477,7 @@ def test_an_edit_during_a_build_never_passes_for_what_was_compiled(built, checko
     def digest_then_edit() -> str:
         digest = digest_sources()
         if edits:
+            time.sleep(CLOCK_TICK)
             write_kernel_source(checkout, edits.pop())
         return digest
 
@@ -610,13 +616,13 @@ def test_a_compile_the_sources_moved_under_is_made_again(name, checkout):
     source = checkout / "engine" / "kernel-blood" / "main.blood"
     during = checkout / "during"
     during.write_text(
-        f'#!/bin/sh\n[ -e "{checkout}/once" ] || echo edited >> "{source}"\ntouch "{checkout}/once"\n'
+        f'#!/bin/sh\nsleep {CLOCK_TICK}\n[ -e "{checkout}/once" ] || echo edited >> "{source}"\ntouch "{checkout}/once"\n'
     )
     during.chmod(0o755)
     module.cargo_build()
     assert len(compiles(checkout)) == 2
     assert crate_build.current(module.BINARY, crate_build.record_path(module.BINARY), module.sources_digest())
-    during.write_text(f'#!/bin/sh\necho again >> "{source}"\n')
+    during.write_text(f'#!/bin/sh\nsleep {CLOCK_TICK}\necho again >> "{source}"\n')
     source.write_text("edited again\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match=f"changed during each of {crate_build.ATTEMPTS} builds"):
         module.cargo_build()
