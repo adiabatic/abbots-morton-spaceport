@@ -1,11 +1,13 @@
 """Read the settlement lookup's rules out of a compiled GSUB through fontTools, for the tests that hold a compiled font's dispatch to its plan (engine/test_mini_fonts.py) and the read-back fixture writer (engine/fixtures/make_readback_fixtures.py), which reaches into the structure to break it. The build compiles and dispatches the settlement lookup in the build binary (engine/build-blood/pack_gsub.blood, whose head gives the dispatch) and reads it back there (engine/build-blood/readback_settle.blood); nothing here runs in a build.
 
-`per_glyph_sequences` gives a chained-context lookup's rules for each input glyph in the order a shaper tries them, and `per_glyph_buckets` a dispatched lookup's outer rules for each input glyph, each with the rules of the nested lookup it names. `ot` is fontTools' `otTables`, for a caller that builds a subtable of its own.
+`per_glyph_sequences` gives a chained-context lookup's rules for each input glyph in the order a shaper tries them, and `per_glyph_buckets` a dispatched lookup's outer rules for each input glyph, each with the rules of the nested lookup it names. `ot` is fontTools' `otTables`, for a caller that builds a subtable of its own, and `write_sequences` puts a multiple substitution in a font, which the feature compiler takes no rule for.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 
@@ -149,3 +151,23 @@ def ot() -> Any:
     from fontTools.ttLib.tables import otTables
 
     return otTables
+
+
+def write_sequences(path: Path, sequences: Mapping[str, Sequence[str]]) -> None:
+    """Rewrite the font at `path` so that its one single-substitution lookup which gives each glyph of `sequences` the first glyph of its sequence, and holds no other glyph, gives it the whole sequence, as a multiple substitution (GSUB type 2). The feature compiler takes no rule that makes one glyph several, so a font that needs one is compiled with the single substitution and rewritten here."""
+    from fontTools.ttLib import TTFont
+
+    first = {glyph: sequence[0] for glyph, sequence in sequences.items()}
+    with TTFont(path, recalcTimestamp=False) as font:
+        found = [
+            lookup
+            for lookup in font["GSUB"].table.LookupList.Lookup
+            if lookup.LookupType == 1 and [subtable.mapping for subtable in lookup.SubTable] == [first]
+        ]
+        if len(found) != 1:
+            raise PackError(f"{path.name} holds {len(found)} lookups of exactly these single substitutions")
+        subtable = ot().MultipleSubst()
+        subtable.mapping = {glyph: list(sequence) for glyph, sequence in sequences.items()}
+        found[0].LookupType = 2
+        found[0].SubTable = [subtable]
+        font.save(path)

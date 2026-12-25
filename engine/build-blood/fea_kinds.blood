@@ -1,360 +1,115 @@
 // The kinds a token or a node of a feature file's parse tree has, their names in messages, and sets of the kinds a token can have as it is read.
 namespace ams_build
 
-// The kinds a token has as it is read, whose numbers are below 128 so that a set of them is a bit mask (`FeaSet`). A message that names a set lists its kinds in this order.
+// The kinds a token has as it is read, whose numbers are below 64 so that a set of them is a bit mask (`FeaSet`). A message that names a set lists its kinds in this order.
 pub const FK_EOF: u16 = 0
 pub const FK_IDENT: u16 = 1
-pub const FK_STRING: u16 = 2
-pub const FK_STRING_UNTERMINATED: u16 = 3
-pub const FK_NUMBER: u16 = 4
-pub const FK_OCTAL: u16 = 5
-pub const FK_HEX: u16 = 6
-pub const FK_HEX_EMPTY: u16 = 7
-pub const FK_FLOAT: u16 = 8
-pub const FK_NUMBER_SUFFIX: u16 = 9
-pub const FK_WHITESPACE: u16 = 10
-pub const FK_COMMENT: u16 = 11
-pub const FK_SEMI: u16 = 12
-pub const FK_COLON: u16 = 13
-pub const FK_COMMA: u16 = 14
-pub const FK_BACKSLASH: u16 = 15
-pub const FK_HYPHEN: u16 = 16
-pub const FK_EQ: u16 = 17
-pub const FK_BANG: u16 = 18
-pub const FK_L_BRACE: u16 = 19
-pub const FK_R_BRACE: u16 = 20
-pub const FK_L_SQUARE: u16 = 21
-pub const FK_R_SQUARE: u16 = 22
-pub const FK_L_PAREN: u16 = 23
-pub const FK_R_PAREN: u16 = 24
-pub const FK_L_ANGLE: u16 = 25
-pub const FK_R_ANGLE: u16 = 26
-pub const FK_SINGLE_QUOTE: u16 = 27
-pub const FK_NAMED_GLYPH_CLASS: u16 = 28
-pub const FK_CID: u16 = 29
-pub const FK_TABLE_KW: u16 = 30
-pub const FK_LOOKUP_KW: u16 = 31
-pub const FK_LANGUAGESYSTEM_KW: u16 = 32
-pub const FK_ANCHOR_DEF_KW: u16 = 33
-pub const FK_FEATURE_KW: u16 = 34
-pub const FK_MARK_CLASS_KW: u16 = 35
-pub const FK_ANON_KW: u16 = 36
-pub const FK_CONDITION_SET_KW: u16 = 37
-pub const FK_VARIATION_KW: u16 = 38
-pub const FK_ANCHOR_KW: u16 = 39
-pub const FK_BY_KW: u16 = 40
-pub const FK_CONTOURPOINT_KW: u16 = 41
-pub const FK_CURSIVE_KW: u16 = 42
-pub const FK_DEVICE_KW: u16 = 43
-pub const FK_ENUM_KW: u16 = 44
-pub const FK_EXCLUDE_DFLT_KW: u16 = 45
-pub const FK_FROM_KW: u16 = 46
-pub const FK_IGNORE_KW: u16 = 47
-pub const FK_IGNORE_BASE_GLYPHS_KW: u16 = 48
-pub const FK_IGNORE_LIGATURES_KW: u16 = 49
-pub const FK_IGNORE_MARKS_KW: u16 = 50
-pub const FK_INCLUDE_KW: u16 = 51
-pub const FK_INCLUDE_DFLT_KW: u16 = 52
-pub const FK_LANGUAGE_KW: u16 = 53
-pub const FK_LOOKUPFLAG_KW: u16 = 54
-pub const FK_MARK_KW: u16 = 55
-pub const FK_MARK_ATTACHMENT_TYPE_KW: u16 = 56
-pub const FK_NAME_ID_KW: u16 = 57
-pub const FK_NULL_KW: u16 = 58
-pub const FK_PARAMETERS_KW: u16 = 59
-pub const FK_POS_KW: u16 = 60
-pub const FK_REQUIRED_KW: u16 = 61
-pub const FK_RIGHT_TO_LEFT_KW: u16 = 62
-pub const FK_RSUB_KW: u16 = 63
-pub const FK_SCRIPT_KW: u16 = 64
-pub const FK_SUB_KW: u16 = 65
-pub const FK_SUBTABLE_KW: u16 = 66
-pub const FK_USE_EXTENSION_KW: u16 = 67
-pub const FK_USE_MARK_FILTERING_SET_KW: u16 = 68
-pub const FK_VALUE_RECORD_DEF_KW: u16 = 69
-pub const FK_HORIZ_AXIS_BASE_SCRIPT_LIST_KW: u16 = 70
-pub const FK_HORIZ_AXIS_BASE_TAG_LIST_KW: u16 = 71
-pub const FK_HORIZ_AXIS_MIN_MAX_KW: u16 = 72
-pub const FK_VERT_AXIS_BASE_SCRIPT_LIST_KW: u16 = 73
-pub const FK_VERT_AXIS_BASE_TAG_LIST_KW: u16 = 74
-pub const FK_VERT_AXIS_MIN_MAX_KW: u16 = 75
-pub const FK_ATTACH_KW: u16 = 76
-pub const FK_GLYPH_CLASS_DEF_KW: u16 = 77
-pub const FK_LIGATURE_CARET_BY_DEV_KW: u16 = 78
-pub const FK_LIGATURE_CARET_BY_INDEX_KW: u16 = 79
-pub const FK_LIGATURE_CARET_BY_POS_KW: u16 = 80
-pub const FK_MARK_ATTACH_CLASS_KW: u16 = 81
-pub const FK_FONT_REVISION_KW: u16 = 82
-pub const FK_ASCENDER_KW: u16 = 83
-pub const FK_CARET_OFFSET_KW: u16 = 84
-pub const FK_DESCENDER_KW: u16 = 85
-pub const FK_LINE_GAP_KW: u16 = 86
-pub const FK_CAP_HEIGHT_KW: u16 = 87
-pub const FK_CODE_PAGE_RANGE_KW: u16 = 88
-pub const FK_PANOSE_KW: u16 = 89
-pub const FK_TYPO_ASCENDER_KW: u16 = 90
-pub const FK_TYPO_DESCENDER_KW: u16 = 91
-pub const FK_TYPO_LINE_GAP_KW: u16 = 92
-pub const FK_UNICODE_RANGE_KW: u16 = 93
-pub const FK_VENDOR_KW: u16 = 94
-pub const FK_WIN_ASCENT_KW: u16 = 95
-pub const FK_WIN_DESCENT_KW: u16 = 96
-pub const FK_X_HEIGHT_KW: u16 = 97
-pub const FK_SIZEMENUNAME_KW: u16 = 98
-pub const FK_VERT_TYPO_ASCENDER_KW: u16 = 99
-pub const FK_VERT_TYPO_DESCENDER_KW: u16 = 100
-pub const FK_VERT_TYPO_LINE_GAP_KW: u16 = 101
-pub const FK_VERT_ADVANCE_Y_KW: u16 = 102
-pub const FK_VERT_ORIGIN_Y_KW: u16 = 103
-pub const FK_ELIDED_FALLBACK_NAME_KW: u16 = 104
-pub const FK_ELIDED_FALLBACK_NAME_ID_KW: u16 = 105
-pub const FK_DESIGN_AXIS_KW: u16 = 106
-pub const FK_AXIS_VALUE_KW: u16 = 107
-pub const FK_FLAG_KW: u16 = 108
-pub const FK_LOCATION_KW: u16 = 109
-pub const FK_ELIDABLE_AXIS_VALUE_NAME_KW: u16 = 110
-pub const FK_OLDER_SIBLING_FONT_ATTRIBUTE_KW: u16 = 111
-pub const FK_FEATURE_NAMES_KW: u16 = 112
-pub const FK_NAME_KW: u16 = 113
-pub const FK_CV_PARAMETERS_KW: u16 = 114
-pub const FK_FEAT_UI_LABEL_NAME_ID_KW: u16 = 115
-pub const FK_FEAT_UI_TOOLTIP_TEXT_NAME_ID_KW: u16 = 116
-pub const FK_SAMPLE_TEXT_NAME_ID_KW: u16 = 117
-pub const FK_PARAM_UI_LABEL_NAME_ID_KW: u16 = 118
-pub const FK_CHARACTER_KW: u16 = 119
-pub const FK_PATH: u16 = 120
-pub const FK_DOLLAR: u16 = 121
-pub const FK_PLUS: u16 = 122
-pub const FK_ASTERISK: u16 = 123
-pub const FK_SLASH: u16 = 124
+pub const FK_NUMBER: u16 = 2
+pub const FK_WHITESPACE: u16 = 3
+pub const FK_COMMENT: u16 = 4
+pub const FK_SEMI: u16 = 5
+pub const FK_EQ: u16 = 6
+pub const FK_L_BRACE: u16 = 7
+pub const FK_R_BRACE: u16 = 8
+pub const FK_L_SQUARE: u16 = 9
+pub const FK_R_SQUARE: u16 = 10
+pub const FK_L_ANGLE: u16 = 11
+pub const FK_R_ANGLE: u16 = 12
+pub const FK_SINGLE_QUOTE: u16 = 13
+pub const FK_NAMED_GLYPH_CLASS: u16 = 14
+pub const FK_LOOKUP_KW: u16 = 15
+pub const FK_FEATURE_KW: u16 = 16
+pub const FK_MARK_CLASS_KW: u16 = 17
+pub const FK_ANCHOR_KW: u16 = 18
+pub const FK_BY_KW: u16 = 19
+pub const FK_CURSIVE_KW: u16 = 20
+pub const FK_IGNORE_KW: u16 = 21
+pub const FK_MARK_KW: u16 = 22
+pub const FK_NULL_KW: u16 = 23
+pub const FK_POS_KW: u16 = 24
+pub const FK_SUB_KW: u16 = 25
+pub const FK_SUBTABLE_KW: u16 = 26
+pub const FK_USE_EXTENSION_KW: u16 = 27
 
 // The kinds the parser gives tokens and nodes.
-pub const FK_SOURCE_FILE: u16 = 128
-pub const FK_LIGATURE_KW: u16 = 129
-pub const FK_GLYPH_RANGE: u16 = 130
-pub const FK_LABEL: u16 = 131
-pub const FK_TAG: u16 = 132
-pub const FK_GLYPH_NAME: u16 = 133
-pub const FK_GLYPH_NAME_OR_RANGE: u16 = 134
-pub const FK_GLYPH_CLASS: u16 = 135
-pub const FK_GSUB_NODE: u16 = 136
-pub const FK_GSUB_NODE_NEEDS_REWRITE: u16 = 137
-pub const FK_GSUB_TYPE1: u16 = 138
-pub const FK_GSUB_TYPE2: u16 = 139
-pub const FK_GSUB_TYPE3: u16 = 140
-pub const FK_GSUB_TYPE4: u16 = 141
-pub const FK_GSUB_TYPE6: u16 = 142
-pub const FK_GSUB_TYPE8: u16 = 143
-pub const FK_GSUB_IGNORE: u16 = 144
-pub const FK_GPOS_NODE: u16 = 145
-pub const FK_GPOS_NODE_NEEDS_REWRITE: u16 = 146
-pub const FK_GPOS_TYPE1: u16 = 147
-pub const FK_GPOS_TYPE2: u16 = 148
-pub const FK_GPOS_TYPE3: u16 = 149
-pub const FK_GPOS_TYPE4: u16 = 150
-pub const FK_GPOS_TYPE5: u16 = 151
-pub const FK_GPOS_TYPE6: u16 = 152
-pub const FK_GPOS_TYPE8: u16 = 153
-pub const FK_GPOS_IGNORE: u16 = 154
-pub const FK_BACKTRACK_SEQUENCE: u16 = 155
-pub const FK_LOOKAHEAD_SEQUENCE: u16 = 156
-pub const FK_CONTEXT_SEQUENCE: u16 = 157
-pub const FK_CONTEXT_GLYPH_NODE: u16 = 158
-pub const FK_INLINE_SUB_NODE: u16 = 159
-pub const FK_IGNORE_RULE_STATEMENT_NODE: u16 = 160
-pub const FK_ANCHOR_MARK_NODE: u16 = 161
-pub const FK_LIGATURE_COMPONENT_NODE: u16 = 162
-pub const FK_VALUE_RECORD_NODE: u16 = 163
-pub const FK_VALUE_RECORD_DEF_NODE: u16 = 164
-pub const FK_LOOKUP_REF_NODE: u16 = 165
-pub const FK_LOOKUP_BLOCK_NODE: u16 = 166
-pub const FK_INCLUDE_NODE: u16 = 167
-pub const FK_MARK_CLASS_NODE: u16 = 168
-pub const FK_ANCHOR_NODE: u16 = 169
-pub const FK_ANCHOR_DEF_NODE: u16 = 171
-pub const FK_ANON_BLOCK_NODE: u16 = 172
-pub const FK_GLYPH_CLASS_DEF_NODE: u16 = 173
-pub const FK_LANGUAGE_SYSTEM_NODE: u16 = 174
-pub const FK_FEATURE_NODE: u16 = 175
-pub const FK_SCRIPT_NODE: u16 = 178
-pub const FK_LANGUAGE_NODE: u16 = 179
-pub const FK_LOOKUP_FLAG_NODE: u16 = 180
-pub const FK_SUBTABLE_NODE: u16 = 181
-pub const FK_TABLE_NODE: u16 = 182
-pub const FK_NAME_SPEC_NODE: u16 = 183
-pub const FK_CV_PARAMS_NAME_NODE: u16 = 184
-pub const FK_AALT_FEATURE_NODE: u16 = 185
-pub const FK_BASE_KW: u16 = 186
-pub const FK_HEAD_FONT_REVISION_NODE: u16 = 187
-pub const FK_METRIC_VALUE_NODE: u16 = 188
-pub const FK_NUMBER_VALUE_NODE: u16 = 189
-pub const FK_NAME_RECORD_NODE: u16 = 190
-pub const FK_OS2_NUMBER_LIST_NODE: u16 = 191
-pub const FK_OS2_FAMILY_CLASS_NODE: u16 = 192
-pub const FK_OS2_VENDOR_NODE: u16 = 193
-pub const FK_BASE_TAG_LIST_NODE: u16 = 194
-pub const FK_BASE_SCRIPT_LIST_NODE: u16 = 195
-pub const FK_SCRIPT_RECORD_NODE: u16 = 196
-pub const FK_BASE_MIN_MAX_NODE: u16 = 197
-pub const FK_BASE_MIN_MAX_FEATURE_NODE: u16 = 198
-pub const FK_STAT_FALLBACK_NAME_NODE: u16 = 199
-pub const FK_STAT_DESIGN_AXIS_NODE: u16 = 200
-pub const FK_STAT_AXIS_VALUE_NODE: u16 = 201
-pub const FK_STAT_LOCATION_NODE: u16 = 202
-pub const FK_STAT_FLAG_NODE: u16 = 203
-pub const FK_GDEF_CLASS_DEF_NODE: u16 = 204
-pub const FK_GDEF_CLASS_DEF_ENTRY_NODE: u16 = 205
-pub const FK_GDEF_ATTACH_NODE: u16 = 206
-pub const FK_GDEF_LIGATURE_CARET_NODE: u16 = 207
+pub const FK_SOURCE_FILE: u16 = 64
+pub const FK_LABEL: u16 = 65
+pub const FK_TAG: u16 = 66
+pub const FK_GLYPH_NAME: u16 = 67
+pub const FK_GLYPH_CLASS: u16 = 68
+pub const FK_GSUB_NODE: u16 = 69
+pub const FK_GSUB_NODE_NEEDS_REWRITE: u16 = 70
+pub const FK_GSUB_TYPE1: u16 = 71
+pub const FK_GSUB_TYPE4: u16 = 72
+pub const FK_GSUB_TYPE6: u16 = 73
+pub const FK_GSUB_IGNORE: u16 = 74
+pub const FK_GPOS_NODE: u16 = 75
+pub const FK_GPOS_NODE_NEEDS_REWRITE: u16 = 76
+pub const FK_GPOS_TYPE1: u16 = 77
+pub const FK_GPOS_TYPE2: u16 = 78
+pub const FK_GPOS_TYPE3: u16 = 79
+pub const FK_GPOS_TYPE4: u16 = 80
+pub const FK_GPOS_TYPE8: u16 = 81
+pub const FK_BACKTRACK_SEQUENCE: u16 = 82
+pub const FK_LOOKAHEAD_SEQUENCE: u16 = 83
+pub const FK_CONTEXT_SEQUENCE: u16 = 84
+pub const FK_CONTEXT_GLYPH_NODE: u16 = 85
+pub const FK_INLINE_SUB_NODE: u16 = 86
+pub const FK_ANCHOR_MARK_NODE: u16 = 87
+pub const FK_VALUE_RECORD_NODE: u16 = 88
+pub const FK_LOOKUP_REF_NODE: u16 = 89
+pub const FK_LOOKUP_BLOCK_NODE: u16 = 90
+pub const FK_MARK_CLASS_NODE: u16 = 91
+pub const FK_ANCHOR_NODE: u16 = 92
+pub const FK_GLYPH_CLASS_DEF_NODE: u16 = 93
+pub const FK_FEATURE_NODE: u16 = 94
+pub const FK_SUBTABLE_NODE: u16 = 95
+pub const FK_BASE_KW: u16 = 96
 
-/// The names of the kinds below 128 in messages, by number.
-priv const FEA_TOKEN_NAMES: [str; 126] = [
+/// The names of the kinds below 64 in messages, by number.
+priv const FEA_TOKEN_NAMES: [str; 28] = [
     "EOF",
     "ID",
-    "STR",
-    "STR OPEN",
     "NUM",
-    "OCT",
-    "HEX",
-    "HEX EMPTY",
-    "FLOAT",
-    "SUFFIX",
     "WS",
     "#",
     ";",
-    ":",
-    ",",
-    "\\",
-    "-",
     "=",
-    "!",
     "{",
     "}",
     "[",
     "]",
-    "(",
-    ")",
     "<",
     ">",
     "'",
     "@GlyphClass",
-    "CID",
-    "TableKw",
     "LookupKw",
-    "LanguagesystemKw",
-    "AnchorDefKw",
     "FeatureKw",
     "MarkClassKw",
-    "AnonKw",
-    "ConditionSetKw",
-    "VariationKw",
     "AnchorKw",
     "ByKw",
-    "ContourpointKw",
     "CursiveKw",
-    "DeviceKw",
-    "EnumKw",
-    "ExcludeDfltKw",
-    "FromKw",
     "IgnoreKw",
-    "IgnoreBaseGlyphsKw",
-    "IgnoreLigaturesKw",
-    "IgnoreMarksKw",
-    "IncludeKw",
-    "IncludeDfltKw",
-    "LanguageKw",
-    "LookupflagKw",
     "MarkKw",
-    "MarkAttachmentTypeKw",
-    "NameIdKw",
     "NullKw",
-    "ParametersKw",
     "PosKw",
-    "RequiredKw",
-    "RightToLeftKw",
-    "RsubKw",
-    "ScriptKw",
     "SubKw",
     "SubtableKw",
     "UseExtensionKw",
-    "UseMarkFilteringSetKw",
-    "ValueRecordDefKw",
-    "HorizAxis.BaseScriptList",
-    "HorizAxis.BaseTagList",
-    "HorizAxis.MinMax",
-    "VertAxis.BaseScriptList",
-    "VertAxis.BaseTagList",
-    "VertAxis.MinMax",
-    "Attach",
-    "GlyphClassDef",
-    "LigatureCaretByDev",
-    "LigatureCaretByIndex",
-    "LigatureCaretByPos",
-    "MarkAttachClass",
-    "FontRevision",
-    "Ascender",
-    "CaretOffset",
-    "Descender",
-    "LineGap",
-    "CapHeight",
-    "CodePageRange",
-    "Panose",
-    "TypoAscender",
-    "TypoDescender",
-    "TypoLineGap",
-    "UnicodeRange",
-    "Vendor",
-    "winAscent",
-    "winDescent",
-    "XHeight",
-    "sizemenuname",
-    "VertTypoAscender",
-    "VertTypoDescender",
-    "VertTypoLineGap",
-    "VertAdvanceY",
-    "VertOriginY",
-    "ElidedFallbackName",
-    "ElidedFallbackNameID",
-    "DesignAxis",
-    "AxisValue",
-    "flag",
-    "location",
-    "ElidableAxisValueName",
-    "OlderSiblingFontAttribute",
-    "FeatureNamesKw",
-    "NameKw",
-    "CvParametersKw",
-    "FeatUiLabelNameIdKw",
-    "FeatUiTooltipTextNameIdKw",
-    "SampleTextNameId",
-    "ParamUiLabelNameId",
-    "CharacterKw",
-    "Path",
-    "$$",
-    "+",
-    "*",
-    "/",
-    "X_X",
 ]
 
-/// The names of the kinds from 128 in messages, by number.
-priv const FEA_NODE_NAMES: [str; 80] = [
+/// The names of the kinds from 64 in messages, by number.
+priv const FEA_NODE_NAMES: [str; 33] = [
     "FILE",
-    "LigatureKw",
-    "GlyphRange",
     "LABEL",
     "Tag",
     "GlyphName",
-    "GlyphNameOrRange",
     "GlyphClass",
     "GsubNode",
     "GsubNodeNeedsRewrite",
     "GsubType1",
-    "GsubType2",
-    "GsubType3",
     "GsubType4",
     "GsubType6",
-    "GsubType8",
     "GsubIgnore",
     "GposNode",
     "GposNodeNeedsRewrite",
@@ -362,223 +117,80 @@ priv const FEA_NODE_NAMES: [str; 80] = [
     "GposType2",
     "GposType3",
     "GposType4",
-    "GposType5",
-    "GposType6",
     "GposType8",
-    "GposIgnore",
     "BacktrackSequence",
     "LookaheadSequence",
     "ContextSequence",
     "ContextGlyphNode",
     "InlineSubNode",
-    "IgnoreRuleStatementNode",
     "AnchorMarkNode",
-    "LigatureComponentNode",
     "ValueRecordNode",
-    "ValueRecordDefNode",
     "LookupRefNode",
     "LookupBlockNode",
-    "IncludeNode",
     "MarkClassNode",
     "AnchorNode",
-    "DeviceNode",
-    "AnchorDefNode",
-    "AnonBlockNode",
     "GlyphClassDefNode",
-    "LanguageSystemNode",
     "FeatureNode",
-    "SizeMenuNameNode",
-    "ParametersNode",
-    "ScriptNode",
-    "LanguageNode",
-    "LookupFlagNode",
     "SubtableNode",
-    "TableNode",
-    "NameSpecNode",
-    "CvParamsNameNode",
-    "AaltFeatureNode",
     "BaseKw",
-    "HeadFontRevisionNode",
-    "MetricValueNode",
-    "NumberNode",
-    "NameRecordNode",
-    "Os2NumberListNode",
-    "Os2FamilyClassNode",
-    "Os2VendorNode",
-    "BaseTagListNode",
-    "BaseScriptListNode",
-    "ScriptRecoordNode",
-    "BaseMinMaxNode",
-    "BaseMinMaxFeatureNode",
-    "StatElidedFallbackNameNode",
-    "StatDesignAxisNode",
-    "StatAxisValueNode",
-    "StatAxisValueLocationNode",
-    "StatAxisValueFlagNode",
-    "GdefClassDefNode",
-    "GdefClassDefEntryNode",
-    "GdefAttachNode",
-    "GdefLigatureCaretNode",
 ]
 
 /// A kind's name in a message.
 pub fn fea_kind_name(kind: u16) -> str {
-    if kind < 128 { FEA_TOKEN_NAMES[kind.to_u64()].clone() } else { FEA_NODE_NAMES[kind.to_u64() - 128].clone() }
+    if kind < 64 { FEA_TOKEN_NAMES[kind.to_u64()].clone() } else { FEA_NODE_NAMES[kind.to_u64() - 64].clone() }
 }
 
 /// The kind of a word that is a keyword, or `FK_IDENT`.
 pub fn fea_keyword(word: str) -> u16 {
     match word {
         "anchor" => FK_ANCHOR_KW,
-        "anchorDef" => FK_ANCHOR_DEF_KW,
-        "anon" | "anonymous" => FK_ANON_KW,
-        "conditionset" => FK_CONDITION_SET_KW,
-        "variation" => FK_VARIATION_KW,
         "by" => FK_BY_KW,
-        "contourpoint" => FK_CONTOURPOINT_KW,
         "cursive" => FK_CURSIVE_KW,
-        "device" => FK_DEVICE_KW,
-        "enum" | "enumerate" => FK_ENUM_KW,
-        "exclude_dflt" | "excludeDFLT" => FK_EXCLUDE_DFLT_KW,
         "feature" => FK_FEATURE_KW,
-        "from" => FK_FROM_KW,
         "ignore" => FK_IGNORE_KW,
-        "IgnoreBaseGlyphs" => FK_IGNORE_BASE_GLYPHS_KW,
-        "IgnoreLigatures" => FK_IGNORE_LIGATURES_KW,
-        "IgnoreMarks" => FK_IGNORE_MARKS_KW,
-        "include" => FK_INCLUDE_KW,
-        "include_dflt" | "includeDFLT" => FK_INCLUDE_DFLT_KW,
-        "language" => FK_LANGUAGE_KW,
-        "languagesystem" => FK_LANGUAGESYSTEM_KW,
         "lookup" => FK_LOOKUP_KW,
-        "lookupflag" => FK_LOOKUPFLAG_KW,
         "mark" => FK_MARK_KW,
-        "MarkAttachmentType" => FK_MARK_ATTACHMENT_TYPE_KW,
         "markClass" => FK_MARK_CLASS_KW,
-        "nameid" => FK_NAME_ID_KW,
         "NULL" => FK_NULL_KW,
-        "parameters" => FK_PARAMETERS_KW,
-        "pos" | "position" => FK_POS_KW,
-        "required" => FK_REQUIRED_KW,
-        "reversesub" | "rsub" => FK_RSUB_KW,
-        "RightToLeft" => FK_RIGHT_TO_LEFT_KW,
-        "script" => FK_SCRIPT_KW,
-        "substitute" | "sub" => FK_SUB_KW,
+        "pos" => FK_POS_KW,
+        "sub" => FK_SUB_KW,
         "subtable" => FK_SUBTABLE_KW,
-        "table" => FK_TABLE_KW,
         "useExtension" => FK_USE_EXTENSION_KW,
-        "UseMarkFilteringSet" => FK_USE_MARK_FILTERING_SET_KW,
-        "valueRecordDef" => FK_VALUE_RECORD_DEF_KW,
-        "HorizAxis.BaseScriptList" => FK_HORIZ_AXIS_BASE_SCRIPT_LIST_KW,
-        "HorizAxis.BaseTagList" => FK_HORIZ_AXIS_BASE_TAG_LIST_KW,
-        "HorizAxis.MinMax" => FK_HORIZ_AXIS_MIN_MAX_KW,
-        "VertAxis.BaseScriptList" => FK_VERT_AXIS_BASE_SCRIPT_LIST_KW,
-        "VertAxis.BaseTagList" => FK_VERT_AXIS_BASE_TAG_LIST_KW,
-        "VertAxis.MinMax" => FK_VERT_AXIS_MIN_MAX_KW,
-        "Attach" => FK_ATTACH_KW,
-        "GlyphClassDef" => FK_GLYPH_CLASS_DEF_KW,
-        "LigatureCaretByDev" => FK_LIGATURE_CARET_BY_DEV_KW,
-        "LigatureCaretByIndex" => FK_LIGATURE_CARET_BY_INDEX_KW,
-        "LigatureCaretByPos" => FK_LIGATURE_CARET_BY_POS_KW,
-        "MarkAttachClass" => FK_MARK_ATTACH_CLASS_KW,
-        "FontRevision" => FK_FONT_REVISION_KW,
-        "Ascender" => FK_ASCENDER_KW,
-        "CaretOffset" => FK_CARET_OFFSET_KW,
-        "Descender" => FK_DESCENDER_KW,
-        "LineGap" => FK_LINE_GAP_KW,
-        "CapHeight" => FK_CAP_HEIGHT_KW,
-        "CodePageRange" => FK_CODE_PAGE_RANGE_KW,
-        "Panose" => FK_PANOSE_KW,
-        "TypoAscender" => FK_TYPO_ASCENDER_KW,
-        "TypoDescender" => FK_TYPO_DESCENDER_KW,
-        "TypoLineGap" => FK_TYPO_LINE_GAP_KW,
-        "UnicodeRange" => FK_UNICODE_RANGE_KW,
-        "Vendor" => FK_VENDOR_KW,
-        "winAscent" => FK_WIN_ASCENT_KW,
-        "winDescent" => FK_WIN_DESCENT_KW,
-        "XHeight" => FK_X_HEIGHT_KW,
-        "sizemenuname" => FK_SIZEMENUNAME_KW,
-        "VertTypoAscender" => FK_VERT_TYPO_ASCENDER_KW,
-        "VertTypoDescender" => FK_VERT_TYPO_DESCENDER_KW,
-        "VertTypoLineGap" => FK_VERT_TYPO_LINE_GAP_KW,
-        "VertAdvanceY" => FK_VERT_ADVANCE_Y_KW,
-        "VertOriginY" => FK_VERT_ORIGIN_Y_KW,
-        "ElidedFallbackName" => FK_ELIDED_FALLBACK_NAME_KW,
-        "ElidedFallbackNameID" => FK_ELIDED_FALLBACK_NAME_ID_KW,
-        "DesignAxis" => FK_DESIGN_AXIS_KW,
-        "AxisValue" => FK_AXIS_VALUE_KW,
-        "flag" => FK_FLAG_KW,
-        "location" => FK_LOCATION_KW,
-        "ElidableAxisValueName" => FK_ELIDABLE_AXIS_VALUE_NAME_KW,
-        "OlderSiblingFontAttribute" => FK_OLDER_SIBLING_FONT_ATTRIBUTE_KW,
-        "featureNames" => FK_FEATURE_NAMES_KW,
-        "name" => FK_NAME_KW,
-        "cvParameters" => FK_CV_PARAMETERS_KW,
-        "Character" => FK_CHARACTER_KW,
-        "FeatUILabelNameID" => FK_FEAT_UI_LABEL_NAME_ID_KW,
-        "FeatUITooltipTextNameID" => FK_FEAT_UI_TOOLTIP_TEXT_NAME_ID_KW,
-        "SampleTextNameID" => FK_SAMPLE_TEXT_NAME_ID_KW,
-        "ParamUILabelNameID" => FK_PARAM_UI_LABEL_NAME_ID_KW,
         _ => FK_IDENT,
     }
 }
 
 /// A set of the kinds a token has as it is read.
 @derive(Copy, Eq)
-pub struct FeaSet {
-    pub low: u64
-    pub high: u64
-}
+pub struct FeaSet { pub kinds: u64 }
 
-pub fn FeaSet.has(set: FeaSet, kind: u16) -> bool {
-    if kind < 64 { (set.low >> kind.to_u64()) & 1 == 1 } else { (set.high >> (kind.to_u64() - 64)) & 1 == 1 }
-}
+pub fn FeaSet.has(set: FeaSet, kind: u16) -> bool { (set.kinds >> kind.to_u64()) & 1 == 1 }
 
-pub fn FeaSet.or(set: FeaSet, other: FeaSet) -> FeaSet { FeaSet { low: set.low | other.low, high: set.high | other.high } }
+pub fn FeaSet.or(set: FeaSet, other: FeaSet) -> FeaSet { FeaSet { kinds: set.kinds | other.kinds } }
 
 /// The set of one kind.
-pub fn fea_one(kind: u16) -> FeaSet {
-    if kind < 64 { FeaSet { low: 1 << kind.to_u64(), high: 0 } } else { FeaSet { low: 0, high: 1 << (kind.to_u64() - 64) } }
-}
+pub fn fea_one(kind: u16) -> FeaSet { FeaSet { kinds: 1 << kind.to_u64() } }
 
 pub fn FeaSet.add(set: FeaSet, kind: u16) -> FeaSet { set.or(fea_one(kind)) }
 
+pub fn FeaSet.without(set: FeaSet, kind: u16) -> FeaSet { FeaSet { kinds: set.kinds ^ (set.kinds & fea_one(kind).kinds) } }
+
 /// The set of some kinds.
 pub fn fea_set(kinds: [u16]) -> FeaSet {
-    let set = FEA_NONE
+    let set = FeaSet { kinds: 0 }
     for kind in kinds { set = set.add(kind) }
     set
 }
 
-pub const FEA_NONE: FeaSet = FeaSet { low: 0, high: 0 }
 pub const FEA_SEMI: FeaSet = fea_set([FK_SEMI])
-pub const FEA_TOP_LEVEL: FeaSet = fea_set([FK_TABLE_KW, FK_INCLUDE_KW, FK_LOOKUP_KW, FK_LANGUAGESYSTEM_KW, FK_ANCHOR_DEF_KW, FK_FEATURE_KW, FK_MARK_CLASS_KW, FK_ANON_KW, FK_NAMED_GLYPH_CLASS])
+pub const FEA_TOP_LEVEL: FeaSet = fea_set([FK_LOOKUP_KW, FK_FEATURE_KW, FK_MARK_CLASS_KW, FK_NAMED_GLYPH_CLASS])
 pub const FEA_TOP_SEMI: FeaSet = FEA_TOP_LEVEL.or(FEA_SEMI)
 /// The kinds a tag may have.
-pub const FEA_TAG_LIKE: FeaSet = fea_set([FK_MARK_KW, FK_NAME_KW, FK_FLAG_KW, FK_IDENT])
-/// The kinds a glyph name or a label may have: a plain word, and each keyword that means something in a table block only.
-pub const FEA_IDENT_LIKE: FeaSet = fea_table_words().add(FK_IDENT).add(FK_FEATURE_NAMES_KW).add(FK_NAME_KW)
-pub const FEA_RULES: FeaSet = fea_set([FK_POS_KW, FK_ENUM_KW, FK_IGNORE_KW, FK_SUB_KW, FK_RSUB_KW])
+pub const FEA_TAG_LIKE: FeaSet = fea_set([FK_MARK_KW, FK_IDENT])
 /// The kinds that start a statement of a lookup block.
-pub const FEA_STATEMENT: FeaSet = fea_set([FK_NAMED_GLYPH_CLASS, FK_MARK_CLASS_KW, FK_PARAMETERS_KW, FK_SUBTABLE_KW, FK_LOOKUPFLAG_KW, FK_SCRIPT_KW, FK_LANGUAGE_KW, FK_FEATURE_KW, FK_SIZEMENUNAME_KW, FK_FEATURE_NAMES_KW]).or(FEA_RULES)
+pub const FEA_STATEMENT: FeaSet = fea_set([FK_NAMED_GLYPH_CLASS, FK_MARK_CLASS_KW, FK_SUBTABLE_KW, FK_POS_KW, FK_IGNORE_KW, FK_SUB_KW])
 /// The kinds that start a statement of a feature block.
-pub const FEA_FEATURE_STATEMENT: FeaSet = FEA_STATEMENT.add(FK_CV_PARAMETERS_KW).add(FK_LOOKUP_KW)
-pub const FEA_NUMBERS: FeaSet = fea_set([FK_NUMBER, FK_OCTAL, FK_HEX])
+pub const FEA_FEATURE_STATEMENT: FeaSet = FEA_STATEMENT.add(FK_LOOKUP_KW)
 
-/// The keywords of the table blocks, whose numbers are consecutive.
-priv fn fea_table_words() -> FeaSet {
-    let set = FEA_NONE
-    for kind in FK_HORIZ_AXIS_BASE_SCRIPT_LIST_KW..FK_OLDER_SIBLING_FONT_ATTRIBUTE_KW + 1 { set = set.add(kind) }
-    set
-}
-
-/// The names of a set's kinds in a message, separated by commas.
-pub fn FeaSet.names(set: FeaSet) -> str {
-    let text = ""
-    for kind in 0..128 {
-        if !set.has(kind.to_u16()) { continue }
-        if text.len() > 0 { text.push(", ") }
-        text.push(fea_kind_name(kind.to_u16()))
-    }
-    text
-}
+/// The kinds the token after a rule may have: its `;`, or, where that is missing, what starts another statement or ends the text or the block.
+pub const FEA_RULE_ENDS: FeaSet = FEA_FEATURE_STATEMENT.or(FEA_TOP_SEMI).or(fea_set([FK_R_BRACE, FK_EOF]))

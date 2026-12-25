@@ -46,6 +46,7 @@ from engine.pipeline.model import (
     KernFollower,
     KernRecord,
 )
+from engine.tools import gsub_rules
 
 # The settlement configurations the mini font's units sweep.
 CONFIGS = ("default", "ss03")
@@ -65,12 +66,16 @@ def glyph_order(font: Path) -> list[str]:
         return tt.getGlyphOrder()
 
 
-def _doubling_fea(order) -> str:
-    """Substitutions appended after every lookup the font has: each letter glyph before a space becomes two of itself. Shaped whole, a text holds one glyph more than its settled stream; shaped split at the space, its first segment does not, so the two shapings differ in count too."""
-    letters = [
+def _doubled_letters(order) -> list[str]:
+    return [
         name for name in order if name != ".notdef" and name not in BOUNDARY_GLYPH_NAMES and name != "uni200C"
     ]
-    doubled = "\n".join(f"    sub {name} by {name} {name};" for name in letters)
+
+
+def _doubling_fea(order) -> str:
+    """Substitutions appended after every lookup the font has: each letter glyph before a space becomes itself, and two of itself once `build_mini` has rewritten the lookup (`gsub_rules.write_sequences`), since the feature compiler takes no rule that makes one glyph several. Shaped whole, a text holds one glyph more than its settled stream; shaped split at the space, its first segment does not, so the two shapings differ in count too."""
+    letters = _doubled_letters(order)
+    doubled = "\n".join(f"    sub {name} by {name};" for name in letters)
     return (
         f"@SWEEP_LETTERS = [{' '.join(letters)}];\n"
         f"lookup sweep_double {{\n{doubled}\n}} sweep_double;\n"
@@ -247,6 +252,7 @@ def build_mini(directory: Path) -> SimpleNamespace:
     doubled = compile_exec.build_font(
         glyphs, fea + "\n" + _doubling_fea(order), directory / "SeniorDoubled.otf"
     )
+    gsub_rules.write_sequences(doubled, {name: [name, name] for name in _doubled_letters(order)})
     swapped = compile_exec.build_font(
         glyphs, fea + "\n" + _swapping_fea(order), directory / "SeniorSwapped.otf"
     )

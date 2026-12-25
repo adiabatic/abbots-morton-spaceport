@@ -68,15 +68,14 @@ class Font:
     composed: str = ""
     more: str = ""
 
+    def glyph_classes(self) -> dict[str, int]:
+        """The GDEF class of each glyph that has one: 3 for the marks, 1 for the space, the dot and the letters."""
+        latin = {glyph.name: 3 if glyph.name.startswith("uni03") else 1 for glyph in self.glyphs}
+        return {"space": 1, DOT: 1, MARK: 3, **latin}
+
     def features(self, names: list[str]) -> str:
         spaced = " ".join(name for name in names if self.leaves_space_for_j(name))
-        latin = [glyph.name for glyph in self.glyphs]
-        marks = " ".join(name for name in latin if name.startswith("uni03"))
-        bases = " ".join(name for name in latin if not name.startswith("uni03"))
         return f"""
-table GDEF {{
-    GlyphClassDef [space {DOT} {bases}], , [{MARK} {marks}], ;
-}} GDEF;
 markClass {MARK} <anchor 0 0> @ABOVE;
 markClass uni0301 <anchor {self.acute_by}> @ACUTE;
 feature ccmp {{
@@ -89,6 +88,10 @@ feature ss12 {{
     sub qsSee.noentry by qsSee.ss10;
     sub qsSee.normal.locked by {self.locked_see};
 }} ss12;
+lookup by_letter {{
+    pos qsPea.full {self.letters_kern};
+    pos five -50;
+}} by_letter;
 feature kern {{
     lookup pairs {{
         pos {DOT} {DOT} -50;
@@ -101,8 +104,8 @@ feature kern {{
         pos [qsPea.ss10 qsTea.ss10] [qsPea.ss10] {self.overlay_kern};
     }} overlay;
     lookup letters {{
-        pos qsPea.full' {self.letters_kern} qsMay.loop;
-        pos five' -50 qsPea.full;
+        pos qsPea.full' lookup by_letter qsMay.loop;
+        pos five' lookup by_letter qsPea.full;
     }} letters;
 }} kern;
 feature mark {{
@@ -138,15 +141,16 @@ def _built(out: Path, inputs: str, spec=None, font: Font = Font()) -> Path:
         (built / "kern.tsv").write_text(_kern_table(font.kern_rows), encoding="utf-8")
     path = built / "Senior-Regular.otf"
     opened = _opened(path)
-    _finished(opened)
+    _finished(opened, font)
     opened.save(path)
     # A second pass through fontTools is what every edit below is written by, so an edit differs from the accepted font in the edit alone.
     _opened(path).save(path)
     return built
 
 
-def _finished(font: TTFont) -> None:
-    """Give the font a glyph nothing reaches, a code point for the mark, and a variation sequence that names a glyph and one that keeps its base's."""
+def _finished(font: TTFont, holds: Font) -> None:
+    """Give the font its glyph classes (`Font.glyph_classes`), a glyph nothing reaches, a code point for the mark, and a variation sequence that names a glyph and one that keeps its base's."""
+    _table(font, "GDEF").table.GlyphClassDef.classDefs = holds.glyph_classes()
     _added_glyph("speck")(font)
     for table in _table(font, "cmap").tables:
         table.cmap[MARK_POINT] = MARK
@@ -922,7 +926,7 @@ def test_what_a_set_does_to_a_letter_after_a_zwnj_alone_is_a_unit(world, tmp_pat
 
 def test_a_pair_that_moves_no_ink_is_judged_all_the_same(world, tmp_path):
     """The offset of a glyph that draws nothing changes no picture, and the unit that says so is the owner's."""
-    font = _font(more="feature kern { pos space <50 0 0 0> b <0 0 0 0>; } kern;")
+    font = _font(more="feature kern { pos space b <50 0 0 0>; } kern;")
     corpus = _against(world, _built(tmp_path / "new", "fp-new", font=font))
     unit = corpus.one("glyph pairs U+0020+0062: ")
     assert unit in corpus.human

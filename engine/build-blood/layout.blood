@@ -1,6 +1,6 @@
 // The layout tables of a compiled font: GDEF, GSUB and GPOS from the feature file it compiles (`fea_assemble`) and its glyph order, with the settlement lookup dispatched before the tables are written (`pack_gsub.blood`), and the `usMaxContext` they give.
 //
-// The feature text is compiled whole: parsed (`fea_parser.blood`), checked (`fea_validate.blood`, `fea_guard.blood`) and compiled (`fea_compile.blood`, `fea_build.blood`). It is one file, so an `include` is refused, and so is a statement that gives a table other than GDEF, GSUB and GPOS anything to hold, since those tables are written from the font's own data. A warning does not stop the compile. Every refusal is one line; one about the feature text names the first error by its line and column in the feature file, with the text there, and counts the others.
+// The feature text is compiled whole: parsed (`fea_parser.blood`), checked (`fea_validate.blood`, `fea_guard.blood`) and compiled (`fea_compile.blood`, `fea_build.blood`). It holds the statements the emitters write, and any other is refused (`fea_parser.blood`). GDEF holds the glyph classes that the text's mark classes and mark attachments show. A warning does not stop the compile. Every refusal is one line; one about the feature text names the first error by its line and column in the feature file, with the text there, and counts the others.
 //
 // The feature compiler makes one rule of two chained rules in a row that differ only in their input glyphs, so a lookup can have fewer subtables than the text has rules, and the count that decides whether it is dispatched is taken after that.
 //
@@ -154,10 +154,6 @@ pub fn layout_front_end(glyph_names: [str], text: str, kern_alone: bool, mut war
     let compiled = fea_compile(mut tree)
     layout_sift(tree, text, from, "compile", mut warnings)?
     let tables = fea_tables(compiled)
-    if !tables.foreign.is_empty() {
-        let plural = if tables.foreign.len() == 1 { "" } else { "s" }
-        fail build_failure("the feature text sets the table$plural ${std.text.join(tables.foreign, ", ")}, which the compile writes from the font's own data, not from a feature file")
-    }
     fea_cross_check(model, tables) catch { BuildError { message } => fail build_failure("the feature text does not compile: $message") }
     tables
 }

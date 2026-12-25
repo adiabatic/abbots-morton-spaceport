@@ -4,18 +4,13 @@ namespace ams_build
 /// The lookup types, a GPOS type with `FEA_GPOS` added.
 pub const FEA_GPOS: u16 = 0x100
 pub const FEA_SINGLE: u16 = 1
-pub const FEA_MULTIPLE: u16 = 2
-pub const FEA_ALTERNATE: u16 = 3
 pub const FEA_LIGATURE: u16 = 4
 pub const FEA_CONTEXT: u16 = 5
 pub const FEA_CHAIN: u16 = 6
-pub const FEA_REVERSE: u16 = 8
 pub const FEA_SINGLE_POS: u16 = 0x101
 pub const FEA_PAIR_POS: u16 = 0x102
 pub const FEA_CURSIVE: u16 = 0x103
 pub const FEA_MARK_TO_BASE: u16 = 0x104
-pub const FEA_MARK_TO_LIGATURE: u16 = 0x105
-pub const FEA_MARK_TO_MARK: u16 = 0x106
 pub const FEA_CHAIN_POS: u16 = 0x108
 
 /// The bit of a GSUB lookup's id. A GPOS lookup's id is its index, so that ids sort GPOS first.
@@ -113,13 +108,6 @@ pub fn FeaValue.clear_zeros(value: FeaValue) -> FeaValue {
     FeaValue { format, x_placement: value.x_placement, y_placement: value.y_placement, x_advance: value.x_advance, y_advance: value.y_advance }
 }
 
-/// The two values of a pair.
-@derive(Copy)
-pub struct FeaValues {
-    pub first: FeaValue
-    pub second: FeaValue
-}
-
 /// A ligature of a chain of ligatures with one first glyph: the glyphs after the first, the glyph they become, and the next ligature of the chain.
 @derive(Copy)
 pub struct FeaLigature {
@@ -128,7 +116,7 @@ pub struct FeaLigature {
     pub next: u32
 }
 
-/// A contextual rule. Its words lie in `FeaLookups.rule_words` from `at`: the sets of the backtrack closest first, of the input and of the lookahead, and then two words for each lookup the rule applies, the input position and the lookup's id. A reverse chained rule has the substitutes of its input's glyphs in place of the last.
+/// A contextual rule. Its words lie in `FeaLookups.rule_words` from `at`: the sets of the backtrack closest first, of the input and of the lookahead, and then two words for each lookup the rule applies, the input position and the lookup's id.
 @derive(Copy)
 pub struct FeaRule {
     pub at: u32
@@ -138,12 +126,12 @@ pub struct FeaRule {
     pub records: u32
 }
 
-/// The values of a pair of classes, which are sets.
+/// The value of a pair of classes, which are sets.
 @derive(Copy)
 pub struct FeaClassPair {
     pub first: u32
     pub second: u32
-    pub values: u32
+    pub value: u32
 }
 
 /// An anchor of a base for a class of marks, by the class' number in the subtable.
@@ -158,7 +146,7 @@ pub struct FeaAttach {
 pub struct FeaSubtable {
     /// The entry of each glyph, the glyph in the high half: a substitute, or an index into a vector of `FeaLookups`.
     pub rows: Vec<u64>
-    /// The values of each pair of glyphs, the pair in the high half, in the order of the rules.
+    /// The value of each pair of glyphs, the pair in the high half, in the order of the rules.
     pub pairs: Vec<u64>
     /// The pairs of classes, a list for each subtable of classes.
     pub classes: Vec<Vec<FeaClassPair>>
@@ -173,14 +161,11 @@ pub fn FeaSubtable.new() -> FeaSubtable { FeaSubtable { rows: [], pairs: [], cla
 
 pub struct FeaLookup {
     pub kind: u16
-    pub flag: u16
-    /// The number of the mark filtering set, `FEA_NOTHING` for none.
-    pub filter: u32
     pub extension: bool
     pub subtables: Vec<FeaSubtable>
 }
 
-pub fn FeaLookup.new(kind: u16, flag: u16, filter: u32) -> FeaLookup { FeaLookup { kind, flag, filter, extension: false, subtables: [FeaSubtable.new()] } }
+pub fn FeaLookup.new(kind: u16) -> FeaLookup { FeaLookup { kind, extension: false, subtables: [FeaSubtable.new()] } }
 
 /// Every lookup of a feature file, and the vectors their rows point into.
 pub struct FeaLookups {
@@ -188,7 +173,7 @@ pub struct FeaLookups {
     pub gpos: Vec<FeaLookup>
     /// The lookup rules are added to, or none.
     pub open: Vec<FeaLookup>
-    /// The lookups the open contextual lookup's own substitutions and values are in, and how many of them are closed.
+    /// The lookups the open contextual lookup's own substitutions are in, and how many of them are closed.
     pub inner: Vec<FeaLookup>
     pub closed: u64
     /// The word of the lookup block in force, `FEA_NOTHING` outside one, and whether it says `useExtension`.
@@ -196,25 +181,17 @@ pub struct FeaLookups {
     pub extension: bool
     /// The lookup each word names.
     pub named: Vec<u32>
-    /// The flags in force.
-    pub flag: u16
-    pub filter: u32
     pub sets: FeaSets
-    /// Lists of glyphs in the order the rules give them.
+    /// The glyphs of the ligatures' runs.
     pub words: Vec<u16>
-    pub runs: Vec<OtRun>
     pub ligatures: Vec<FeaLigature>
+    /// The values of the single and the pair positionings.
     pub values: Vec<FeaValue>
-    pub pairs: Vec<FeaValues>
     pub rule_words: Vec<u32>
     pub anchors: Vec<OtAnchor>
     /// The entry and the exit of a cursive attachment, two each.
     pub cursives: Vec<u32>
     pub marks: Vec<OtMark>
-    /// The components of a ligature, a run of `components`, each a run of `points`: the word of a class of marks and an anchor.
-    pub groups: Vec<OtRun>
-    pub components: Vec<OtRun>
-    pub points: Vec<u64>
     /// The class each glyph is in among the first and the second classes of the open subtable of class pairs: the class' set and 1, or 0.
     pub first_owner: Vec<u32>
     pub second_owner: Vec<u32>
@@ -229,7 +206,7 @@ pub fn FeaLookups.new(words: u64, count: u64) -> FeaLookups {
         first_owner.push(0)
         second_owner.push(0)
     }
-    FeaLookups { gsub: [], gpos: [], open: [], inner: [], closed: 0, name: FEA_NOTHING, extension: false, named, flag: 0, filter: FEA_NOTHING, sets: FeaSets.new(count), words: [], runs: [], ligatures: [], values: [], pairs: [], rule_words: [], anchors: [], cursives: [], marks: [], groups: [], components: [], points: [], first_owner, second_owner }
+    FeaLookups { gsub: [], gpos: [], open: [], inner: [], closed: 0, name: FEA_NOTHING, extension: false, named, sets: FeaSets.new(count), words: [], ligatures: [], values: [], rule_words: [], anchors: [], cursives: [], marks: [], first_owner, second_owner }
 }
 
 /// Where a glyph's row is, or where it would be put.
@@ -271,8 +248,8 @@ pub fn fea_put(mut rows: Vec<u64>, glyph: u16, entry: u32) {
 /// The index of the open lookup's last subtable, where its rules go.
 fn FeaLookups.last(l: FeaLookups) -> u64 { l.open[0].subtables.len() - 1 }
 
-/// Whether the open lookup is of this type and under the flags in force.
-pub fn FeaLookups.is_open(l: FeaLookups, kind: u16) -> bool { !l.open.is_empty() && l.open[0].kind == kind && l.open[0].flag == l.flag && l.open[0].filter == l.filter }
+/// Whether the open lookup is of this type.
+pub fn FeaLookups.is_open(l: FeaLookups, kind: u16) -> bool { !l.open.is_empty() && l.open[0].kind == kind }
 
 /// Closes the open lookup, and answers its id, or none when no lookup is open.
 fn FeaLookups.close(mut l: FeaLookups, extension: bool) -> Option<u32> {
@@ -286,19 +263,14 @@ fn FeaLookups.close(mut l: FeaLookups, extension: bool) -> Option<u32> {
         }
         if !chained { lookup.kind = FEA_CONTEXT }
     }
-    let inner = std.mem.take(mut l.inner)
-    inner.reverse()
-    l.closed = 0
     if lookup.kind >= FEA_GPOS {
         let id = ot_index(l.gpos.len())
         l.gpos.push(lookup)
-        while !inner.is_empty() {
-            let one = inner.pop() catch { NotFound => break }
-            one.extension = extension
-            l.gpos.push(one)
-        }
         return .Some(id)
     }
+    let inner = std.mem.take(mut l.inner)
+    inner.reverse()
+    l.closed = 0
     let id = FEA_GSUB_ID | ot_index(l.gsub.len())
     l.gsub.push(lookup)
     while !inner.is_empty() {
@@ -309,11 +281,11 @@ fn FeaLookups.close(mut l: FeaLookups, extension: bool) -> Option<u32> {
     .Some(id)
 }
 
-/// Opens a lookup of this type for the next rule when the open one is of another type or under other flags. Answers the id of the lookup this closes.
+/// Opens a lookup of this type for the next rule when the open one is of another type. Answers the id of the lookup this closes.
 pub fn FeaLookups.ensure(mut l: FeaLookups, kind: u16) -> Option<u32> {
     if l.is_open(kind) { return .None }
     let closed = l.close(false)
-    l.open.push(FeaLookup.new(kind, l.flag, l.filter))
+    l.open.push(FeaLookup.new(kind))
     closed
 }
 
@@ -333,16 +305,6 @@ pub fn FeaLookups.finish(mut l: FeaLookups) -> Option<u32> {
     .Some(FEA_EMPTY_ID)
 }
 
-/// Closes the open lookup and stays in its block.
-pub fn FeaLookups.finish_part(mut l: FeaLookups) -> Option<u32> {
-    let extension = l.extension
-    let closed = l.close(extension)
-    if closed is .Some(id) {
-        if l.name != FEA_NOTHING { l.named[l.name.to_u64()] = id }
-    }
-    closed
-}
-
 /// Starts a subtable of the open lookup.
 pub fn FeaLookups.break_subtable(mut l: FeaLookups) {
     if l.open.is_empty() { return }
@@ -350,26 +312,17 @@ pub fn FeaLookups.break_subtable(mut l: FeaLookups) {
     l.closed = l.inner.len()
 }
 
-/// Turns an open lookup of single substitutions into one of multiple substitutions, or of ligatures.
-pub fn FeaLookups.promote(mut l: FeaLookups, kind: u16) {
+/// Turns an open lookup of single substitutions into one of ligatures.
+pub fn FeaLookups.promote_to_ligatures(mut l: FeaLookups) {
     if !l.is_open(FEA_SINGLE) { return }
-    l.open[0].kind = kind
+    l.open[0].kind = FEA_LIGATURE
     for s in 0..l.open[0].subtables.len() {
         for i in 0..l.open[0].subtables[s].rows.len() {
             let row = l.open[0].subtables[s].rows[i]
-            let glyph = (row & 0xFFFF).to_u16()
-            let entry = if kind == FEA_MULTIPLE { l.list([glyph]) } else { l.ligature([], glyph) }
+            let entry = l.ligature([], (row & 0xFFFF).to_u16())
             l.open[0].subtables[s].rows[i] = (row >> 32 << 32) | entry.to_u64()
         }
     }
-}
-
-/// Keeps a list of glyphs, and answers its index in `runs`.
-pub fn FeaLookups.list(mut l: FeaLookups, glyphs: [u16]) -> u32 {
-    let run = OtRun.new(l.words.len(), glyphs.len())
-    ot_append(mut l.words, glyphs)
-    l.runs.push(run)
-    ot_index(l.runs.len() - 1)
 }
 
 fn FeaLookups.ligature(mut l: FeaLookups, rest: [u16], glyph: u16) -> u32 {
@@ -431,17 +384,14 @@ pub fn FeaLookups.add_ligature(mut l: FeaLookups, glyphs: [u16], glyph: u16) -> 
     false
 }
 
-/// The index of the inner lookup `at`, opened under the open lookup's flags when there is none there yet.
+/// Opens the inner lookup `at` when there is none there yet.
 fn FeaLookups.inner_at(mut l: FeaLookups, at: u64, kind: u16) {
     if at < l.inner.len() { return }
-    l.inner.push(FeaLookup.new(kind, l.open[0].flag, l.open[0].filter))
+    l.inner.push(FeaLookup.new(kind))
 }
 
 /// The id of inner lookup `at`: the inner lookups follow the contextual lookup.
-fn FeaLookups.inner_id(l: FeaLookups, at: u64) -> u32 {
-    if l.open[0].kind >= FEA_GPOS { return ot_index(l.gpos.len() + at + 1) }
-    FEA_GSUB_ID | ot_index(l.gsub.len() + at + 1)
-}
+fn FeaLookups.inner_id(l: FeaLookups, at: u64) -> u32 { FEA_GSUB_ID | ot_index(l.gsub.len() + at + 1) }
 
 /// Adds single substitutions, each a target and its substitute as a row, to the first inner lookup that agrees with them, and answers its id.
 pub fn FeaLookups.inner_single(mut l: FeaLookups, rows: [u64]) -> u32 {
@@ -458,26 +408,6 @@ pub fn FeaLookups.inner_single(mut l: FeaLookups, rows: [u64]) -> u32 {
     }
     l.inner_at(at, FEA_SINGLE)
     for row in rows { fea_put(mut l.inner[at].subtables[0].rows, (row >> 32).to_u16(), (row & 0xFFFFFFFF).to_u32()) }
-    l.inner_id(at)
-}
-
-pub fn FeaLookups.inner_multiple(mut l: FeaLookups, target: u16, glyphs: [u16]) -> u32 {
-    let at = l.closed
-    let known = false
-    while at < l.inner.len() {
-        if l.inner[at].kind == FEA_MULTIPLE {
-            let met = fea_entry(l.inner[at].subtables[0].rows, target)
-            let .Some(entry) = met else { break }
-            known = fea_equal(l.words_of(l.runs[entry.to_u64()]), glyphs)
-            if known { break }
-        }
-        at += 1
-    }
-    l.inner_at(at, FEA_MULTIPLE)
-    if !known {
-        let entry = l.list(glyphs)
-        fea_put(mut l.inner[at].subtables[0].rows, target, entry)
-    }
     l.inner_id(at)
 }
 
@@ -501,25 +431,6 @@ pub fn FeaLookups.inner_ligature(mut l: FeaLookups, targets: [u16], length: u64,
         let entry = l.join_ligature(head, target, glyph)
         if head is .None { fea_put(mut l.inner[at].subtables[0].rows, target[0], entry) }
     }
-    l.inner_id(at)
-}
-
-pub fn FeaLookups.inner_value(mut l: FeaLookups, glyphs: [u16], value: FeaValue) -> u32 {
-    let at = l.closed
-    while at < l.inner.len() {
-        let fits = true
-        for glyph in glyphs {
-            if !fits { break }
-            let met = fea_entry(l.inner[at].subtables[0].rows, glyph)
-            if met is .Some(entry) { fits = l.values[entry.to_u64()] == value }
-        }
-        if fits { break }
-        at += 1
-    }
-    l.inner_at(at, FEA_SINGLE_POS)
-    let entry = ot_index(l.values.len())
-    l.values.push(value)
-    for glyph in glyphs { fea_put(mut l.inner[at].subtables[0].rows, glyph, entry) }
     l.inner_id(at)
 }
 
@@ -564,28 +475,12 @@ fn FeaLookups.agrees(l: FeaLookups, rule: FeaRule, backtrack: [u32], lookahead: 
     true
 }
 
-/// Adds a reverse chained rule: `rows` give each input glyph its substitute, in ascending order.
-pub fn FeaLookups.add_reverse(mut l: FeaLookups, backtrack: [u32], lookahead: [u32], rows: [u64]) {
-    let glyphs: Vec<u16> = []
-    for row in rows { glyphs.push((row >> 32).to_u16()) }
-    let input = l.sets.intern(mut glyphs)
-    let rule = FeaRule { at: ot_index(l.rule_words.len()), backtrack: backtrack.len().to_u32(), input: 1, lookahead: lookahead.len().to_u32(), records: rows.len().to_u32() }
-    for word in backtrack { l.rule_words.push(word) }
-    l.rule_words.push(input)
-    for word in lookahead { l.rule_words.push(word) }
-    for row in rows { l.rule_words.push((row & 0xFFFFFFFF).to_u32()) }
+/// Adds the value of a pair of glyphs.
+pub fn FeaLookups.add_pair(mut l: FeaLookups, first: u16, second: u16, value: FeaValue) {
     let s = l.last()
-    l.open[0].subtables[s].rules.push(rule)
-}
-
-/// Adds the values of each pair of a first and a second glyph.
-pub fn FeaLookups.add_pairs(mut l: FeaLookups, first: [u16], second: [u16], values: FeaValues) {
-    let s = l.last()
-    let entry = l.pairs.len()
-    l.pairs.push(values)
-    for one in first {
-        for two in second { l.open[0].subtables[s].pairs.push((one.to_u64() << 48) | (two.to_u64() << 32) | entry) }
-    }
+    let entry = l.values.len()
+    l.values.push(value)
+    l.open[0].subtables[s].pairs.push((first.to_u64() << 48) | (second.to_u64() << 32) | entry)
 }
 
 /// Whether a set of glyphs may be a class beside the classes `owner` tells: it is one of them, or shares no glyph with them.
@@ -598,8 +493,8 @@ fn FeaLookups.takes_class(l: FeaLookups, owner: [u32], set: u32) -> bool {
     true
 }
 
-/// Adds the values of a pair of classes. A class that shares a glyph with another class at its place starts a subtable.
-pub fn FeaLookups.add_class_pair(mut l: FeaLookups, first: u32, second: u32, values: FeaValues) {
+/// Adds the value of a pair of classes. A class that shares a glyph with another class at its place starts a subtable.
+pub fn FeaLookups.add_class_pair(mut l: FeaLookups, first: u32, second: u32, value: FeaValue) {
     let s = l.last()
     let count = l.open[0].subtables[s].classes.len()
     if count == 0 || !l.takes_class(l.first_owner, first) || !l.takes_class(l.second_owner, second) {
@@ -612,7 +507,7 @@ pub fn FeaLookups.add_class_pair(mut l: FeaLookups, first: u32, second: u32, val
     }
     for glyph in l.sets.of(first) { l.first_owner[glyph.to_u64()] = first + 1 }
     for glyph in l.sets.of(second) { l.second_owner[glyph.to_u64()] = second + 1 }
-    let entry = ot_index(l.pairs.len())
-    l.pairs.push(values)
-    l.open[0].subtables[s].classes[count - 1].push(FeaClassPair { first, second, values: entry })
+    let entry = ot_index(l.values.len())
+    l.values.push(value)
+    l.open[0].subtables[s].classes[count - 1].push(FeaClassPair { first, second, value: entry })
 }

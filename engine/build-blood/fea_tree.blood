@@ -61,7 +61,7 @@ pub struct FeaTree {
     pub items: Vec<FeaItem>
     /// The ids of the nodes' items, each node's one after another.
     pub links: Vec<u32>
-    /// The numbers of the words that name classes, lookups, anchors and values.
+    /// The numbers of the words that name classes and lookups.
     pub words: std.Map<str, u32>
     pub diagnostics: Vec<FeaDiagnostic>
     /// The root node.
@@ -79,7 +79,7 @@ pub fn FeaTree.new(move text: str, move glyphs: FeaGlyphs) -> FeaTree {
     FeaTree { text, glyphs, items: [], links: [], words: std.Map.new(), diagnostics: [], root: 0, waiting: [], open: [], position: 0, failed: false }
 }
 
-pub fn fea_trivia(kind: u16) -> bool { kind == FK_WHITESPACE || kind == FK_COMMENT || kind == FK_BACKSLASH }
+pub fn fea_trivia(kind: u16) -> bool { kind == FK_WHITESPACE || kind == FK_COMMENT }
 
 pub fn FeaTree.item(tree: FeaTree, id: u32) -> FeaItem { tree.items[id.to_u64()] }
 
@@ -91,7 +91,7 @@ pub fn FeaTree.text_of(tree: FeaTree, id: u32) -> view str from { tree } {
     tree.text[item.start.to_u64()..item.end.to_u64()]
 }
 
-/// The ids of a node's items, blanks, comments and backslashes among them; a token has none.
+/// The ids of a node's items, blanks and comments among them; a token has none.
 pub fn FeaTree.items_of(tree: FeaTree, id: u32) -> [u32] from { tree } {
     let item = tree.items[id.to_u64()]
     let count: u64 = if item.node { item.len.to_u64() } else { 0 }
@@ -99,7 +99,7 @@ pub fn FeaTree.items_of(tree: FeaTree, id: u32) -> [u32] from { tree } {
     tree.links.view_of()[at..at + count]
 }
 
-/// The first item of a node from place `from` on that has a kind, or `FEA_NOTHING`.
+/// The first item of a node that has a kind, or `FEA_NOTHING`.
 pub fn FeaTree.find(tree: FeaTree, id: u32, kind: u16) -> u32 {
     for item in tree.items_of(id) {
         if tree.kind(item) == kind { return item }
@@ -144,7 +144,7 @@ priv fn FeaTree.push(mut tree: FeaTree, item: FeaItem) {
     tree.items.push(item)
 }
 
-/// Adds the next token, of `length` bytes. A name that may be a glyph's or a range of two is told apart by the font's glyphs.
+/// Adds the next token, of `length` bytes.
 pub fn FeaTree.token(mut tree: FeaTree, kind: u16, length: u64) {
     let start = tree.position
     let end = start + length
@@ -154,44 +154,8 @@ pub fn FeaTree.token(mut tree: FeaTree, kind: u16, length: u64) {
         at = tree.glyphs.find(tree.text[start..end])
     } else if kind == FK_NAMED_GLYPH_CLASS || kind == FK_LABEL || kind == FK_IDENT {
         at = tree.word(start, end)
-    } else if kind == FK_GLYPH_NAME_OR_RANGE {
-        at = tree.glyphs.find(tree.text[start..end])
-        if at != FEA_NOTHING {
-            tree.push(FeaItem { kind: FK_GLYPH_NAME, node: false, start: start.to_u32(), end: end.to_u32(), at, len: 0 })
-            return
-        }
-        if tree.split_range(start, end) { return }
     }
     tree.push(FeaItem { kind, node: false, start: start.to_u32(), end: end.to_u32(), at, len: 0 })
-}
-
-/// Adds a name with a hyphen in it as the range of the two glyphs whose names stand before and after one of its hyphens; when none or more than one of the hyphens divides it so, says so and adds nothing.
-priv fn FeaTree.split_range(mut tree: FeaTree, start: u64, end: u64) -> bool {
-    let name = tree.text[start..end].clone()
-    let split: Option<u64> = .None
-    for i in 0..name.len() {
-        if name.byte(i) != '-' { continue }
-        let tail = i
-        while tail < name.len() && name.byte(tail) == '-' { tail += 1 }
-        if tree.glyphs.find(name[0..i]) == FEA_NOTHING || tree.glyphs.find(name[tail..]) == FEA_NOTHING { continue }
-        if split is .Some(before) {
-            tree.report(start, end, true, "the name '$name' contains multiple possible glyph ranges (${name[0..before]} to ${name[before..]} and ${name[0..i]} to ${name[i..]}). Please insert spaces around the '-' to clarify your intent.")
-            return false
-        }
-        split = .Some(i)
-    }
-    let .Some(middle) = split else {
-        tree.report(start, end, true, "'$name' is neither a known glyph or a range of known glyphs")
-        return false
-    }
-    let tail = middle
-    while name.byte(tail) == '-' { tail += 1 }
-    tree.start_node(FK_GLYPH_RANGE)
-    tree.push(FeaItem { kind: FK_GLYPH_NAME, node: false, start: start.to_u32(), end: (start + middle).to_u32(), at: tree.glyphs.find(name[0..middle]), len: 0 })
-    tree.push(FeaItem { kind: FK_HYPHEN, node: false, start: (start + middle).to_u32(), end: (start + tail).to_u32(), at: FEA_NOTHING, len: 0 })
-    tree.push(FeaItem { kind: FK_GLYPH_NAME, node: false, start: (start + tail).to_u32(), end: end.to_u32(), at: tree.glyphs.find(name[tail..]), len: 0 })
-    tree.close_node(FK_GLYPH_RANGE)
-    true
 }
 
 pub fn FeaTree.start_node(mut tree: FeaTree, kind: u16) { tree.open.push(FeaOpen { kind, first: tree.waiting.len() }) }
@@ -240,7 +204,7 @@ priv fn FeaTree.regroup(mut tree: FeaTree, gpos: bool) -> u16 {
     kind
 }
 
-/// The kind of the `n`th item to come that is no blank, comment or backslash, or `FK_EOF`.
+/// The kind of the `n`th item to come that is no blank and no comment, or `FK_EOF`.
 priv fn FeaTree.next_kind(tree: FeaTree, r: FeaRegroup, n: u64) -> u16 {
     let left = n
     for i in r.at..r.items.len() {
@@ -276,16 +240,16 @@ priv fn FeaTree.take_kind(mut tree: FeaTree, mut r: FeaRegroup, kind: u16) -> bo
     true
 }
 
-priv fn FeaTree.regroup_say(mut tree: FeaTree, mut r: FeaRegroup, error: bool, message: str) {
+priv fn FeaTree.regroup_say(mut tree: FeaTree, mut r: FeaRegroup, message: str) {
     tree.take_trivia(mut r)
     let start = tree.position
     let end = if r.at < r.items.len() { tree.item(r.items[r.at]).end.to_u64() } else { start }
-    tree.report(start, end, error, message)
+    tree.report(start, end, true, message)
 }
 
 priv fn FeaTree.expect_kind(mut tree: FeaTree, mut r: FeaRegroup, kind: u16) {
     if tree.take_kind(mut r, kind) { return }
-    tree.regroup_say(mut r, true, "expected '${fea_kind_name(kind)}' found '${fea_kind_name(tree.next_kind(r, 0))}'")
+    tree.regroup_say(mut r, "expected '${fea_kind_name(kind)}' found '${fea_kind_name(tree.next_kind(r, 0))}'")
     tree.take_any(mut r)
 }
 
@@ -294,7 +258,7 @@ priv fn FeaTree.open_group(mut tree: FeaTree, mut r: FeaRegroup, kind: u16) {
     tree.start_node(kind)
 }
 
-priv fn fea_glyph_kind(kind: u16) -> bool { kind == FK_GLYPH_NAME || kind == FK_CID || kind == FK_GLYPH_CLASS || kind == FK_NAMED_GLYPH_CLASS }
+priv fn fea_glyph_kind(kind: u16) -> bool { kind == FK_GLYPH_NAME || kind == FK_GLYPH_CLASS || kind == FK_NAMED_GLYPH_CLASS }
 
 priv fn FeaTree.take_glyphs(mut tree: FeaTree, mut r: FeaRegroup) -> bool {
     if !fea_glyph_kind(tree.next_kind(r, 0)) { return false }
@@ -304,29 +268,23 @@ priv fn FeaTree.take_glyphs(mut tree: FeaTree, mut r: FeaRegroup) -> bool {
 
 priv fn FeaTree.expect_glyphs(mut tree: FeaTree, mut r: FeaRegroup) {
     if tree.take_glyphs(mut r) { return }
-    tree.regroup_say(mut r, true, "expected 'glyph or glyph class', found '${fea_kind_name(tree.next_kind(r, 0))}")
+    tree.regroup_say(mut r, "expected 'glyph or glyph class', found '${fea_kind_name(tree.next_kind(r, 0))}")
     tree.take_any(mut r)
 }
 
-/// Groups the unmarked glyphs to come, and answers whether there is one.
-priv fn FeaTree.group_unmarked(mut tree: FeaTree, mut r: FeaRegroup, kind: u16) -> bool {
+/// Groups the unmarked glyphs to come.
+priv fn FeaTree.group_unmarked(mut tree: FeaTree, mut r: FeaRegroup, kind: u16) {
     tree.open_group(mut r, kind)
-    let any = false
-    while tree.next_kind(r, 1) != FK_SINGLE_QUOTE && tree.take_glyphs(mut r) { any = true }
+    while tree.next_kind(r, 1) != FK_SINGLE_QUOTE && tree.take_glyphs(mut r) {}
     tree.finish_node()
-    any
 }
 
 /// Whether a marked glyph comes next.
 priv fn FeaTree.at_marked(tree: FeaTree, r: FeaRegroup) -> bool { fea_glyph_kind(tree.next_kind(r, 0)) && tree.next_kind(r, 1) == FK_SINGLE_QUOTE }
 
-/// Groups each lookup reference to come, and answers whether there is one.
-priv fn FeaTree.group_lookups(mut tree: FeaTree, mut r: FeaRegroup) -> bool {
-    let any = false
-    loop {
-        tree.take_trivia(mut r)
-        if tree.next_kind(r, 0) != FK_LOOKUP_KW { return any }
-        any = true
+/// Groups each lookup reference to come.
+priv fn FeaTree.group_lookups(mut tree: FeaTree, mut r: FeaRegroup) {
+    while tree.next_kind(r, 0) == FK_LOOKUP_KW {
         tree.open_group(mut r, FK_LOOKUP_REF_NODE)
         tree.expect_kind(mut r, FK_LOOKUP_KW)
         tree.expect_kind(mut r, FK_IDENT)
@@ -337,22 +295,12 @@ priv fn FeaTree.group_lookups(mut tree: FeaTree, mut r: FeaRegroup) -> bool {
 /// The end of a rule.
 priv fn FeaTree.expect_end(mut tree: FeaTree, mut r: FeaRegroup) {
     if tree.take_kind(mut r, FK_SEMI) || tree.failed { return }
-    tree.regroup_say(mut r, true, "unexpected tokens in rewriter, please file a bug?")
+    tree.regroup_say(mut r, "unexpected tokens in rewriter, please file a bug?")
     while r.at < r.items.len() { tree.take(mut r) }
 }
 
-priv fn FeaTree.regroup_sub(mut tree: FeaTree, mut r: FeaRegroup) -> u16 {
-    if tree.take_kind(mut r, FK_IGNORE_KW) {
-        tree.expect_kind(mut r, FK_SUB_KW)
-        tree.regroup_ignore(mut r)
-        return FK_GSUB_IGNORE
-    }
-    let kind = FK_GSUB_TYPE8
-    if !tree.take_kind(mut r, FK_RSUB_KW) {
-        tree.expect_kind(mut r, FK_SUB_KW)
-        kind = FK_GSUB_TYPE6
-    }
-    tree.group_unmarked(mut r, FK_BACKTRACK_SEQUENCE)
+/// Groups the marked glyphs to come, each with the lookups it names.
+priv fn FeaTree.group_marked(mut tree: FeaTree, mut r: FeaRegroup) {
     tree.open_group(mut r, FK_CONTEXT_SEQUENCE)
     while tree.at_marked(r) {
         tree.open_group(mut r, FK_CONTEXT_GLYPH_NODE)
@@ -362,90 +310,29 @@ priv fn FeaTree.regroup_sub(mut tree: FeaTree, mut r: FeaRegroup) -> u16 {
         tree.finish_node()
     }
     tree.finish_node()
+}
+
+priv fn FeaTree.regroup_sub(mut tree: FeaTree, mut r: FeaRegroup) -> u16 {
+    let kind = if tree.take_kind(mut r, FK_IGNORE_KW) { FK_GSUB_IGNORE } else { FK_GSUB_TYPE6 }
+    tree.expect_kind(mut r, FK_SUB_KW)
+    tree.group_unmarked(mut r, FK_BACKTRACK_SEQUENCE)
+    tree.group_marked(mut r)
     tree.group_unmarked(mut r, FK_LOOKAHEAD_SEQUENCE)
     if tree.next_kind(r, 0) == FK_BY_KW {
         tree.open_group(mut r, FK_INLINE_SUB_NODE)
         tree.expect_kind(mut r, FK_BY_KW)
-        if !tree.take_kind(mut r, FK_NULL_KW) {
-            tree.expect_glyphs(mut r)
-            while tree.take_glyphs(mut r) {}
-        }
+        tree.expect_glyphs(mut r)
         tree.finish_node()
-    }
-    if tree.next_kind(r, 0) == FK_FROM_KW {
-        tree.regroup_say(mut r, true, "alternate substition rules cannot be specified inline")
-        tree.take_any(mut r)
-        tree.take_glyphs(mut r)
     }
     tree.expect_end(mut r)
     kind
 }
 
 priv fn FeaTree.regroup_pos(mut tree: FeaTree, mut r: FeaRegroup) -> u16 {
-    if tree.take_kind(mut r, FK_IGNORE_KW) {
-        tree.expect_kind(mut r, FK_POS_KW)
-        tree.regroup_ignore(mut r)
-        return FK_GPOS_IGNORE
-    }
     tree.expect_kind(mut r, FK_POS_KW)
     tree.group_unmarked(mut r, FK_BACKTRACK_SEQUENCE)
-    // The marked glyphs, and those of them with lookups or a value.
-    let marked: u64 = 0
-    tree.open_group(mut r, FK_CONTEXT_SEQUENCE)
-    while tree.at_marked(r) {
-        marked += 1
-        tree.open_group(mut r, FK_CONTEXT_GLYPH_NODE)
-        tree.expect_glyphs(mut r)
-        tree.expect_kind(mut r, FK_SINGLE_QUOTE)
-        if tree.group_lookups(mut r) || tree.take_kind(mut r, FK_VALUE_RECORD_NODE) { marked += 1 }
-        tree.finish_node()
-    }
-    tree.finish_node()
-    let ahead = tree.group_unmarked(mut r, FK_LOOKAHEAD_SEQUENCE)
-    if marked == 1 && ahead {
-        // The value of a rule with one marked glyph may stand at its end.
-        tree.take_kind(mut r, FK_VALUE_RECORD_NODE)
-    } else if tree.next_kind(r, 0) == FK_VALUE_RECORD_NODE {
-        tree.regroup_say(mut r, true, "trailing value record only valid if there is a single marked glyph, no inline lookups, and at least one lookahead glyph.")
-        tree.take_any(mut r)
-    }
+    tree.group_marked(mut r)
+    tree.group_unmarked(mut r, FK_LOOKAHEAD_SEQUENCE)
     tree.expect_end(mut r)
     FK_GPOS_TYPE8
-}
-
-priv fn FeaTree.regroup_ignore(mut tree: FeaTree, mut r: FeaRegroup) {
-    tree.regroup_ignored(mut r)
-    while tree.take_kind(mut r, FK_COMMA) { tree.regroup_ignored(mut r) }
-    tree.expect_end(mut r)
-}
-
-/// Groups one pattern of an `ignore` rule. When no glyph of the rest of the rule is marked, the pattern's first is its input.
-priv fn FeaTree.regroup_ignored(mut tree: FeaTree, mut r: FeaRegroup) {
-    let marked = false
-    for i in r.at..r.items.len() {
-        if tree.kind(r.items[i]) == FK_SINGLE_QUOTE { marked = true }
-    }
-    if !marked { tree.regroup_say(mut r, false, "No marked glyphs in sequence. This glyph will be treated as input, all others as lookahead.") }
-    tree.open_group(mut r, FK_IGNORE_RULE_STATEMENT_NODE)
-    if marked {
-        tree.group_unmarked(mut r, FK_BACKTRACK_SEQUENCE)
-        tree.open_group(mut r, FK_CONTEXT_SEQUENCE)
-        while tree.at_marked(r) {
-            tree.open_group(mut r, FK_CONTEXT_GLYPH_NODE)
-            tree.expect_glyphs(mut r)
-            tree.expect_kind(mut r, FK_SINGLE_QUOTE)
-            tree.finish_node()
-        }
-        tree.finish_node()
-    } else {
-        tree.open_group(mut r, FK_BACKTRACK_SEQUENCE)
-        tree.finish_node()
-        tree.open_group(mut r, FK_CONTEXT_SEQUENCE)
-        tree.open_group(mut r, FK_CONTEXT_GLYPH_NODE)
-        tree.expect_glyphs(mut r)
-        tree.finish_node()
-        tree.finish_node()
-    }
-    tree.group_unmarked(mut r, FK_LOOKAHEAD_SEQUENCE)
-    tree.finish_node()
 }

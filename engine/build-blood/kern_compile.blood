@@ -4,7 +4,7 @@
 //
 // Regular and Bold carry one layout, so the GPOS is compiled once and goes into both, which must hold the same glyph order and the same GPOS. Nothing here checks that the kept tables are current: the caller decides that an edit moved only kern blocks.
 //
-// **What it refuses.** Of the source font: a GPOS with no `curs` or no `kern` feature; a lookup before the cut, or a feature other than `kern`, that names a lookup after it; and a lookup after the cut that nothing reaches. Of the kern text: a feature other than `kern`; a mark filtering set or a mark attachment class, since GDEF numbers those over the whole feature text; a substitution, since GSUB is kept; and a `script` or `language` statement, since the script list is.
+// **What it refuses.** Of the source font: a GPOS with no `curs` or no `kern` feature; a lookup before the cut, or a feature other than `kern`, that names a lookup after it; and a lookup after the cut that nothing reaches. Of the kern text: a feature other than `kern`, and a substitution, since GSUB is kept.
 //
 // **The request** is one JSON object, no object in it holding a key twice, with exactly these fields:
 // - `format`: `ams-compile-kern-request/1`.
@@ -373,16 +373,13 @@ priv fn kern_append(mut into: OtTable, from: OtTable) fails { BuildError } {
 
 priv fn kern_unspliced() -> BuildError { build_failure("the kern text compiles to a lookup other than a single, pair or chained positioning, which a kern recompile does not splice") }
 
-/// The lookups that the `kern` feature of a kern text's own GPOS names, each once. A text that registers another feature is refused, as is one whose lookups name a mark set or class.
+/// The lookups that the `kern` feature of a kern text's own GPOS names, each once. A text that registers another feature is refused.
 priv fn kern_roots(made: OtTable) -> Vec<u64> fails { BuildError } {
     let roots: Vec<u64> = []
     for feature in 0..made.features.len() {
         let tag = made.features[feature].tag
         if tag != ot_tag("kern") { fail build_failure("the kern text registers the feature `${ot_tag_text(tag)}`, and a kern recompile splices the `kern` feature alone") }
         for index in kern_feature_lookups(made, feature) { if !roots.contains(index) { roots.push(index) } }
-    }
-    for lookup in made.lookups {
-        if lookup.flag & 0xFF10 != 0 { fail build_failure("the kern text compiles to a lookup that uses a mark filtering set or a mark attachment class, which name GDEF's as the whole feature text numbers them") }
     }
     roots
 }

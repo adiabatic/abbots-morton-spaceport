@@ -1,6 +1,6 @@
 // Runs of `compile` against answers kept in `fixtures/kept/`. A file there holds the inputs of a few runs and, for each run, whether it is refused, what it printed and every file it wrote. `fixtures/make_kept_answers.py` says how the files are laid out and writes their answers again.
 //
-// A case's inputs are in its file and nowhere else, so a maintainer edits them there: unpack it, change or add a run, pack it again, and have `make_kept_answers.py` write the answer. `about` says what a case holds, and a run's `name` what is particular to it. A run is a compile request with the glyph files, feature texts and fonts it names, so a new one starts as a copy of a run that is close to it. The texts of `texts.json.gz` and the stores of `stores.json.gz` are generated, each with its number in the name of its run, and kept as they came out: no command generates them again. The fonts that the recompiles start from are whole compiled fonts, and Departure Mono in `mono.json.gz` is cut from `reference/DepartureMono-Regular.otf`.
+// A case's inputs are in its file and nowhere else, so a maintainer edits them there: unpack it, change or add a run, pack it again, and have `make_kept_answers.py` write the answer. `about` says what a case holds, and a run's `name` what is particular to it. A run is a compile request with the glyph files, feature texts and fonts it names, so a new one starts as a copy of a run that is close to it. The texts of `texts.json.gz` and the stores of `stores.json.gz` are generated, each with its number in the name of its run, and no command generates them again. The fonts that the recompiles start from are whole compiled fonts, and Departure Mono in `mono.json.gz` is cut from `reference/DepartureMono-Regular.otf`.
 namespace ams_build
 
 /// A table longer than this many bytes is kept as its length and its hash.
@@ -115,9 +115,7 @@ priv fn kept_compile(request: str) -> (u8, Vec<u8>) needs { std.sys.Host, std.sy
     (status, std.sys.Stdio.Capture.stdout_bytes())
 }
 
-test "each kind of rule, class, flag, mark and language statement compiles to the kept fonts" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("rules")? } }
-
-test "each form of a `GDEF` block compiles to the kept fonts, or is refused as the kept answers say" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("gdef")? } }
+test "each kind of rule, class and mark statement compiles to the kept fonts" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("rules")? } }
 
 test "generated feature texts that mix the kinds of rules compile to the kept fonts" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("texts")? } }
 

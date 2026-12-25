@@ -1,18 +1,12 @@
 // The feature text on which fea-rs, the feature compiler `fea_compile.blood` follows, and fontTools' feaLib, the feature-file syntax's reference compiler, compile differently with neither raising an error, refused before the compile, so a font holds the lookups feaLib would build from the same text, or none.
 //
-// The check walks the parse tree of a text that is valid, resolves its glyphs and classes itself, and follows the lookups the compile builds. A rule joins the lookup open in its block when the two are of one type under one set of flags; a single substitution joins a lookup of multiple substitutions or of ligatures, and either of those turns the single substitutions before it into its own type, a deletion (`sub .. by NULL`) aside. A rule of another type or under other flags closes the open lookup and opens another; a `subtable;` break does neither. A `script` or `language` statement and a lookup block close the open lookup, and a lookup reference does not. The lookups the check expects are held to the ones the compile makes (`fea_cross_check`), so a text the two read otherwise is refused and does not escape the refusals here. What that does not hold are the subtables of a lookup and the glyphs they cover. One difference is let through: of two chained rules in a row with one input position that differ only in its glyphs fea-rs makes one rule, where feaLib keeps two, and they shape the same.
+// The check walks the parse tree of a text that is valid, resolves its glyphs and classes itself, and follows the lookups the compile builds. A rule joins the lookup open in its block when the two are of one type; a single substitution joins a lookup of ligatures, and a ligature turns the single substitutions before it into its own type. A rule of another type closes the open lookup and opens another; a `subtable;` break does neither. A lookup block closes the open lookup of the block around it. The lookups found this way are held to the compiled ones (`fea_cross_check`).
 //
 // What it refuses:
 //
 // - A `subtable;` break in a pair-positioning lookup: feaLib writes every glyph pair ahead of every class pair whatever the breaks say, and fea-rs keeps the breaks' order.
-// - A glyph substituted a second time in one lookup by another replacement, given alternates a second time in one lookup, positioned a second time in one lookup by another value, or put a second time in one mark class: feaLib refuses each, and fea-rs keeps the later one. The `aalt` feature is not checked.
+// - A glyph substituted a second time in one lookup by another replacement, positioned a second time in one lookup by another value, or put a second time in one mark class: feaLib refuses each, and fea-rs keeps the later one.
 // - A lookup reference while a lookup of its block's rules is open, which the two compilers register in another order.
-// - A rule after a `script` statement that names the language system in force, which joins the lookup open before the statement in feaLib and not in fea-rs.
-// - A deletion beside a rule of another type, with no `language` statement or `script` statement of another language system between them. This refuses some text the two compile alike.
-// - Two mark attachment classes that share a glyph and are not one set of glyphs, since GDEF gives a glyph one.
-// - A `language` statement that inherits the rules before its feature's first `script` or `language` statement and does not say `exclude_dflt`, and one that names a language a second time under one script.
-// - A `script` or `language` statement in a feature's lookup block.
-// - A bare number as a value in a named lookup of a vertical feature, a y advance to feaLib and an x advance to fea-rs.
 // - A number that does not fit its 16-bit field.
 //
 // A value is compared as written, a bare number as the record it stands for, so two spellings of one value are taken as different. A name that stands for nothing is left to the validation, which runs first.
@@ -25,62 +19,29 @@ pub struct FeaRefused {
     pub reason: str
 }
 
-/// A lookup's flags as a `lookupflag` statement gives them: the flag word, with the number of the mark attachment class in its high byte and the bit of the mark filtering set, and that set's index or `FEA_NOTHING`. The classes and the sets are numbered by their glyphs, in the order the text first names them.
-@derive(Copy, Eq)
-pub struct FeaFlags {
-    pub value: u16
-    pub filter: u32
-}
-
-pub fn FeaFlags.none() -> FeaFlags { FeaFlags { value: 0, filter: FEA_NOTHING } }
-
-/// A lookup the check expects the compile to build: its type, one of `fea_lookups.blood`'s, its flags, and the feature or the lookup block whose rules build it.
+/// A lookup the check expects the compile to build: its type, one of `fea_lookups.blood`'s, and the feature or the lookup block whose rules build it.
 pub struct FeaExpected {
     pub kind: u16
-    pub flags: FeaFlags
     pub owner: str
 }
 
-/// The lookups the check expects of GSUB and of GPOS in order, without those a contextual rule's inline substitutions and values add and those of `aalt`, which `fea_cross_check` leaves out of the compiled tables.
+/// The lookups the check expects of GSUB and of GPOS in order, without those a contextual rule's inline substitutions add, which `fea_cross_check` leaves out of the compiled tables.
 pub struct FeaModel {
     pub gsub: Vec<FeaExpected>
     pub gpos: Vec<FeaExpected>
 }
 
-/// What tells whether a rule joins a lookup.
-@derive(Copy)
-priv struct FeaShape {
-    kind: u16
-    flags: FeaFlags
-}
-
-/// Whether a rule, a deletion when `deletion`, joins the lookup.
-priv fn FeaShape.joined_by(held: FeaShape, rule: FeaShape, deletion: bool) -> bool {
-    if held.flags != rule.flags { return false }
-    if rule.kind == held.kind { return true }
-    if rule.kind == FEA_SINGLE { return held.kind == FEA_MULTIPLE || held.kind == FEA_LIGATURE }
-    held.kind == FEA_SINGLE && ((rule.kind == FEA_MULTIPLE && !deletion) || rule.kind == FEA_LIGATURE)
-}
-
-/// What `FeaGuard.named` answers for an item that stands for nothing, beside `FEA_CLASS` and `FEA_NULL`.
-priv const FEA_UNKNOWN: u8 = 3
+/// Whether a rule for a lookup of type `rule` joins an open lookup of type `held`.
+priv fn fea_joins(held: u16, rule: u16) -> bool { rule == held || (rule == FEA_SINGLE && held == FEA_LIGATURE) || (rule == FEA_LIGATURE && held == FEA_SINGLE) }
 
 priv struct FeaGuard {
-    /// By a class's word, whether it is known, and its glyphs in order.
-    known: Vec<bool>
+    /// By a class's word, its glyphs in order.
     classes: Vec<Vec<u16>>
     /// The glyphs of the mark classes, each a class's word and a glyph in one number.
     marked: std.Set<u64>
-    /// The mark attachment classes and the mark filtering sets the text names, by their glyphs, in the order it first names them.
-    attachments: Vec<Vec<u16>>
-    filters: Vec<Vec<u16>>
-    /// The language systems the `languagesystem` statements declare.
-    systems: Vec<u64>
-    /// What the open lookup defines each glyph as: the number of the lookup in the high half, and in the low half the place of the replacement in `lists` or of the value in `values`.
+    /// What the open lookup defines each glyph as: the number of the lookup in the high half, and in the low half the glyph in its place or the place of its value in `values`.
     held: Vec<u64>
     lookup: u64
-    lists: Vec<OtRun>
-    words: Vec<u16>
     values: Vec<str>
     model: FeaModel
 }
@@ -89,52 +50,17 @@ priv struct FeaGuard {
 pub fn fea_check(tree: FeaTree) -> FeaModel fails { FeaRefused } {
     fea_check_numbers(tree)?
     let words = tree.words.len()
-    let g = FeaGuard { known: Vec.filled(words, false), classes: [], marked: std.Set.new<u64>(), attachments: [], filters: [], systems: [], held: Vec.filled(tree.glyphs.count, 0), lookup: 0, lists: [], words: [], values: [], model: FeaModel { gsub: [], gpos: [] } }
-    for _ in 0..words { g.classes.push([]) }
+    let g = FeaGuard { classes: Vec.filled(words, []), marked: std.Set.new<u64>(), held: Vec.filled(tree.glyphs.count, 0), lookup: 0, values: [], model: FeaModel { gsub: [], gpos: [] } }
     for item in fea_items(tree, tree.root) {
-        if !tree.item(item).node { continue }
         match tree.kind(item) {
-            FK_LANGUAGE_SYSTEM_NODE => {
-                let tags = fea_tags(tree, item)
-                if tags.len() == 2 {
-                    let system = fea_system(tags[0], tags[1])
-                    if !g.systems.contains(system) { g.systems.push(system) }
-                }
-            },
             FK_GLYPH_CLASS_DEF_NODE => g.define_class(tree, item),
             FK_MARK_CLASS_NODE => g.define_mark_class(tree, item)?,
-            FK_FEATURE_NODE => {
-                let tag = fea_tag_of(tree, item)
-                if tag == FEA_AALT || tag == FEA_SIZE { continue }
-                let systems = g.systems.clone()
-                if systems.is_empty() { systems.push(fea_system(FEA_DFLT_SCRIPT, FEA_DFLT_LANGUAGE)) }
-                let owner = tree.text_of(tree.find(item, FK_TAG)).to_owned()
-                let _ = g.block(tree, item, owner, false, .Some(tag), FeaFlags.none(), mut systems)?
-            },
-            FK_LOOKUP_BLOCK_NODE => {
-                let systems: Vec<u64> = []
-                let owner = fea_label_of(tree, item)
-                let _ = g.block(tree, item, owner, true, .None, FeaFlags.none(), mut systems)?
-            },
+            FK_FEATURE_NODE => g.block(tree, item, tree.text_of(tree.find(item, FK_TAG)).to_owned())?,
+            FK_LOOKUP_BLOCK_NODE => g.block(tree, item, tree.text_of(tree.find(item, FK_LABEL)).to_owned())?,
             _ => {},
         }
     }
     g.model
-}
-
-/// The name of a lookup block.
-priv fn fea_label_of(tree: FeaTree, node: u32) -> str {
-    let label = tree.find(node, FK_LABEL)
-    if label == FEA_NOTHING { "" } else { tree.text_of(label).to_owned() }
-}
-
-/// The tags a statement names.
-priv fn fea_tags(tree: FeaTree, node: u32) -> Vec<u32> {
-    let tags: Vec<u32> = []
-    for item in tree.items_of(node) {
-        if tree.kind(item) == FK_TAG { tags.push(ot_tag(tree.text_of(item))) }
-    }
-    tags
 }
 
 priv fn fea_refused(tree: FeaTree, id: u32, reason: str) -> FeaRefused {
@@ -142,18 +68,13 @@ priv fn fea_refused(tree: FeaTree, id: u32, reason: str) -> FeaRefused {
     FeaRefused { start: item.start.to_u64(), end: item.end.to_u64(), reason: reason.clone() }
 }
 
-/// Refuses the first number that does not fit a signed 16-bit field, but a `lookupflag` statement's, which the validation holds to an unsigned one.
+/// Refuses the first number that does not fit a signed 16-bit field.
 priv fn fea_check_numbers(tree: FeaTree) fails { FeaRefused } {
-    let before = FK_EOF
     for id in 0..tree.items.len() {
-        let item = tree.items[id]
-        if item.node || item.kind == FK_WHITESPACE || item.kind == FK_COMMENT { continue }
-        if item.kind == FK_NUMBER && before != FK_LOOKUPFLAG_KW {
-            let text = tree.text_of(id.to_u32()).to_owned()
-            let number = fea_integer(text) ?? 0x8000
-            if number < -0x8000 || number > 0x7FFF { fail fea_refused(tree, id.to_u32(), "the number $text does not fit its 16-bit field, -32,768 to 32,767") }
-        }
-        before = item.kind
+        if tree.items[id].kind != FK_NUMBER { continue }
+        let text = tree.text_of(id.to_u32()).to_owned()
+        let number = fea_integer(text) ?? 0x8000
+        if number < -0x8000 || number > 0x7FFF { fail fea_refused(tree, id.to_u32(), "the number $text does not fit its 16-bit field, -32,768 to 32,767") }
     }
 }
 
@@ -163,7 +84,7 @@ fn fea_integer(text: str) -> Option<i64> {
     .Some(number)
 }
 
-/// Appends the texts of a node's tokens but blanks, comments and backslashes, a space between two.
+/// Appends the texts of a node's tokens but blanks and comments, a space between two.
 priv fn fea_push_tokens(tree: FeaTree, node: u32, mut out: str) {
     for item in tree.items_of(node) {
         if fea_trivia(tree.kind(item)) { continue }
@@ -182,273 +103,64 @@ priv fn fea_written(tree: FeaTree, node: u32) -> str {
     out
 }
 
-/// Whether a rule holds a value that is a bare number.
-priv fn fea_holds_bare_value(tree: FeaTree, node: u32) -> bool {
-    for item in tree.items_of(node) {
-        if !tree.item(item).node { continue }
-        let bare = if tree.kind(item) == FK_VALUE_RECORD_NODE { fea_integer(fea_written(tree, item)).is_some() } else { fea_holds_bare_value(tree, item) }
-        if bare { return true }
-    }
-    false
-}
-
-/// The names of a range of glyphs, the last one among them: of two names of one length that differ in one letter of one case, or in one run of digits. None for others.
-priv fn fea_range_names(start: str, end: str) -> Option<Vec<str>> {
-    let length = start.len()
-    if length != end.len() || !start.is_ascii() || !end.is_ascii() { return .None }
-    let front: u64 = 0
-    while front < length && start.byte(front) == end.byte(front) { front += 1 }
-    let back = length
-    while back > 0 && start.byte(back - 1) == end.byte(back - 1) { back -= 1 }
-    if back < front { return .None }
-    while front > 0 && fea_is_digit(start.byte(front - 1)) { front -= 1 }
-    while back < length && fea_is_digit(start.byte(back)) { back += 1 }
-    let head = start[0..front].clone()
-    let tail = start[back..].clone()
-    let names: Vec<str> = []
-    if back - front == 1 {
-        let one = start.byte(front)
-        let two = end.byte(front)
-        if one < two && fea_is_letter(one) && fea_is_letter(two) && (one > 'Z') == (two > 'Z') {
-            for letter in one..=two {
-                let name = std.bytes.Bytes.new()
-                name.push_str(head)
-                name.push_byte(letter)
-                name.push_str(tail)
-                names.push(std.text.from_utf8_lossy(name))
-            }
-            return .Some(names)
-        }
-    }
-    let .Some(one) = fea_short(start[front..back]) else { return .None }
-    let .Some(two) = fea_short(end[front..back]) else { return .None }
-    if one >= two { return .None }
-    for number in one..=two {
-        let digits = "$number"
-        while digits.len() < back - front { digits = "0$digits" }
-        names.push("$head$digits$tail")
-    }
-    .Some(names)
-}
-
-/// Appends the glyphs of a class written out; false when one of its members stands for no glyph.
-priv fn FeaGuard.literal(g: FeaGuard, tree: FeaTree, node: u32, mut out: Vec<u16>) -> bool {
-    for id in tree.items_of(node) {
-        let kind = tree.kind(id)
-        if fea_trivia(kind) || kind == FK_L_SQUARE || kind == FK_R_SQUARE { continue }
-        if kind == FK_GLYPH_RANGE {
-            let ends: Vec<str> = []
-            for part in tree.items_of(id) {
-                if tree.kind(part) == FK_GLYPH_NAME { ends.push(tree.text_of(part).to_owned()) }
-            }
-            if ends.len() != 2 { return false }
-            let .Some(names) = fea_range_names(ends[0], ends[1]) else { return false }
-            for name in names {
-                let glyph = tree.glyphs.find(name)
-                if glyph == FEA_NOTHING { return false }
-                out.push(glyph.to_u16())
-            }
-        } else if kind != FK_GLYPH_NAME && kind != FK_NAMED_GLYPH_CLASS {
-            return false
-        } else if g.named(tree, id, mut out) != FEA_CLASS {
-            return false
-        }
-    }
-    true
-}
-
-/// Appends the glyphs an item of a rule stands for. Answers `FEA_CLASS`, or `FEA_NULL` for `NULL`, or `FEA_UNKNOWN`.
-priv fn FeaGuard.named(g: FeaGuard, tree: FeaTree, id: u32, mut out: Vec<u16>) -> u8 {
+/// Appends the glyphs an item of a rule stands for.
+priv fn FeaGuard.named(g: FeaGuard, tree: FeaTree, id: u32, mut out: Vec<u16>) {
     let item = tree.item(id)
     match item.kind {
-        FK_NULL_KW => FEA_NULL,
-        FK_GLYPH_NAME => {
-            if item.at == FEA_NOTHING { return FEA_UNKNOWN }
-            out.push(item.at.to_u16())
-            FEA_CLASS
+        FK_GLYPH_NAME => out.push(item.at.to_u16()),
+        FK_NAMED_GLYPH_CLASS => ot_append(mut out, g.classes[item.at.to_u64()]),
+        _ => {
+            for member in tree.items_of(id) {
+                if tree.kind(member) == FK_GLYPH_NAME { out.push(tree.item(member).at.to_u16()) }
+            }
         },
-        FK_NAMED_GLYPH_CLASS => {
-            if item.at == FEA_NOTHING || !g.known[item.at.to_u64()] { return FEA_UNKNOWN }
-            ot_append(mut out, g.classes[item.at.to_u64()])
-            FEA_CLASS
-        },
-        FK_GLYPH_CLASS => if g.literal(tree, id, mut out) { FEA_CLASS } else { FEA_UNKNOWN },
-        _ => FEA_UNKNOWN,
     }
 }
 
 priv fn FeaGuard.define_class(mut g: FeaGuard, tree: FeaTree, node: u32) {
-    let names: Vec<u32> = []
-    for item in tree.items_of(node) {
-        if tree.kind(item) == FK_NAMED_GLYPH_CLASS { names.push(item) }
-    }
-    if names.is_empty() { return }
-    let from = if names.len() > 1 { names[1] } else { tree.find(node, FK_GLYPH_CLASS) }
-    if from == FEA_NOTHING { return }
     let glyphs: Vec<u16> = []
-    if g.named(tree, from, mut glyphs) != FEA_CLASS { return }
-    let word = tree.item(names[0]).at.to_u64()
-    g.known[word] = true
-    g.classes[word] = glyphs
+    g.named(tree, tree.find(node, FK_GLYPH_CLASS), mut glyphs)
+    g.classes[tree.item(tree.find(node, FK_NAMED_GLYPH_CLASS)).at.to_u64()] = glyphs
 }
 
 priv fn FeaGuard.define_mark_class(mut g: FeaGuard, tree: FeaTree, node: u32) fails { FeaRefused } {
-    let marks = FEA_NOTHING
-    let name = FEA_NOTHING
-    let anchored = false
-    for item in tree.items_of(node) {
-        let kind = tree.kind(item)
-        if marks == FEA_NOTHING && fea_glyphs_kind(kind) { marks = item }
-        if kind == FK_ANCHOR_NODE { anchored = true }
-        if anchored && name == FEA_NOTHING && kind == FK_NAMED_GLYPH_CLASS { name = item }
-    }
-    if marks == FEA_NOTHING || name == FEA_NOTHING { return }
     let glyphs: Vec<u16> = []
-    if g.named(tree, marks, mut glyphs) != FEA_CLASS { return }
+    g.named(tree, fea_target(tree, node), mut glyphs)
+    let name = fea_mark_class_name(tree, node)
     let word = tree.item(name).at.to_u64()
     for glyph in glyphs {
         if !g.marked.insert((word << 32) | glyph.to_u64()) {
             fail fea_refused(tree, node, "`${tree.glyphs.name_of(glyph)}` is put in the mark class `${tree.text_of(name)}` a second time, which feaLib refuses as already defined and fea-rs takes in place of the first")
         }
     }
-    g.known[word] = true
-    ot_append(mut g.classes[word], glyphs)
-}
-
-/// The glyphs of the class at place `at` of a statement, ascending with none twice; none when there is no such class.
-priv fn FeaGuard.flag_class(g: FeaGuard, tree: FeaTree, items: [u32], at: u64) -> Vec<u16> {
-    let glyphs: Vec<u16> = []
-    if at < items.len() && g.named(tree, items[at], mut glyphs) != FEA_CLASS { glyphs.truncate(0) }
-    glyphs.sort()
-    glyphs.dedup()
-    glyphs
-}
-
-/// The flags a `lookupflag` statement sets. A number keeps its low five bits and sets no class and no set.
-priv fn FeaGuard.flags(mut g: FeaGuard, tree: FeaTree, node: u32) -> FeaFlags fails { FeaRefused } {
-    let items = fea_items(tree, node)
-    for item in items {
-        if tree.kind(item) == FK_NUMBER {
-            let number = fea_short(tree.text_of(item)) ?? 0
-            return FeaFlags { value: (number & 0x1F).to_u16(), filter: FEA_NOTHING }
-        }
-    }
-    let flags = FeaFlags.none()
-    let i: u64 = 1
-    while i < items.len() {
-        match tree.kind(items[i]) {
-            FK_RIGHT_TO_LEFT_KW => { flags.value |= 1 },
-            FK_IGNORE_BASE_GLYPHS_KW => { flags.value |= 2 },
-            FK_IGNORE_LIGATURES_KW => { flags.value |= 4 },
-            FK_IGNORE_MARKS_KW => { flags.value |= 8 },
-            FK_MARK_ATTACHMENT_TYPE_KW => {
-                i += 1
-                let glyphs = g.flag_class(tree, items, i)
-                let number = fea_list_place(g.attachments, glyphs)
-                if number == g.attachments.len() {
-                    for glyph in glyphs {
-                        for held in g.attachments {
-                            if held.contains(glyph) {
-                                fail fea_refused(tree, node, "`${tree.glyphs.name_of(glyph)}` is in this mark attachment class and in another of other glyphs, where GDEF gives a glyph one, which feaLib refuses and fea-rs settles by an order that changes from run to run")
-                            }
-                        }
-                    }
-                    g.attachments.push(glyphs)
-                }
-                flags.value = (flags.value & 0xFF) | (((number + 1) & 0xFF) << 8).to_u16()
-            },
-            FK_USE_MARK_FILTERING_SET_KW => {
-                i += 1
-                let glyphs = g.flag_class(tree, items, i)
-                let index = fea_list_place(g.filters, glyphs)
-                if index == g.filters.len() { g.filters.push(glyphs) }
-                flags.value |= OT_USE_MARK_FILTERING_SET
-                flags.filter = (index & 0xFFFF).to_u32()
-            },
-            _ => {},
-        }
-        i += 1
-    }
-    flags
-}
-
-/// The place of a list among others, or their count when it is not there.
-priv fn fea_list_place(lists: Vec<Vec<u16>>, list: [u16]) -> u64 {
-    for i in 0..lists.len() {
-        if fea_equal(lists[i], list) { return i }
-    }
-    lists.len()
 }
 
 /// Adds the lookup a block's rules are building, if any, to those expected.
-priv fn FeaGuard.finish(mut g: FeaGuard, open: Option<FeaShape>, owner: str) {
-    let .Some(shape) = open else { return }
-    let expected = FeaExpected { kind: shape.kind, flags: shape.flags, owner: owner.clone() }
-    if shape.kind >= FEA_GPOS { g.model.gpos.push(expected) } else { g.model.gsub.push(expected) }
+priv fn FeaGuard.finish(mut g: FeaGuard, open: Option<u16>, owner: str) {
+    let .Some(kind) = open else { return }
+    let expected = FeaExpected { kind, owner: owner.clone() }
+    if kind >= FEA_GPOS { g.model.gpos.push(expected) } else { g.model.gsub.push(expected) }
 }
 
 /// The type of the lookup a statement's rule goes to, or 0 when it is no rule.
-priv fn fea_natural(tree: FeaTree, node: u32) -> u16 {
-    match tree.kind(node) {
-        FK_GSUB_TYPE1 => if fea_deletes(tree, node) { FEA_MULTIPLE } else { FEA_SINGLE },
-        FK_GSUB_TYPE2 => FEA_MULTIPLE,
-        FK_GSUB_TYPE3 => FEA_ALTERNATE,
+priv fn fea_natural(kind: u16) -> u16 {
+    match kind {
+        FK_GSUB_TYPE1 => FEA_SINGLE,
         FK_GSUB_TYPE4 => FEA_LIGATURE,
         FK_GSUB_TYPE6 | FK_GSUB_IGNORE => FEA_CHAIN,
-        FK_GSUB_TYPE8 => FEA_REVERSE,
         FK_GPOS_TYPE1 => FEA_SINGLE_POS,
         FK_GPOS_TYPE2 => FEA_PAIR_POS,
         FK_GPOS_TYPE3 => FEA_CURSIVE,
         FK_GPOS_TYPE4 => FEA_MARK_TO_BASE,
-        FK_GPOS_TYPE5 => FEA_MARK_TO_LIGATURE,
-        FK_GPOS_TYPE6 => FEA_MARK_TO_MARK,
-        FK_GPOS_TYPE8 | FK_GPOS_IGNORE => FEA_CHAIN_POS,
+        FK_GPOS_TYPE8 => FEA_CHAIN_POS,
         _ => 0,
     }
 }
 
-/// Whether the first item after a rule's `by` is `NULL`.
-priv fn fea_deletes(tree: FeaTree, node: u32) -> bool {
-    let (_, after) = fea_rule_sides(tree, node)
-    !after.is_empty() && tree.kind(after[0]) == FK_NULL_KW
-}
-
-/// The glyphs, classes and `NULL`s of a rule before its `by` or `from`, and after it.
-priv fn fea_rule_sides(tree: FeaTree, node: u32) -> (Vec<u32>, Vec<u32>) {
-    let before: Vec<u32> = []
-    let after: Vec<u32> = []
-    let past = false
-    for item in tree.items_of(node) {
-        let kind = tree.kind(item)
-        if kind == FK_BY_KW || kind == FK_FROM_KW {
-            past = true
-        } else if fea_glyphs_kind(kind) {
-            if past { after.push(item) } else { before.push(item) }
-        }
-    }
-    (before, after)
-}
-
-/// Checks a block's statements, a feature's own or a lookup block's when `named`, in the feature `feature` if any, starting under `start` and the language systems `systems`. `owner` names its lookups. Answers the flags in force at its end.
-priv fn FeaGuard.block(mut g: FeaGuard, tree: FeaTree, node: u32, owner: str, named: bool, feature: Option<u32>, start: FeaFlags, mut systems: Vec<u64>) -> FeaFlags fails { FeaRefused } {
-    let flags = start
-    let open: Option<FeaShape> = .None
-    // The lookup open before a `script` statement that names the language system in force.
-    let redundant: Option<FeaShape> = .None
-    let deletion = FEA_NOTHING
-    let other_type = false
-    let vertical = false
-    if feature is .Some(tag) {
-        let text = ot_tag_text(tag)
-        vertical = text == "vkrn" || text == "vpal" || text == "vhal" || text == "valt"
-    }
-    // Whether the block has reached a `script` or `language` statement, and whether it gave rules before one, which a language inherits.
-    let scoped = false
-    let inherited = false
-    // The languages the block has named, each under its script.
-    let languages: Vec<u64> = []
+/// Checks a block's statements, a feature's own or a lookup block's. `owner` names its lookups.
+priv fn FeaGuard.block(mut g: FeaGuard, tree: FeaTree, node: u32, owner: str) fails { FeaRefused } {
+    let open: Option<u16> = .None
     for statement in fea_statements(tree, node) {
-        if !tree.item(statement).node { continue }
         match tree.kind(statement) {
             FK_GLYPH_CLASS_DEF_NODE => {
                 g.define_class(tree, statement)
@@ -458,118 +170,38 @@ priv fn FeaGuard.block(mut g: FeaGuard, tree: FeaTree, node: u32, owner: str, na
                 g.define_mark_class(tree, statement)?
                 continue
             },
-            FK_LOOKUP_FLAG_NODE => {
-                flags = g.flags(tree, statement)?
-                continue
-            },
-            FK_SCRIPT_NODE | FK_LANGUAGE_NODE => {
-                if named {
-                    fail fea_refused(tree, statement, "a `script` or `language` statement in a lookup block, whose language can inherit the rules before the block, which feaLib gives it and fea-rs can leave out of it: write the statement in the feature, outside its lookup blocks")
-                }
-                scoped = true
-                let tags = fea_tags(tree, statement)
-                if tree.kind(statement) == FK_SCRIPT_NODE {
-                    let system = fea_system(if tags.is_empty() { ot_tag("") } else { tags[0] }, FEA_DFLT_LANGUAGE)
-                    if systems.len() == 1 && systems[0] == system {
-                        // A second such statement in a row finds no lookup open and keeps the one before the first.
-                        if open.is_some() { redundant = open }
-                    } else {
-                        flags = FeaFlags.none()
-                        deletion = FEA_NOTHING
-                        other_type = false
-                        redundant = .None
-                    }
-                    g.finish(open, owner)
-                    open = .None
-                    systems = [system]
-                    continue
-                }
-                if inherited && tree.find(statement, FK_EXCLUDE_DFLT_KW) == FEA_NOTHING {
-                    for tag in tags {
-                        if tag != FEA_DFLT_LANGUAGE {
-                            fail fea_refused(tree, statement, "a `language` statement that inherits the rules before this feature's first `script` or `language` statement, which feaLib gives the language and fea-rs can leave out of it: write the rules again under the language, with `exclude_dflt`")
-                        }
-                    }
-                }
-                let script: u32 = if systems.is_empty() { FEA_DFLT_SCRIPT } else { (systems[0] >> 32).to_u32() }
-                systems = []
-                for tag in tags { systems.push(fea_system(script, tag)) }
-                for i in 0..tags.len() {
-                    if tags[i] == FEA_DFLT_LANGUAGE { continue }
-                    if languages.contains(systems[i]) {
-                        fail fea_refused(tree, statement, "the feature names the language `${ot_tag_text(tags[i]).trim()}` a second time under the script `${ot_tag_text(script).trim()}`, where feaLib can give the language the rules the script's default language holds by then in place of those it had, and fea-rs keeps what the first statement gave it: write the language's rules under one statement")
-                    }
-                    languages.push(systems[i])
-                }
-                g.finish(open, owner)
-                open = .None
-                deletion = FEA_NOTHING
-                other_type = false
-                redundant = .None
-                continue
-            },
             FK_LOOKUP_REF_NODE => {
                 if open.is_some() {
                     fail fea_refused(tree, statement, "a lookup reference after a rule of this block whose lookup is still open, which fea-rs registers ahead of that lookup and keeps it open past the reference, where feaLib registers it after that lookup and closes it, so the two compilers build different lookups")
                 }
-                inherited = inherited || !scoped
                 continue
             },
             FK_LOOKUP_BLOCK_NODE => {
-                inherited = inherited || !scoped
                 g.finish(open, owner)
                 open = .None
-                redundant = .None
-                let inner = systems.clone()
-                let label = fea_label_of(tree, statement)
-                let after = g.block(tree, statement, label, true, feature, flags, mut inner)?
-                if feature.is_some() { flags = after }
+                g.block(tree, statement, tree.text_of(tree.find(statement, FK_LABEL)).to_owned())?
                 continue
             },
             FK_SUBTABLE_NODE => {
-                if open is .Some(shape) {
-                    if shape.kind == FEA_PAIR_POS {
-                        fail fea_refused(tree, statement, "a `subtable;` break in a pair-positioning lookup, which fea-rs keeps in its place where feaLib writes every glyph pair ahead of every class pair, so the two compilers kern differently")
-                    }
+                if open == .Some(FEA_PAIR_POS) {
+                    fail fea_refused(tree, statement, "a `subtable;` break in a pair-positioning lookup, which fea-rs keeps in its place where feaLib writes every glyph pair ahead of every class pair, so the two compilers kern differently")
                 }
                 continue
             },
             _ => {},
         }
-        let natural = fea_natural(tree, statement)
-        if natural == 0 { continue }
-        inherited = inherited || !scoped
-        if vertical && named && natural >= FEA_GPOS && fea_holds_bare_value(tree, statement) {
-            fail fea_refused(tree, statement, "a bare number as a value record in a named lookup of a vertical feature, which feaLib reads as a y advance and fea-rs as an x advance: write the whole record, `<0 0 0 y>`")
-        }
-        let deletes = tree.kind(statement) == FK_GSUB_TYPE1 && natural == FEA_MULTIPLE
-        if deletes && deletion == FEA_NOTHING { deletion = statement }
-        if natural != FEA_MULTIPLE { other_type = true }
-        let rule = FeaShape { kind: natural, flags }
-        if redundant is .Some(previous) {
-            if previous.joined_by(rule, deletes) {
-                fail fea_refused(tree, statement, "a rule after a `script` statement that names the language system already in force, which fea-rs starts another lookup at where feaLib adds the rule to the lookup before the statement, so the two compilers build different lookups")
-            }
-        }
-        redundant = .None
-        let kind = natural
-        let joined = false
-        if open is .Some(held) {
-            joined = held.joined_by(rule, deletes)
-            if joined && natural == FEA_SINGLE { kind = held.kind }
-        }
-        if !joined {
+        let kind = fea_natural(tree.kind(statement))
+        if kind == 0 { continue }
+        if open is .Some(held) && fea_joins(held, kind) {
+            if kind == FEA_SINGLE { kind = held }
+        } else {
             g.finish(open, owner)
             g.lookup += 1
         }
-        open = .Some(FeaShape { kind, flags })
-        g.define_glyphs(tree, statement, kind, vertical)?
+        open = .Some(kind)
+        g.define_glyphs(tree, statement, kind)?
     }
     g.finish(open, owner)
-    if deletion != FEA_NOTHING && other_type {
-        fail fea_refused(tree, deletion, "a deletion (`by NULL`) beside a rule of another type, with no `language` statement or `script` statement of another language system between them, whose lookups feaLib and fea-rs register differently")
-    }
-    flags
 }
 
 /// What the open lookup holds a glyph as, or none.
@@ -580,89 +212,48 @@ priv fn FeaGuard.held_at(g: FeaGuard, glyph: u16) -> Option<u64> {
 
 priv fn FeaGuard.hold(mut g: FeaGuard, glyph: u16, entry: u64) { g.held[glyph.to_u64()] = (g.lookup << 32) | entry }
 
-/// Refuses a rule that gives a glyph something else than the open lookup, of type `kind`, gives it.
-priv fn FeaGuard.define_glyphs(mut g: FeaGuard, tree: FeaTree, node: u32, kind: u16, vertical: bool) fails { FeaRefused } {
-    match tree.kind(node) {
-        FK_GSUB_TYPE1 | FK_GSUB_TYPE2 => {
-            if kind == FEA_SINGLE || kind == FEA_MULTIPLE { g.define_substitutes(tree, node)? }
-        },
-        FK_GSUB_TYPE3 => {
-            let targets: Vec<u16> = []
-            if !g.targets(tree, node, mut targets) { return }
-            for target in targets {
-                if g.held_at(target).is_some() {
-                    fail fea_refused(tree, node, "`${tree.glyphs.name_of(target)}` is given alternates a second time in one lookup, which feaLib refuses as already defined and fea-rs takes in place of the first")
-                }
-                g.hold(target, 0)
-            }
-        },
-        FK_GPOS_TYPE1 => {
-            let record = tree.find(node, FK_VALUE_RECORD_NODE)
-            let targets: Vec<u16> = []
-            if record == FEA_NOTHING || !g.targets(tree, node, mut targets) { return }
-            let value = fea_written(tree, record)
-            if fea_integer(value).is_some() { value = if vertical { "< 0 0 0 $value >" } else { "< 0 0 $value 0 >" } }
-            let place = g.values.len()
-            for target in targets {
-                if g.held_at(target) is .Some(held) {
-                    if held < place && g.values[held] != value {
-                        fail fea_refused(tree, node, "`${tree.glyphs.name_of(target)}` is positioned a second time in one lookup, by another value, which feaLib refuses as already defined and fea-rs takes in place of the first")
-                    }
-                } else {
-                    g.hold(target, place)
-                }
-            }
-            g.values.push(value)
-        },
-        _ => {},
-    }
-}
-
-/// Appends the glyphs a rule stands on; false when its first item stands for none.
-priv fn FeaGuard.targets(g: FeaGuard, tree: FeaTree, node: u32, mut targets: Vec<u16>) -> bool {
-    let (before, _) = fea_rule_sides(tree, node)
-    !before.is_empty() && g.named(tree, before[0], mut targets) == FEA_CLASS
-}
-
-/// Refuses a single or multiple substitution, or a deletion, of a glyph the open lookup replaces by something else.
-priv fn FeaGuard.define_substitutes(mut g: FeaGuard, tree: FeaTree, node: u32) fails { FeaRefused } {
+/// Refuses a single substitution or a single positioning that gives a glyph something else than the open lookup, of type `kind`, gives it.
+priv fn FeaGuard.define_glyphs(mut g: FeaGuard, tree: FeaTree, node: u32, kind: u16) fails { FeaRefused } {
     let targets: Vec<u16> = []
-    if !g.targets(tree, node, mut targets) { return }
-    let (_, after) = fea_rule_sides(tree, node)
-    let sequence: Vec<Vec<u16>> = []
-    for item in after {
-        let glyphs: Vec<u16> = []
-        let kind = g.named(tree, item, mut glyphs)
-        if kind == FEA_UNKNOWN { return }
-        if kind == FEA_NULL { continue }
-        if glyphs.len() != 1 && glyphs.len() != targets.len() { return }
-        sequence.push(glyphs)
-    }
-    for i in 0..targets.len() {
-        let at = g.words.len()
-        for k in 0..sequence.len() { g.words.push(if sequence[k].len() == 1 { sequence[k][0] } else { sequence[k][i] }) }
-        if g.held_at(targets[i]) is .Some(place) {
-            let held = g.lists[place]
-            if !fea_equal(g.words[held.start()..held.end()], g.words[at..]) {
+    if kind == FEA_SINGLE {
+        g.named(tree, fea_side(tree, node, false)[0], mut targets)
+        let substitutes: Vec<u16> = []
+        g.named(tree, fea_side(tree, node, true)[0], mut substitutes)
+        // The compile refuses two classes of different lengths.
+        if substitutes.len() != 1 && substitutes.len() != targets.len() { return }
+        for i in 0..targets.len() {
+            let substitute = substitutes[i % substitutes.len()].to_u64()
+            if (g.held_at(targets[i]) ?? substitute) != substitute {
                 fail fea_refused(tree, node, "`${tree.glyphs.name_of(targets[i])}` is substituted a second time in one lookup, by another replacement, which feaLib refuses as already defined and fea-rs takes in place of the first")
             }
-            g.words.truncate(at)
-        } else {
-            g.hold(targets[i], g.lists.len())
-            g.lists.push(OtRun.new(at, g.words.len() - at))
+            g.hold(targets[i], substitute)
         }
+    } else if kind == FEA_SINGLE_POS {
+        g.named(tree, fea_target(tree, node), mut targets)
+        let value = fea_written(tree, tree.find(node, FK_VALUE_RECORD_NODE))
+        if fea_integer(value).is_some() { value = "< 0 0 $value 0 >" }
+        let place = g.values.len()
+        for target in targets {
+            if g.held_at(target) is .Some(held) {
+                if held < place && g.values[held] != value {
+                    fail fea_refused(tree, node, "`${tree.glyphs.name_of(target)}` is positioned a second time in one lookup, by another value, which feaLib refuses as already defined and fea-rs takes in place of the first")
+                }
+            } else {
+                g.hold(target, place)
+            }
+        }
+        g.values.push(value)
     }
 }
 
-/// Refuses the first statement of a kern text compiled alone that the splice would not carry into the font as a whole compile does: anything but a glyph class, a lookup block, and the lookup blocks and references of a feature, holding single, pair and chained positioning rules under a `lookupflag`.
+/// Refuses the first statement of a kern text compiled alone that the splice would not carry into the font as a whole compile does: anything but a glyph class, a lookup block, and the lookup blocks and references of a feature, holding single, pair and chained positioning rules.
 pub fn fea_kern_alone(tree: FeaTree) fails { FeaRefused } { fea_kern_statements(tree, fea_items(tree, tree.root))? }
 
 priv fn fea_kern_statements(tree: FeaTree, statements: Vec<u32>) fails { FeaRefused } {
     for statement in statements {
-        if !tree.item(statement).node { continue }
         match tree.kind(statement) {
             FK_FEATURE_NODE | FK_LOOKUP_BLOCK_NODE => fea_kern_statements(tree, fea_statements(tree, statement))?,
-            FK_GLYPH_CLASS_DEF_NODE | FK_LOOKUP_REF_NODE | FK_LOOKUP_FLAG_NODE | FK_GPOS_TYPE1 | FK_GPOS_TYPE2 | FK_GPOS_TYPE8 => {},
+            FK_GLYPH_CLASS_DEF_NODE | FK_LOOKUP_REF_NODE | FK_GPOS_TYPE1 | FK_GPOS_TYPE2 | FK_GPOS_TYPE8 => {},
             _ => fail fea_refused(tree, statement, "a rune kern text holds glyph classes, and lookups of single, pair and chained positioning rules in the `kern` feature, and a kern recompile would leave this statement out of the font"),
         }
     }
@@ -672,17 +263,12 @@ priv fn fea_kern_statements(tree: FeaTree, statements: Vec<u32>) fails { FeaRefu
 priv fn fea_type_name(kind: u16) -> str {
     match kind {
         FEA_SINGLE => "SingleSub",
-        FEA_MULTIPLE => "MultipleSub",
-        FEA_ALTERNATE => "AlternateSub",
         FEA_LIGATURE => "LigatureSub",
         FEA_CHAIN => "ContextSub",
-        FEA_REVERSE => "ReverseSub",
         FEA_SINGLE_POS => "SinglePos",
         FEA_PAIR_POS => "PairPos",
         FEA_CURSIVE => "CursivePos",
         FEA_MARK_TO_BASE => "MarkBase",
-        FEA_MARK_TO_LIGATURE => "MarkLigature",
-        FEA_MARK_TO_MARK => "MarkMark",
         _ => "ContextPos",
     }
 }
@@ -714,7 +300,7 @@ priv fn fea_push_lookups(table: OtTable, records: OtRun, mut named: Vec<u16>) {
     for i in 0..words.len() / 2 { named.push(words[2 * i + 1]) }
 }
 
-/// Holds a compiled GSUB or GPOS to the lookups the check expects. The compiled lookups in order, without those `aalt` names in GSUB and those a contextual lookup's rules name past the lookup's own place (which the compile adds for the rules' inline substitutions and values), are to be as many as expected, each of the expected type and flags.
+/// Holds a compiled GSUB or GPOS to the lookups the check expects. The compiled lookups in order, without those a contextual lookup's rules name past the lookup's own place (which the compile adds for the rules' inline substitutions), are to be as many as expected, each of the expected type.
 priv fn fea_hold(table: OtTable, expected: Vec<FeaExpected>) fails { BuildError } {
     let what = if table.gpos { "GPOS" } else { "GSUB" }
     let count = table.lookups.len()
@@ -725,14 +311,6 @@ priv fn fea_hold(table: OtTable, expected: Vec<FeaExpected>) fails { BuildError 
         fea_named_lookups(table, index, mut named)
         for lookup in named {
             if lookup.to_u64() > index && lookup.to_u64() < count { left[lookup.to_u64()] = true }
-        }
-    }
-    if !table.gpos {
-        for feature in table.features {
-            if feature.tag != FEA_AALT { continue }
-            for lookup in table.pool.words_of(feature.lookups) {
-                if lookup.to_u64() < count { left[lookup.to_u64()] = true }
-            }
         }
     }
     let kept: Vec<u64> = []
@@ -746,35 +324,13 @@ priv fn fea_hold(table: OtTable, expected: Vec<FeaExpected>) fails { BuildError 
         let lookup = table.lookups[kept[at]]
         let kind = expected[at].kind
         let fits = lookup.kind == kind & 0xFF || (kind == FEA_CHAIN && lookup.kind == FEA_CONTEXT)
-        if !fits || fea_flags_of(lookup) != expected[at].flags {
-            fail build_failure("fea-rs built $what lookup ${kept[at]} for `$owner` as ${fea_describe(lookup)}, where the check expects ${fea_type_name(kind)} with flag ${fea_flag_text(expected[at].flags.value)}: $disagree")
-        }
+        if !fits { fail build_failure("fea-rs built $what lookup ${kept[at]} for `$owner` as type ${lookup.kind}, where the check expects ${fea_type_name(kind)}: $disagree") }
     }
     if kept.len() > expected.len() {
         let index = kept[expected.len()]
         let after = if expected.is_empty() { "no lookup" } else { "the lookups of `${expected[expected.len() - 1].owner}`" }
-        fail build_failure("fea-rs built $what lookup $index, ${fea_describe(table.lookups[index])}, which the check does not expect after $after: $disagree")
+        fail build_failure("fea-rs built $what lookup $index, of type ${table.lookups[index].kind}, which the check does not expect after $after: $disagree")
     }
-}
-
-priv fn fea_flags_of(lookup: OtLookup) -> FeaFlags {
-    FeaFlags { value: lookup.flag, filter: if lookup.mark_filtering_set is .Some(set) { set.to_u32() } else { FEA_NOTHING } }
-}
-
-/// A compiled lookup's type and flags in a refusal.
-priv fn fea_describe(lookup: OtLookup) -> str {
-    let text = "type ${lookup.kind} with flag ${fea_flag_text(lookup.flag)}"
-    if lookup.mark_filtering_set is .Some(set) { "$text and mark filtering set $set" } else { text }
-}
-
-/// A flag word as `0x` and four digits.
-priv fn fea_flag_text(flag: u16) -> str {
-    let out = "0x"
-    for i in 0..4 {
-        let digit = (flag.to_u64() >> (12 - 4 * i)) & 15
-        out.push("0123456789abcdef"[digit..digit + 1])
-    }
-    out
 }
 
 /// Holds the compiled GSUB and GPOS, before the settlement lookup is dispatched, to the lookups the check expects.

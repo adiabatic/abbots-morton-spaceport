@@ -2,7 +2,7 @@
 
 Every font, plan and glyph-facts sidecar is kept once, gzipped, under `store/` there, named by its sha256; `cases.json` names each case's files by their hashes. A case's `source` is one of two:
 
-- This writer (`make_readback_fixtures.py`), which builds the case through the emit and compile path `engine/test_mini_fonts.py` takes (`compiled`: the build binary's emission and its compile), over the pipeline's mini fixture under `default` and `ss03`: `full`, the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (with the glyph files, `compile_exec.font_data`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, whose settlement lookup is dispatched and which carries the foreign lookups; `undispatched`, the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself; corruptions of them, each a font (`FONT_CORRUPTIONS`) or a plan (`PLAN_CORRUPTIONS`), with the coverage check's sidecars; corruptions of them read back against the build's intent for them, which the binary's own read-back computes (`_intent`) and the store keeps as JSON, of the font's glyphs, advances, cmap and GDEF (`INTENT_CORRUPTIONS`, and `BYTE_CORRUPTIONS` for an edit fontTools would undo as it saves); and `full` compiled again with Latin features of lookup types the feature compiler writes and glyph_data/'s Latin features do not use, or that pad its GSUB to either side of read-back's subtable offset floor (`FOREIGN_FEATURES`), one of them with its contextual positioning rewritten as GPOS type 7 (`CONTEXTUAL_CASE`). The plans are the ones the emission writes, and a plan's corruption edits one. Only the cases whose name holds `intent` carry an intent; the others read back without one. Since the binary computes that intent, those cases show that a font which departs from it is refused, and not that the intent is right, which `engine/build-blood/intent_goldens_tests.blood` checks.
+- This writer (`make_readback_fixtures.py`), which builds the case through the emit and compile path `engine/test_mini_fonts.py` takes (`compiled`: the build binary's emission and its compile), over the pipeline's mini fixture under `default` and `ss03`: `full`, the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (with the glyph files, `compile_exec.font_data`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, whose settlement lookup is dispatched and which carries the foreign lookups; `undispatched`, the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself; corruptions of them, each a font (`FONT_CORRUPTIONS`) or a plan (`PLAN_CORRUPTIONS`), with the coverage check's sidecars; corruptions of them read back against the build's intent for them, which the binary's own read-back computes (`_intent`) and the store keeps as JSON, of the font's glyphs, advances, cmap and GDEF (`INTENT_CORRUPTIONS`, and `BYTE_CORRUPTIONS` for an edit fontTools would undo as it saves); and `full` compiled again with Latin features of lookup types glyph_data/'s Latin features do not use, or that pad its GSUB to either side of read-back's subtable offset floor (`FOREIGN_FEATURES`), two of them with a single substitution rewritten as a multiple one (`FOREIGN_SEQUENCES`) and one of those also with its contextual positioning rewritten as GPOS type 7 (`CONTEXTUAL_CASE`). The plans are the ones the emission writes, and a plan's corruption edits one. Only the cases whose name holds `intent` carry an intent; the others read back without one. Since the binary computes that intent, those cases show that a font which departs from it is refused, and not that the intent is right, which `engine/build-blood/intent_goldens_tests.blood` checks.
 - `captured`: a font and a plan this writer keeps as they are and does not build.
 
 Each case carries a `description`, what it is in plain words, and, unless read-back refuses it, an `expect`, what its report must hold: `pass`; `lines`, each a substring, or a list of substrings in order, of one divergence line; `named`, for a substring, the whole list of the divergence lines that hold it; `divergences`, the whole list; and `checked`, values of the report's `checked`. A case it refuses names in `refused` the phrase its refusal holds. The writer writes a built case's description and keeps every case's `expect`; a new case's `expect` is written by hand. The goldens under `golden/` there are not this writer's: `<case>.json`, the summary text, and, for a case that asks for the coverage check, `<case>.coverage`, its message as JSON, or `null`. Nor is `wrong-fonts.json.gz`.
@@ -72,6 +72,8 @@ def build_full(directory: Path) -> tuple[Plan, dict[str, Any]]:
             glyph_files=compile_exec.font_data()[0],
             variation_sequences=sequences,
         )
+    for name, replaced in FOREIGN_SEQUENCES.items():
+        gsub_rules.write_sequences(directory / f"{name}.otf", replaced)
     _as_contextual_positioning(directory / f"{CONTEXTUAL_SOURCE}.otf", directory / f"{CONTEXTUAL_CASE}.otf")
     intent = _intent(build.font, emission.plan, build.sources)
     return emission.plan, {"variation": sequences, "runes": list(build.spec.runes), "intent": intent}
@@ -747,12 +749,12 @@ def _offset_padding(lookups: int) -> str:
     return "\n".join(lines)
 
 
-# The Latin features `build_full` compiles `full` again with: each case, its feature text, its description, and the phrase read-back's refusal holds when it refuses the font. The first two hold a GSUB multiple substitution and contextual lookup and a GPOS contextual lookup, each over a context of no backtrack and no lookahead, the first over Latin glyphs alone and the second over rune glyphs; the next hold ligature lookups of several subtables that cover one first glyph, which a shaper tries in subtable order; the last two pad the GSUB to either side of read-back's subtable offset floor (`_offset_padding`).
+# The Latin features `build_full` compiles `full` again with: each case, its feature text, its description, and the phrase read-back's refusal holds when it refuses the font. The first two hold a GSUB substitution of one glyph, which `FOREIGN_SEQUENCES` makes a multiple one, a GSUB contextual lookup and a GPOS contextual lookup, each over a context of no backtrack and no lookahead, the first over Latin glyphs alone and the second over rune glyphs; the next hold ligature lookups of several subtables that cover one first glyph, which a shaper tries in subtable order; the last two pad the GSUB to either side of read-back's subtable offset floor (`_offset_padding`).
 FOREIGN_FEATURES: tuple[tuple[str, str, str, str | None], ...] = (
     (
         "full-foreign-contextual",
         """feature ccmp {
-    sub idieresis by dotlessi uni0308;
+    sub idieresis by dotlessi;
 } ccmp;
 lookup readback_fixture_b {
     sub a by b;
@@ -772,7 +774,7 @@ feature kern {
     (
         "full-foreign-contextual-runes",
         """feature ccmp {
-    sub qsPea by qsPea qsTea;
+    sub qsPea by qsPea;
 } ccmp;
 lookup readback_fixture_tea {
     sub qsTea by qsPea;
@@ -837,6 +839,12 @@ feature ccmp {
         None,
     ),
 )
+
+# The glyph sequences that take the place of one glyph in the fonts of `FOREIGN_FEATURES`' first two cases: each case, and the sequence by the glyph (`gsub_rules.write_sequences`).
+FOREIGN_SEQUENCES: dict[str, dict[str, list[str]]] = {
+    "full-foreign-contextual": {"idieresis": ["dotlessi", "uni0308"]},
+    "full-foreign-contextual-runes": {"qsPea": ["qsPea", "qsTea"]},
+}
 
 
 def _plan_retargeted(plan: Plan) -> None:

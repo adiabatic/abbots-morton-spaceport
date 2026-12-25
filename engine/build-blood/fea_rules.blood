@@ -6,8 +6,8 @@ namespace ams_build
 fn FeaParser.class_def(mut p: FeaParser, recovery: FeaSet) {
     p.open(FK_GLYPH_CLASS_DEF_NODE)
     p.expect(FK_NAMED_GLYPH_CLASS)
-    p.expect_kind(FK_EQ, recovery.add(FK_NAMED_GLYPH_CLASS).add(FK_L_SQUARE).add(FK_SEMI))
-    if !p.eat(FK_NAMED_GLYPH_CLASS) && !(p.sees(0, FK_L_SQUARE) && p.class_list(recovery.add(FK_SEMI))) { p.error_recover("Expected named glyph class or '['.", recovery.add(FK_SEMI)) }
+    p.expect_kind(FK_EQ, recovery.add(FK_L_SQUARE).add(FK_SEMI))
+    if !p.class_list(recovery.add(FK_SEMI)) { p.unknown_class() }
     p.expect_semi()
     p.close()
 }
@@ -29,63 +29,30 @@ fn FeaParser.expect_glyphs(mut p: FeaParser, recovery: FeaSet) -> bool {
 
 fn FeaParser.eat_class(mut p: FeaParser, recovery: FeaSet) -> bool { p.eat(FK_NAMED_GLYPH_CLASS) || p.class_list(recovery) }
 
-/// Reads a class written out in brackets, when one comes next.
+/// Reads a class written out in brackets, whose members are glyphs' names, when one comes next.
 fn FeaParser.class_list(mut p: FeaParser, recovery: FeaSet) -> bool {
-    let stops = recovery.add(FK_R_SQUARE)
-    if p.sees(0, FK_DOLLAR) && p.sees(1, FK_L_SQUARE) {
-        p.refuse("a glyphs predicate")
-        return true
-    }
     if !p.sees(0, FK_L_SQUARE) { return false }
     p.open(FK_GLYPH_CLASS)
     let bracket = p.nth(0)
     p.take()
-    loop {
-        if p.eat(FK_NAMED_GLYPH_CLASS) { continue }
-        if p.sees(0, FK_DOLLAR) && p.sees(1, FK_L_SQUARE) {
-            p.refuse("a glyphs predicate")
-            break
-        }
-        // A hyphen after the closing bracket is no range's.
-        if !p.sees(1, FK_HYPHEN) || p.sees(0, FK_R_SQUARE) {
-            if p.eat_glyph() { continue }
-            break
-        }
-        let start = p.nth(0).start
-        p.open(FK_GLYPH_RANGE)
-        p.expect_glyph(stops.add(FK_HYPHEN))
-        p.expect_kind(FK_HYPHEN, stops)
-        p.expect_glyph(stops)
-        p.close()
-        if p.nth(0).start == start { break }
-    }
+    while p.eat_glyph() {}
     if !p.eat(FK_R_SQUARE) {
-        p.error("Unexpected token, expected glyph or glyph class")
-        p.eat_until(stops)
-        if !p.eat(FK_R_SQUARE) { p.tree.report(bracket.start.to_u64(), bracket.end.to_u64(), true, "Unclosed glyph class.") }
+        if p.sees_any(0, FEA_RULE_ENDS.without(FK_NAMED_GLYPH_CLASS)) { p.tree.report(bracket.start.to_u64(), bracket.end.to_u64(), true, "Unclosed glyph class.") } else { p.unknown_class() }
     }
     p.close()
     true
 }
 
-fn FeaParser.expect_glyph(mut p: FeaParser, recovery: FeaSet) -> bool {
-    if p.eat_glyph() { return true }
-    p.error_recover("Expected glyph name or CID", recovery)
-    false
+/// Refuses a glyph class at the token that makes it a form the emitters do not write.
+fn FeaParser.unknown_class(mut p: FeaParser) {
+    let token = p.nth(0)
+    p.refuse(token.start.to_u64(), token.end.to_u64(), "a glyph class of this form")
 }
 
-/// Reads a glyph's name or number, when one comes next.
+/// Reads a glyph's name, when one comes next.
 fn FeaParser.eat_glyph(mut p: FeaParser) -> bool {
-    if !p.sees_any(0, FEA_IDENT_LIKE) {
-        if p.sees(0, FK_NULL_KW) {
-            p.warn(" when used as glyph name 'NULL' should be escaped ('\\NULL')")
-            p.take_as(FK_GLYPH_NAME)
-            return true
-        }
-        return p.eat(FK_CID)
-    }
-    let hyphen = false
-    let bad = fea_bad_byte(p.nth_text(0), mut hyphen)
+    if !p.sees(0, FK_IDENT) { return false }
+    let bad = fea_bad_byte(p.nth_text(0))
     if bad is .Some(at) {
         let name = p.nth_text(0).to_owned()
         let end = at + 1
@@ -93,12 +60,12 @@ fn FeaParser.eat_glyph(mut p: FeaParser) -> bool {
         p.error_and_take("Invalid char '${name[at..end]}' in glyph name")
         return true
     }
-    p.take_as(if hyphen { FK_GLYPH_NAME_OR_RANGE } else { FK_GLYPH_NAME })
+    p.take_as(FK_GLYPH_NAME)
     true
 }
 
-/// Where a name holds a character no glyph's name may hold, and whether it holds a hyphen.
-priv fn fea_bad_byte(name: str, mut hyphen: bool) -> Option<u64> {
+/// Where a name holds a character no glyph's name may hold.
+priv fn fea_bad_byte(name: str) -> Option<u64> {
     let bytes: [u8] = name
     let first = bytes[0]
     if !(first == '_' || (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')) {
@@ -109,8 +76,7 @@ priv fn fea_bad_byte(name: str, mut hyphen: bool) -> Option<u64> {
         let byte = bytes[i]
         if (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9') || byte == '.' || byte == '_' { continue }
         match byte {
-            '-' => hyphen = true,
-            '*' | '+' | ':' | '^' | '|' | '~' => {},
+            '-' | '*' | '+' | ':' | '^' | '|' | '~' => {},
             _ => return .Some(i),
         }
     }
@@ -119,30 +85,11 @@ priv fn fea_bad_byte(name: str, mut hyphen: bool) -> Option<u64> {
 
 // Values and anchors.
 
-fn FeaParser.eat_metric(mut p: FeaParser) -> bool {
-    if p.eat(FK_NUMBER) { return true }
-    if p.sees(0, FK_DOLLAR) {
-        p.refuse("a number of the Glyphs syntax")
-        return true
-    }
-    if p.sees(0, FK_L_PAREN) {
-        p.refuse("a variable metric")
-        return true
-    }
-    false
-}
-
-fn FeaParser.expect_metric(mut p: FeaParser, recovery: FeaSet) -> bool {
-    if p.eat_metric() { return true }
-    p.error_recover("expected metric (scalar or variable)", recovery)
-    false
-}
-
-/// Reads up to `count` numbers, and stops where one cannot be read over.
-fn FeaParser.metrics(mut p: FeaParser, recovery: FeaSet, count: u64) {
+/// Reads `count` numbers, and stops where one cannot be read over.
+fn FeaParser.numbers(mut p: FeaParser, recovery: FeaSet, count: u64) {
     for _ in 0..count {
         let before = p.before()
-        p.expect_metric(recovery)
+        if !p.eat(FK_NUMBER) { p.error_recover("Expected a number", recovery) }
         if p.before() == before { return }
     }
 }
@@ -151,46 +98,21 @@ fn FeaParser.anchor(mut p: FeaParser, recovery: FeaSet) {
     p.open(FK_ANCHOR_NODE)
     p.expect(FK_L_ANGLE)
     p.expect(FK_ANCHOR_KW)
-    if p.eat(FK_NULL_KW) || p.eat(FK_IDENT) {
-        p.expect_kind(FK_R_ANGLE, recovery)
-    } else {
-        let stops = recovery.add(FK_R_ANGLE).add(FK_CONTOURPOINT_KW)
-        p.metrics(stops, 2)
-        if p.sees(0, FK_CONTOURPOINT_KW) { p.refuse("a contour point") }
-        if p.sees(0, FK_L_ANGLE) && p.sees(1, FK_DEVICE_KW) { p.refuse("a device") }
-        p.expect_kind(FK_R_ANGLE, stops)
-    }
+    let stops = recovery.add(FK_R_ANGLE)
+    if !p.eat(FK_NULL_KW) { p.numbers(stops, 2) }
+    p.expect_kind(FK_R_ANGLE, stops)
     p.close()
 }
 
-fn FeaParser.expect_value_record(mut p: FeaParser, recovery: FeaSet) -> bool {
-    if p.eat_value_record(recovery) { return true }
-    p.error_recover("expected valuerecord", recovery)
-    false
-}
-
-/// Reads a value, when one comes next: a number, or in angle brackets four numbers, `NULL` or the name of a value.
+/// Reads a value, when one comes next: a number, or four numbers in angle brackets.
 fn FeaParser.eat_value_record(mut p: FeaParser, recovery: FeaSet) -> bool {
-    let starts = fea_set([FK_NUMBER, FK_L_PAREN, FK_DOLLAR])
-    if !p.sees_any(0, starts) && !(p.sees(0, FK_L_ANGLE) && p.sees_any(1, starts.or(FEA_IDENT_LIKE).add(FK_NULL_KW))) { return false }
+    if !p.sees(0, FK_NUMBER) && !(p.sees(0, FK_L_ANGLE) && p.sees(1, FK_NUMBER)) { return false }
     p.open(FK_VALUE_RECORD_NODE)
-    if !p.eat_metric() {
+    if !p.eat(FK_NUMBER) {
         let stops = recovery.add(FK_R_ANGLE)
-        p.expect_kind(FK_L_ANGLE, stops)
-        if p.eat(FK_NULL_KW) || p.eat_as(FEA_IDENT_LIKE, FK_IDENT) {
-            p.expect_kind(FK_R_ANGLE, stops)
-        } else {
-            p.metrics(stops, 4)
-            if !p.eat(FK_R_ANGLE) {
-                for _ in 0..4 {
-                    if p.sees(0, FK_L_ANGLE) && p.sees(1, FK_DEVICE_KW) { p.refuse("a device") }
-                    let before = p.before()
-                    p.error_recover("expected device record", stops)
-                    if p.before() == before { break }
-                }
-                p.expect_kind(FK_R_ANGLE, stops)
-            }
-        }
+        p.take()
+        p.numbers(stops, 4)
+        p.expect_kind(FK_R_ANGLE, stops)
     }
     p.close()
     true
@@ -198,266 +120,123 @@ fn FeaParser.eat_value_record(mut p: FeaParser, recovery: FeaSet) -> bool {
 
 // Rules.
 
-fn FeaParser.rule(mut p: FeaParser, recovery: FeaSet) {
-    let next = p.nth(1).kind
-    match p.nth(0).kind {
-        FK_POS_KW => p.pos_rule(recovery),
-        FK_ENUM_KW => {
-            if next == FK_POS_KW { p.pos_rule(recovery) } else { p.error_and_take("'enum' keyword must be followed by position rule") }
-        },
-        FK_IGNORE_KW => {
-            if next == FK_POS_KW {
-                p.pos_rule(recovery)
-            } else if next == FK_SUB_KW {
-                p.sub_rule(recovery)
-            } else {
-                p.error_and_take("'ignore' keyword must be followed by position or substitution rule")
-            }
-        },
-        _ => p.sub_rule(recovery),
+/// Refuses a rule at the token that makes it a form the emitters do not write.
+fn FeaParser.unknown_form(mut p: FeaParser, keyword: str) {
+    let token = p.nth(0)
+    p.refuse(token.start.to_u64(), token.end.to_u64(), "a `$keyword` rule of this form")
+}
+
+/// Reads the `;` that ends a rule, and answers whether it is there. Where another statement or the block's end comes next, only the `;` is missing.
+fn FeaParser.rule_end(mut p: FeaParser, keyword: str) -> bool {
+    if !p.sees_any(0, FEA_RULE_ENDS) {
+        p.unknown_form(keyword)
+        return false
     }
+    p.expect_semi()
 }
 
 fn FeaParser.sub_rule(mut p: FeaParser, recovery: FeaSet) {
     p.open(FK_GSUB_NODE)
-    let kind = p.sub_body(recovery)
+    let kind = p.sub_body(recovery.add(FK_SEMI))
     p.tree.finish_node_as(kind)
 }
 
-/// Reads the patterns of an `ignore` rule, and answers whether they are ones.
-fn FeaParser.ignore_patterns(mut p: FeaParser, recovery: FeaSet) -> bool {
-    p.take()
-    p.take()
-    let stops = recovery.add(FK_SEMI)
-    if !p.ignore_pattern(stops.add(FK_COMMA)) {
-        p.error_recover("Expected ignore pattern", stops)
-        p.eat_until(stops)
-        return false
-    }
-    while p.eat(FK_COMMA) { p.ignore_pattern(stops.add(FK_COMMA)) }
-    p.expect_semi()
-    true
-}
-
-fn FeaParser.ignore_pattern(mut p: FeaParser, recovery: FeaSet) -> bool {
-    if !p.eat_sequence(recovery) { return false }
-    while p.eat(FK_SINGLE_QUOTE) { p.eat_glyphs(recovery) }
-    p.eat_sequence(recovery)
-    true
-}
-
 /// Reads a substitution, and answers the kind of its node.
-fn FeaParser.sub_body(mut p: FeaParser, recovery: FeaSet) -> u16 {
-    if p.sees(0, FK_IGNORE_KW) { return if p.ignore_patterns(recovery) { FK_GSUB_NODE_NEEDS_REWRITE } else { FK_GSUB_NODE } }
-    if p.sees(0, FK_RSUB_KW) { return p.rsub_body(recovery.add(FK_SEMI)) }
-    let end = recovery.add(FK_SEMI)
-    let inside = recovery.or(fea_set([FK_BY_KW, FK_FROM_KW, FK_SINGLE_QUOTE, FK_COMMA, FK_LOOKUP_KW, FK_SEMI]))
+fn FeaParser.sub_body(mut p: FeaParser, end: FeaSet) -> u16 {
+    let ignored = p.eat(FK_IGNORE_KW)
     p.take()
-    let class = p.sees(0, FK_L_SQUARE) || p.sees(0, FK_NAMED_GLYPH_CLASS)
+    let inside = end.or(fea_set([FK_BY_KW, FK_SINGLE_QUOTE, FK_LOOKUP_KW]))
     if !p.eat_glyphs(inside) {
-        p.error_and_take("Expected glyph or glyph class")
-        p.eat_until(end)
+        p.unknown_form("sub")
         return FK_GSUB_NODE
     }
-    // One target: nothing in its place, one glyph or more, or alternates.
-    if p.eat(FK_SEMI) { return FK_GSUB_TYPE1 }
-    if p.eat(FK_BY_KW) {
-        if p.eat(FK_NULL_KW) {
-            p.expect_semi()
-            return FK_GSUB_TYPE1
-        }
-        if !p.expect_glyphs(recovery) {
-            p.eat_until(end)
-            p.expect_semi()
-            return FK_GSUB_NODE
-        }
-        let several = p.eat_sequence(inside)
-        p.expect_semi()
-        return if several { FK_GSUB_TYPE2 } else { FK_GSUB_TYPE1 }
-    }
-    if !class && p.eat(FK_FROM_KW) {
-        p.eat_class(inside)
-        p.expect_semi()
-        return FK_GSUB_TYPE3
-    }
-    if p.sees(0, FK_FROM_KW) {
-        p.error_and_take("'from' can only follow glyph, not glyph class")
-        p.eat_until(end)
-        return FK_GSUB_NODE
-    }
-    // Several targets: a ligature, or a rule with marked glyphs.
     let several = p.eat_sequence(inside)
-    if several && p.eat(FK_BY_KW) {
-        p.expect_glyph(inside)
-        p.expect_semi()
-        return FK_GSUB_TYPE4
-    }
-    if p.sees(0, FK_SINGLE_QUOTE) { return p.sub_marked(end) }
-    p.error(if p.sees(0, FK_BY_KW) { "ligature substitution must replace two or more glyphs" } else { "expected ligature substitution or marked glyph" })
-    p.eat_until(end)
-    FK_GSUB_NODE
-}
-
-/// Reads a contextual substitution from its first mark on.
-fn FeaParser.sub_marked(mut p: FeaParser, recovery: FeaSet) -> u16 {
-    while p.eat(FK_SINGLE_QUOTE) {
-        while p.eat(FK_LOOKUP_KW) {
-            if !p.eat(FK_IDENT) {
-                p.error("expected named lookup")
-                p.eat_until(recovery)
-                return FK_GSUB_NODE
-            }
-        }
-        p.eat_glyphs(recovery)
-    }
-    p.eat_sequence(recovery)
-    let whole = true
-    if p.eat(FK_BY_KW) {
-        if !p.eat(FK_NULL_KW) {
-            whole = p.expect_glyphs(recovery)
-            if whole { p.eat_sequence(recovery) }
-        }
-    } else if p.eat(FK_FROM_KW) && !p.eat_class(recovery) {
-        p.error_recover("Expected glyph class", recovery)
-        whole = false
-    }
-    if !whole {
-        p.eat_until(recovery)
-        p.eat(FK_SEMI)
+    if p.sees(0, FK_SINGLE_QUOTE) { return p.marked(end, ignored) }
+    if ignored || !p.eat(FK_BY_KW) {
+        p.unknown_form("sub")
         return FK_GSUB_NODE
     }
-    if p.expect_semi() { FK_GSUB_NODE_NEEDS_REWRITE } else { FK_GSUB_NODE }
+    let replaced = if several { p.eat_glyph() } else { p.eat_glyphs(end) }
+    if !replaced {
+        p.unknown_form("sub")
+        return FK_GSUB_NODE
+    }
+    p.rule_end("sub")
+    if several { FK_GSUB_TYPE4 } else { FK_GSUB_TYPE1 }
 }
 
-/// Reads a reverse chained substitution.
-fn FeaParser.rsub_body(mut p: FeaParser, recovery: FeaSet) -> u16 {
-    p.take()
-    p.eat_sequence(recovery)
-    let whole = p.expect(FK_SINGLE_QUOTE)
-    if whole {
-        p.eat_sequence(recovery)
-        if p.sees(0, FK_SINGLE_QUOTE) {
-            p.error("reversesub rule can have only one marked glyph")
-            whole = false
-        } else if p.eat(FK_BY_KW) {
-            if p.sees(0, FK_NULL_KW) {
-                p.error("Although explicitly part of the FEA spec, 'by NULL' in rsub rules is meaningless.\nSee https://github.com/fonttools/fonttools/issues/2952 for more information")
-                whole = false
-            } else {
-                p.expect_glyphs(recovery)
-            }
-        }
+/// Reads a contextual substitution, or the pattern of an `ignore sub` when `ignored`, from its first mark on.
+fn FeaParser.marked(mut p: FeaParser, end: FeaSet, ignored: bool) -> u16 {
+    p.marked_glyphs(end, !ignored)
+    if !ignored && p.eat(FK_BY_KW) && !p.eat_glyphs(end) {
+        p.unknown_form("sub")
+        return FK_GSUB_NODE
     }
-    if !whole { p.eat_until(recovery) }
-    p.expect_semi()
-    if whole { FK_GSUB_NODE_NEEDS_REWRITE } else { FK_GSUB_NODE }
+    if p.rule_end("sub") { FK_GSUB_NODE_NEEDS_REWRITE } else { FK_GSUB_NODE }
+}
+
+/// Reads the marked glyphs of a contextual rule from the first mark on, each with the lookups it names when it may name some, and the glyphs after them.
+fn FeaParser.marked_glyphs(mut p: FeaParser, end: FeaSet, lookups: bool) {
+    while p.eat(FK_SINGLE_QUOTE) {
+        while lookups && p.eat(FK_LOOKUP_KW) { p.expect_kind(FK_IDENT, end) }
+        p.eat_glyphs(end)
+    }
+    let _ = p.eat_sequence(end)
 }
 
 fn FeaParser.pos_rule(mut p: FeaParser, recovery: FeaSet) {
     p.open(FK_GPOS_NODE)
-    let kind = p.pos_body(recovery)
+    let kind = p.pos_body(recovery.add(FK_SEMI))
     p.tree.finish_node_as(kind)
 }
 
 /// Reads a positioning rule, and answers the kind of its node.
-fn FeaParser.pos_body(mut p: FeaParser, recovery: FeaSet) -> u16 {
-    if p.sees(0, FK_IGNORE_KW) { return if p.ignore_patterns(recovery) { FK_GPOS_NODE_NEEDS_REWRITE } else { FK_GPOS_NODE } }
-    let stops = recovery.add(FK_SEMI)
-    if p.eat(FK_ENUM_KW) {
-        p.take()
-        let whole = p.expect_glyphs(stops) && p.expect_glyphs(stops) && p.expect_value_record(stops) && p.expect_semi()
-        return if whole { FK_GPOS_TYPE2 } else { FK_GPOS_NODE }
-    }
+fn FeaParser.pos_body(mut p: FeaParser, end: FeaSet) -> u16 {
     p.take()
     if p.eat(FK_CURSIVE_KW) {
-        p.eat_glyphs(stops.add(FK_L_ANGLE))
-        p.anchor(stops.add(FK_L_ANGLE))
-        p.anchor(stops)
-        p.expect_semi()
+        if !p.expect_glyphs(end.add(FK_L_ANGLE)) { return FK_GPOS_NODE }
+        p.anchor(end.add(FK_L_ANGLE))
+        p.anchor(end)
+        p.rule_end("pos")
         return FK_GPOS_TYPE3
     }
-    let attached = stops.add(FK_L_ANGLE).add(FK_ANCHOR_KW)
-    if p.eat(FK_MARK_KW) {
-        p.eat_glyphs(attached)
-        p.anchor_marks(stops)
-        p.expect_semi()
-        return FK_GPOS_TYPE6
-    }
     if p.nth_text(0) == "base" {
-        p.eat_as(fea_one(FK_IDENT), FK_BASE_KW)
-        p.eat_glyphs(attached)
-        p.anchor_marks(stops)
-        p.expect_semi()
+        p.take_as(FK_BASE_KW)
+        if !p.expect_glyphs(end.add(FK_L_ANGLE)) { return FK_GPOS_NODE }
+        p.anchor_marks(end)
+        p.rule_end("pos")
         return FK_GPOS_TYPE4
     }
-    if p.nth_text(0) == "ligature" {
-        p.eat_as(fea_one(FK_IDENT), FK_LIGATURE_KW)
-        p.eat_glyphs(attached)
-        p.open(FK_LIGATURE_COMPONENT_NODE)
-        p.anchor_marks(stops)
-        p.close()
-        while p.nth_text(0) == "ligComponent" {
-            p.open(FK_LIGATURE_COMPONENT_NODE)
-            p.take()
-            p.anchor_marks(stops)
-            p.close()
-        }
-        p.expect_semi()
-        return FK_GPOS_TYPE5
-    }
-    if !p.expect_glyphs(stops) {
-        p.eat_until(stops)
+    let inside = end.or(fea_set([FK_L_ANGLE, FK_SINGLE_QUOTE, FK_NUMBER]))
+    if !p.eat_glyphs(inside) {
+        p.unknown_form("pos")
         return FK_GPOS_NODE
     }
-    if p.eat_value_record(stops) {
-        let pair = p.eat_glyphs(stops)
-        if pair { p.eat_value_record(stops) }
-        p.expect_semi()
-        return if pair { FK_GPOS_TYPE2 } else { FK_GPOS_TYPE1 }
+    if p.eat_value_record(end) {
+        p.rule_end("pos")
+        return FK_GPOS_TYPE1
     }
-    if p.eat_glyphs(stops) && p.eat_value_record(stops) {
-        p.expect_semi()
+    if p.eat_glyphs(inside) && p.eat_value_record(end) {
+        p.rule_end("pos")
         return FK_GPOS_TYPE2
     }
-    p.pos_marked(stops)
-}
-
-/// Reads a contextual positioning from its second glyph on.
-fn FeaParser.pos_marked(mut p: FeaParser, recovery: FeaSet) -> u16 {
-    let inside = recovery.or(fea_set([FK_L_ANGLE, FK_SINGLE_QUOTE, FK_NUMBER, FK_LOOKUP_KW]))
     p.eat_sequence(inside)
     if !p.sees(0, FK_SINGLE_QUOTE) {
-        p.error("expected marked glyph")
-        p.eat_until(recovery)
+        p.unknown_form("pos")
         return FK_GPOS_NODE
     }
-    while p.eat(FK_SINGLE_QUOTE) {
-        let looked = false
-        while p.eat(FK_LOOKUP_KW) {
-            looked = true
-            if !p.eat(FK_IDENT) { p.error_recover("expected named lookup", recovery) }
-        }
-        if !looked { p.eat_value_record(recovery) }
-        p.eat_glyphs(inside)
-    }
-    p.eat_sequence(recovery)
-    p.eat_value_record(recovery)
-    if p.expect_semi() { FK_GPOS_NODE_NEEDS_REWRITE } else { FK_GPOS_NODE }
+    p.marked_glyphs(end, true)
+    if p.rule_end("pos") { FK_GPOS_NODE_NEEDS_REWRITE } else { FK_GPOS_NODE }
 }
 
-/// Reads each anchor with its mark class to come. An anchor that is `NULL` may have none.
+/// Reads each anchor with its mark class to come.
 fn FeaParser.anchor_marks(mut p: FeaParser, recovery: FeaSet) {
-    let inside = recovery.or(fea_set([FK_MARK_KW, FK_NAMED_GLYPH_CLASS, FK_SEMI]))
-    while p.sees(0, FK_L_ANGLE) && p.sees(1, FK_ANCHOR_KW) {
+    let inside = recovery.or(fea_set([FK_MARK_KW, FK_NAMED_GLYPH_CLASS]))
+    while p.sees(0, FK_L_ANGLE) {
         p.open(FK_ANCHOR_MARK_NODE)
-        let null = p.sees(2, FK_NULL_KW)
         p.anchor(inside)
-        if p.eat(FK_MARK_KW) {
-            p.expect_kind(FK_NAMED_GLYPH_CLASS, inside)
-        } else if !null {
-            p.expect_kind(FK_MARK_KW, inside)
-            p.expect_kind(FK_NAMED_GLYPH_CLASS, inside)
-        }
+        p.expect_kind(FK_MARK_KW, inside)
+        p.expect_kind(FK_NAMED_GLYPH_CLASS, inside)
         p.close()
     }
 }
