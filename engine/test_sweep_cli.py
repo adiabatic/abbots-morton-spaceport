@@ -600,6 +600,16 @@ def test_an_accept_stopped_at_any_moment_writes_everything_or_nothing(started, b
     assert set(outcomes) == {False, True}
 
 
+@pytest.mark.parametrize("stop", [None, signal.SIGTERM], ids=["lifeline", "SIGTERM"])
+def test_a_stop_as_the_staging_directory_appears_leaves_none(started, built, tmp_path, stop):
+    """The take makes its staging directory and names it to the watch in one step that no stop cuts short, so a stop that arrives as soon as the directory is there deletes it."""
+    for trial in range(6):
+        root = tmp_path / f"trial-{trial}"
+        _stopped_accept(
+            started, root, built, "empty", stop, lambda home: _until(lambda: _stagings(home), "the staging")
+        )
+
+
 @pytest.mark.parametrize("held", ["another", "taken"])
 @pytest.mark.parametrize("stop", [None, signal.SIGTERM], ids=["lifeline", "SIGTERM"])
 def test_a_stop_while_an_accept_prunes_lets_it_finish(started, built, tmp_path, held, stop):

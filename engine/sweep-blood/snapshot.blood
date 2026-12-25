@@ -657,8 +657,8 @@ priv linear struct Staging {
     lock: std.os.Fd,
 }
 
-/// Makes a staging directory under a home. Its lock file is made and locked first, so that a directory whose lock is missing or free is no running take's. A lock file that another process took or removed meanwhile is let go, and the next name tried.
-priv fn make_staging(home: str) -> Staging needs { Posix, std.sys.Fs, std.sys.Clock } fails { SweepError } {
+/// Makes a staging directory under a home, and names it to the watch in the same step, so that a stop deletes it from the moment it is there. Its lock file is made and locked first, so that a directory whose lock is missing or free is no running take's. A lock file that another process took or removed meanwhile is let go, and the next name tried.
+priv fn make_staging(life: Lifeline, home: str) -> Staging needs { Posix, std.sys.Fs, std.sys.Clock } fails { SweepError } {
     let seed = (std.sys.Clock.wall().ns % 1_000_000_000).to_u32() ^ std.os.current_pid()
     for attempt in 0..1000 {
         let suffix = ""
@@ -679,7 +679,11 @@ priv fn make_staging(home: str) -> Staging needs { Posix, std.sys.Fs, std.sys.Cl
             if !held { remove_file_quietly(path) }
             continue
         }
-        let made = try std.sys.Fs.create_dir_mode(directory, 0o700)
+        let made = life.commit() { mut commit =>
+            let made = try std.sys.Fs.create_dir_mode(directory, 0o700)
+            if made.is_ok() { commit.stage(directory) }
+            made
+        }
         if made is .Err(error) {
             remove_file_quietly(path)
             std.sys.Fs.close_quiet(move lock)
@@ -737,8 +741,7 @@ pub fn take_snapshot_checked(life: Lifeline, request: TakeRequest, check: (Snaps
     make_directories(home) catch { std.os.Errno { code } => fail errno_failure(home, std.os.Errno { code }) }
     let _ = current_snapshot(home)?
     remove_stale_staging(home)
-    let Staging { directory, lock } = make_staging(home)?
-    life.stage(directory)
+    let Staging { directory, lock } = make_staging(life, home)?
     let taken = try stage_snapshot(life, request, spelling, directory, check)
     life.commit() { mut commit =>
         if entry_is_there(directory) { let _ = try remove_directory(directory) }

@@ -81,7 +81,7 @@ priv fn work_under_watch(path: Option<str>, fails: bool) -> u64 needs { Posix, s
         let watcher = fork { life.keep_watch() }
         defer std.tasks.Task.cancel(move watcher)
         life.wait_for_watch()
-        life.stage("nowhere")
+        life.commit() { mut commit => commit.stage("nowhere") }
         if fails { fail sweep_failure("the work failed") }
         life.commit() { mut commit =>
             commit.unstage()

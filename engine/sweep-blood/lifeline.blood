@@ -13,7 +13,7 @@
 //
 // Everything the command writes, its answer included, belongs inside `the_command`. The watch sleeps in the kernel, so it takes no thread's share of the work, and it ends with the command. A command that was given no lifeline runs the same way with nothing watching it.
 //
-// A command whose output must land whole or not at all makes that change inside [`Lifeline.commit`], which the watch never cuts short, and marks it done there with [`Commit.done`]. A command that writes into a staging directory first names it with [`Lifeline.stage`], and a stop before the commit deletes it and the lock file beside it. A command with more to write after its commit says so beforehand with [`Lifeline.finish_after_commit`]: a stop that finds the commit done then ends nothing, and the process ends as the command ends it.
+// A command whose output must land whole or not at all makes that change inside [`Lifeline.commit`], which the watch never cuts short, and marks it done there with [`Commit.done`]. A command that writes into a staging directory first names it with [`Commit.stage`], and a stop before the commit deletes it and the lock file beside it. A command with more to write after its commit says so beforehand with [`Lifeline.finish_after_commit`]: a stop that finds the commit done then ends nothing, and the process ends as the command ends it.
 //
 // The lock a commit holds is the only one here, and nothing that holds it waits for another thread. A commit inside a commit is a mistake that stops the program.
 namespace ams_sweep
@@ -169,6 +169,9 @@ pub struct Commit {
 /// Marks the commit done, so that a stop after it says the output landed.
 pub fn Commit.done(mut commit: Commit) { commit.is_done = true }
 
+/// Names the staging directory a stop before the commit deletes. The step that makes the directory names it, so that no stop comes between the two.
+pub fn Commit.stage(mut commit: Commit, directory: str) { commit.staged = .Some(directory.clone()) }
+
 /// Takes the staging directory's name back, once the directory has another or is deleted.
 pub fn Commit.unstage(mut commit: Commit) { commit.staged = .None }
 
@@ -235,9 +238,6 @@ pub fn Lifeline.keep_watch(life: Lifeline) needs { Posix, std.sys.Poll, std.sys.
 
 /// Waits until the watch is kept. A command that starts before that could keep every thread busy and leave none to watch it.
 pub fn Lifeline.wait_for_watch(life: Lifeline) { life.kept.wait() }
-
-/// Names the staging directory a stop before the commit deletes.
-pub fn Lifeline.stage(life: Lifeline, directory: str) { life.commit.with { mut commit => commit.staged = .Some(directory.clone()) } }
 
 /// Says, before the commit, that the command has work to finish after it.
 pub fn Lifeline.finish_after_commit(life: Lifeline) { life.commit.with { mut commit => commit.finishes = true } }
