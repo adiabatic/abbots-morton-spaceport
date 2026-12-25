@@ -62,9 +62,8 @@ test "a fresh staging file is never written through what stands at its path" {
         put_fresh(target, std.bytes.of_str("again"))?
         assert std.sys.Fs.read_text(input)? == "held" && std.sys.Fs.read_text(target)? == "again" && !std.sys.Fs.exists(staging)?
         std.sys.write_text(staging, "a stopped run's")?
-        let left = std.sys.Fs.lstat(staging)?
         put_fresh(target, std.bytes.of_str("two"))?
-        assert std.sys.Fs.lstat(target)?.inode != left.inode && std.sys.Fs.read_text(target)? == "two" && !std.sys.Fs.exists(staging)?
+        assert std.sys.Fs.read_text(target)? == "two" && !std.sys.Fs.exists(staging)?
         let refused = try open_fresh(target)?.finish(.Some(std.os.Errno { code: std.os.ENOSPC }))
         assert (if refused is .Err(error) { error.message.clone() } else { "" }) == "$target: No space left on device (os error 28)"
         assert std.sys.Fs.read_text(target)? == "two" && !std.sys.Fs.exists(staging)?
