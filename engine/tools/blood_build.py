@@ -280,13 +280,18 @@ def pinned_version(root: Path) -> str:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
         raise BloodError(f"{path} does not read: {error}") from None
+    return locked_version(text, str(path))
+
+
+def locked_version(text: str, name: str) -> str:
+    """The Blood version the lock whose text is `text` pins (`pinned_version`); `name` is what an error calls the lock."""
     versions = {
         ref
         for url, ref in re.findall(r'url: "([^"]*)"[^}]*?ref: "refs/tags/v([^"]+)"', text)
         if url.endswith("/blood.git")
     }
     if len(versions) != 1:
-        raise BloodError(f"{path} pins no one Blood release")
+        raise BloodError(f"{name} pins no one Blood release")
     return versions.pop()
 
 

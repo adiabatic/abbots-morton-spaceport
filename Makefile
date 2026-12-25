@@ -166,9 +166,9 @@ spec-check:
 kernel-proofs:
 	cd engine/kernel-rs/proofs && lake build --wfail
 
-# Makes a whole build of the current sources with the Rust programs and another with the Blood ones, one after the other, into tmp/blood-compare/, and names every file that differs between them (engine/tools/blood_compare.py, whose module docstring gives the exit statuses). It leaves the current build under engine/out/ alone.
+# Makes a whole build of the current sources with the Rust programs and another with the Blood ones, one after the other, into tmp/blood-compare/, and names every file that differs between them (engine/tools/blood_compare.py, whose module docstring gives the exit statuses). ARGS='--against 0.0.21' compares two Blood versions instead, the one engine/package.lock pins and the one named, which has to be installed too: run it when the lock moves to another version. ARGS='--against COMMIT' takes that commit's Blood packages with the version its own lock pins, for packages that only one of the versions compiles: name the commit before the one that moved the lock. It leaves the current build under engine/out/ alone.
 blood-compare:
-	uv run python -m engine.tools.blood_compare
+	uv run python -m engine.tools.blood_compare $(ARGS)
 
 # The Blood packages' gate (engine/tools/blood_check.py): `blood check` and every test of engine/{spec,kernel,sweep,build}-blood, a release build of the four programs, and `blood lint`, whose warnings it counts by rule and does not fail on: only a lint error fails it. It needs the Blood release that engine/package.lock pins, fetches the package that lock names and the HarfBuzz source, and runs two workers unless BLOOD_JOBS and BLOOD_THREADS state numbers. Run it around any change to the packages; no cycle gate runs their own tests.
 blood-check:
