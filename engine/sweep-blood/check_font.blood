@@ -251,7 +251,7 @@ pub fn CheckFont.joins_at(f: CheckFont, junction: u8, y: Option<i64>) -> bool {
     false
 }
 
-/// Draws a glyph, once, so that [`CheckFont.drawing`] has it.
+/// Draws a glyph, once, so that `drawings` has it.
 priv fn CheckFont.draw(mut f: CheckFont, id: u32) fails { CheckStop } {
     if f.drawings.contains(id) { return }
     let drawing = GlyphDrawing.new()

@@ -2,7 +2,7 @@
 //
 // Order is part of the model: candidates rank by `policy.order` and then by declaration order, an exit's declaration index is the last tiebreak, and a rune's policy lists gather in declaration order. So a JSON object whose key order means something is a `Vec` of key and value pairs, never a `Map`. `Policy.groups` and `ScriptRegistry.predicate_classes` arrive with their members sorted, and are kept and written back in that order.
 //
-// The model is a lossless copy of the dump and holds nothing derived; `SpecIndex` (index.blood) has the lookups.
+// The model is a lossless copy of the dump and holds nothing derived; [`Index`] (index.blood) has the lookups.
 namespace ams_kernel
 
 /// An interned string, valid only with the interner that made it. Ids count from one in the order texts are first seen, and that order is the order of symbols.

@@ -7,7 +7,7 @@ priv const STAGING_SUFFIX: str = ".partial"
 /// The file a table's new text is written to before it takes the table's name.
 pub fn staging_path(path: str) -> str { "$path$STAGING_SUFFIX" }
 
-/// Removes a file that may not be there. A directory is refused, though `Fs.remove` takes an empty one, with the error number `io_of` would tell as a lack of permission.
+/// Removes a file that may not be there. A directory is refused, though `Fs.remove` takes an empty one, with the error number `std.sys.io_of` would tell as a lack of permission.
 priv fn remove_if_there(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     try {
         if std.sys.Fs.lstat(path)?.kind == .Dir { fail std.sys.IoError { kind: .Other(std.os.EPERM), path: path.clone() } }

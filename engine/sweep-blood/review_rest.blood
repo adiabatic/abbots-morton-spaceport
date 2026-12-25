@@ -1,4 +1,4 @@
-// What differs between a review corpus's two fonts beside the changed table rows, the redrawn glyphs and the kern table: the units that show it ([`Rest.code_units`], [`Rest.set_units`], [`Rest.pair_units`], [`Rest.context_units`]), and one line for each difference that no unit shows ([`Rest.lines`]). Two fonts that differ in anything but their stamps give a unit or a line.
+// What differs between a review corpus's two fonts beside the changed table rows, the redrawn glyphs and the kern table: the units that show it ([`code_units`], [`Rest.set_units`], [`Rest.pair_units`], [`Rest.context_units`]), and one line for each difference that no unit shows ([`Rest.lines`]). Two fonts that differ in anything but their stamps give a unit or a line.
 //
 // Code points: a unit for each code point or variation sequence that the two character maps give another glyph, or that one map alone has.
 //

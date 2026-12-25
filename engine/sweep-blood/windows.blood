@@ -2,7 +2,7 @@
 //
 // The head, `windows-<config>.tsv.gz.head`, is one JSON object that lists the output's parts, a base and segments, and holds its stamps. The head file, `windows-<config>.head.json.gz`, is the one the head's `head_file` stamp names, and unpacks to one line, the marker and then the payload's head line. The rows are the base's, past its own head line and column line, merged by key with the segments', each past its header line.
 //
-// Every part is opened as the output is ([`Output.open`]), so no later build's deletes can reach it, and is checked as it is read: the key order of its rows, their number against the head's, and each row's form.
+// Every part is opened as the output is ([`WindowsOutput.open`]), so no later build's deletes can reach it, and is checked as it is read: the key order of its rows, their number against the head's, and each row's form.
 namespace ams_sweep
 
 pub const HEAD_FORMAT: str = "ams-row-delta-head/1"

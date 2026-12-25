@@ -328,7 +328,7 @@ pub fn EliminationStage.text(stage: EliminationStage) -> str {
     }
 }
 
-/// One candidate that did not survive enumeration. `pointer` is the authored record that eliminated it, zero for none. The rest is what its description says ([`elimination_text`]), which an engine that records no rankings leaves zero, so that more of its lists are alike.
+/// One candidate that did not survive enumeration. `pointer` is the authored record that eliminated it, zero for none. The rest is what its description says ([`Elimination.text`]), which an engine that records no rankings leaves zero, so that more of its lists are alike.
 @derive(Copy, Eq, Hash)
 pub struct Elimination {
     pub stage: EliminationStage,

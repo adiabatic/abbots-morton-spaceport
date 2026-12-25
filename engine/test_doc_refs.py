@@ -57,6 +57,31 @@ impl Prepared {
 
 pub fn boundary_cells() {}
 """,
+    "engine/kernel-blood/grain.blood": """// The rows as the fold reads them ([`Grain`]).
+namespace ams_kernel
+
+pub const ROW_CAP: u64 = 9
+
+/// The rows of one input.
+@derive(Copy) pub struct Grain {
+    priv starts: Map<str, u32>,
+    pub outcome: RowOutcome,
+}
+
+pub enum RowOutcome { Kept, Refused { row: u32 } }
+
+pub service Rows {
+    fn next_row(at: u64) -> u32 = "next_row"
+}
+
+pub fn Grain.row_at(g: Grain, at: u64) -> u32 { g.starts["${at}"] }
+
+pub fn read_grain() -> Grain { Grain { starts: Map.new(), outcome: .Kept } }
+""",
+    "engine/kernel-blood/grain_tests.blood": """namespace ams_kernel
+
+test "a grain holds its rows" { assert read_grain().row_at(0) == 0 }
+""",
     "engine/review/static/keyboard.js": "export const KERN_MAP = new Map([]);\n",
     "Makefile": "test:\n\tuv run pytest\n\ndoc-refs:\n\tuv run python -m engine.tools.doc_refs\n",
     "doc/model.md": NUMBERED_DOC,
@@ -376,6 +401,145 @@ def test_a_javascript_template_literal_is_not_prose(tmp_path):
     script = "const a = `${kern.gone}`;\n// See `kern.gone_too`.\n"
     problems = _one(tmp_path, script, name="engine/review/static/view.js")
     assert len(problems) == 1 and problems[0].startswith("engine/review/static/view.js:2: `kern.gone_too`")
+
+
+# --- Blood
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "[`Grain`], [`read_grain()`], [`ROW_CAP`]",
+        "[`Grain.starts`], [`Grain.row_at`], [`RowOutcome.Refused`], [`Rows.next_row`]",
+        "[`ams_kernel.read_grain`] and `ams_kernel.Grain.outcome`",
+        "`Grain.outcome`, `ROW_CAP`, `grain.blood` and `grain.blood::Grain.row_at`",
+        "`engine/kernel-blood/grain.blood` and `ROW_CAP` in `grain.blood`",
+        '`test "a grain holds its rows"`',
+        "`Prepared::rows` and `crate::fold::boundary_cells`, the crate's",
+        "`kern.kern_plan`, `Resolution.resolve` and engine/pipeline/kern.py, the Python's",
+        "[`std.sys.Host`], `std.os.Errno`, `row.at` and `gone_word`, which nothing here can judge",
+    ],
+)
+def test_a_reference_of_a_blood_comment_that_names_something_resolves(tmp_path, reference):
+    text = f"/// See {reference}.\nnamespace ams_kernel\n"
+    assert _one(tmp_path, text, name="engine/kernel-blood/reader.blood") == []
+
+
+@pytest.mark.parametrize(
+    ("reference", "message"),
+    [
+        ("[`Gone`]", "[`Gone`]: the Blood package ams_kernel defines no `Gone`"),
+        ("[`gone_grain()`]", "[`gone_grain`]: the Blood package ams_kernel defines no `gone_grain`"),
+        ("[`GONE_CAP`]", "[`GONE_CAP`]: the Blood package ams_kernel defines no `GONE_CAP`"),
+        ("[`Grain.gone`]", "[`Grain.gone`]: the Blood package ams_kernel defines no `Grain.gone`"),
+        ("[`Prepared.rows`]", "[`Prepared.rows`]: the Blood package ams_kernel defines no `Prepared.rows`"),
+        ("`Grain.gone`", "`Grain.gone`: type `Grain` defines no `gone`"),
+        ("`RowOutcome.Gone`", "`RowOutcome.Gone`: type `RowOutcome` defines no `Gone`"),
+        ("`ams_kernel.gone`", "`ams_kernel.gone`: the Blood package ams_kernel defines no `gone`"),
+        ("`grain.blood::gone`", "`grain.blood::gone`: engine/kernel-blood/grain.blood defines no `gone`"),
+        ("`gone.blood`", "`gone.blood` is the name of no tracked file"),
+        ("engine/kernel-blood/gone.blood", "`engine/kernel-blood/gone.blood` names no tracked file"),
+        ("`GONE_CAP`", "`GONE_CAP` occurs in no code"),
+        ("`gone` in `grain.blood`", "`gone` is not in engine/kernel-blood/grain.blood"),
+        ('`test "a grain is gone"`', '`test "a grain is gone"` names no test of a Blood package'),
+        ("`fold::gone`", "`fold::gone` names nothing: engine/kernel-rs/src/fold.rs defines no `gone`"),
+        ("`kern.gone`", "`kern.gone`: engine/pipeline/kern.py defines no `gone`"),
+        ("`make gone`", "`make gone` names no target of the Makefile"),
+    ],
+)
+def test_a_stale_reference_of_a_blood_comment_is_reported(tmp_path, reference, message):
+    text = f"namespace ams_kernel\n\npub const ONE: u64 = 1  // See {reference}.\n"
+    problems = _one(tmp_path, text, name="engine/kernel-blood/reader.blood")
+    assert len(problems) == 1 and problems[0].startswith(f"engine/kernel-blood/reader.blood:3: {message}")
+
+
+def test_text_inside_a_blood_string_is_not_read(tmp_path):
+    """Neither what a string of any form holds nor what follows a `//` inside it is a comment, and the line numbers after a string of several lines still hold."""
+    text = r'''namespace ams_kernel
+priv const PLAIN: str = "\" // `Grain.gone` // `kern.gone`"
+priv const OPEN: str = """
+    // `engine/pipeline/gone.py`
+    """
+priv const RAW: str = r#"
+// "quoted" `kern.gone`
+"#
+priv fn told(n: u64) -> str { "$$${n} ${if n == 0 { "// `kern.gone`" } else { "}" }} // `kern.gone`" }
+priv fn quote(c: u32) -> bool { c == '"' || c == '\'' }  // `kern.gone_too`
+pub fn code() -> u64 { kern.gone }
+'''
+    problems = _one(tmp_path, text, name="engine/kernel-blood/reader.blood")
+    assert len(problems) == 1
+    assert problems[0].startswith("engine/kernel-blood/reader.blood:10: `kern.gone_too`")
+
+
+def test_a_blood_link_names_a_definition_of_its_own_package(tmp_path):
+    """A link to another package's definition needs its namespace, so an unqualified one is reported."""
+    text = "// [`ams_kernel.read_grain`], then [`read_grain`].\nnamespace ams_sweep\n"
+    problems = _one(tmp_path, text, name="engine/sweep-blood/reader.blood")
+    assert [p.split(": ", 1)[1].split(";")[0] for p in problems] == [
+        "[`read_grain`]: the Blood package ams_sweep defines no `read_grain`"
+    ]
+
+
+@pytest.mark.parametrize("name", ["doc/note.md", "engine/tools/tool.py", "engine/kernel-rs/src/note.rs"])
+def test_blood_definitions_are_checked_from_every_scanned_file(tmp_path, name):
+    good = (
+        "`Grain.row_at` `ams_kernel.ROW_CAP` `ROW_CAP` `grain.blood` `engine/kernel-blood/grain.blood::Grain`"
+    )
+    bad = "`Grain.gone` `ams_kernel.GONE` `gone.blood` `engine/kernel-blood/grain.blood::Gone`"
+    assert _one(tmp_path / "good", f"# {good}\n", name=name) == []
+    assert len(_one(tmp_path / "bad", f"# {bad}\n", name=name)) == 4
+
+
+def test_a_type_several_languages_declare_is_reported_only_when_none_has_the_member(tmp_path):
+    """`Shared` is a Python class, a Rust type and a Blood one here. A Rust file's dotted mention of it is left alone, since Rust declares it too."""
+    files = {
+        "engine/pipeline/shared.py": "class Shared:\n    of_python = 1\n",
+        "engine/kernel-rs/src/shared.rs": "pub struct Shared {\n    of_rust: u32,\n}\n",
+        "engine/kernel-blood/shared.blood": "namespace ams_kernel\n\npub struct Shared { of_blood: u32 }\n",
+        "engine/kernel-rs/src/note.rs": "// `Shared.of_none`\n",
+    }
+    note = "`Shared.of_python` `Shared.of_rust` `Shared.of_blood` `Shared.of_none`\n"
+    problems = _problems(tmp_path, {**files, "doc/note.md": note})
+    assert [p.split(";")[0] for p in problems] == [
+        "doc/note.md:1: `Shared.of_none`: type `Shared` defines no `of_none`"
+    ]
+
+
+def test_a_blood_comment_s_type_is_its_own_package_s(tmp_path):
+    """A member that only Python's, Rust's or another package's type of the same name has does not excuse a comment of the package that declares the type."""
+    files = {
+        "engine/pipeline/shared.py": "class Shared:\n    of_python = 1\n",
+        "engine/kernel-rs/src/shared.rs": "pub struct Shared {\n    of_rust: u32,\n}\n",
+        "engine/sweep-blood/shared.blood": "namespace ams_sweep\n\npub struct Shared { of_sweep: u32 }\n",
+        "engine/kernel-blood/shared.blood": "// `Shared.of_blood` `Shared.of_python` `Shared.of_rust` `Shared.of_sweep`\nnamespace ams_kernel\n\npub struct Shared { of_blood: u32 }\n",
+        "engine/build-blood/note.blood": "// `Shared.of_python` `Shared.of_rust` `Shared.of_sweep`\nnamespace ams_build\n",
+    }
+    assert [p.split(";")[0] for p in _problems(tmp_path, files)] == [
+        f"engine/kernel-blood/shared.blood:1: `Shared.{name}`: type `Shared` defines no `{name}` in this Blood package"
+        for name in ("of_python", "of_rust", "of_sweep")
+    ]
+
+
+def test_a_local_name_in_a_blood_method_is_no_member(tmp_path):
+    """The body of an impl's function holds no members, a comparison or a shift in it included."""
+    text = """namespace ams_kernel
+
+impl Word for Grain {
+    fn word(v: Map<str, Vec<u32>>) -> u64 {
+        let local = 1 << 3
+        if local < 4 {
+            let deeper = local
+        }
+        local
+    }
+    fn after(v: Self) -> u64 { 0 }
+}
+
+// `Grain.word` `Grain.after` `Grain.local` `Grain.deeper`
+"""
+    problems = _one(tmp_path, text, name="engine/kernel-blood/words.blood")
+    assert [p.split(": ")[1] for p in problems] == ["`Grain.local`", "`Grain.deeper`"]
 
 
 # --- names and make targets

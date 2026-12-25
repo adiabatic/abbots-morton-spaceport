@@ -2,13 +2,16 @@
 
 Run it from the repository root as `uv run python -m engine.tools.doc_refs` (`make doc-refs`). It reads the files `git ls-files` lists, prints `path:line: message` for each reference that names nothing, then a line counting the references it checked by kind, and exits 1 when it printed a problem. `--unchecked` also lists the section citations that name no doc. It reads no build output. `make lint` runs the same check as its `doc-refs` rule (`engine/tools/repo_lint.py`), over the files the lint reads, and prints no counts.
 
-What it reads as prose: Markdown outside fenced code blocks, and the whole of every Python, Rust, JavaScript, YAML and TOML file, every JSON schema, the Makefile and the workflows, with two exceptions. In a Python test module (`test_*.py`, `conftest.py`, and the fixture trees) only docstrings and comments count, since its other strings are fixtures, and a path its own code also names is a fixture it makes. In JavaScript a backtick opens a template literal, so backticked references count only in comments. `FONTLOG.md` is not read: its released entries are never edited. A line is the unit of context, since no prose here is hard-wrapped.
+What it reads as prose: Markdown outside fenced code blocks, and the whole of every Python, Rust, JavaScript, YAML and TOML file, every JSON schema, the Makefile and the workflows, with two exceptions. In a Python test module (`test_*.py`, `conftest.py`, and the fixture trees) only docstrings and comments count, since its other strings are fixtures, and a path its own code also names is a fixture it makes. In JavaScript a backtick opens a template literal, so backticked references count only in comments. A Blood file (`.blood`) is read for its comments alone, `//` and `///`, and what stands inside a string is no comment. `FONTLOG.md` is not read: its released entries are never edited. A line is the unit of context, since no prose here is hard-wrapped.
 
 The kinds of reference, and what each accepts:
 
-- **path**: a mention of a path under a tracked top-level directory (`doc/glyph-names.md`, `engine/pipeline/kern.py`) names a tracked file or directory, and a relative Markdown link target names one relative to the linking file. An unquoted mention with no extension and no trailing slash counts only when it exists, since it may be a pair of words. In Markdown, a bare file name with a source extension (`check.html`, `kern.py`) is the name of some tracked file. A glob, a `<placeholder>`, a `{a,b}` alternation, a `{name}` format field or a letter variable (`qsX`, `pNN`) must match a tracked path. `GENERATED` lists the gitignored paths a mention may name, and `UNTRACKED_PATHS` the paths prose names as history or as a rejected alternative.
+- **path**: a mention of a path under a tracked top-level directory (`doc/glyph-names.md`, `engine/pipeline/kern.py`) names a tracked file or directory, and a relative Markdown link target names one relative to the linking file. An unquoted mention with no extension and no trailing slash counts only when it exists, since it may be a pair of words. In Markdown, a bare file name with a source extension (`check.html`, `kern.py`) is the name of some tracked file, and so is a backticked bare name of a Blood file anywhere. A glob, a `<placeholder>`, a `{a,b}` alternation, a `{name}` format field or a letter variable (`qsX`, `pNN`) must match a tracked path. `GENERATED` lists the gitignored paths a mention may name, and `UNTRACKED_PATHS` the paths prose names as history or as a rejected alternative.
 - **section**: a citation of a numbered section (`doc/<name>.md` §N.M, `doc/<name>.md section N`, `sections N to M`, `section N of doc/<name>.md`) names a numbered heading of that doc, and an `item N` or `item (a)` after it names an item of that section's lists. A heading citation (`HACKING.md § Cutting a release`) starts with the text of one of the doc's headings. A citation that names no doc continues the citation just before it (in `doc/<name>.md` §N.1, §N.2, both cite that doc); otherwise a bare `§N` in a doc with numbered headings cites that doc, a bare `§ Heading` in Markdown cites its own file, and a bare `§N` anywhere else cites the doc with numbered headings named most recently before it, on its line first and then earlier in its file. A bare `§N` with no doc before it is only checked to be a section some numbered doc has.
-- **symbol**: a backticked `module.symbol`, `Class.attribute`, `crate::module::item`, `path.py::name` or `engine.tools.doc_refs` names a definition, and backticked names followed by `in` and a backticked file (`` `KEY_MAP` in `static/keyboard.js` ``) are defined in that file, or for a file that is not Python occur in it. A dotted name whose head is no module, Python class or crate module of the tree (a YAML key path, a glyph name, a file name) is not a code reference, nor is a `Class.attribute` whose class Rust or Lean also declares.
+- **symbol**: a backticked `module.symbol`, `Class.attribute`, `crate::module::item`, `path.py::name`, `path.blood::name` or `engine.tools.doc_refs` names a definition, and backticked names followed by `in` and a backticked file (`` `KEY_MAP` in `static/keyboard.js` ``) are defined in that file, or for a file that is not Python occur in it. A dotted name whose head is no module, Python class or crate module of the tree (a YAML key path, a glyph name, a file name) is not a code reference, nor is a `Class.attribute` whose class Rust or Lean also declares.
+  - Blood spells a definition of a package by the package's namespace, never by its file (`ams_kernel.EVERY_SET`), and a method, a field, a variant or a layer by its type (`CheckFont.outline`). In a Blood comment, a `Type.name` whose type the comment's own package declares names what that package has, whatever another language's type of that name or another package's has. Anywhere else, a `Type.name` whose type Blood declares is checked even where Python or Rust declares the type too, and is reported only when none of them has it. In a Rust file, a type that Rust declares is left alone as above, since a dot there is never Rust's own spelling.
+  - In a Blood comment, a name in backticks and square brackets is a link, which names a definition of the comment's own package, or of the one whose namespace it starts with. A crate's item or another language's stands in backticks alone, where a bare word is not checked.
+  - A Blood test is named as its code opens: `test` and the name in quotes, all in backticks.
 - **name**: a backticked `SCREAMING_CASE` or `_private` name occurs outside backticks in some file other than Markdown, unless `EXTERNAL_NAMES` lists it.
 - **make**: a backticked `make <target>` names a Makefile target.
 
@@ -71,12 +74,18 @@ UNTRACKED_PATHS: dict[str, str] = {
 
 # Backticked SCREAMING_CASE and _private names that are defined outside this tree, or that prose names on purpose although no code has them.
 EXTERNAL_NAMES: dict[str, str] = {
+    "EVFILT_PROC": "a constant of macOS's C library",
+    "F_DUPFD": "a constant of the C library",
     "GIT_DIR": "git's environment variable",
     "HAVE_CORETEXT": "HarfBuzz's build macro",
     "HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS": "HarfBuzz's C API",
     "HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES": "HarfBuzz's C API",
     "HB_NO_MT": "HarfBuzz's build macro, which uharfbuzz passes and the sweep binary's build leaves out",
+    "M_ARENA_MAX": "a constant of glibc",
     "NOTE_CRITICAL": "kqueue's timer flag, which fault_kit.py binds as _NOTE_CRITICAL",
+    "NOTE_EXIT": "a constant of macOS's C library",
+    "PATH_MAX": "a constant of the C library",
+    "POSIX_SPAWN_CLOEXEC_DEFAULT": "a constant of macOS's C library",
     "SC_AVPHYS_PAGES": "a sysconf name",
     "USE_HARFBUZZ_REPACKER": "fontTools' option",
     "XPC_SERVICE_NAME": "launchd's environment variable",
@@ -99,17 +108,17 @@ def _held(path: str, mention: str) -> bool:
     )
 
 
-_SCANNED_SUFFIXES = (".md", ".py", ".rs", ".js", ".yaml", ".yml", ".toml", ".schema.json")
+_SCANNED_SUFFIXES = (".md", ".py", ".rs", ".blood", ".js", ".yaml", ".yml", ".toml", ".schema.json")
 _SKIPPED = ("FONTLOG.md",)
 _SKIPPED_PREFIXES = ("reference/", "typings/")
 # The extensions that mark a dotted name as a file name rather than a code symbol.
 _FILE_EXTENSIONS = frozenset(
-    "py pyi js rs swift md json yaml yml tsv txt toml otf ttf css html gz lock log ndjson pdf png fea bin woff woff2 ps1 lean typ svg jsonl sh csv zip patch head".split()
+    "py pyi js rs blood swift md json yaml yml tsv txt toml otf ttf css html gz lock log ndjson pdf png fea bin woff woff2 ps1 lean typ svg jsonl sh csv zip patch head".split()
 )
 # In Markdown, a bare file name with one of these extensions names a tracked file.
-_BARE_FILE_EXTENSIONS = ("py", "rs", "js", "html", "css", "ps1", "lean", "swift", "typ")
+_BARE_FILE_EXTENSIONS = ("py", "rs", "blood", "js", "html", "css", "ps1", "lean", "swift", "typ")
 # Extensions a backticked `name in file` form can name.
-_IN_FILE_EXTENSIONS = ("py", "rs", "js", "yaml", "yml", "toml", "json", "ps1", "html", "css")
+_IN_FILE_EXTENSIONS = ("py", "rs", "blood", "js", "yaml", "yml", "toml", "json", "ps1", "html", "css")
 
 _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 _SECTION_NUMBER = r"\d+(?:\.\d+)*"
@@ -139,17 +148,38 @@ _SCREAMING_RE = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
 _PRIVATE_RE = re.compile(r"_[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
 _DOTTED_RE = re.compile(_IDENT + r"(?:\." + _IDENT + r")+")
 _RUST_PATH_RE = re.compile(_IDENT + r"(?:::" + _IDENT + r")+")
-_PYFILE_SYMBOL_RE = re.compile(r"([\w./-]+\.py)::?(" + _IDENT + r"(?:(?:\.|::)" + _IDENT + r")*)(?:\[.*\])?")
+_FILE_SYMBOL_RE = re.compile(
+    r"([\w./-]+\.(?:py|blood))::?(" + _IDENT + r"(?:(?:\.|::)" + _IDENT + r")*)(?:\[.*\])?"
+)
 _IN_FILE_RE = re.compile(
     r"((?:`[^`\s]+`(?:,\s+|,?\s+(?:and|or)\s+))*`[^`\s]+`)\s+in\s+`([^`\s]+\.(?:"
     + "|".join(_IN_FILE_EXTENSIONS)
     + r"))`"
 )
 _IN_FILE_NAME_RE = re.compile(_IDENT + r"(?:\." + _IDENT + r")*")
-_WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# A word that `_SCREAMING_RE` or `_PRIVATE_RE` can match, which is all that is asked of `Tree.code_words`.
+_CODE_WORD_RE = re.compile(r"(?<![A-Za-z0-9_])(?:_[a-z]|[A-Z][A-Z0-9]*_)[A-Za-z0-9_]*")
 _PLACEHOLDER_RE = re.compile(r"<[^<>]*>|(?<![A-Za-z])qs[A-Z](?![a-z])|N{2,}")
 # The item keywords besides `fn`, which is matched on its own because `const fn` names a function.
 _RUST_ITEM_KINDS = r"(?:struct|enum|trait|type|const|static|mod|union|macro_rules!)"
+# What opens or closes something in Blood code: a comment, a string of any form, a character, and the braces an interpolation nests in.
+_BLOOD_TOKEN_RE = re.compile(r"""//[^\n]*|\"{3}|(?<![A-Za-z0-9_])r#*"|"|'(?:\\[^\n]|[^'\\\n])[^'\n]*'|[{}]""")
+# A string that holds no interpolation in braces, which is most of them. `$$` is a dollar sign.
+_BLOOD_PLAIN_STRING_RE = re.compile(r'"(?:[^"\\$]|\\.|\$\$|\$(?![{$]))*"', re.DOTALL)
+_BLOOD_STRING_STOPS = {quote: re.compile(r"\\.|\$\$|\$\{|" + quote, re.DOTALL) for quote in ('"', '"""')}
+_BLOOD_NAMESPACE_RE = re.compile(r"^namespace\s+(" + _IDENT + r")", re.MULTILINE)
+_BLOOD_DEFINITION_RE = re.compile(
+    r"^(?:@\w+(?:\([^)\n]*\))?\s+)*(?:pub |priv )?(?:shareable |linear |extern )*(fn|struct|enum|trait|service|layer|const|type)\s+("
+    + _IN_FILE_NAME_RE.pattern
+    + r")",
+    re.MULTILINE,
+)
+_BLOOD_IMPL_RE = re.compile(r"^impl\b[^{\n]*?\bfor\s+(" + _IDENT + r")", re.MULTILINE)
+# What nests in a definition's body, the brackets first: a `<` or `>` in them may be a comparison or a shift, and only what is left once they are gone has type arguments alone.
+_BLOOD_NESTED_RES = (re.compile(r"[(\[{][^()\[\]{}]*[)\]}]"), re.compile(r"<[^<>]*>"))
+_BLOOD_MEMBER_RE = re.compile(r"(?:^|[,{\n])\s*(?:@\w+\s+)*(?:pub |priv )?(?:fn |const )?(" + _IDENT + r")")
+_BLOOD_TEST_RE = re.compile(r'^test ("(?:[^"\\\n]|\\.)*")', re.MULTILINE)
+_BLOOD_TEST_NAME_RE = re.compile(r'test (".+")')
 _PYTHON_PACKAGES = ("engine", "tools", "test")
 # Base classes whose attributes the tree does not define but that add none a doc would name; any other unknown base makes an attribute unresolvable, so it is accepted.
 _PLAIN_BASES = frozenset({"object", "Protocol", "NamedTuple", "TypedDict", "Generic"})
@@ -248,9 +278,12 @@ class Tree:
         self._make_targets: frozenset[str] | None = None
         self._rust_types: dict[str, list[str]] | None = None
         self._class_index: dict[str, list[str]] | None = None
+        self._lean_names: frozenset[str] | None = None
         self._all_numbers: frozenset[str] | None = None
         self._words: dict[str, frozenset[str]] = {}
         self._rust: dict[str, _RustFile] = {}
+        self._blood_sources: dict[str, _BloodSource] = {}
+        self._blood: dict[str, _BloodPackage] | None = None
         alternation = "|".join(re.escape(top) for top in self.tops)
         self.path_re = re.compile(
             r"(?<![\w./~@$%-])(?:\./)?((?:" + alternation + r")/(?:[\w./*?<>+@%-]|\{[^}\s]*\})*)"
@@ -351,7 +384,7 @@ class Tree:
         return self._make_targets
 
     def code_words(self) -> frozenset[str]:
-        """Every word that occurs outside backticks in a tracked text file other than Markdown."""
+        """Every word of the form of a constant's name or a private one's that occurs outside backticks in a tracked text file other than Markdown."""
         if self._code_words is None:
             words: set[str] = set()
             for name in self.files:
@@ -362,7 +395,7 @@ class Tree:
                     )
                 ):
                     continue
-                words.update(_WORD_RE.findall(_BACKTICK_RE.sub(" ", self.text(name))))
+                words.update(_CODE_WORD_RE.findall(_BACKTICK_RE.sub(" ", self.text(name))))
             self._code_words = frozenset(words)
         return self._code_words
 
@@ -404,14 +437,19 @@ class Tree:
                 classes.extend(module.classes.get(name, []))
         return classes
 
-    def declared_outside_python(self, name: str) -> bool:
-        """Whether a Rust or Lean file declares `name` too, which leaves a `Name.member` in prose ambiguous."""
-        if name in self.rust_types():
-            return True
-        pattern = re.compile(
-            r"\b(?:structure|inductive|class|def|abbrev|theorem|lemma)\s+" + re.escape(name) + r"\b"
-        )
-        return any(path.endswith(".lean") and pattern.search(self.text(path)) for path in self.files)
+    def declared_in_lean(self, name: str) -> bool:
+        """Whether a Lean file declares `name` too, which leaves a `Name.member` in prose ambiguous."""
+        if self._lean_names is None:
+            pattern = re.compile(
+                r"\b(?:structure|inductive|class|def|abbrev|theorem|lemma)\s+(" + _IDENT + r")"
+            )
+            self._lean_names = frozenset(
+                found
+                for path in self.files
+                if path.endswith(".lean")
+                for found in pattern.findall(self.text(path))
+            )
+        return name in self._lean_names
 
     def words(self, path: str) -> frozenset[str]:
         if path not in self._words:
@@ -452,6 +490,28 @@ class Tree:
             self._rust_types = types
         return self._rust_types
 
+    def blood_source(self, path: str) -> _BloodSource:
+        if path not in self._blood_sources:
+            self._blood_sources[path] = _read_blood(self.text(path))
+        return self._blood_sources[path]
+
+    def blood_packages(self) -> dict[str, _BloodPackage]:
+        """The Blood packages of the tree by namespace, each with what its files define."""
+        if self._blood is None:
+            self._blood = {}
+            for path in self.files:
+                if path.endswith(".blood") and (source := self.blood_source(path)).namespace:
+                    package = self._blood.setdefault(source.namespace, _BloodPackage())
+                    _index_blood(source.code, package)
+                    package.tests.update(_BLOOD_TEST_RE.findall(self.text(path)))
+        return self._blood
+
+    def blood_package_of(self, path: str) -> _BloodPackage | None:
+        """The Blood package the file at `path` belongs to, or None for a file of another kind."""
+        if not path.endswith(".blood"):
+            return None
+        return self.blood_packages().get(self.blood_source(path).namespace or "")
+
 
 @dataclass(frozen=True)
 class _RustFile:
@@ -462,6 +522,119 @@ class _RustFile:
 
     def defines(self, name: str) -> bool:
         return name in self.items or name in self.members
+
+
+@dataclass(frozen=True)
+class _BloodSource:
+    """One Blood file taken apart: the package it belongs to, its comments with the number of the line each is on, and its code, without comments and with the text of its strings left out."""
+
+    namespace: str | None
+    comments: list[tuple[int, str]]
+    code: str
+
+
+@dataclass
+class _BloodPackage:
+    """What a Blood package, or one file of it, defines: `items` under a name of their own, `members` by the type they belong to, and the `tests`' names in their quotes."""
+
+    items: set[str] = field(default_factory=set)
+    members: dict[str, set[str]] = field(default_factory=dict)
+    tests: set[str] = field(default_factory=set)
+
+    def defines(self, parts: Sequence[str]) -> bool:
+        if len(parts) == 1:
+            return parts[0] in self.items
+        return parts[1] in self.members.get(parts[0], ())
+
+
+def _read_blood(text: str) -> _BloodSource:
+    """Tell a Blood file's comments from its code and its strings. An interpolation in a string is code, which can hold strings of its own."""
+    comments: list[tuple[int, str]] = []
+    code: list[str] = []
+    # The string each open interpolation returns to, and how many braces are open in it.
+    interpolations: list[tuple[str, int]] = []
+    line, position, kept = 1, 0, 0
+
+    def string_end(quote: str, start: int) -> int:
+        """Where the part of a string from `start` on ends, which is after its closing quote or after the `${` that opens an interpolation."""
+        at = start
+        while stop := _BLOOD_STRING_STOPS[quote].search(text, at):
+            at = stop.end()
+            if stop.group() == quote:
+                return at
+            if stop.group() == "${":
+                interpolations.append((quote, 1))
+                return at
+        return len(text)
+
+    while token := _BLOOD_TOKEN_RE.search(text, position):
+        found, start, position = token.group(), token.start(), token.end()
+        if found == "{":
+            if interpolations:
+                quote, depth = interpolations.pop()
+                interpolations.append((quote, depth + 1))
+            continue
+        if found == "}":
+            if not interpolations:
+                continue
+            quote, depth = interpolations.pop()
+            if depth > 1:
+                interpolations.append((quote, depth - 1))
+                continue
+            position = string_end(quote, position)
+        elif found[0] == "r":
+            closing = '"' + "#" * (len(found) - 2)
+            end = text.find(closing, position)
+            position = len(text) if end < 0 else end + len(closing)
+        elif found == '"' and (plain := _BLOOD_PLAIN_STRING_RE.match(text, start)):
+            position = plain.end()
+        elif found in _BLOOD_STRING_STOPS:
+            position = string_end(found, position)
+        code.append(text[kept:start])
+        line += text.count("\n", kept, start)
+        if found.startswith("//"):
+            comments.append((line, found))
+        inside = text.count("\n", start, position)
+        code.append("\n" * inside)
+        line += inside
+        kept = position
+    code.append(text[kept:])
+    joined = "".join(code)
+    namespace = _BLOOD_NAMESPACE_RE.search(joined)
+    return _BloodSource(namespace.group(1) if namespace else None, comments, joined)
+
+
+def _blood_members(code: str, start: int) -> list[str]:
+    """The names that the braces after `start` hold at their own level: a type's fields or variants, or the functions of a trait, a service or an impl. A definition that does not close on its own line closes at the next line that starts with a brace."""
+    end = code.find("\n", start)
+    head = code[start : end if end >= 0 else len(code)]
+    opening = head.find("{")
+    if opening < 0:
+        return []
+    if head.count("{") > head.count("}"):
+        close = code.find("\n}", start)
+        body = code[start + opening + 1 : close if close >= 0 else len(code)]
+    else:
+        body = head[opening + 1 : head.rfind("}")]
+    for nested in _BLOOD_NESTED_RES:
+        changed = 1
+        while changed:
+            body, changed = nested.subn("", body)
+    return _BLOOD_MEMBER_RE.findall(body)
+
+
+def _index_blood(code: str, package: _BloodPackage) -> None:
+    """Add to `package` what the code of one Blood file defines."""
+    for match in _BLOOD_DEFINITION_RE.finditer(code):
+        kind, parts = match.group(1), match.group(2).split(".")
+        if len(parts) == 1:
+            package.items.add(parts[0])
+        else:
+            package.members.setdefault(parts[-2], set()).add(parts[-1])
+        if kind in ("struct", "enum", "trait", "service"):
+            package.members.setdefault(parts[-1], set()).update(_blood_members(code, match.end()))
+    for match in _BLOOD_IMPL_RE.finditer(code):
+        package.members.setdefault(match.group(1), set()).update(_blood_members(code, match.start()))
 
 
 _BODY_FIELDS = ("body", "orelse", "finalbody", "handlers", "cases")
@@ -603,6 +776,11 @@ def prose_lines(tree: Tree, path: str) -> list[str]:
         return _markdown_prose(text)
     if path.endswith(".py") and _is_test_module(path):
         return _python_test_prose(text)
+    if path.endswith(".blood"):
+        lines = [""] * (text.count("\n") + 1)
+        for lineno, comment in tree.blood_source(path).comments:
+            lines[lineno - 1] = comment
+        return lines
     return text.split("\n")
 
 
@@ -642,7 +820,7 @@ class _Checker:
 
     def check_paths(self, path: str, lineno: int, line: str, markdown: bool) -> None:
         tree = self.tree
-        for match in tree.path_re.finditer(line):
+        for match in tree.path_re.finditer(line) if "/" in line else ():
             mention = urllib.parse.unquote(match.group(1).rstrip(".,:;"))
             for spaced in tree.spaced:
                 if line.startswith(spaced, match.start(1)):
@@ -877,6 +1055,23 @@ class _Checker:
             name = span[:-2] if span.endswith("()") else span
             if (path, name) in HELD_REFERENCES:
                 continue
+            if (
+                path.endswith(".blood")
+                and line[: match.start()].endswith("[")
+                and line.startswith("]", match.end())
+                and _IN_FILE_NAME_RE.fullmatch(name)
+            ):
+                self.check_blood_link(path, lineno, name)
+                continue
+            if test := _BLOOD_TEST_NAME_RE.fullmatch(name):
+                self.report.counts["name"] += 1
+                if not any(test.group(1) in package.tests for package in self.tree.blood_packages().values()):
+                    self.problem(
+                        path,
+                        lineno,
+                        f"`{name}` names no test of a Blood package; name a test that exists, or drop the mention",
+                    )
+                continue
             if _SCREAMING_RE.fullmatch(name) or _PRIVATE_RE.fullmatch(name):
                 self.report.counts["name"] += 1
                 if name not in EXTERNAL_NAMES and name not in self.tree.code_words():
@@ -891,18 +1086,43 @@ class _Checker:
         for match in _IN_FILE_RE.finditer(line):
             self.check_in_file(path, lineno, match.group(1), match.group(2))
 
+    def check_blood_link(self, path: str, lineno: int, name: str) -> None:
+        """Check a link of a Blood comment, whose name the comment's own package defines, or the one whose namespace it starts with. A name of Blood's own library is not checked."""
+        parts = name.split(".")
+        if parts[0] == "std":
+            return
+        packages = self.tree.blood_packages()
+        namespace = self.tree.blood_source(path).namespace
+        if parts[0] in packages and len(parts) > 1:
+            namespace, parts = parts[0], parts[1:]
+        if namespace is None:
+            return
+        self.report.counts["symbol"] += 1
+        if not packages[namespace].defines(parts):
+            self.problem(
+                path,
+                lineno,
+                f"[`{name}`]: the Blood package {namespace} defines no `{'.'.join(parts)}`; link the definition by the name the code gives it, or drop the brackets when it is another package's or language's",
+            )
+
     def check_symbol(self, path: str, lineno: int, name: str) -> None:
         tree = self.tree
-        if pyfile := _PYFILE_SYMBOL_RE.fullmatch(name):
-            target = tree.resolve(pyfile.group(1), path)
+        if in_file := _FILE_SYMBOL_RE.fullmatch(name):
+            target = tree.resolve(in_file.group(1), path)
             if target is None:
                 return
             self.report.counts["symbol"] += 1
-            parts = re.split(r"\.|::", pyfile.group(2))
-            module = tree.py_module(target)
-            if module is not None and not _py_resolves(tree, module, parts):
+            parts = re.split(r"\.|::", in_file.group(2))
+            if target.endswith(".blood"):
+                defined = _BloodPackage()
+                _index_blood(tree.blood_source(target).code, defined)
+                resolved = defined.defines(parts)
+            else:
+                module = tree.py_module(target)
+                resolved = module is None or _py_resolves(tree, module, parts)
+            if not resolved:
                 self.problem(
-                    path, lineno, f"`{name}`: {target} defines no `{pyfile.group(2)}`; {_SYMBOL_ADVICE}"
+                    path, lineno, f"`{name}`: {target} defines no `{in_file.group(2)}`; {_SYMBOL_ADVICE}"
                 )
             return
         if _RUST_PATH_RE.fullmatch(name):
@@ -916,6 +1136,24 @@ class _Checker:
             return
         parts = name.split(".")
         if parts[-1].lower() in _FILE_EXTENSIONS:
+            # Markdown's bare file names are `check_paths`' to check.
+            if parts[-1] == "blood" and len(parts) == 2 and not path.endswith(".md"):
+                self.report.counts["path"] += 1
+                if name not in tree.basenames:
+                    self.problem(
+                        path,
+                        lineno,
+                        f"`{name}` is the name of no tracked file; name the file that exists, or drop the mention",
+                    )
+            return
+        if blood := tree.blood_packages().get(parts[0]):
+            self.report.counts["symbol"] += 1
+            if not blood.defines(parts[1:]):
+                self.problem(
+                    path,
+                    lineno,
+                    f"`{name}`: the Blood package {parts[0]} defines no `{'.'.join(parts[1:])}`; {_SYMBOL_ADVICE}",
+                )
             return
         if parts[0] in _PYTHON_PACKAGES:
             self.report.counts["symbol"] += 1
@@ -949,14 +1187,36 @@ class _Checker:
             )
             return
         if parts[0][0].isupper():
+            own = tree.blood_package_of(path)
+            if own and parts[0] in own.members:
+                self.report.counts["symbol"] += 1
+                if not own.defines(parts):
+                    self.problem(
+                        path,
+                        lineno,
+                        f"`{name}`: type `{parts[0]}` defines no `{parts[1]}` in this Blood package; {_SYMBOL_ADVICE}",
+                    )
+                return
             classes = tree.py_classes(parts[0])
-            if not classes or tree.declared_outside_python(parts[0]):
+            packages = [package for package in tree.blood_packages().values() if parts[0] in package.members]
+            in_rust = parts[0] in tree.rust_types()
+            if (
+                not (classes or packages)
+                or (in_rust and (not packages or path.endswith(".rs")))
+                or tree.declared_in_lean(parts[0])
+            ):
                 return
             self.report.counts["symbol"] += 1
-            if not any(_class_has(tree, cls, parts[1]) for cls in classes):
-                self.problem(
-                    path, lineno, f"`{name}`: class `{parts[0]}` defines no `{parts[1]}`; {_SYMBOL_ADVICE}"
-                )
+            if (
+                any(_class_has(tree, cls, parts[1]) for cls in classes)
+                or any(package.defines(parts) for package in packages)
+                or (in_rust and self.rust_resolves(parts[:2]) == "")
+            ):
+                return
+            kind = "type" if packages else "class"
+            self.problem(
+                path, lineno, f"`{name}`: {kind} `{parts[0]}` defines no `{parts[1]}`; {_SYMBOL_ADVICE}"
+            )
 
     def rust_resolves(self, parts: list[str]) -> str | None:
         """None when the path names no crate module or type of the tree (an external crate), "" when it resolves, else what is missing."""
