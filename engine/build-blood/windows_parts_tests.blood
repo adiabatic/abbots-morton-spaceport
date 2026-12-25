@@ -1,6 +1,10 @@
 // The tests of the windows files against recorded passes, `fixtures/windows-parts/`.
 //
 // Each sequence takes one tables directory through scripted passes over small payloads: the changes made to the directory before a pass, the payload the kernel would write for either route, whether the pass is given up, and what must come of it: every route, every byte count and refusal, every name deleted, every head line, every file in the directory, the claim record and the counts lines. `packed/` holds the size and the SHA-256 of each file a sequence packs, by the pass that wrote it. `refusals.json` holds the readers' refusals, the names, and when a fold is due.
+//
+// A sequence is edited by hand: it says what is right, and no command writes it. Its file holds what it shows (`about`), the most segments a head takes (`cap`), the configurations and the `passes`. A pass has its `run`, the changes made to the directory `before` it, its `kind`, `build` or `restamp`, whether it is given up after its payloads are read (`abort`), and for each configuration its stamp, its table's digest and both payloads the kernel could write, `whole` for a base and `delta` for a segment. `expect` is what the pass leaves.
+//
+// `expect` leaves out the size and the SHA-256 that a head records for each packed file, the byte count of a part's `written` line, and that of a head's `changed` or `kept` line, since all of them move with the packed bytes. The tests hold those to the files themselves and to `packed/`, which is the program's own output (`uv run python -m engine.tools.goldens windows-parts`), so a change in how the packer compresses shows there alone. `refusals.json` is edited by hand too.
 namespace ams_build
 
 priv const WINDOWS_FIXTURES: str = "fixtures/windows-parts"
@@ -350,11 +354,31 @@ priv fn run_sequence(directory: str, name: str) -> u64 needs { std.sys.Host, ams
         assert phases.pen.take() == value_at(doc, expect, "counts")
     }
     packed.end_map()
+    let held = packed.take()
+    if leave_golden_json("$WINDOWS_FIXTURES/packed/$name.json", held, 2) { return doc.len(passes) }
     let golden = read_fixture("packed/$name.json")
-    assert packed.take() == ams_sweep.json_value_text(golden, golden.root)
+    assert held == ams_sweep.json_value_text(golden, golden.root)
     doc.len(passes)
 }
 
+@tag("golden", "golden-windows-parts")
+test "each recorded sequence has its test" {
+    provide { std.sys.Host } {
+        let names: Vec<str> = []
+        for entry in std.sys.Fs.list(package_file(WINDOWS_FIXTURES))? { if entry.kind != .Dir && entry.name != "refusals.json" { names.push(entry.name.replace(".json", "")) } }
+        assert run_by_none(names, "windows_parts_tests.blood", "") == ""
+    }
+}
+
+test "the sizes and hashes of packed files are those of the recorded sequences" {
+    provide { std.sys.Host } {
+        let wanted: Vec<str> = []
+        for entry in std.sys.Fs.list(package_file(WINDOWS_FIXTURES))? { if entry.kind != .Dir && entry.name != "refusals.json" { wanted.push(entry.name.clone()) } }
+        assert goldens_apart("$WINDOWS_FIXTURES/packed", wanted)? == ""
+    }
+}
+
+@tag("golden", "golden-windows-parts")
 test "a first build, a head alone and segments are as recorded" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-windows")?
@@ -364,6 +388,7 @@ test "a first build, a head alone and segments are as recorded" {
     }
 }
 
+@tag("golden", "golden-windows-parts")
 test "a fold when due, at its overrun and by the most segments is as recorded" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-windows")?
@@ -373,6 +398,7 @@ test "a fold when due, at its overrun and by the most segments is as recorded" {
     }
 }
 
+@tag("golden", "golden-windows-parts")
 test "a head or a part that does not read, leftovers and a pass given up are as recorded" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-windows")?

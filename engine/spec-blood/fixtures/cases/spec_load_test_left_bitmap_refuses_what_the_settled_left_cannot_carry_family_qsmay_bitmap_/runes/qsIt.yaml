@@ -1,0 +1,34 @@
+rune: qsIt
+codepoint: 0xE670
+ductus:
+  loop: |
+    A loop.
+  climbing-loop: |
+    A climbing loop.
+stances:
+  loop:
+    motion: loop
+    bitmap:
+    - "##"
+    - "# "
+    - "# "
+    - "# "
+    - "# "
+    - "# "
+    surface:
+      exits:
+        baseline: {x: 1, unjoined: safe}
+  climbing-loop:
+    motion: climbing-loop
+    bitmap:
+    - " #"
+    - "##"
+    - "# "
+    - "# "
+    - "# "
+    - "# "
+    surface:
+      exits:
+        baseline: {x: 1, unjoined: safe}
+policy:
+  order: [loop, climbing-loop]

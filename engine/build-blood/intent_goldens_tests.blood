@@ -1,4 +1,4 @@
-// The build's intent computed from its sources, over the small checkouts of `fixtures/intent/cases.json`: a glyph file beside the metadata, or neither for a font of runes alone, a glyph-name map, and rune records. A case's golden is the whole intent (`golden/<case>.json`) or the whole refusal (`golden/<case>.refused`), in which `<root>` stands for the checkout. Every case is compiled too, and so are the seeded stores of `fixtures/kept/stores.json.gz`: the intent of a checkout is the one the font compiled from it holds.
+// The build's intent computed from its sources, over the small checkouts of `fixtures/intent/cases.json`: a glyph file beside the metadata, or neither for a font of runes alone, a glyph-name map, and rune records. A case's golden is the whole intent (`golden/<case>.json`) or the whole refusal (`golden/<case>.refused`), in which `<root>` stands for the checkout, and is the program's own output (`uv run python -m engine.tools.goldens intent`). The cases are written by hand, each with a `description`: a `store-…` case is a glyph file, and between them they reach every branch of the rules, a `rules-…` case pins one rule, and there is a `refused-…` case for each refusal, which is held to refuse, as the others are held to answer. Every case is compiled too, and so are the seeded stores of `fixtures/kept/stores.json.gz`: the intent of a checkout is the one the font compiled from it holds.
 namespace ams_build
 
 priv const INTENT_CASES: str = "fixtures/intent"
@@ -87,29 +87,80 @@ priv fn intent_cases(doc: ams_kernel.Json, scratch: str) -> Vec<(str, IntentChec
     out
 }
 
+/// What each refused checkout is refused with, whatever its golden says.
+priv fn right_refusal(name: str) -> str {
+    let store = "glyph_data/store.yaml"
+    let whole = "where an advance is a whole number of pixels"
+    let twice = "and the cmap maps a code point to one glyph"
+    match name {
+        "refused-advance-float" => "$store: glyph b's advance_width is 6.0, $whole",
+        "refused-advance-half" => "$store: glyph b's advance_width is 2.5, $whole",
+        "refused-advance-proportional" => "$store: glyph b.prop's advance_width is 6.0, $whole",
+        "refused-rune-advance" => "the glyph chain: glyph qsPea's advance_width is 6.0, $whole",
+        "refused-record-list" => "$store: glyph b is a list, where a glyph record is a mapping",
+        "refused-record-int" => "$store: glyph b is an int, where a glyph record is a mapping",
+        "refused-proportional-twice" => "$store: glyph b.alt.prop and $store: glyph b.prop.alt both name b.alt in the proportional fonts, of which the compile keeps only the later; rename one",
+        "refused-code-point-twice" => "$store: glyph e.prop and $store: glyph uni0065.prop both stand for U+0065, $twice",
+        "refused-code-point-twice-with-a-rune" => "$store: glyph uni00B7 and the glyph chain: glyph periodcentered both stand for U+00B7, $twice",
+        "refused-document-list" | "refused-document-key" => "<root>/$store: a document is not a mapping of glyphs, kern_groups, kerning, metadata",
+        "refused-names-list" => "<root>/postscript_glyph_names.yaml: the glyph-name map is no mapping",
+        _ => "no refusal is written here for $name",
+    }
+}
+
+/// Holds an intent to what its case is there to show, whatever its golden says, and answers whether there is such a thing.
+priv fn intent_shown(name: str, intent: str) -> bool {
+    if name == "rules-advances" {
+        assert answer_at(intent, ["advances", "aacute"]) == "250" && answer_at(intent, ["advances", "qsPea"]) == "300"
+    } else if name == "store-accents-moved-by-their-mark-s-adjustment" {
+        assert answer_at(intent, ["glyph_classes", "uni0301"]) == "3"
+    } else if name == "rules-null-metadata" {
+        assert answer_at(intent, ["advances", ".notdef"]) == "350"
+    } else if name == "rules-proportional-name-unmapped" {
+        assert answer_at(intent, ["advances", "w.prop"]) == "250" && answer_at(intent, ["cmap"]) == "[[32,\"space\"],[119,\"w\"],[8204,\"uni200C\"]]"
+    } else if name == "rules-proportional-rune-name" {
+        assert answer_at(intent, ["advances", "a.prop"]) == "absent" && answer_at(intent, ["cmap"]) == "[[32,\"space\"],[97,\"a\"],[8204,\"uni200C\"]]"
+    } else if name == "rules-proportional-rune-names-over-glyph-files" {
+        let advances = answer_at(intent, ["advances"])
+        let names: Vec<str> = []
+        for member in advances.split(",") { names.push(member.split("\"")[1].clone()) }
+        assert std.text.join(names, " ") == ".notdef d.alt uni00F0 g g.alt a b c e space uni200C" && answer_at(intent, ["advances", "space"]) == "250"
+        assert answer_at(intent, ["cmap"]).contains("[61472,\"d.alt\"],[61473,\"g.alt\"]")
+    } else { return false }
+    true
+}
+
+@tag("golden", "golden-intent")
 test "each checkout gives the intent, or the refusal, of its golden" {
     provide { std.sys.Host } {
         let folder = package_file(INTENT_CASES)
         let doc = ams_kernel.parse_json(std.sys.Fs.read_text("$folder/cases.json")?)?
-        let goldens: Set<str> = Set.new()
-        for entry in std.sys.Fs.list("$folder/golden")? { goldens.insert(entry.name.clone()) }
+        let goldens: Vec<str> = []
         let scratch = std.r#test.TempDir.with_prefix("ams-build-intent")?
         defer scratch.close()?
+        let shown: u64 = 0
         for (name, held) in intent_cases(doc, scratch.path())? {
             let told = try intent_text(held)
+            hold_verdict("the case `$name`", if told.is_err() { "refused" } else { "answered" }, if name.starts_with("refused-") { "refused" } else { "answered" }, "its name, by starting with `refused-` or not,")
             match told {
                 .Ok(text) => {
-                    assert goldens.remove("$name.json")
+                    if intent_shown(name, text) { shown += 1 }
+                    if leave_golden_json("$INTENT_CASES/golden/$name.json", text, 2) { continue }
+                    goldens.push("$name.json")
                     let golden = ams_kernel.parse_json(std.sys.Fs.read_text("$folder/golden/$name.json")?)?
                     assert_kept_text(name, text, ams_sweep.json_line(golden, golden.root))
                 },
                 .Err(error) => {
-                    assert goldens.remove("$name.refused")
-                    assert_kept_text(name, "${error.message.replace(held.root, "<root>")}\n", std.sys.Fs.read_text("$folder/golden/$name.refused")?)
+                    let refusal = "${error.message.replace(held.root, "<root>")}\n"
+                    assert_kept_text(name, refusal, "${right_refusal(name)}\n")
+                    if leave_golden("$INTENT_CASES/golden/$name.refused", refusal) { continue }
+                    goldens.push("$name.refused")
+                    assert_kept_text(name, refusal, std.sys.Fs.read_text("$folder/golden/$name.refused")?)
                 },
             }
         }
-        assert goldens.is_empty()
+        if !leaves_goldens() { assert goldens_apart("$INTENT_CASES/golden", goldens)? == "" }
+        assert shown == 6
     }
 }
 

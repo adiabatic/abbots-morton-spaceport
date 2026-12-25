@@ -1,6 +1,6 @@
-"""The kern inventory's Python side: the digest of its pages and glyph-name map that the review server compares with the one the crate stamps (`kern_inventory.sources_digest`), the crate's table of HTML 4.01's named references, held to Python's, and the gates' position check over what a build wrote (`run_build_gates.kern_inventory_check_failure`, `engine/tools/check_inventory_exec.py`). engine/test_after_tables_exec.py holds the run that writes it, and engine/test_run_build_green.py where the gates run the check and how a red one ends the run. When the inventory is kept and when it is written anew, the witness search, the document, its shape and the Manual's words are the crates' to test (`engine/build-rs/tests/after_tables.rs`, `engine/build-rs/tests/kern_inventory.rs` and the build crate's unit tests), and the position check's shaping is the sweep crate's (`engine/sweep-rs/tests/check_inventory.rs`).
+"""The kern inventory's Python side: the digest of its pages and glyph-name map that the review server compares with the one the crate stamps (`kern_inventory.sources_digest`), each program's table of HTML 4.01's named references, held to Python's, and the gates' position check over what a build wrote (`run_build_gates.kern_inventory_check_failure`, `engine/tools/check_inventory_exec.py`). engine/test_after_tables_exec.py holds the run that writes it, and engine/test_run_build_green.py where the gates run the check and how a red one ends the run. When the inventory is kept and when it is written anew, the witness search, the document, its shape and the Manual's words are the crates' to test (`engine/build-rs/tests/after_tables.rs`, `engine/build-rs/tests/kern_inventory.rs` and the build crate's unit tests), and the position check's shaping is the sweep crate's (`engine/sweep-rs/tests/check_inventory.rs`).
 
-`head_line`, `write_head` and `write_tables` write a build directory of tables from tables in memory, as a build leaves them for the kern stage to read; the crates' sweep fixture writers (`engine/build-rs/tests/fixtures/make_sweep_facts_fixtures.py`, `engine/sweep-rs/tests/fixtures/make_sweep_mini.py`) use them too.
+`head_line`, `write_head` and `write_tables` write a build directory of tables from tables in memory, as a build leaves them for the kern stage to read; the sweeps' fixture writers (`engine/fixtures/make_sweep_mini.py`, and the build crate's `make_sweep_facts_fixtures.py`) use them too.
 
 The tests that run the binaries over a build's tables or the live spec take `one_inventory`, an exclusive lock under the run's shared temporary directory, which every xdist worker sees, so one of them runs at a time across the whole run.
 """
@@ -341,15 +341,22 @@ def test_the_live_pages_are_read_and_stamped_with_the_digest_the_review_server_c
     assert (marks["period"], marks["periodcentered.lowered"], marks["quotedblleft"]) == (0x2E, 0xB7, 0x201C)
 
 
-def test_the_named_references_the_crate_decodes_are_html_4_01_s():
-    """The crate's table of named references (`engine/build-rs/src/kern_inventory/html4_entities.rs`) is Python's `html.entities.name2codepoint`, name for name and code point for code point, sorted by name as the crate's lookup needs."""
+# Each language's table of named references, and how its source opens one of so many entries.
+NAMED_REFERENCES = {
+    "rust": ("engine/build-rs/src/kern_inventory/html4_entities.rs", "pub const NAMED: [(&str, u32); {}] ="),
+    "blood": ("engine/build-blood/html4_entities.blood", "priv const HTML4_REFERENCES: [(str, u32); {}] ="),
+}
+
+
+@pytest.mark.parametrize("language", NAMED_REFERENCES)
+def test_the_named_references_a_program_decodes_are_html_4_01_s(language):
+    """The program's table of named references is Python's `html.entities.name2codepoint`, name for name and code point for code point, sorted by name as the program's lookup needs."""
     import html.entities
     import re
 
-    source = (REPO_ROOT / "engine" / "build-rs" / "src" / "kern_inventory" / "html4_entities.rs").read_text(
-        encoding="utf-8"
-    )
+    path, opening = NAMED_REFERENCES[language]
+    source = (REPO_ROOT / path).read_text(encoding="utf-8")
     entries = [(name, int(point, 16)) for name, point in re.findall(r'\("(\w+)", 0x([0-9A-F]+)\)', source)]
     assert dict(entries) == html.entities.name2codepoint
     assert [name for name, _ in entries] == sorted(html.entities.name2codepoint, key=str.encode)
-    assert f"pub const NAMED: [(&str, u32); {len(entries)}]" in source
+    assert opening.format(len(entries)) in source

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_closed_when_vocabulary",
+ "omissions": false
+}

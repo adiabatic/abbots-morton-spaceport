@@ -222,3 +222,15 @@ test "a corpus whose lifeline closes ends with 3 and no answer, even while it wa
         assert reap(holder.pid)?.is_some()
     }
 }
+
+/// What [`stated_of`] gives for the case `corpus-refused`: the manifest names the commit of its request, and each request that does not read says what is wrong with it and leaves the folder alone.
+priv fn corpus_refused_stated() -> Vec<(str, str)> {
+    [
+        ("a commit, over an older corpus", "\"baseline\": {\n  \"commit\": \"a46962322a6d2a671b17ccb26832af47389fd4c0\","),
+        ("text that is not JSON", "exit 1, files changed: []\nams-sweep: -: not JSON"),
+        ("a request without its batch size", "exit 1, files changed: []\nams-sweep: -: the request has no \"batch_size\""),
+        ("a snapshot that is not there", "exit 1, files changed: []\nams-sweep: @AT@/no-snapshot/snapshot.json does not read: "),
+        ("a kern table that is none", "exit 1, files changed: []\nams-sweep: @AT@/new/kern.tsv line 1: "),
+        ("a kern table that is none", "rebuild it with `uv run python -m engine.pipeline.run_build`"),
+    ]
+}

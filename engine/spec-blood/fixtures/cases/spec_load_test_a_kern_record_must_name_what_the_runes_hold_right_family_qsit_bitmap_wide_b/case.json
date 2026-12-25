@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_kern_record_must_name_what_the_runes_hold[{right: {family: qsIt, bitmap: wide}, by: -1}-kern[0].right.bitmap-not a bound drawing of any follower]",
+ "omissions": false
+}

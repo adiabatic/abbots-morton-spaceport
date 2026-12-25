@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_schema_property_name_error_names_the_child_and_its_line",
+ "omissions": false
+}

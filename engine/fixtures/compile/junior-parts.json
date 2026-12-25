@@ -1,0 +1,699 @@
+{
+ "both": {
+  "tables": [
+   "CFF ",
+   "GDEF",
+   "GPOS",
+   "GSUB",
+   "OS/2",
+   "cmap",
+   "gasp",
+   "head",
+   "hhea",
+   "hmtx",
+   "maxp",
+   "name",
+   "post"
+  ],
+  "glyph_order": [
+   ".notdef",
+   "space",
+   "A",
+   "acute",
+   "periodcentered",
+   "periodcentered.lowered",
+   "Aacute",
+   "uni0301",
+   "uni200C",
+   "qsPea",
+   "qsTea",
+   "qsTea.half",
+   "qsTea.ss06",
+   "qsOy",
+   "u10450"
+  ],
+  "cmap": {
+   "mapping": {
+    "0020": "space",
+    "0041": "A",
+    "00B4": "acute",
+    "00B7": "periodcentered",
+    "00C1": "Aacute",
+    "0301": "uni0301",
+    "200C": "uni200C",
+    "E650": "qsPea",
+    "E652": "qsTea",
+    "E679": "qsOy",
+    "10450": "u10450"
+   },
+   "sequences": [["FE01", "E652", "qsTea.half"]],
+   "subtables": [
+    [0, 3, 4, 0, ["10450"]],
+    [0, 4, 12, 0, []],
+    [0, 5, 14, 255, []],
+    [3, 1, 4, 0, ["10450"]],
+    [3, 10, 12, 0, []]
+   ]
+  },
+  "maxp": {"tableVersion": 20480, "numGlyphs": 15},
+  "post": {
+   "formatType": 3.0,
+   "italicAngle": 0.0,
+   "underlinePosition": -100,
+   "underlineThickness": 50,
+   "isFixedPitch": 0,
+   "minMemType42": 0,
+   "maxMemType42": 0,
+   "minMemType1": 0,
+   "maxMemType1": 0,
+   "glyphOrder": null
+  },
+  "gasp": {"version": 0, "gaspRange": {"65535": 1}},
+  "GDEF": {"Version": 65536, "GlyphClassDef": {"1": "A", "3": "uni0301"}},
+  "GPOS": {
+   "Version": 65536,
+   "ScriptList": {
+    "ScriptRecord": [
+     {
+      "ScriptTag": "DFLT",
+      "Script": {"DefaultLangSys": {"ReqFeatureIndex": 65535, "FeatureIndex": [0, 1]}, "LangSysRecord": []}
+     }
+    ]
+   },
+   "FeatureList": {
+    "FeatureRecord": [
+     {"FeatureTag": "kern", "Feature": {"LookupListIndex": [0]}},
+     {"FeatureTag": "mark", "Feature": {"LookupListIndex": [1]}}
+    ]
+   },
+   "LookupList": {
+    "Lookup": [
+     {
+      "LookupType": 2,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 2,
+        "Coverage": "A",
+        "ValueFormat1": 4,
+        "ValueFormat2": 0,
+        "ClassDef1": {},
+        "ClassDef2": {"1": "acute"},
+        "Class1Record": [{"Class2Record": [{"Value1": {"XAdvance": 0}}, {"Value1": {"XAdvance": -50}}]}]
+       }
+      ]
+     },
+     {
+      "LookupType": 4,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "MarkArray": {
+         "MarkRecord": {
+          "uni0301": {"Class": 0, "MarkAnchor": {"Format": 1, "XCoordinate": 0, "YCoordinate": 300}}
+         }
+        },
+        "BaseArray": {
+         "BaseRecord": {"A": {"BaseAnchor": [{"Format": 1, "XCoordinate": 175, "YCoordinate": 300}]}}
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "GSUB": {
+   "Version": 65536,
+   "ScriptList": {
+    "ScriptRecord": [
+     {
+      "ScriptTag": "DFLT",
+      "Script": {"DefaultLangSys": {"ReqFeatureIndex": 65535, "FeatureIndex": [0, 1, 2]}, "LangSysRecord": []}
+     }
+    ]
+   },
+   "FeatureList": {
+    "FeatureRecord": [
+     {"FeatureTag": "calt", "Feature": {"LookupListIndex": [2]}},
+     {"FeatureTag": "ss06", "Feature": {"LookupListIndex": [0]}},
+     {"FeatureTag": "ss10", "Feature": {"LookupListIndex": [1]}}
+    ]
+   },
+   "LookupList": {
+    "Lookup": [
+     {"LookupType": 1, "LookupFlag": 0, "SubTable": [{"mapping": {"qsTea": "qsTea.ss06"}}]},
+     {
+      "LookupType": 1,
+      "LookupFlag": 0,
+      "SubTable": [{"mapping": {"qsTea.half": "qsTea", "qsTea.ss06": "qsTea"}}]
+     },
+     {
+      "LookupType": 6,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["periodcentered"],
+        "LookAheadCoverage": ["uni200C"],
+        "SubstLookupRecord": []
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": ["uni200C"],
+        "InputCoverage": ["periodcentered"],
+        "LookAheadCoverage": ["qsPea"],
+        "SubstLookupRecord": ["0:3"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": ["A Aacute"],
+        "InputCoverage": ["periodcentered"],
+        "LookAheadCoverage": ["qsPea"],
+        "SubstLookupRecord": []
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["periodcentered"],
+        "LookAheadCoverage": ["qsPea"],
+        "SubstLookupRecord": ["0:3"]
+       }
+      ]
+     },
+     {
+      "LookupType": 1,
+      "LookupFlag": 0,
+      "SubTable": [{"mapping": {"periodcentered": "periodcentered.lowered"}}]
+     }
+    ]
+   }
+  }
+ },
+ "Regular": {
+  "glyphs": {
+   ".notdef": {
+    "advance": 350,
+    "lsb": 50,
+    "width": 350,
+    "contours": [[[50, 0], [250, 0], [250, 250], [50, 250]]]
+   },
+   "space": {"advance": 250, "lsb": 0, "width": 250, "contours": []},
+   "A": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [
+     [
+      [50, 0],
+      [100, 0],
+      [100, 100],
+      [150, 100],
+      [150, 0],
+      [200, 0],
+      [200, 200],
+      [150, 200],
+      [150, 150],
+      [100, 150],
+      [100, 200],
+      [50, 200]
+     ],
+     [[100, 200], [150, 200], [150, 250], [100, 250]]
+    ]
+   },
+   "acute": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [
+     [[50, 300], [100, 300], [100, 350], [50, 350]],
+     [[100, 350], [150, 350], [150, 400], [100, 400]]
+    ]
+   },
+   "periodcentered": {
+    "advance": 150,
+    "lsb": 50,
+    "width": 150,
+    "contours": [[[50, 150], [100, 150], [100, 200], [50, 200]]]
+   },
+   "periodcentered.lowered": {
+    "advance": 150,
+    "lsb": 50,
+    "width": 150,
+    "contours": [[[50, 100], [100, 100], [100, 150], [50, 150]]]
+   },
+   "Aacute": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [
+     [
+      [50, 0],
+      [100, 0],
+      [100, 100],
+      [150, 100],
+      [150, 0],
+      [200, 0],
+      [200, 200],
+      [150, 200],
+      [150, 150],
+      [100, 150],
+      [100, 200],
+      [50, 200]
+     ],
+     [[100, 200], [150, 200], [150, 250], [100, 250]],
+     [[100, 300], [150, 300], [150, 350], [100, 350]],
+     [[150, 350], [200, 350], [200, 400], [150, 400]]
+    ]
+   },
+   "uni0301": {
+    "advance": 0,
+    "lsb": 0,
+    "width": 0,
+    "contours": [[[-50, 300], [0, 300], [0, 350], [-50, 350]], [[0, 350], [50, 350], [50, 400], [0, 400]]]
+   },
+   "uni200C": {"advance": 0, "lsb": 0, "width": 0, "contours": []},
+   "qsPea": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [[[150, 0], [200, 0], [200, 150], [100, 150], [100, 300], [50, 300], [50, 100], [150, 100]]]
+   },
+   "qsTea": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [[[100, 0], [150, 0], [150, 250], [200, 250], [200, 300], [50, 300], [50, 250], [100, 250]]]
+   },
+   "qsTea.half": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [[[100, 0], [150, 0], [150, 300], [50, 300], [50, 250], [100, 250]]]
+   },
+   "qsTea.ss06": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [[[100, 0], [150, 0], [150, 300], [50, 300], [50, 200], [100, 200]]]
+   },
+   "qsOy": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [
+     [[150, -150], [200, -150], [200, 300], [50, 300], [50, 100], [150, 100]],
+     [[100, 150], [100, 250], [150, 250], [150, 150]]
+    ]
+   },
+   "u10450": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [[[50, 0], [100, 0], [100, 100], [150, 100], [150, 150], [50, 150]]]
+   }
+  },
+  "names": [
+   [1, 0, 0, 0, "© 2026 The Fixture, with glyphs © 2022 Someone Else"],
+   [1, 0, 0, 1, "Fixture Sans Junior"],
+   [1, 0, 0, 2, "Regular"],
+   [1, 0, 0, 3, "FontBuilder:Fixture Sans Junior.Regular"],
+   [1, 0, 0, 4, "Fixture Sans Junior Regular"],
+   [1, 0, 0, 5, "Version 2.010"],
+   [1, 0, 0, 6, "FixtureSansJunior-Regular"],
+   [1, 0, 0, 8, "A Manufacturer"],
+   [1, 0, 0, 9, "A Designer"],
+   [1, 0, 0, 10, "A fixture’s description."],
+   [1, 0, 0, 11, "https://example.org/"],
+   [1, 0, 0, 13, "A License"],
+   [1, 0, 0, 14, "https://example.org/license"],
+   [3, 1, 1033, 0, "© 2026 The Fixture, with glyphs © 2022 Someone Else"],
+   [3, 1, 1033, 1, "Fixture Sans Junior"],
+   [3, 1, 1033, 2, "Regular"],
+   [3, 1, 1033, 3, "FontBuilder:Fixture Sans Junior.Regular"],
+   [3, 1, 1033, 4, "Fixture Sans Junior Regular"],
+   [3, 1, 1033, 5, "Version 2.010"],
+   [3, 1, 1033, 6, "FixtureSansJunior-Regular"],
+   [3, 1, 1033, 8, "A Manufacturer"],
+   [3, 1, 1033, 9, "A Designer"],
+   [3, 1, 1033, 10, "A fixture’s description."],
+   [3, 1, 1033, 11, "https://example.org/"],
+   [3, 1, 1033, 13, "A License"],
+   [3, 1, 1033, 14, "https://example.org/license"],
+   [3, 1, 1033, 19, " A"]
+  ],
+  "head": {
+   "tableVersion": 1.0,
+   "fontRevision": 2.0099945068359375,
+   "magicNumber": 1594834165,
+   "flags": 3,
+   "unitsPerEm": 550,
+   "created": 2082840000,
+   "modified": 2082840000,
+   "xMin": -50,
+   "yMin": -150,
+   "xMax": 250,
+   "yMax": 400,
+   "macStyle": 0,
+   "lowestRecPPEM": 3,
+   "fontDirectionHint": 2,
+   "indexToLocFormat": 0,
+   "glyphDataFormat": 0
+  },
+  "hhea": {
+   "tableVersion": 65536,
+   "ascent": 550,
+   "descent": -150,
+   "lineGap": 0,
+   "advanceWidthMax": 350,
+   "minLeftSideBearing": 0,
+   "minRightSideBearing": -100,
+   "xMaxExtent": 250,
+   "caretSlopeRise": 1,
+   "caretSlopeRun": 0,
+   "caretOffset": 0,
+   "reserved0": 0,
+   "reserved1": 0,
+   "reserved2": 0,
+   "reserved3": 0,
+   "metricDataFormat": 0,
+   "numberOfHMetrics": 15
+  },
+  "OS/2": {
+   "version": 4,
+   "xAvgCharWidth": 235,
+   "usWeightClass": 400,
+   "usWidthClass": 5,
+   "fsType": 0,
+   "ySubscriptXSize": 0,
+   "ySubscriptYSize": 0,
+   "ySubscriptXOffset": 0,
+   "ySubscriptYOffset": 0,
+   "ySuperscriptXSize": 0,
+   "ySuperscriptYSize": 0,
+   "ySuperscriptXOffset": 0,
+   "ySuperscriptYOffset": 0,
+   "yStrikeoutSize": 50,
+   "yStrikeoutPosition": 200,
+   "sFamilyClass": 0,
+   "panose": {
+    "bFamilyType": 0,
+    "bSerifStyle": 0,
+    "bWeight": 0,
+    "bProportion": 0,
+    "bContrast": 0,
+    "bStrokeVariation": 0,
+    "bArmStyle": 0,
+    "bLetterForm": 0,
+    "bMidline": 0,
+    "bXHeight": 0
+   },
+   "ulUnicodeRange1": 2147483715,
+   "ulUnicodeRange2": 301989888,
+   "ulUnicodeRange3": 0,
+   "ulUnicodeRange4": 512,
+   "achVendID": "????",
+   "fsSelection": 192,
+   "usFirstCharIndex": 32,
+   "usLastCharIndex": 65535,
+   "sTypoAscender": 550,
+   "sTypoDescender": -150,
+   "sTypoLineGap": 0,
+   "usWinAscent": 550,
+   "usWinDescent": 150,
+   "ulCodePageRange1": 0,
+   "ulCodePageRange2": 0,
+   "sxHeight": 300,
+   "sCapHeight": 400,
+   "usDefaultChar": 0,
+   "usBreakChar": 32,
+   "usMaxContext": 2
+  },
+  "CFF": {
+   "names": ["FixtureSansJunior-Regular"],
+   "top": {
+    "FullName": "Fixture Sans Junior Regular",
+    "FamilyName": "Fixture Sans Junior",
+    "FontMatrix": [0.0018181818, 0, 0, 0.0018181818, 0, 0],
+    "FontBBox": [-50, -150, 250, 400]
+   },
+   "private": {}
+  }
+ },
+ "Bold": {
+  "glyphs": {
+   ".notdef": {
+    "advance": 350,
+    "lsb": 50,
+    "width": 350,
+    "contours": [[[50, 0], [275, 0], [275, 250], [50, 250]]]
+   },
+   "space": {"advance": 250, "lsb": 0, "width": 250, "contours": []},
+   "A": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [
+     [
+      [50, 0],
+      [125, 0],
+      [125, 100],
+      [150, 100],
+      [150, 0],
+      [225, 0],
+      [225, 200],
+      [175, 200],
+      [175, 250],
+      [100, 250],
+      [100, 200],
+      [50, 200]
+     ],
+     [[125, 150], [125, 200], [150, 200], [150, 150]]
+    ]
+   },
+   "acute": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [[[50, 300], [125, 300], [125, 350], [175, 350], [175, 400], [100, 400], [100, 350], [50, 350]]]
+   },
+   "periodcentered": {
+    "advance": 150,
+    "lsb": 50,
+    "width": 150,
+    "contours": [[[50, 150], [125, 150], [125, 200], [50, 200]]]
+   },
+   "periodcentered.lowered": {
+    "advance": 150,
+    "lsb": 50,
+    "width": 150,
+    "contours": [[[50, 100], [125, 100], [125, 150], [50, 150]]]
+   },
+   "Aacute": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [
+     [
+      [50, 0],
+      [125, 0],
+      [125, 100],
+      [150, 100],
+      [150, 0],
+      [225, 0],
+      [225, 200],
+      [175, 200],
+      [175, 250],
+      [100, 250],
+      [100, 200],
+      [50, 200]
+     ],
+     [[125, 150], [125, 200], [150, 200], [150, 150]],
+     [
+      [100, 300],
+      [175, 300],
+      [175, 350],
+      [225, 350],
+      [225, 400],
+      [150, 400],
+      [150, 350],
+      [100, 350]
+     ]
+    ]
+   },
+   "uni0301": {
+    "advance": 0,
+    "lsb": 0,
+    "width": 0,
+    "contours": [[[-50, 300], [25, 300], [25, 350], [75, 350], [75, 400], [0, 400], [0, 350], [-50, 350]]]
+   },
+   "uni200C": {"advance": 0, "lsb": 0, "width": 0, "contours": []},
+   "qsPea": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [[[150, 0], [225, 0], [225, 150], [125, 150], [125, 300], [50, 300], [50, 100], [150, 100]]]
+   },
+   "qsTea": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [[[100, 0], [175, 0], [175, 250], [225, 250], [225, 300], [50, 300], [50, 250], [100, 250]]]
+   },
+   "qsTea.half": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [[[100, 0], [175, 0], [175, 300], [50, 300], [50, 250], [100, 250]]]
+   },
+   "qsTea.ss06": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [[[100, 0], [175, 0], [175, 300], [50, 300], [50, 200], [100, 200]]]
+   },
+   "qsOy": {
+    "advance": 250,
+    "lsb": 50,
+    "width": 250,
+    "contours": [
+     [[150, -150], [225, -150], [225, 300], [50, 300], [50, 100], [150, 100]],
+     [[125, 150], [125, 250], [150, 250], [150, 150]]
+    ]
+   },
+   "u10450": {
+    "advance": 200,
+    "lsb": 50,
+    "width": 200,
+    "contours": [[[50, 0], [125, 0], [125, 100], [175, 100], [175, 150], [50, 150]]]
+   }
+  },
+  "names": [
+   [1, 0, 0, 0, "© 2026 The Fixture, with glyphs © 2022 Someone Else"],
+   [1, 0, 0, 1, "Fixture Sans Junior"],
+   [1, 0, 0, 2, "Bold"],
+   [1, 0, 0, 3, "FontBuilder:Fixture Sans Junior.Bold"],
+   [1, 0, 0, 4, "Fixture Sans Junior Bold"],
+   [1, 0, 0, 5, "Version 2.010"],
+   [1, 0, 0, 6, "FixtureSansJunior-Bold"],
+   [1, 0, 0, 8, "A Manufacturer"],
+   [1, 0, 0, 9, "A Designer"],
+   [1, 0, 0, 10, "A fixture’s description."],
+   [1, 0, 0, 11, "https://example.org/"],
+   [1, 0, 0, 13, "A License"],
+   [1, 0, 0, 14, "https://example.org/license"],
+   [3, 1, 1033, 0, "© 2026 The Fixture, with glyphs © 2022 Someone Else"],
+   [3, 1, 1033, 1, "Fixture Sans Junior"],
+   [3, 1, 1033, 2, "Bold"],
+   [3, 1, 1033, 3, "FontBuilder:Fixture Sans Junior.Bold"],
+   [3, 1, 1033, 4, "Fixture Sans Junior Bold"],
+   [3, 1, 1033, 5, "Version 2.010"],
+   [3, 1, 1033, 6, "FixtureSansJunior-Bold"],
+   [3, 1, 1033, 8, "A Manufacturer"],
+   [3, 1, 1033, 9, "A Designer"],
+   [3, 1, 1033, 10, "A fixture’s description."],
+   [3, 1, 1033, 11, "https://example.org/"],
+   [3, 1, 1033, 13, "A License"],
+   [3, 1, 1033, 14, "https://example.org/license"],
+   [3, 1, 1033, 19, " A"]
+  ],
+  "head": {
+   "tableVersion": 1.0,
+   "fontRevision": 2.0099945068359375,
+   "magicNumber": 1594834165,
+   "flags": 3,
+   "unitsPerEm": 550,
+   "created": 2082840000,
+   "modified": 2082840000,
+   "xMin": -50,
+   "yMin": -150,
+   "xMax": 275,
+   "yMax": 400,
+   "macStyle": 1,
+   "lowestRecPPEM": 3,
+   "fontDirectionHint": 2,
+   "indexToLocFormat": 0,
+   "glyphDataFormat": 0
+  },
+  "hhea": {
+   "tableVersion": 65536,
+   "ascent": 550,
+   "descent": -150,
+   "lineGap": 0,
+   "advanceWidthMax": 350,
+   "minLeftSideBearing": 0,
+   "minRightSideBearing": -125,
+   "xMaxExtent": 275,
+   "caretSlopeRise": 1,
+   "caretSlopeRun": 0,
+   "caretOffset": 0,
+   "reserved0": 0,
+   "reserved1": 0,
+   "reserved2": 0,
+   "reserved3": 0,
+   "metricDataFormat": 0,
+   "numberOfHMetrics": 15
+  },
+  "OS/2": {
+   "version": 4,
+   "xAvgCharWidth": 235,
+   "usWeightClass": 400,
+   "usWidthClass": 5,
+   "fsType": 0,
+   "ySubscriptXSize": 0,
+   "ySubscriptYSize": 0,
+   "ySubscriptXOffset": 0,
+   "ySubscriptYOffset": 0,
+   "ySuperscriptXSize": 0,
+   "ySuperscriptYSize": 0,
+   "ySuperscriptXOffset": 0,
+   "ySuperscriptYOffset": 0,
+   "yStrikeoutSize": 50,
+   "yStrikeoutPosition": 200,
+   "sFamilyClass": 0,
+   "panose": {
+    "bFamilyType": 0,
+    "bSerifStyle": 0,
+    "bWeight": 0,
+    "bProportion": 0,
+    "bContrast": 0,
+    "bStrokeVariation": 0,
+    "bArmStyle": 0,
+    "bLetterForm": 0,
+    "bMidline": 0,
+    "bXHeight": 0
+   },
+   "ulUnicodeRange1": 2147483715,
+   "ulUnicodeRange2": 301989888,
+   "ulUnicodeRange3": 0,
+   "ulUnicodeRange4": 512,
+   "achVendID": "????",
+   "fsSelection": 160,
+   "usFirstCharIndex": 32,
+   "usLastCharIndex": 65535,
+   "sTypoAscender": 550,
+   "sTypoDescender": -150,
+   "sTypoLineGap": 0,
+   "usWinAscent": 550,
+   "usWinDescent": 150,
+   "ulCodePageRange1": 0,
+   "ulCodePageRange2": 0,
+   "sxHeight": 300,
+   "sCapHeight": 400,
+   "usDefaultChar": 0,
+   "usBreakChar": 32,
+   "usMaxContext": 2
+  },
+  "CFF": {
+   "names": ["FixtureSansJunior-Bold"],
+   "top": {
+    "FullName": "Fixture Sans Junior Bold",
+    "FamilyName": "Fixture Sans Junior",
+    "FontMatrix": [0.0018181818, 0, 0, 0.0018181818, 0, 0],
+    "FontBBox": [-50, -150, 275, 400]
+   },
+   "private": {}
+  }
+ }
+}

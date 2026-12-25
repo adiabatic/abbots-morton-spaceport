@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_left_bitmap_refuses_what_the_settled_left_cannot_carry[{family: qsIt, bitmap: shortened-top}-names no stance of qsIt]",
+ "omissions": false
+}

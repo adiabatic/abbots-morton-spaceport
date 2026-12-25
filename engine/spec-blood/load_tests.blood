@@ -5,9 +5,11 @@ test "a minimal rune loads and dumps" {
     provide { std.sys.Host } {
         let spec = it(IT).spec()?
         assert spec.rune("qsIt")?.ductus.lookup("sole") == .Some("A vertical stroke.\n")
-        let dumped = spec_bytes(spec)?
-        assert dumped.starts_with("{\"format\":\"ams-spec/1\",\"runes\":{\"qsIt\":{\"name\":\"qsIt\",\"codepoint\":58992,")
-        assert dumped.ends_with("}\n")
+        let dumped = documents(spec)?
+        assert dumped.spec.starts_with("{\"format\":\"ams-spec/1\",\"runes\":{\"qsIt\":{\"name\":\"qsIt\",\"codepoint\":58992,")
+        assert dumped.spec.ends_with("}\n")
+        assert dumped.kern.ends_with("}\n")
+        assert dumped.extras.ends_with("}\n")
     }
 }
 

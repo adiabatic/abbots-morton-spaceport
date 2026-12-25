@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "script.yaml:13 at variation_sequences[0].runes.qsBay: 'qsBay' is not a registered letter with a code point to start a sequence",
+  "issues": [
+   {
+    "file": "script.yaml",
+    "path": "variation_sequences[0].runes.qsBay",
+    "line": 13,
+    "message": "'qsBay' is not a registered letter with a code point to start a sequence"
+   }
+  ]
+ }
+}

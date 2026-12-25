@@ -1,4 +1,6 @@
 // Tests of the shape check, over one small inventory and copies of it with a part replaced.
+//
+// `fixtures/kern-inventory/shapes.json` holds one whole inventory, `document`, which is the case `world-rep-member`'s but for the Manual's hash in its stamp, and `cases`, each with a `name`, one `change` to it (`replace` it with a value, `set` a value at a path, or `remove` what is there) and the `errors` the check gives. The changes are written by hand, and the errors are the check's own (`uv run python -m engine.tools.goldens kern-inventory`).
 namespace ams_build
 
 priv fn parsed(text: str) -> ams_kernel.Json {
@@ -103,6 +105,7 @@ priv fn push_changed(doc: ams_sweep.JsonDoc, node: u32, path: [u32], value: Opti
     out.push(if map { "}" } else { "]" })
 }
 
+@tag("golden", "golden-kern-inventory")
 test "each broken document of the recorded cases gives its errors" {
     provide { std.sys.Host } {
         let shapes = ams_sweep.parse_py(std.bytes.of_str(whole_text("fixtures/kern-inventory/shapes.json")), .Refuse)?
@@ -111,7 +114,7 @@ test "each broken document of the recorded cases gives its errors" {
         let .Some(cases) = shapes.get(0, "cases") else { assert false }
         assert shapes.len(cases) > 40
         let one = shapes.first(cases)
-        for _ in 0..shapes.len(cases) {
+        for number in 0..shapes.len(cases) {
             let (.Some(name), .Some(change), .Some(errors)) = (shapes.get(one, "name"), shapes.get(one, "change"), shapes.get(one, "errors")) else { assert false }
             let form = shapes.first(change)
             let second = shapes.after(form)
@@ -136,6 +139,13 @@ test "each broken document of the recorded cases gives its errors" {
             let changed = ""
             push_changed(shapes, whole, path, value, mut changed)
             let found = check_inventory_shape(parsed(changed))
+            let told: Vec<str> = []
+            for text in found { told.push(ams_kernel.json_str(text)) }
+            hold_verdict("the case `${shapes.text(name)}`", if found.is_empty() { "sound" } else { "broken" }, if expected.is_empty() { "sound" } else { "broken" }, "`errors`, empty or not, in fixtures/kern-inventory/shapes.json")
+            if leave_members("fixtures/kern-inventory/shapes.json", ["cases", "$number"], [("errors", .Some("[${std.text.join(told, ",")}]"))]) {
+                one = shapes.after(one)
+                continue
+            }
             assert (shapes.text(name).to_owned(), found) == (shapes.text(name).to_owned(), expected)
             one = shapes.after(one)
         }

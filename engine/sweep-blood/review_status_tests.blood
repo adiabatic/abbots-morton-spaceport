@@ -157,3 +157,123 @@ test "while a pass runs, a corpus or a store that is behind waits for it, and wh
         }
     }
 }
+
+/// What [`stated_of`] gives for the case `status`.
+priv fn status_stated() -> Vec<(str, str)> {
+    [
+        ("", "files changed: []\n"),
+        ("ready", r#"{"ready": true, "#),
+        ("ready", r#""snapshot": {"level": "ok", "detail": "The current snapshot is the accepted one the pointer names, de2b38440556, taken at 2026-12-13T00:00:00Z.", "remedy": null"#),
+        ("no corpus", r#"{"ready": false, "#),
+        ("no corpus", r#""generated_at": null, "repo_head": null, "mode": null}, "checks": {"corpus": {"level": "fail", "detail": "The review corpus has no readable manifest.json.", "remedy": "make artifact-cycle"}, "gates": "#),
+        ("no corpus", r#""count": null}}, "orphans": "#),
+        ("a manifest without a fingerprint", r#""freshness": {"level": "fail", "detail": "The corpus manifest records no input fingerprint, so its freshness cannot be verified.", "remedy": "make artifact-cycle", "components": {"snapshot": "unknown", "tables": "unknown", "font_inputs": "unknown", "review_code": "unknown", "static": "unknown", "accept_sweep": "unknown"}"#),
+        ("inputs that are not known", r#"{"ready": false, "#),
+        ("inputs that are not known", r#""freshness": {"level": "fail", "detail": "The current build inputs could not be recomputed, so the corpus freshness is unknown.", "remedy": "make artifact-cycle", "components": {"snapshot": "unknown", "tables": "unknown", "font_inputs": "unknown", "review_code": "unknown", "static": "unknown", "accept_sweep": "unknown"}"#),
+        ("a component moved", r#""freshness": {"level": "fail", "detail": "The build inputs changed since the corpus was generated: font_inputs.", "remedy": "make artifact-cycle""#),
+        ("a component moved", r#""font_inputs": "stale""#),
+        ("both without a snapshot", r#""freshness": {"level": "ok", "#),
+        ("both without a snapshot", r#""components": {"snapshot": "fresh", "#),
+        ("both without a static digest", r#""freshness": {"level": "warn", "detail": "Only the review UI assets changed since the corpus was generated; the units are unchanged, and the cycle refreshes the served copy in place.", "remedy": "make artifact-cycle""#),
+        ("an accept sweep that no longer applies", r#"accept_sweep. The corpus was built with an accept-sweep record that no longer applies.", "#),
+        ("an accept sweep that found more", r#"accept_sweep. The accept's sweep found changes this corpus does not show, which a corpus build adds.", "#),
+        ("another font", r#"{"ready": false, "#),
+        ("another font", r#""freshness": {"level": "fail", "#),
+        ("another font", r#"engine/out/build/Senior-Regular.otf"#),
+        ("another font", r#""components": {"snapshot": "fresh", "tables": "fresh", "font_inputs": "fresh", "review_code": "fresh", "static": "fresh", "accept_sweep": "fresh"}"#),
+        ("a corpus without its fonts", r#"{"ready": false, "#),
+        ("a corpus without its fonts", r#""freshness": {"level": "fail", "#),
+        ("a corpus without its fonts", r#"engine/out/build/Senior-Regular.otf"#),
+        ("a corpus without its fonts", r#""components": {"snapshot": "fresh", "tables": "fresh", "font_inputs": "fresh", "review_code": "fresh", "static": "fresh", "accept_sweep": "fresh"}"#),
+        ("a component too many", r#"{"ready": false, "#),
+        ("a component too many", r#""freshness": {"level": "fail", "detail": "The corpus freshness cannot be checked: the current build inputs name shaper, which this check does not compare.", "remedy": "when the process asking predates a change to fingerprint.TABLE_DIFF_COMPONENTS, start it again; "#),
+        ("a component in place of another", r#""The corpus freshness cannot be checked: the current build inputs name shaper, which this check does not compare, and lack tables, which it compares.""#),
+        ("a component too few beside a corpus without it", r#"{"ready": false, "#),
+        ("a component too few beside a corpus without it", r#""The corpus freshness cannot be checked: the current build inputs lack snapshot, which this check compares.""#),
+        ("a corpus with a component too many", r#"{"ready": false, "#),
+        ("a corpus with a component too many", r#""freshness": {"level": "fail", "detail": "The corpus manifest records components this check does not compare: shaper.", "remedy": "make artifact-cycle""#),
+        ("no store, summary or pointer", r#"{"ready": false, "#),
+        ("no store, summary or pointer", r#""gates": {"level": "fail", "detail": "There is no recorded artifact cycle for this corpus.", "remedy": "make artifact-cycle""#),
+        ("no store, summary or pointer", r#""snapshot": {"level": "fail", "detail": "c is missing, so no snapshot is the accepted one.", "remedy": "make review-accept ARGS='--apply --retake'""#),
+        ("no store, summary or pointer", r#""blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#),
+        ("a cycle of other inputs", r#""The recorded cycle is for a different corpus than the one being served.""#),
+        ("no home", r#"{"ready": false, "#),
+        ("no home", r#""snapshot": {"level": "fail", "detail": "No snapshot is current on this machine; the pointer names de2b38440556.", "remedy": "make review-snapshot-remake""#),
+        ("a current snapshot that is gone", r#"{"ready": false, "#),
+        ("a current snapshot that is gone", r#""snapshot": {"level": "fail", "detail": "The current snapshot, 0123456789ab, is gone from this machine; the pointer names de2b38440556.", "remedy": "make review-snapshot-remake""#),
+        ("another snapshot pointed to", r#"{"ready": false, "#),
+        ("another snapshot pointed to", r#""snapshot": {"level": "fail", "detail": "The current snapshot, de2b38440556, is not the accepted one the pointer names, 000000000000.", "remedy": "make review-snapshot-remake""#),
+        ("a pointer to a snapshot of another format", r#"{"ready": false, "#),
+        ("a pointer to a snapshot of another format", r#""snapshot": {"level": "fail", "detail": "The pointer names an 'ams-review-snapshot/1' snapshot, and this checkout reads only ams-review-snapshot/6 and ams-review-snapshot/7.", "remedy": "make review-accept ARGS='--apply --retake'""#),
+        ("a current that names nothing", r#"{"ready": false, "#),
+        ("a current that names nothing", r#""snapshot": {"level": "fail", "#),
+        ("a current that names nothing", r#"names no snapshot directory"#),
+        ("a current that names nothing", r#""remedy": "point @AT@/home/current at a snapshot directory or delete it""#),
+        ("a verdict of another corpus", r#"{"ready": false, "#),
+        ("a verdict of another corpus", r#""verdict_store": {"level": "fail", "detail": "The autosave is stamped for a different corpus (other) than the one being served.", "remedy": "make artifact-cycle""#),
+        ("a verdict of another corpus", r#""blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#),
+        ("a refused record that names its unit, in a store of this corpus", r#"{"ready": false, "#),
+        ("a refused record that names its unit, in a store of this corpus", r#""verdict_store": {"level": "fail", "detail": "The store verdicts-autosave.json holds a verdict record on u-2 "#),
+        ("a refused record that names its unit, in a store of this corpus", r#", so the review server serves no verdict from it and refuses every save, and a pass refuses to land over it.", "remedy": "Mend the record it names, which keeps the store's other verdicts, or replace the store with a readable one; a store moved aside keeps its verdicts in the moved file, and the review server starts an empty one."}, "blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#),
+        ("a refused record that names none, in a store of this corpus", r#"{"ready": false, "#),
+        ("a refused record that names none, in a store of this corpus", r#""verdict_store": {"level": "fail", "detail": "The store verdicts-autosave.json holds a verdict record at index 1 of its `verdicts` list "#),
+        ("a refused record that names none, in a store of this corpus", r#", so the review server serves no verdict from it and refuses every save, and a pass refuses to land over it.", "remedy": "Mend the record it names, which keeps the store's other verdicts, or replace the store with a readable one; a store moved aside keeps its verdicts in the moved file, and the review server starts an empty one."}, "blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#),
+        ("a refused record that names its unit, in a store of another corpus", r#"{"ready": false, "#),
+        ("a refused record that names its unit, in a store of another corpus", r#""verdict_store": {"level": "fail", "detail": "The store verdicts-autosave.json holds a verdict record on u-2 "#),
+        ("a refused record that names its unit, in a store of another corpus", r#", so the review server serves no verdict from it and refuses every save, and a pass refuses to land over it.", "remedy": "Mend the record it names, which keeps the store's other verdicts, or replace the store with a readable one; a store moved aside keeps its verdicts in the moved file, and the review server starts an empty one."}, "blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#),
+        ("a refused record that names none, in a store of another corpus", r#"{"ready": false, "#),
+        ("a refused record that names none, in a store of another corpus", r#""verdict_store": {"level": "fail", "detail": "The store verdicts-autosave.json holds a verdict record at index 1 of its `verdicts` list "#),
+        ("a refused record that names none, in a store of another corpus", r#", so the review server serves no verdict from it and refuses every save, and a pass refuses to land over it.", "remedy": "Mend the record it names, which keeps the store's other verdicts, or replace the store with a readable one; a store moved aside keeps its verdicts in the moved file, and the review server starts an empty one."}, "blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#),
+        ("a store of another format", r#"{"ready": false, "#),
+        ("a store of another format", r#""verdict_store": {"level": "fail", "detail": "The store verdicts-autosave.json "#),
+        ("a store of another format", r#", so the review server takes it for no store and writes over it at its next save, a pass refuses to land over it, and the accept refuses to empty it.", "remedy": "Replace the store with a readable one, or move it aside so the review server starts an empty one."}, "blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#),
+        ("a store with a key twice", r#"{"ready": false, "#),
+        ("a store with a key twice", r#""verdict_store": {"level": "fail", "detail": "The store verdicts-autosave.json "#),
+        ("a store with a key twice", r#". The review server reads it as a verdict store and may be serving its verdicts, but a pass refuses to land over it and the accept to empty it until it is in the shape the writers write.", "remedy": "Change any verdict in the review app, which rewrites the store in the writers' shape and keeps its verdicts; if that save fails, rewrite the file in that shape by hand, keeping its verdicts."}, "blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#),
+        ("a store with a cleared entry out of shape", r#"{"ready": false, "#),
+        ("a store with a cleared entry out of shape", r#""verdict_store": {"level": "fail", "detail": "The store verdicts-autosave.json "#),
+        ("a store with a cleared entry out of shape", r#". The review server reads it as a verdict store and may be serving its verdicts, but a pass refuses to land over it and the accept to empty it until it is in the shape the writers write.", "remedy": "Change any verdict in the review app, which rewrites the store in the writers' shape and keeps its verdicts; if that save fails, rewrite the file in that shape by hand, keeping its verdicts."}, "blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#),
+        ("a store with a key twice beside a refused record", r#"{"ready": false, "#),
+        ("a store with a key twice beside a refused record", r#""verdict_store": {"level": "fail", "detail": "The store verdicts-autosave.json holds a verdict record on u-2 "#),
+        ("a store with a key twice beside a refused record", r#", so the review server serves no verdict from it and refuses every save, and a pass refuses to land over it.", "remedy": "Mend the record it names, which keeps the store's other verdicts, or replace the store with a readable one; a store moved aside keeps its verdicts in the moved file, and the review server starts an empty one."}, "blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#),
+        ("a store that is not JSON", r#"{"ready": false, "#),
+        ("a store that is not JSON", r#""verdict_store": {"level": "fail", "detail": "The store verdicts-autosave.json "#),
+        ("a store that is not JSON", r#", so a pass refuses to land over it and the accept to empty it; the review server may read it as a verdict store and serve its verdicts, or take it for no store and write over it at its next save.", "remedy": "If the review app shows verdicts from it, change any verdict there, which rewrites the store in the writers' shape and keeps them, or rewrite the file in that shape by hand if that save fails; otherwise replace it with a readable store, or move it aside, which keeps any verdicts it holds in the moved file, so the review server starts an empty one."}, "blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#),
+        ("a store with a lone surrogate", r#"{"ready": false, "#),
+        ("a store with a lone surrogate", r#""verdict_store": {"level": "fail", "detail": "The store verdicts-autosave.json "#),
+        ("a store with a lone surrogate", r#", so a pass refuses to land over it and the accept to empty it; the review server may read it as a verdict store and serve its verdicts, or take it for no store and write over it at its next save.", "remedy": "If the review app shows verdicts from it, change any verdict there, which rewrites the store in the writers' shape and keeps them, or rewrite the file in that shape by hand if that save fails; otherwise replace it with a readable store, or move it aside, which keeps any verdicts it holds in the moved file, so the review server starts an empty one."}, "blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#),
+        ("a verdict of each kind", r#""The autosave is aligned with this corpus and holds 2 effective verdicts.""#),
+        ("a verdict of each kind", r#""blanks": {"level": "ok", "detail": "2 blanks remaining.", "count": 2}"#),
+        ("a verdict of each kind", r#""diff": {"level": "ok", "detail": "7 unaccepted changes since the snapshot taken at 2026-11-26T00:00:00Z: 3 need a verdict (2 blank, 1 rejected), 2 machine-approved, 2 need none. 1 difference between the fonts that no unit shows, which `make review-accept` lists.", "remedy": null, "count": 7, "human": 3, "blank": 2, "rejected": 1, "machine": 2, "none": 2, "since": "the snapshot taken at 2026-11-26T00:00:00Z", "unshown": 1, "unchecked": false}"#),
+        ("ready", r#""diff": {"level": "warn", "#),
+        ("ready", r#""remedy": "make review-accept ARGS=--apply", "count": 7, "#),
+        ("a commit", r#""since": "0123456789ab""#),
+        ("skips, a later verdict and a unit the corpus does not have", r#"holds 2 effective verdicts."#),
+        ("skips, a later verdict and a unit the corpus does not have", r#""count": 2}"#),
+        ("skips, a later verdict and a unit the corpus does not have", r#""rejected": 1, "#),
+        ("the same over the units of the request", r#""blanks": {"level": "ok", "detail": "1 blanks remaining.", "count": 1}"#),
+        ("orphans", r#""orphans": {"count": 1, "newest_at": "2026-12-01T00:00:00Z", "file": "var/verdict-orphans/A.json", "recent": [["2026-12-01T00:00:00Z", 1]]}"#),
+        ("orphans", r#""conflicts": {"count": 1, "newest_at": "2026-12-02T00:00:00Z", "file": "var/verdict-orphans/A.json", "recent": [["2026-12-02T00:00:00Z", 1]]}"#),
+        ("combinations not checked, with verdicts owed", r#"{"ready": true, "#),
+        ("combinations not checked, with verdicts owed", r#""diff": {"level": "warn", "#),
+        ("combinations not checked, with verdicts owed", r#"NOT CHECKED: a reason; mend it with `make review-accept ARGS=--apply`"#),
+        ("combinations not checked, with verdicts owed", r#""remedy": "settle every verdict, then make review-accept ARGS=--apply""#),
+        ("combinations not checked, with verdicts owed", r#""unshown": 1, "unchecked": true}"#),
+        ("a request that is not JSON", "exit 1, files changed: []\nams-sweep: -: the request is not JSON"),
+    ]
+}
+
+test "a corpus with no autosave is ready, with a warning and no count of blanks" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-status")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("status", at)?
+        std.sys.Fs.remove("$at/verdicts-autosave.json")?
+        let request = r#"{"format": "ams-review-status-request/1", "repo_root": "AT", "review_dir": "AT/engine/out/review", "build_out": "AT/engine/out/build", "autosave": "AT/verdicts-autosave.json", "cycle_summary": "AT/engine/out/cycle_summary.json", "pointer": "AT/engine/review-snapshot.json", "snapshot_home": "AT/home", "human_ids": null, "components": COMPONENTS, "git": {"commit": null, "digest": null}}"#.replace("AT/", "$at/").replace("\"AT\"", "\"$at\"").replace("COMPONENTS", FULL_COMPONENTS)
+        let (status, printed, _) = provide { std.sys.Stdio.Capture } { captured_run(["review-status", "-"], std.bytes.of_str(request)) }
+        let answer = std.text.from_utf8(printed)?
+        assert status == 0 && answer.contains(r#""status": {"ready": true, "#)
+        assert answer.contains(r#""verdict_store": {"level": "warn", "detail": "There is no autosave yet, so no in-progress verdicts are loaded.", "remedy": null}, "blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#)
+    }
+}

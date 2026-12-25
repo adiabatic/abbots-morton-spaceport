@@ -1,11 +1,14 @@
 // Runs of `kern-inventory` over the fixture builds of `fixtures/kern-inventory/`, each held to its answer, its document and its kern request.
 //
-// A case's folder holds a spec's dump, the request's fields the dump leaves out (`extras.json`), the configurations (`case.json`) with the head line and the join table of each, the Manual's pages under `site/`, the glyph-name map that types the marks, and, for a case that settles from canned answers, `answers.json`. The `world-*` cases, `mixed` and `two-rune-pairs` are one alphabet with the join rows and the reachable cells each needs. The `marked*` cases have typed marks, and `marked-kernel`, `mini` and `mini-kernable` settle through the kernel over their own tables. `golden/` holds the answer line, the document where one is built, and the kern request, whose join paths are the configurations' names, where the case gets as far.
+// A case's folder holds a spec's dump (`spec.json`, as `kernel_io.write_spec` writes it), the request's fields the dump leaves out (`extras.json`, as `glyph_chain_exec.request_document` writes them), the configurations (`case.json`) with the head line and the join table of each (`head-<config>.txt`, `joins-<config>.tsv`), the Manual's pages under `site/`, either of which may be missing, the glyph-name map that types the marks (`glyph-names.yaml`), and, for a case that settles from canned answers, `answers.json` (`kernel_io.settle_answers_json`), which lists the texts that settle and refuses every other. The `world-*` cases, `mixed` and `two-rune-pairs` are the alphabet of `engine/test_kern.py`, with join rows, beside lists and reachable cells written by hand for what each case shows. The `marked*` cases are the alphabet of `engine/test_kern_glyphs.py` with its marks typed, of which `marked-unnamed` types only `period`. `marked-kernel`, `mini` (the mini alphabet of `engine/pipeline/fixtures.py`) and `mini-kernable` (`kernable_spec` of `engine/test_glyph_chain_exec.py`) settle through the kernel over their own tables. A record or a drawing that changes in one file of a case usually asks for the same change in its tables and its canned answers. `golden/` holds the answer line, the document where one is built, and the kern request, whose join paths are the configurations' names, where the case gets as far. They are the program's own output, and `uv run python -m engine.tools.goldens kern-inventory` writes them again: read every changed line against the change. What a case comes to is written by hand, in `inventory_outcome`. What the next paragraph says of a case must still hold.
 //
-// The document of each case says what the ladder of witnesses makes of it: `world-manual` that the Manual's words come first, `world-context` that a letter of context witnesses a break inside a word, `world-zwnj` and `world-extra-break-zwnj` that a ZWNJ does where no text inside a word is found and `world-extra-break` that it does not where one is, `world-overlay` that ss10 does for ·Utter beside itself, `world-refused` and `marked-refused` that a break no facing pair holds is refused, `world-rune-pairs` and `world-rep-member` which facing pair stands for two letters, `two-rune-pairs` that two spellings read one settlement, `mixed` that a mixed side carries its drawings, and `marked` and `marked-refuses-everything` how texts are cut at marks.
+// The document of each case says what the ladder of witnesses makes of it, which `case_shown` holds it to by hand, whatever its golden says: `world-manual` that the Manual's words come first, `world-context` that a letter of context witnesses a break inside a word, `world-zwnj` and `world-extra-break-zwnj` that a ZWNJ does where no text inside a word is found and `world-extra-break` that it does not where one is, `world-overlay` that ss10 does for ·Utter beside itself, `world-refused` and `marked-refused` that a break no facing pair holds is refused, `world-rune-pairs` and `world-rep-member` which facing pair stands for two letters, `two-rune-pairs` that two spellings read one settlement, `mixed` that a mixed side carries its drawings, and `marked` and `marked-refuses-everything` how texts are cut at marks.
 namespace ams_build
 
 priv const INVENTORY_CASES: str = "fixtures/kern-inventory"
+
+/// How the answer starts where the marks or the Manual's words are refused.
+priv const INVENTORY_REFUSED: str = "{\"format\":\"ams-kern-inventory-answer/1\",\"inventory_error\":"
 
 /// Every case, in the order of the names.
 priv fn inventory_cases() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -60,30 +63,269 @@ priv fn InventoryCase.run(case: InventoryCase, flags: [str]) -> CommandRun needs
     case.run_with(words(canned, flags))?
 }
 
+/// Where a golden of the case is.
+priv fn InventoryCase.golden_path(case: InventoryCase, file: str) -> str { "$INVENTORY_CASES/${case.name}/golden/$file" }
+
 /// A golden of the case, or nothing where it has none.
 priv fn InventoryCase.golden(case: InventoryCase, file: str) -> Option<str> needs { std.sys.Fs } {
-    let path = package_file("$INVENTORY_CASES/${case.name}/golden/$file")
+    let path = package_file(case.golden_path(file))
     if (std.sys.Fs.exists(path) ?? false) { .Some(whole_text(path)) } else { .None }
 }
 
+/// A document a case built, for what is right of it whatever the golden says.
+priv struct BuiltInventory { doc: ams_kernel.Json }
+
+priv fn BuiltInventory.list(b: BuiltInventory, key: str) -> u32 { at_key(b.doc, b.doc.root, key) }
+
+/// The entry of a list that an entry names by its place.
+priv fn BuiltInventory.named_by(b: BuiltInventory, key: str, place: u32) -> u32 { b.doc.item(b.list(key), ams_sweep.as_count(b.doc, place) ?? 0) }
+
+/// The place in a list of the entry with this name.
+priv fn BuiltInventory.place_of(b: BuiltInventory, key: str, name: str) -> str {
+    let list = b.list(key)
+    for at in 0..b.doc.len(list) { if text_at(b.doc, b.doc.item(list, at), "name") == name { return "$at" } }
+    assert name == "in the document"
+    ""
+}
+
+/// The names of a list of glyphs.
+priv fn BuiltInventory.names(b: BuiltInventory, glyphs: u32) -> str {
+    let out: Vec<str> = []
+    for at in 0..b.doc.len(glyphs) { out.push(text_at(b.doc, b.named_by("glyphs", b.doc.item(glyphs, at)), "name")) }
+    std.text.join(out, " ")
+}
+
+/// The place of the facing pair of the two sides that hold these glyphs.
+priv fn BuiltInventory.pair_place(b: BuiltInventory, lead: str, follow: str) -> u64 {
+    let pairs = b.list("pairs")
+    for at in 0..b.doc.len(pairs) {
+        let held = true
+        for (side, glyph) in [("lead", b.place_of("glyphs", lead)), ("follow", b.place_of("glyphs", follow))] {
+            let cells = value_at(b.doc, b.named_by("sides", at_key(b.doc, b.doc.item(pairs, at), side)), "cells")
+            held = held && ",${cells[1..cells.len() - 1]},".contains(",$glyph,")
+        }
+        if held { return at }
+    }
+    assert "$lead before $follow" == "a facing pair"
+    0
+}
+
+priv fn BuiltInventory.pair(b: BuiltInventory, lead: str, follow: str) -> u32 { b.doc.item(b.list("pairs"), b.pair_place(lead, follow)) }
+
+/// What two letters as a pair of runes have under `key`.
+priv fn BuiltInventory.rune_pair(b: BuiltInventory, lead: str, follow: str, key: str) -> u32 {
+    let entries = b.list("rune_pairs")
+    let (first, second) = (b.place_of("runes", lead), b.place_of("runes", follow))
+    for at in 0..b.doc.len(entries) {
+        let entry = b.doc.item(entries, at)
+        if value_at(b.doc, entry, "lead") == first && value_at(b.doc, entry, "follow") == second { return at_key(b.doc, entry, key) }
+    }
+    assert "$lead before $follow" == "a pair of runes"
+    0
+}
+
+/// A text's code points in hexadecimal and its configuration.
+priv fn BuiltInventory.typed(b: BuiltInventory, text: u32) -> str {
+    let points = at_key(b.doc, text, "cp")
+    let points_typed: Vec<u32> = []
+    for at in 0..b.doc.len(points) { points_typed.push((ams_sweep.as_count(b.doc, b.doc.item(points, at)) ?? 0).to_u32()) }
+    "${ams_sweep.codepoints_text(points_typed)} under ${b.doc.text(b.named_by("configs", at_key(b.doc, text, "config")))}"
+}
+
+/// The text that witnesses a facing pair or a join, with the gap, or `no text`.
+priv fn BuiltInventory.witness(b: BuiltInventory, item: u32) -> str {
+    let witness = at_key(b.doc, item, "witness")
+    if b.doc.kind(witness) == .Null { "no text" } else { "${b.typed(b.named_by("texts", witness))} at ${value_at(b.doc, item, "at")}" }
+}
+
+/// The text typed so, as [`BuiltInventory.typed`] gives it.
+priv fn BuiltInventory.text(b: BuiltInventory, typed: str) -> u32 {
+    let texts = b.list("texts")
+    for at in 0..b.doc.len(texts) { if b.typed(b.doc.item(texts, at)) == typed { return b.doc.item(texts, at) } }
+    assert typed == "a text of the document"
+    0
+}
+
+/// The places of the Manual's texts, as a list in JSON, and their notations.
+priv fn BuiltInventory.manual(b: BuiltInventory) -> (str, Vec<str>) {
+    let texts = b.list("texts")
+    let places: Vec<str> = []
+    let notations: Vec<str> = []
+    for at in 0..b.doc.len(texts) {
+        let text = b.doc.item(texts, at)
+        if value_at(b.doc, text, "manual") != "true" { continue }
+        places.push("$at")
+        notations.push(text_at(b.doc, text, "notation"))
+    }
+    ("[${std.text.join(places, ",")}]", notations)
+}
+
+/// Holds a case's run to what the case is there to show, and answers whether there is such a thing. The code points are ·Tea's E652, ·Day's E653, ·No's E666, ·It's E670 and ·Utter's E67A.
+priv fn case_shown(name: str, out: str, document: Option<str>) -> bool fails { ams_kernel.JsonError } {
+    let answer = ams_kernel.parse_json(out)?
+    let refused = match name {
+        "world-refused" => "E666:E652 breaks between qsNo.loop and qsTea.half under default, which no facing pair holds",
+        "marked-refused" => "E652:E666 breaks between qsTea.full and qsNo.flipped under default, which no facing pair holds",
+        _ => "",
+    }
+    if !refused.is_empty() {
+        assert text_at(answer, answer.root, "inventory_error") == refused && document.is_none()
+        return true
+    }
+    let .Some(text) = document else { return false }
+    let b = BuiltInventory { doc: ams_kernel.parse_json(text)? }
+    assert text == "${ams_sweep.json_value_text(b.doc, b.doc.root)}\n"
+    let sources = value_at(answer, answer.root, "sources")
+    if name == "world-manual" {
+        let texts = b.list("texts")
+        assert b.typed(b.doc.item(texts, 0)) == "E666:E652 under default" && b.typed(b.doc.item(texts, 1)) == "E670 under default" && b.manual().0 == "[0,1]"
+        assert b.witness(b.pair("qsNo.loop", "qsTea.full")) == "E666:E652 under default at 0" && sources.contains("\"manual\":1,")
+        assert b.names(b.rune_pair("qsNo", "qsTea", "rep_member")) == "qsNo.loop qsTea.full"
+        assert ams_sweep.json_value_text(b.doc, b.rune_pair("qsNo", "qsTea", "rep")) == "${b.pair_place("qsNo.loop", "qsTea.full")}"
+    } else if name == "world-context" {
+        assert b.witness(b.pair("qsNo.flipped.en-y0", "qsTea.half")) == "E670:E666:E652 under default at 1" && sources.contains("\"context\":1,")
+        assert b.witness(b.pair("qsNo.loop", "qsTea.full")) == "E666:E652 under default at 0"
+        let looped = ""
+        for at in 0..b.doc.len(b.list("joined")) {
+            let group = b.doc.item(b.list("joined"), at)
+            assert b.witness(group) != "no text"
+            if text_at(b.doc, group, "lead_stance") == "sole" && text_at(b.doc, group, "follow_stance") == "loop" { looped = b.witness(group) }
+        }
+        assert looped == "E670:E666 under default at 0"
+        // ·It's exit anchor is a pixel right of flipped ·No's entry anchor, and flipped ·No is three pixels wide and advances four.
+        let whole = b.text("E670:E666:E652 under default")
+        assert value_at(b.doc, whole, "x") == "[0,1,5]" && value_at(b.doc, whole, "gaps") == "[-1,${b.pair_place("qsNo.flipped.en-y0", "qsTea.half")}]" && text_at(b.doc, whole, "notation") == "·It ~b~ ·No | ·Tea.half"
+        let joins = at_key(b.doc, whole, "joins")
+        let group = b.named_by("joined", b.doc.item(joins, 0))
+        assert text_at(b.doc, group, "lead_stance") == "sole" && text_at(b.doc, group, "follow_stance") == "flipped" && text_at(b.doc, group, "height") == "baseline" && b.doc.kind(b.doc.item(joins, 1)) == .Null
+        // Full ·Tea is a pixel wide and advances two, and the ZWNJ nothing.
+        let across = b.text("E652:200C:E670 under default")
+        assert value_at(b.doc, across, "x") == "[0,2]" && value_at(b.doc, across, "zwnj") == "[0]" && text_at(b.doc, across, "notation") == "·Tea | ◊ZWNJ | ·It"
+    } else if name == "world-zwnj" {
+        let pair = b.pair("qsTea.full", "qsIt.sole")
+        assert b.witness(pair) == "E652:200C:E670 under default at 0" && value_at(b.doc, pair, "reach").contains("\"zwnj\"") && sources.contains("\"zwnj\":1}")
+        assert value_at(b.doc, b.text("E652:200C:E670 under default"), "zwnj") == "[0]"
+    } else if name == "world-extra-break" {
+        let pair = b.pair("qsTea.full", "qsIt.sole")
+        assert b.witness(pair) == "E652:E670 under default at 0" && value_at(b.doc, pair, "reach").contains("\"word\"")
+    } else if name == "world-extra-break-zwnj" {
+        assert b.witness(b.pair("qsTea.full", "qsIt.sole")) == "E652:200C:E670 under default at 0"
+    } else if name == "world-overlay" {
+        let pair = b.pair("qsUtter.sole", "qsUtter.sole")
+        assert b.witness(pair) == "E67A:E67A under ss10 at 0" && value_at(b.doc, pair, "reach") == "[\"ss10\"]"
+        assert b.names(at_key(b.doc, b.text("E67A:E67A under ss10"), "glyphs")) == "qsUtter.sole qsUtter.sole"
+        let steps = at_key(answer, answer.root, "sources")
+        assert answer.len(steps) == 2 && answer.key(steps, 0) == "bare" && answer.key(steps, 1) == "ss10"
+    } else if name == "world-rune-pairs" {
+        let (looped, flipped) = (b.pair_place("qsNo.loop", "qsTea.full"), b.pair_place("qsNo.flipped.en-y0", "qsTea.half"))
+        assert ams_sweep.json_value_text(b.doc, b.rune_pair("qsNo", "qsTea", "rep")) == "$looped"
+        assert ams_sweep.json_value_text(b.doc, b.rune_pair("qsNo", "qsTea", "pairs")) == "[${std.num.min(looped, flipped)},${std.num.max(looped, flipped)}]"
+        let (manual, notations) = b.manual()
+        assert notations.len() == 1 && ams_sweep.json_value_text(b.doc, b.rune_pair("qsNo", "qsTea", "manual")) == manual && ams_sweep.json_value_text(b.doc, b.rune_pair("qsIt", "qsNo", "manual")) == manual
+        assert b.doc.len(b.rune_pair("qsIt", "qsNo", "joined")) > 0
+        let runes: Vec<str> = []
+        for at in 0..b.doc.len(b.list("runes")) { runes.push("${text_at(b.doc, b.doc.item(b.list("runes"), at), "name")} ${text_at(b.doc, b.doc.item(b.list("runes"), at), "label")}") }
+        assert std.text.join(runes, ", ") == "qsTea ·Tea, qsDay ·Day, qsDay_qsUtter ·Day+Utter, qsNo ·No, qsIt ·It, qsUtter ·Utter"
+    } else if name == "world-rep-member" {
+        // The Manual's text witnesses ·No with an entry, and the two letters alone settle without one.
+        assert b.names(b.rune_pair("qsNo", "qsTea", "rep_member")) == "qsNo.loop qsTea.full"
+        assert b.names(at_key(b.doc, b.named_by("pairs", b.rune_pair("qsNo", "qsTea", "rep")), "member")) == "qsNo.loop.en-y0 qsTea.full"
+    } else if name == "two-rune-pairs" {
+        let settled = ""
+        for at in 0..b.doc.len(b.list("texts")) {
+            let typed = b.typed(b.doc.item(b.list("texts"), at))
+            if typed.ends_with("under default") { settled.push("$typed;") }
+        }
+        assert settled == "E653:E67A:E670 under default;" && sources.contains("\"letters\":1") && sources.contains("\"bare\":1")
+        assert b.witness(b.pair("qsDay.sole", "qsUtter_qsIt.sole")).starts_with("E653:E67A:E670 under default") && b.witness(b.pair("qsDay_qsUtter.full", "qsIt.sole")) == "no text"
+        assert ams_sweep.json_value_text(b.doc, b.rune_pair("qsDay", "qsUtter_qsIt", "rep")) == "${b.pair_place("qsDay.sole", "qsUtter_qsIt.sole")}" && b.names(b.rune_pair("qsDay", "qsUtter_qsIt", "rep_member")) == "qsDay.sole qsUtter_qsIt.sole"
+    } else if name == "mixed" {
+        let drawn: Vec<str> = []
+        for at in 0..b.doc.len(b.list("pairs")) {
+            let pair = b.doc.item(b.list("pairs"), at)
+            let .Some(drawings) = b.doc.field(pair, "drawings") else { continue }
+            let side = b.named_by("sides", at_key(b.doc, pair, "lead"))
+            drawn.push("${text_at(b.doc, side, "name")} mixed ${value_at(b.doc, side, "mixed")}")
+            for one in 0..b.doc.len(drawings) { drawn.push(b.names(b.doc.item(drawings, one))) }
+        }
+        assert drawn == ["qsIt[sole entry=baseline] mixed true", "qsIt.sole.en-y0 qsTea.full", "qsIt.sole.en-y0.en-trim-1 qsTea.full"]
+    } else if name == "marked" {
+        assert out.contains("\"texts\":91,\"pairs\":95,\"settled\":143,") && sources == "{\"letters\":49,\"manual\":7,\"ss10\":36,\"zwnj\":3}"
+        let lowered = b.text("E670:00B7:E670 under default")
+        assert value_at(b.doc, lowered, "manual") == "true" && b.names(at_key(b.doc, lowered, "glyphs")) == "qsIt.sole periodcentered.lowered qsIt.sole"
+        assert b.names(at_key(b.doc, b.text("201C:E670:E652:002E under default"), "glyphs")) == "quotedblleft qsIt.sole qsTea.full period"
+    } else if name == "marked-refuses-everything" {
+        assert sources == "{\"letters\":9,\"ss10\":86}"
+        let settled: u64 = 0
+        for at in 0..b.doc.len(b.list("texts")) {
+            let text = b.doc.item(b.list("texts"), at)
+            if !b.typed(text).ends_with("under default") { continue }
+            settled += 1
+            let glyphs = at_key(b.doc, text, "glyphs")
+            // Every glyph is a mark's.
+            for one in 0..b.doc.len(glyphs) { assert value_at(b.doc, b.named_by("runes", at_key(b.doc, b.named_by("glyphs", b.doc.item(glyphs, one)), "rune")), "glyph") == "true" }
+        }
+        assert settled == 9
+    } else if name == "mini-kernable" {
+        assert number_at(answer, answer.root, "settled") > number_at(answer, answer.root, "texts")
+        let witnessed: u64 = 0
+        let steps = at_key(answer, answer.root, "sources")
+        for at in 0..answer.len(steps) { witnessed += ams_sweep.as_count(answer, answer.value(steps, at)) ?? 0 }
+        assert witnessed == number_at(answer, answer.root, "pairs")
+        assert b.manual().1 == ["·Pea", "·Pea | ◊ZWNJ | ·Tea", "·Tea+Oy", "·Tea+Oy | ·Pea", "·May ~x~ ·It", "·It | ·Pea | ·Tea"]
+    } else { return false }
+    true
+}
+
+/// What a case comes to: the member that its answer has after the format, which is `state` where a document is built.
+priv fn inventory_outcome(name: str) -> str {
+    match name {
+        "marked-refused" | "marked-unnamed" | "world-refused" => "inventory_error",
+        "mini" => "internal",
+        "world-issues" => "issues",
+        _ => "state",
+    }
+}
+
+/// Whether a case is refused before there is a kern request, for its marks or the Manual's words.
+priv fn has_no_kern_request(name: str) -> bool { name == "marked-unnamed" }
+
+test "the goldens of the kern inventory are those of its cases" {
+    provide { std.sys.Host } {
+        for name in inventory_cases()? {
+            let wanted: Vec<str> = ["answer.json"]
+            if inventory_outcome(name) == "state" { wanted.push("kern-inventory.json") }
+            if !has_no_kern_request(name) { wanted.push("kern-request.json") }
+            assert goldens_apart("$INVENTORY_CASES/$name/golden", wanted)? == ""
+        }
+    }
+}
+
+@tag("golden", "golden-kern-inventory")
 test "every case answers with its golden line and writes its golden document, or none" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-inventory")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let built: u64 = 0
+        let shown: u64 = 0
         for name in inventory_cases()? {
             let case = InventoryCase.lay(name, dir.path())?
             let ran = case.run([])?
             assert ran.err == "" && ran.status == 0
-            assert case.golden("answer.json") == .Some(ran.out)
+            let answer = ams_kernel.parse_json(ran.out)?
+            hold_verdict("the case `$name`", answer.key(answer.root, 1).to_owned(), inventory_outcome(name), "`inventory_outcome` in kern_inventory_cases_tests.blood")
             let document: Option<str> = try std.sys.Fs.read_text(case.target())
-            assert document == case.golden("kern-inventory.json")
+            if case_shown(name, ran.out, document)? { shown += 1 }
+            assert leave_golden(case.golden_path("answer.json"), ran.out) || case.golden("answer.json") == .Some(ran.out)
+            let left = if document is .Some(text) { leave_golden(case.golden_path("kern-inventory.json"), text) } else { leaves_goldens() }
+            assert left || document == case.golden("kern-inventory.json")
             if document.is_some() { built += 1 }
         }
-        assert built >= 13
+        assert built >= 13 && shown == 15
     }
 }
 
+@tag("golden", "golden-kern-inventory")
 test "the kern request of every case is its golden" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-inventory")?
@@ -94,6 +336,12 @@ test "the kern request of every case is its golden" {
             let ran = case.run(["--kern-request"])?
             assert ran.err == "" && ran.status == 0 && ran.out.ends_with("}\n") && !std.sys.Fs.exists(case.target())?
             let text = ran.out.replace("${case.directory}/joins-", "").replace(".tsv\"", "\"")
+            let refused = text.starts_with(INVENTORY_REFUSED)
+            hold_verdict("the kern request of the case `$name`", if refused { "refused" } else { "made" }, if has_no_kern_request(name) { "refused" } else { "made" }, "`has_no_kern_request` in kern_inventory_cases_tests.blood")
+            if leaves_goldens() {
+                if !refused && leave_golden_json(case.golden_path("kern-request.json"), text, 1) { compared += 1 }
+                continue
+            }
             if case.golden("kern-request.json") is .Some(golden) {
                 let want = ams_kernel.parse_json(golden)?
                 let got = ams_kernel.parse_json(text)?
@@ -101,7 +349,7 @@ test "the kern request of every case is its golden" {
                 compared += 1
             } else {
                 // The marks or the Manual's words are refused before there is a request.
-                assert text.starts_with("{\"format\":\"ams-kern-inventory-answer/1\",\"inventory_error\":")
+                assert refused
             }
         }
         assert compared >= 16

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.tools import blood_build, blood_check
+from engine.tools import blood_build, blood_check, goldens
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "blood.yml"
@@ -60,6 +60,18 @@ def test_a_lint_error_or_a_failed_step_stops_the_gate(monkeypatch, capsys):
     blood_check._step("blood", "check")
     with pytest.raises(blood_check.CheckError, match="blood check ended with status 1"):
         blood_check._step("fails", "check")
+
+
+def test_no_step_runs_with_the_goldens_variable(monkeypatch):
+    environments = []
+    monkeypatch.setenv(goldens.VARIABLE, "/a/folder")
+    monkeypatch.setattr(
+        blood_check.subprocess,
+        "run",
+        lambda command, *, env, **_: environments.append(env) or subprocess.CompletedProcess(command, 0),
+    )
+    blood_check._step("blood", "test")
+    assert [goldens.VARIABLE in environment for environment in environments] == [False]
 
 
 def test_the_workflow_installs_the_compiler_the_lock_pins():

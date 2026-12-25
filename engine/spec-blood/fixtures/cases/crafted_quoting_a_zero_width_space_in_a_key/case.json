@@ -1,0 +1,4 @@
+{
+ "test": "crafted::quoting_a_zero_width_space_in_a_key",
+ "omissions": false
+}

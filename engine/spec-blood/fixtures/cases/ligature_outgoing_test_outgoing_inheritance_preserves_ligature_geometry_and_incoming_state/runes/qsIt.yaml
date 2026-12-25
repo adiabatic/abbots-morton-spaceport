@@ -1,0 +1,42 @@
+rune: qsIt
+codepoint: 58992
+ductus:
+  sole: 'A vertical stroke.
+
+    '
+stances:
+  sole:
+    motion: sole
+    bitmap:
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    surface:
+      entries:
+        baseline:
+          x: 0
+          from:
+          - family: qsMay
+      exits:
+        baseline:
+          x: 1
+          unjoined: unjoined
+          stroke: vertical
+      pairings:
+        never:
+        - entry: baseline
+          exit: baseline
+      require:
+      - exit
+    bitmaps:
+      unjoined:
+        bitmap:
+        - ' '
+        - ' '
+        - ' '
+        - ' '
+        - ' '
+        - ' '

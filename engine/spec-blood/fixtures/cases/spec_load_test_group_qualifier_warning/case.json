@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_group_qualifier_warning",
+ "omissions": false
+}

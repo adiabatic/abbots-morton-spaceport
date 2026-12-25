@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_only_a_ligature_that_can_join_into_that_place_counts[refuse:\\n- {entry: baseline, when: {right: {family: qsDay}}}\\n-x-height: {x: 0}-True]",
+ "omissions": true
+}

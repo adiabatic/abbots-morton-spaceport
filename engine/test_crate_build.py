@@ -324,7 +324,7 @@ def test_each_crates_module_forgets_what_cargo_holds_unless_the_binary_is_curren
     for name in ("MANIFEST", "BINARY", "LOCK_PATH"):
         monkeypatch.setattr(module, name, tmp_path / getattr(module, name).relative_to(module.REPO_ROOT))
     monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(harfbuzz_source, "ensure_source", lambda _root: None)
+    monkeypatch.setattr(harfbuzz_source, "ensure_crate_source", lambda _root: None)
     monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path / "elsewhere"))
     verbs: list[str] = []
 

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_realized_motion_without_stance",
+ "omissions": false
+}

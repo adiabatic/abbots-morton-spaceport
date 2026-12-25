@@ -1,6 +1,8 @@
 // The tests of the check that the table for every combination of the stylistic sets answers every text someone can type.
 //
 // `fixtures/check-sets/table/` is a table the kernel wrote for ·Tea, ·Oy and ·Tea+Oy. Each entry of `fixtures/check-sets/altered-tables.json` is a list of cases, and each case the splices that alter the table's files, `[from, bytes taken out, text put in]` in the order of the places in the file as it stands, and what the check says.
+//
+// The specs the table is of are `table/original.json` and `table/derived.json`, and the table is in the form of a build directory's files unpacked. The splices name bytes of those files, so a table that is written again moves every splice of `altered-tables.json`: change the table only with all of them. The splices and `ok`, whether the check passes, are written by hand, and what it says is its own answer (`uv run python -m engine.tools.goldens check-sets`), which each test holds to parts written here by hand.
 namespace ams_build
 
 priv const SET_FILES: [str; 3] = ["windows", "settlement", "joins"]
@@ -33,12 +35,12 @@ priv fn table_said(index: ams_kernel.Index, directory: str) -> (bool, str) needs
     }
 }
 
-/// The cases under `name` of which the check says something else, each with what it says.
-priv fn wrong_tables(name: str) -> Vec<str> needs { std.sys.Host, ams_sweep.Posix } fails { ams_kernel.IngestError, std.sys.IoError } {
+/// The cases under `name` of which the check says something else than the fixture, or that `expected` does not find right ([`is_right`]), each with what it says.
+priv fn wrong_tables(name: str, expected: [(u64, str)]) -> Vec<str> needs { std.sys.Host, std.test.Asserts, ams_sweep.Posix } fails { ams_kernel.IngestError, std.sys.IoError } {
     let doc = read_fixture("../check-sets/altered-tables.json")
     let cases = at_key(doc, doc.root, name)
     let wrong: Vec<str> = []
-    if doc.len(cases) == 0 { wrong.push("no case") }
+    if doc.len(cases) == 0 || doc.len(cases) != cases_expected(expected) { wrong.push("${doc.len(cases)} cases") }
     let index = table_index()?
     let dir = std.r#test.TempDir.with_prefix("ams-set-table")?
     defer std.r#test.TempDir.close_quiet(move dir)
@@ -47,38 +49,63 @@ priv fn wrong_tables(name: str) -> Vec<str> needs { std.sys.Host, ams_sweep.Posi
         let case = doc.item(cases, at)
         for file in SET_FILES { put_text(ams_sweep.path_in(directory, "$file-every-set.tsv"), spliced_file(doc, case, file))? }
         let (ok, said) = table_said(index, directory)
-        if said != text_at(doc, case, "said") || ok != (doc.kind(at_key(doc, case, "ok")) == .True) { wrong.push("case $at: $said") }
+        if !is_right(expected, at, ok, said) { wrong.push("case $at is not right: $said") }
+        hold_verdict("case $at of `$name`, $said", "$ok", value_at(doc, case, "ok"), "`ok` in altered-tables.json")
+        if leave_members("$SETS_FIXTURES/altered-tables.json", [name.clone(), "$at"], [("said", .Some(ams_kernel.json_str(said)))]) { continue }
+        if said != text_at(doc, case, "said") { wrong.push("case $at: $said") }
     }
     wrong
 }
 
-test "a certificate shows its rule in a text whose letters agree" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a certificate shows its rule in a text whose letters agree")?.is_empty() } }
+@tag("golden", "golden-check-sets")
+test "each entry of altered tables has its test" {
+    provide { std.sys.Host } {
+        let doc = read_fixture("../check-sets/altered-tables.json")
+        assert run_by_none(keys_of(doc, doc.root), "set_table_tests.blood", "wrong_tables(") == ""
+    }
+}
 
-test "a certificate the rune files settle otherwise is a fault" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a certificate the rune files settle otherwise is a fault")?.is_empty() } }
+@tag("golden", "golden-check-sets")
+test "a certificate shows its rule in a text whose letters agree" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a certificate shows its rule in a text whose letters agree", [(1u64, "there are 35 certificates for 36 rules"), (1, "rule 1, `·Tea·Tea`: its letters disagree on a set"), (1, "rule 1, `·Tea·Oy`: its letters form other ligatures"), (1, "rule 1, `·Tea`: the rule answers none of its letters")])?.is_empty() } }
 
-test "a class of tokens stands for each of them" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a class of tokens stands for each of them")?.is_empty() } }
+@tag("golden", "golden-check-sets")
+test "a certificate the rune files settle otherwise is a fault" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a certificate the rune files settle otherwise is a fault", [(1u64, "`·Oy·Tea`: with no set on, letter 1 is `qsOy.other` by the rules and `qsOy.sole.ex-y0` by the rune files")])?.is_empty() } }
 
-test "a letter after a ZWNJ has its own form" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a letter after a zwnj has its own form")?.is_empty() } }
+@tag("golden", "golden-check-sets")
+test "a class of tokens stands for each of them" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a class of tokens stands for each of them", [(1u64, "the table answers every window a text reaches: 1501 windows, 36 rules, each with its certificate"), (1, "windows a text holds and no row answers (1) … before ·Tea, ·Tea, ·Tea, with ss03 on, in `·Oy·Tea·Tea·Tea·Tea`")])?.is_empty() } }
 
-test "a missing row is named with the sets and a text" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a missing row is named with the sets and a text")?.is_empty() } }
+@tag("golden", "golden-check-sets")
+test "a letter after a ZWNJ has its own form" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a letter after a zwnj has its own form", [(1u64, "has a letter for after a ZWNJ and no ZWNJ before it, or the other way about")])?.is_empty() } }
 
-test "a row answers for what the row before it read" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a row answers for what the row before it read")?.is_empty() } }
+@tag("golden", "golden-check-sets")
+test "a missing row is named with the sets and a text" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a missing row is named with the sets and a text", [(1u64, "windows a text holds and no row answers (1) … ·Tea after `qsOy.sole.ex-y0` and before ·Tea, ·Tea+Oy, with ss03 on, in `·Oy·Tea·Tea·Tea·Oy`")])?.is_empty() } }
 
-test "a row no text reaches is counted and no fault" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a row no text reaches is counted and no fault")?.is_empty() } }
+@tag("golden", "golden-check-sets")
+test "a row answers for what the row before it read" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a row answers for what the row before it read", [(1u64, "windows a rule answers otherwise than their row (7) … gives `qsOy.sole.ex-y0`, and the row `qsOy.other`")])?.is_empty() } }
 
-test "a rule taken out is missed where no other answers alike" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a rule taken out is missed where no other answers alike")?.is_empty() } }
+@tag("golden", "golden-check-sets")
+test "a row no text reaches is counted and no fault" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a row no text reaches is counted and no fault", [(1u64, "the table answers every window a text reaches: 1496 windows, 36 rules … ; 1 windows no text reaches have a row")])?.is_empty() } }
 
-test "a rule that reads past its row is followed where a text goes" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a rule that reads past its row is followed where a text goes")?.is_empty() } }
+@tag("golden", "golden-check-sets")
+test "a rule taken out is missed where no other answers alike" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a rule taken out is missed where no other answers alike", [(1u64, "windows a rule answers otherwise than their row … gives `qsOy.sole`, and the row `qsOy.sole.ex-y0`"), (1, "windows no rule answers ("), (1, "the table answers every window a text reaches: 1496 windows, 35 rules, each with its certificate"), (1, "the head has 35 `buckets` for 36 rules"), (1, "settlement-every-set.tsv has 35 rules and the head of the windows 36"), (1, "rules that differ between the settlement table and the head of the windows (1)")])?.is_empty() } }
 
-test "a whole table passes with no row for what no text holds" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a whole table passes with no row for what no text holds")?.is_empty() } }
+@tag("golden", "golden-check-sets")
+test "a rule that reads past its row is followed where a text goes" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a rule that reads past its row is followed where a text goes", [(1u64, "windows a rule answers otherwise than their row (9)"), (1, "windows a rule answers otherwise than their row (3)"), (1, "gives `qsTea.half`, and the row `qsTea.full`"), (2, "is not whole:\n  certificates that show nothing (1):\n    rule 1, `·Oy<namer dot>`: the rule answers none of its letters (end)")])?.is_empty() } }
 
-test "a window has one row" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a window has one row")?.is_empty() } }
+@tag("golden", "golden-check-sets")
+test "a whole table passes with no row for what no text holds" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a whole table passes with no row for what no text holds", [(1u64, "the table answers every window a text reaches: 1496 windows, 36 rules, each with its certificate; 0 windows no text reaches have a row, and the kernel passed over 0")])?.is_empty() } }
 
-test "each row taken out is missed" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("each row taken out is missed")?.is_empty() } }
+@tag("golden", "golden-check-sets")
+test "a window has one row" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a window has one row", [(1u64, "windows that have two rows (1)")])?.is_empty() } }
 
-test "the head counts the windows passed over and names the records cited" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("the head counts the windows passed over and names the records cited")?.is_empty() } }
+@tag("golden", "golden-check-sets")
+test "each row taken out is missed" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("each row taken out is missed", [(214u64, "\n  windows a text holds and no row answers (")])?.is_empty() } }
 
-test "two cells side by side have a line in the joins" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("two cells side by side have a line in the joins")?.is_empty() } }
+@tag("golden", "golden-check-sets")
+test "the head counts the windows passed over and names the records cited" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("the head counts the windows passed over and names the records cited", [(1u64, "windows-every-set.tsv: the head has no count `passed_over`"), (1, "the table answers every window a text reaches: 1496 windows, … and the kernel passed over 7"), (1, "records a rule cites and `cited_provenance` does not (1) … `glyph_data/runes/qsTea.yaml:policy.refuse[1]`"), (1, "records a rule cites and `cited_provenance` does not (1) … `glyph_data/runes/qsTea.yaml:stances.half.surface.exits.baseline`"), (1, "the head is of the table \"default\", not of `every-set`")])?.is_empty() } }
+
+@tag("golden", "golden-check-sets")
+test "two cells side by side have a line in the joins" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("two cells side by side have a line in the joins", [(1u64, "joins without a line (1) … `qsOy.sole` before `qsOy.sole`")])?.is_empty() } }
 
 /// `text` without its line `gone`, counted from 0.
 priv fn text_without_line(text: str, gone: u64) -> str {

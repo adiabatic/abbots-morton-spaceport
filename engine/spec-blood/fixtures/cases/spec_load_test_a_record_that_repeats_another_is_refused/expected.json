@@ -1,0 +1,21 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:24 at policy.contract[1]: policy.contract[1] repeats policy.contract[0]; delete it\nrunes/qsIt.yaml:24 at policy.contract[1].when.right.family: family list out of code-point order: qsDay belongs before qsMay; write [qsDay, qsMay], each ligature right after its lead letter",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.contract[1]",
+    "line": 24,
+    "message": "policy.contract[1] repeats policy.contract[0]; delete it"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.contract[1].when.right.family",
+    "line": 24,
+    "message": "family list out of code-point order: qsDay belongs before qsMay; write [qsDay, qsMay], each ligature right after its lead letter"
+   }
+  ]
+ }
+}

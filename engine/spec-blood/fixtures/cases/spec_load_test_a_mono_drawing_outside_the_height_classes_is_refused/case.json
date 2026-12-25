@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_mono_drawing_outside_the_height_classes_is_refused",
+ "omissions": false
+}

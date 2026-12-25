@@ -1,4 +1,4 @@
-"""Tests of `spec_load`, the Python side of the spec loader (`engine/spec-rs`, whose own tests pin its rules case by case under `tests/cases/` and in its modules' unit tests): the checked-in store loads through the binary into a spec whose predicate classes, groups, records and ligature expansions match a re-derivation from its rune files, and whose configuration-blind facts hold; `spec_load`'s helpers over a spec; and what crosses the boundary to the binary, the alphabet switch, a refused store's `SpecError` with every issue, the warnings, the failures that are not a `SpecError`, the dump the explain and probe command lines hand on, the exit status and the streams of the binary, and the loader's YAML reader (`read_yaml`, and `read_glyph_files` for the files the font compile reads). The stores other tests write load through `load_tmp_spec` and `load_tmp_error` here."""
+"""Tests of `spec_load`, the Python side of the spec loader (`engine/spec-blood`, whose own tests pin its rules case by case under `fixtures/cases/` and in the tests beside its modules): the checked-in store loads through the binary into a spec whose predicate classes, groups, records and ligature expansions match a re-derivation from its rune files, and whose configuration-blind facts hold; `spec_load`'s helpers over a spec; and what crosses the boundary to the binary, the alphabet switch, a refused store's `SpecError` with every issue, the warnings, the failures that are not a `SpecError`, the dump the explain and probe command lines hand on, the exit status and the streams of the binary, and the loader's YAML reader (`read_yaml`, and `read_glyph_files` for the files the font compile reads). The stores other tests write load through `load_tmp_spec` and `load_tmp_error` here."""
 
 import itertools
 import json
@@ -294,11 +294,18 @@ def test_the_rune_store_matches_its_ligature_omission_ledger():
         )
 
 
-def test_the_engines_height_tables_are_the_registrys(spec):
-    """`geometry.HEIGHT_Y` and the build crate's `CURS_HEIGHT_YS` (engine/build-rs/src/emit_gpos.rs) copy the registry's `heights:` so they work without a spec; a height edited in one place and not the others fails here."""
+# The source of each language's build program that spells the heights a glyph can join at.
+HEIGHT_TABLES = {"rust": "build-rs/src/emit_gpos.rs", "blood": "build-blood/emit_gpos.blood"}
+
+
+@pytest.mark.parametrize("language", HEIGHT_TABLES)
+def test_the_engines_height_tables_are_the_registrys(spec, language):
+    """`geometry.HEIGHT_Y` and the build program's `CURS_HEIGHT_YS` copy the registry's `heights:` so they work without a spec; a height edited in one place and not the others fails here."""
     assert geometry.HEIGHT_Y == dict(spec.registry.heights)
-    emission = Path(__file__).resolve().parent / "build-rs" / "src" / "emit_gpos.rs"
-    held = re.search(r"pub const CURS_HEIGHT_YS: \[i64; \d+\] = (\[.+?\]);", emission.read_text())
+    emission = Path(__file__).resolve().parent / HEIGHT_TABLES[language]
+    held = re.search(
+        r"^pub const CURS_HEIGHT_YS: \[i64; \d+\] = (\[.+?\]);?$", emission.read_text(), re.MULTILINE
+    )
     assert held is not None
     assert json.loads(held[1]) == sorted(spec.registry.heights.values())
 

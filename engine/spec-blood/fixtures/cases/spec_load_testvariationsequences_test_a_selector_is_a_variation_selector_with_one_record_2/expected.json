@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "script.yaml:14 at variation_sequences[1].selector: U+FE00 has another record",
+  "issues": [
+   {
+    "file": "script.yaml",
+    "path": "variation_sequences[1].selector",
+    "line": 14,
+    "message": "U+FE00 has another record"
+   }
+  ]
+ }
+}

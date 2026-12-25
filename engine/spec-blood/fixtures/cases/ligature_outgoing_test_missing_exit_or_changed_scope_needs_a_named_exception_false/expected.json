@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay_qsIt.yaml:7 at stances.sole.outgoing: surface.exits.baseline.toward overrides the trailing component; declare an explicit exception",
+  "issues": [
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "stances.sole.outgoing",
+    "line": 7,
+    "message": "surface.exits.baseline.toward overrides the trailing component; declare an explicit exception"
+   }
+  ]
+ }
+}

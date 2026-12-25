@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:23 at policy.extend[0].split: unknown key 'split' (closed vocabulary; expected one of ['bind', 'by', 'entry', 'exit', 'id', 'ok', 'stance', 'when', 'why'])",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.extend[0].split",
+    "line": 23,
+    "message": "unknown key 'split' (closed vocabulary; expected one of ['bind', 'by', 'entry', 'exit', 'id', 'ok', 'stance', 'when', 'why'])"
+   }
+  ]
+ }
+}

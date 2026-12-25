@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern_glyphs.py::TestTheGroups::test_a_group_the_stage_cannot_use_is_refused[both:\\n  glyphs: [period, quotedblleft]\\n  kern:\\n  - {right: {family: qsTea}, by: -2}\\nother:\\n  glyphs: [quotedblleft, periodcentered]\\n  kern: []\\n-two groups that share a mark nest]",
+ "omissions": false
+}

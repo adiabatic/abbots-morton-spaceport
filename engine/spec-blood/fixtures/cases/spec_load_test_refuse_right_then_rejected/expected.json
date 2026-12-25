@@ -1,0 +1,21 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:23 at policy.refuse[0].when.right.then: unknown key 'then' (closed vocabulary; expected one of ['class', 'except', 'family', 'is', 'stroke'])\nrunes/qsIt.yaml:23 at policy.refuse[0].when.right.then: refuse and require records must be decidable one position to the left of the rune they constrain, so right.then is forbidden on them",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.refuse[0].when.right.then",
+    "line": 23,
+    "message": "unknown key 'then' (closed vocabulary; expected one of ['class', 'except', 'family', 'is', 'stroke'])"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.refuse[0].when.right.then",
+    "line": 23,
+    "message": "refuse and require records must be decidable one position to the left of the rune they constrain, so right.then is forbidden on them"
+   }
+  ]
+ }
+}

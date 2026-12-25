@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern_glyphs.py::TestTheGroups::test_a_group_the_stage_cannot_use_is_refused[both:\\n  glyphs: [period, quotedblleft]\\n  kern:\\n  - {right: {glyph: comma}, by: -2}\\n-is not one of the registry's kern_glyphs]",
+ "omissions": false
+}

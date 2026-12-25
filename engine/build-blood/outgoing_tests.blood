@@ -1,4 +1,6 @@
-// The tests of the ligature outgoing check's reading of rune files, its choice of configurations and its reading of the kernel's answer. The check over the kernel itself is compared with the Rust program's on the recorded cases.
+// The tests of the ligature outgoing check's reading of rune files, its choice of configurations and its reading of the kernel's answer. The check over the kernel itself is held to the answers recorded in `fixtures/outgoing/cases.json`.
+//
+// Each case there is one check that a test of `engine/test_ligature_outgoing_check.py` runs: `label` is that test's name, with a number after it where the test checks more than once, `spec` the dump of the test's synthetic spec, `runes` the text of its rune files by letter, and `answers` the canned settlements, or null where the kernel settles. A change to such a test is made in its case by hand. What the check answers, `refused` or `counts`, `configurations` and `overlays`, is its own (`uv run python -m engine.tools.goldens outgoing`), but whether it refuses is written by hand: `refused` is null where it does not, and any text where it does, until the command writes the refusal. `spec.json` is a small spec with the sets the choice of configurations asks about.
 namespace ams_build
 
 priv const OUTGOING_AT: str = "under ss03; left=zwnj, right=[qsAwe qsAh edge edge]"
@@ -151,8 +153,8 @@ test "the mappings of two ligatures come in the spec's order, and an error names
 /// The configurations the check is asked for, `ACCEPTANCE_CONFIGS` of `engine/pipeline/conform.py`.
 priv const CASE_CONFIGS: [str; 9] = ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07", "ss10", "ss06", "ss06+ss07"]
 
-/// What the check comes to over a recorded case at this many workers: its counts, its configurations and the ones it leaves out, or the class, the bucket and the message of its refusal.
-priv fn case_outcome(doc: ams_kernel.Json, case: u32, workers: u64) -> str needs { std.tasks.Tasks } fails { BuildError, ams_kernel.IngestError, ams_kernel.OutgoingError } {
+/// What the check comes to over a recorded case at this many workers, as the members of the case that say it: the class, the bucket and the message of its refusal, or its counts, its configurations and the ones it leaves out. Each is JSON.
+priv fn case_outcome(doc: ams_kernel.Json, case: u32, workers: u64) -> [(str, Option<str>); 4] needs { std.tasks.Tasks } fails { BuildError, ams_kernel.IngestError, ams_kernel.OutgoingError } {
     let spec = ams_kernel.parse_spec(doc.text(ams_sweep.field_of(doc, case, "spec")).to_owned())?
     let runes = ams_sweep.field_of(doc, case, "runes")
     let mapped = outgoing_mappings(spec, { rune => rune.clone() }, { rune => .Ok(doc.text(ams_sweep.field_of(doc, runes, rune)).to_owned()) })?
@@ -167,21 +169,22 @@ priv fn case_outcome(doc: ams_kernel.Json, case: u32, workers: u64) -> str needs
     let verdict = check.run(index, canned, ams_kernel.PLAIN_MODES, workers)?
     let each = ams_kernel.right_windows(index)?.len() * OUTGOING_LEFTS
     match outgoing_answer("${check.answer_line(index, verdict)}\n", mapped, configs, each)? {
-        .Clean { mappings, windows } => "$mappings $windows ${std.text.join(configs, ",")} ${std.text.join(overlays, ",")}",
-        .Refused { refusal } => "${refusal.class} ${refusal.bucket ?? "-"} ${refusal.message}",
+        .Clean { mappings, windows } => [("refused", .Some("null")), ("counts", .Some("[$mappings,$windows]")), ("configurations", .Some(json_texts(configs))), ("overlays", .Some(json_texts(overlays)))],
+        .Refused { refusal } => {
+            let bucket = if refusal.bucket is .Some(named) { ams_kernel.json_str(named) } else { "null" }
+            [("refused", .Some("[${ams_kernel.json_str(refusal.class)},$bucket,${ams_kernel.json_str(refusal.message)}]")), ("counts", .Some("null")), ("configurations", .Some("[]")), ("overlays", .Some("[]"))]
+        },
     }
 }
 
-/// The texts of a list, each after this mark but the first.
-priv fn listed_texts(doc: ams_kernel.Json, list: u32, mark: str) -> str {
+/// Texts as a JSON list.
+priv fn json_texts(texts: [str]) -> str {
     let out: Vec<str> = []
-    for at in 0..doc.len(list) {
-        let item = doc.item(list, at)
-        out.push(if doc.kind(item) == .Null { "-" } else if doc.kind(item) == .String { doc.text(item).to_owned() } else { "${ams_sweep.as_count(doc, item) ?? 0}" })
-    }
-    std.text.join(out, mark)
+    for text in texts { out.push(ams_kernel.json_str(text)) }
+    "[${std.text.join(out, ",")}]"
 }
 
+@tag("golden", "golden-outgoing")
 test "each recorded check comes out as it was recorded at one worker, at a few and at more than it has units" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let doc = ams_kernel.parse_json(whole_text("fixtures/outgoing/cases.json"))?
@@ -189,11 +192,12 @@ test "each recorded check comes out as it was recorded at one worker, at a few a
         assert doc.len(cases) > 0
         for at in 0..doc.len(cases) {
             let case = doc.item(cases, at)
-            let refused = ams_sweep.field_of(doc, case, "refused")
-            let told = if doc.kind(refused) == .Array { listed_texts(doc, refused, " ") } else {
-                "${listed_texts(doc, ams_sweep.field_of(doc, case, "counts"), " ")} ${listed_texts(doc, ams_sweep.field_of(doc, case, "configurations"), ",")} ${listed_texts(doc, ams_sweep.field_of(doc, case, "overlays"), ",")}"
+            for workers in [1u64, 4, 16] {
+                let outcome = case_outcome(doc, case, workers)?
+                hold_verdict("the case `${text_at(doc, case, "label")}`", if outcome[0].1 == .Some("null") { "clean" } else { "refused" }, if doc.kind(at_key(doc, case, "refused")) == .Null { "clean" } else { "refused" }, "`refused`, null or not, in fixtures/outgoing/cases.json")
+                if leave_members("fixtures/outgoing/cases.json", ["cases", "$at"], outcome) { continue }
+                for (name, told) in outcome { assert told == .Some(value_at(doc, case, name)) }
             }
-            for workers in [1u64, 4, 16] { assert case_outcome(doc, case, workers)? == told }
         }
     }
 }

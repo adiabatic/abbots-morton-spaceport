@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_a_local_record_the_check_sees_or_that_moves_no_exit_loads",
+ "omissions": false
+}

@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "ligature-omissions.yaml:1 at [0]: this entry matches no omission: no {kind: contract, exit: baseline, by: 1} record of qsIt names qsDay at when.right.family and leaves out qsDay_qsIt. The ligature was added there, the letter dropped, the record changed, or the ligature can no longer join in that place; delete this entry. A changed record that still leaves the ligature out is reported again with its new line.",
+  "issues": [
+   {
+    "file": "ligature-omissions.yaml",
+    "path": "[0]",
+    "line": 1,
+    "message": "this entry matches no omission: no {kind: contract, exit: baseline, by: 1} record of qsIt names qsDay at when.right.family and leaves out qsDay_qsIt. The ligature was added there, the letter dropped, the record changed, or the ligature can no longer join in that place; delete this entry. A changed record that still leaves the ligature out is reported again with its new line."
+   }
+  ]
+ }
+}

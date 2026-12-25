@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:22 at kern[0].right.bitmap: bitmap 'wide' is not a bound drawing of any follower this record names (qsIt)",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "kern[0].right.bitmap",
+    "line": 22,
+    "message": "bitmap 'wide' is not a bound drawing of any follower this record names (qsIt)"
+   }
+  ]
+ }
+}

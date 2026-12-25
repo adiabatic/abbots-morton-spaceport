@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_invalid_or_stale_outgoing_declaration_is_rejected[declaration5]",
+ "omissions": false
+}

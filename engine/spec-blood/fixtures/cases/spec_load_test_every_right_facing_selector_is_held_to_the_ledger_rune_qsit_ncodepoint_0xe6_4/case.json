@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_every_right_facing_selector_is_held_to_the_ledger[rune: qsIt\\ncodepoint: 0xE670\\nductus:\\n  sole: |\\n    A vertical stroke.\\nstances:\\n  sole:\\n    motion: sole\\n    bitmap:\\n    - \"#\"\\n    - \"#\"\\n    - \"#\"\\n    - \"#\"\\n    - \"#\"\\n    - \"#\"\\n    surface:\\n      entries:\\n        baseline: {x: 0}\\n      unlocks: [{feature: ss04, exit: baseline, when: {right: {family: qsDay}}}]\\n      exits:\\n        baseline: {x: 1, unjoined: safe}\\n-stances.sole.surface.unlocks[0].when.right.family-{rune: qsIt, record: {kind: unlock, stance: sole, feature: ss04, exit: baseline}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsIt}]",
+ "omissions": true
+}

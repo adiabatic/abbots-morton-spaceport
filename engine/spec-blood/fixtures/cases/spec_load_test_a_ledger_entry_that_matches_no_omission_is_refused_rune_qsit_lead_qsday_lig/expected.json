@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "ligature-omissions.yaml:1 at [0]: an entry is a mapping of exactly rune, record, selector, lead, ligature, as the loader prints it: - {rune: qsShe, record: {kind: contract, exit: baseline, by: 1}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsEat}",
+  "issues": [
+   {
+    "file": "ligature-omissions.yaml",
+    "path": "[0]",
+    "line": 1,
+    "message": "an entry is a mapping of exactly rune, record, selector, lead, ligature, as the loader prints it: - {rune: qsShe, record: {kind: contract, exit: baseline, by: 1}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsEat}"
+   }
+  ]
+ }
+}

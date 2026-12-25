@@ -1,4 +1,4 @@
-"""Tests for the snapshot of the accepted build (`engine/review/snapshot.py`) at its boundary with the sweep binary, which takes, checks and installs it (`ams-sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`): what a take writes from a build directory, its windows rows, placed as links and read back as the build's, its certificates against the witness stage's spelling of the same token streams, the guard certificates, the digest and the directory it names, the `current` file and how many snapshots are kept, what a take and a load refuse, a head `table.read_windows_head` refuses, `install`, `find` and `make_current`, a caller that dies under each signal, a binary stopped after its commit, waited for while it finishes, the failures of the binary itself, the tables' stamp, and the tracked pointer: its record, the commit it stands for in a git tree, and the checked-in pointer's format, which must be the reader's, so a format bump takes the snapshot again in the same commit. The crate's own tests (`engine/sweep-rs/tests/snapshot.rs` and the unit tests in `engine/sweep-rs/src/snapshot.rs`) cover the format's every refusal and a snapshot Python took (`engine/sweep-rs/tests/fixtures/snapshot/golden/python-snapshot/`).
+"""Tests for the snapshot of the accepted build (`engine/review/snapshot.py`) at its boundary with the sweep binary, which takes, checks and installs it (`ams-sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`): what a take writes from a build directory, its windows rows, placed as links and read back as the build's, its certificates against the witness stage's spelling of the same token streams, the guard certificates, the digest and the directory it names, the `current` file and how many snapshots are kept, what a take and a load refuse, a head `table.read_windows_head` refuses, `install`, `find` and `make_current`, a caller that dies under each signal, a binary stopped after its commit, waited for while it finishes, the failures of the binary itself, the tables' stamp, and the tracked pointer: its record, the commit it stands for in a git tree, and the checked-in pointer's format, which must be the reader's, so a format bump takes the snapshot again in the same commit. The sweep package's own tests (`engine/sweep-blood/snapshot_tests.blood` and the `snapshot` answers of `engine/sweep-blood/kept_answers_tests.blood`) cover the format and what a take, a load and an install refuse.
 
 The build directory is a real table build of the pipeline's mini fixture spec (`table_build_exec.build_tables`, which writes the tables and each configuration's windows head and rows), with the frozen mini bundle's font and a small kern table copied beside it: a snapshot copies the font and the kern table and reads neither.
 """
@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from engine.fixtures import make_snapshot
 from engine.pipeline import conform, every_set, fixtures, table_build_exec, witness
 from engine.pipeline import table as table_module
 from engine.review import snapshot, snapshot_exec
@@ -27,12 +28,12 @@ MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regu
 SPEC = fixtures.mini_spec()
 CONFIGS = snapshot.SETTLED_CONFIGS
 TAKEN = (*CONFIGS, snapshot.EVERY_SET)
-# What a home's `current` names, case by case, which the crate's `snapshot::current` reads too (its unit tests in `engine/sweep-rs/src/snapshot.rs`).
-CURRENT_CASES = REPO_ROOT / "engine" / "sweep-rs" / "tests" / "fixtures" / "current-cases.json"
+# What a home's `current` names, case by case, which the sweep binary's reader is held to as well (`engine/sweep-blood/snapshot_tests.blood`).
+CURRENT_CASES = REPO_ROOT / "engine" / "sweep-blood" / "fixtures" / "current-cases.json"
 
 
 def content(path: Path) -> tuple[str, int]:
-    """The sha256 and length of a snapshot file's content, its unpacked bytes for a name ending in `.gz`, as the snapshot format records them (the module doc of `engine/sweep-rs/src/snapshot.rs`); computed here apart from the crate."""
+    """The sha256 and length of a snapshot file's content, its unpacked bytes for a name ending in `.gz`, as the snapshot format records them (`engine/sweep-blood/snapshot.blood`); computed here apart from the binary."""
     data = path.read_bytes()
     if path.name.endswith(".gz"):
         data = gzip.decompress(data)
@@ -40,7 +41,7 @@ def content(path: Path) -> tuple[str, int]:
 
 
 def record_digest(record: dict) -> str:
-    """A snapshot record's digest, as the snapshot format defines it, computed here apart from the crate: the sha256 of the canonical JSON of its format, tables' stamp, configurations, files' content sha256 and windows' `table_digest`."""
+    """A snapshot record's digest, as the snapshot format defines it, computed here apart from the binary: the sha256 of the canonical JSON of its format, tables' stamp, configurations, files' content sha256 and windows' `table_digest`."""
     canonical = {
         "format": record.get("format"),
         "tables_stamp": record.get("tables_stamp"),
@@ -308,7 +309,7 @@ def _flip_byte(build: Path, config: str) -> None:
     path.write_bytes(bytes(raw))
 
 
-# Each tamper, and the words of the check that refuses it, which `table.read_windows_head` and the crate share; the crate quotes a stamp as JSON and Python as `repr`, so quotation marks are left out of the comparison.
+# Each tamper, and the words of the check that refuses it, which `table.read_windows_head` and the binary share; the binary quotes a stamp as JSON and Python as `repr`, so quotation marks are left out of the comparison.
 TAMPERS = {
     "head-file-bytes": (_flip_byte, "is not the head file its head records"),
     "head-file-size": (
@@ -412,7 +413,7 @@ def test_a_snapshot_another_zlib_packed_reads_and_has_the_same_digest(taken, tmp
         snapshot.load(copy)
 
 
-def test_current_answers_each_case_of_the_table_the_crate_reads(tmp_path):
+def test_current_answers_each_case_of_the_table_the_binary_is_held_to(tmp_path):
     """Python reads a home's `current` as the binary does before a take or an install: the one table of cases both are held to, a missing file being none current, a snapshot directory's name with a record under it the current snapshot, one without a record dangling, and anything else refused with the binary's own message, naming the file and what mends it; and a take or an install over it prunes, as the binary's does, only when it names a snapshot that is there."""
     table = json.loads(CURRENT_CASES.read_text(encoding="utf-8"))
     name = table["name"]
@@ -796,25 +797,31 @@ def test_a_caller_that_dies_leaves_no_writer_in_the_home(built, tmp_path, what, 
             os.kill(binary, signal.SIGKILL)
 
 
-def test_the_crates_snapshot_builds_are_what_their_writer_writes(tmp_path):
-    """The snapshot side's command-line tests read two small builds `engine/sweep-rs/tests/fixtures/make_snapshot.py` writes; every file checked in under them is what that script writes, byte for byte. The goldens beside them are no script's (the module doc of `engine/sweep-rs/tests/snapshot.rs`)."""
-    import importlib.util
-
-    path = REPO_ROOT / "engine" / "sweep-rs" / "tests" / "fixtures" / "make_snapshot.py"
-    loader = importlib.util.spec_from_file_location("make_snapshot", path)
-    assert loader is not None and loader.loader is not None
-    module = importlib.util.module_from_spec(loader)
-    loader.loader.exec_module(module)
-    module.main(tmp_path)
+def test_the_snapshot_builds_are_what_their_writer_writes(tmp_path):
+    """Every file checked in under the two small builds of `engine/fixtures/snapshot/` is what `engine/fixtures/make_snapshot.py` writes, byte for byte."""
+    make_snapshot.main(tmp_path)
     for build in ("before", "after"):
         written = {
             p.relative_to(tmp_path / build).as_posix(): p.read_bytes() for p in (tmp_path / build).rglob("*")
         }
         held = {
-            p.relative_to(module.OUT / build).as_posix(): p.read_bytes()
-            for p in (module.OUT / build).rglob("*")
+            p.relative_to(make_snapshot.OUT / build).as_posix(): p.read_bytes()
+            for p in (make_snapshot.OUT / build).rglob("*")
         }
         assert written == held, build
+
+
+@pytest.mark.parametrize("build", make_snapshot.FONTS)
+def test_the_snapshot_builds_writer_stops_without_a_font_it_copies(build, tmp_path, monkeypatch):
+    """Without either of the review corpus fixtures' fonts, the writer names the command that writes them and leaves the builds that are there as they are."""
+    monkeypatch.setitem(make_snapshot.FONTS, build, tmp_path / "absent.otf")
+    kept = tmp_path / "out" / "before" / "kern.tsv"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("kept\n")
+    with pytest.raises(SystemExit, match="absent.otf is missing: .*engine.fixtures.make_review_corpus"):
+        make_snapshot.main(tmp_path / "out")
+    assert [path for path in (tmp_path / "out").rglob("*") if path.is_file()] == [kept]
+    assert kept.read_text() == "kept\n"
 
 
 STOPPED_STUB = """
@@ -844,7 +851,7 @@ def test_a_stopped_binary_that_finishes_after_its_commit_is_waited_for(
     done = tmp_path / "done"
     monkeypatch.setattr(snapshot_exec, "STOP_GRACE_SECONDS", 0.5)
     monkeypatch.setattr(sweep_binary, "require_current", lambda: None)
-    # A build of the binary itself, by another worker of the suite, holds the real lock for as long as cargo takes.
+    # A build of the binary itself, by another worker of the suite, holds the real lock for as long as the compiler takes.
     monkeypatch.setattr(sweep_binary, "LOCK_PATH", tmp_path / "relink.lock")
     spawned: list[subprocess.Popen] = []
 

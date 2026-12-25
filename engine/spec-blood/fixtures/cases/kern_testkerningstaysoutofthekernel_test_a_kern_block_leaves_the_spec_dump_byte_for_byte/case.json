@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern.py::TestKerningStaysOutOfTheKernel::test_a_kern_block_leaves_the_spec_dump_byte_for_byte",
+ "omissions": false
+}

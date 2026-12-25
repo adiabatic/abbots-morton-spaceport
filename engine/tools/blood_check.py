@@ -17,7 +17,7 @@ import subprocess
 import tempfile
 from collections import Counter
 
-from engine.tools import blood_build, blood_harfbuzz, harfbuzz_source
+from engine.tools import blood_build, blood_harfbuzz, goldens, harfbuzz_source
 
 ROOT = blood_build.REPO_ROOT
 HOME = ROOT / blood_build.WORKSPACE / "build-blood"
@@ -31,12 +31,13 @@ class CheckError(RuntimeError):
 
 
 def _run(command: str, *arguments: str, capture: bool = False) -> subprocess.CompletedProcess[str]:
-    """Run `blood` with `arguments` in `HOME`, its output on the terminal, or its stdout in the result when `capture`."""
+    """Run `blood` with `arguments` in `HOME`, its output on the terminal, or its stdout in the result when `capture`. Under `goldens.VARIABLE` the tests would compare nothing with a golden, so it is taken out of the environment."""
     print(f"blood {' '.join(arguments)}", flush=True)
+    environment = {key: value for key, value in os.environ.items() if key != goldens.VARIABLE}
     return subprocess.run(
         [command, *arguments],
         cwd=HOME,
-        env=blood_build.build_environment(os.environ, blood_build.pinned_version(ROOT)),
+        env=blood_build.build_environment(environment, blood_build.pinned_version(ROOT)),
         stdout=subprocess.PIPE if capture else None,
         encoding="utf-8",
     )

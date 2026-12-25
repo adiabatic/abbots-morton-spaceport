@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_left_bitmap_resolves_to_the_stance_whose_sole_drawing_it_is",
+ "omissions": false
+}

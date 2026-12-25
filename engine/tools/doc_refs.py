@@ -46,6 +46,7 @@ GENERATED: tuple[str, ...] = (
     "engine/build-rs/target/",
     "engine/spec-rs/target/",
     "engine/blood-target/",
+    "engine/harfbuzz/",
     "engine/sweep-blood/harfbuzz/",
     "engine/kernel-rs/proofs/.lake/",
     ".venv/",

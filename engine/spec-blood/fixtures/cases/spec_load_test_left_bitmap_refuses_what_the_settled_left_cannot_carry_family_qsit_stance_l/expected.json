@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay.yaml:30 at policy.extend[0].when.left.bitmap: bitmap: and stance: name the same axis; write one or the other",
+  "issues": [
+   {
+    "file": "runes/qsDay.yaml",
+    "path": "policy.extend[0].when.left.bitmap",
+    "line": 30,
+    "message": "bitmap: and stance: name the same axis; write one or the other"
+   }
+  ]
+ }
+}

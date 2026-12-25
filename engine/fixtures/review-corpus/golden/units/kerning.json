@@ -1,0 +1,293 @@
+[
+ {
+  "id": "u-8H2MF1Vih5U",
+  "content_key": "2b807ec96a02334b66e29ddfb6aa37399a168eda2b2fbd2d7453ca8b5fb8b436",
+  "ink_identical": false,
+  "picture_identical": false,
+  "no_verdict": true,
+  "kerning": true,
+  "cluster": null,
+  "class": "kerning",
+  "group": "qsPea:qsTea",
+  "row_key": "kern qsPea + qsTea: -1 -> -2",
+  "codepoints": "E650:E652:E650",
+  "text_entities": "&#xE650;&#xE652;&#xE650;",
+  "notation": "\u00b7Pea\u00b7Tea\u00b7Pea",
+  "notation_tokens": [
+   "\u00b7Pea",
+   "\u00b7Tea",
+   "\u00b7Pea"
+  ],
+  "configs": [
+   "default",
+   "ss03"
+  ],
+  "config_note": "only when ss04 is off and ss05 is off and ss07 is off",
+  "config_gate": [
+   {
+    "feature": "ss04",
+    "state": "off",
+    "text": "only when ss04 is off"
+   },
+   {
+    "feature": "ss05",
+    "state": "off",
+    "text": "and ss05 is off"
+   },
+   {
+    "feature": "ss07",
+    "state": "off",
+    "text": "and ss07 is off"
+   }
+  ],
+  "render_groups": [
+   {
+    "configs": [
+     "default",
+     "ss03"
+    ]
+   }
+  ],
+  "kinds": [
+   "changed"
+  ],
+  "before": {
+   "glyphs": [
+    "qsA",
+    "qsC",
+    "qsA"
+   ],
+   "junctions": [
+    "break",
+    "break"
+   ]
+  },
+  "after": {
+   "cells": [
+    "qsA",
+    "qsC",
+    "qsA"
+   ],
+   "junctions": [
+    "break",
+    "break"
+   ],
+   "extensions": [
+    0,
+    0
+   ]
+  },
+  "diff_positions": [],
+  "pair": null,
+  "pair_codepoints": null,
+  "highlight": null,
+  "boundary_marks": [],
+  "summary": "\u00b7Pea before \u00b7Tea (qsPea | qsTea) is kerned -2, where the accepted build has it kerned -1",
+  "explain": "kerning (changed): \u00b7Pea before \u00b7Tea (qsPea | qsTea) is kerned -2, where the accepted build has it kerned -1.\n  configurations: default, ss03\n  text: \u00b7Pea\u00b7Tea\u00b7Pea (the kerning inventory's witness of the pair)\nkern qsPea + qsTea: -1 -> -2:\n  before: kerned -1\n  after:  kerned -2\n  set by: glyph_data/runes/qsPea.yaml:kern[0]",
+  "provenance": [
+   "glyph_data/runes/qsPea.yaml:kern[0]"
+  ]
+ },
+ {
+  "id": "u-ASfXgCfJY1p",
+  "content_key": "3873f443952d9533401501b21b5d7423e9be93de3d57e1e67d7706ae3dd36404",
+  "ink_identical": true,
+  "picture_identical": false,
+  "no_verdict": true,
+  "kerning": true,
+  "cluster": null,
+  "class": "kerning",
+  "group": "qsDay:qsKey",
+  "row_key": "kern qsDay + qsKey: none -> +1",
+  "codepoints": "E653:E654",
+  "text_entities": "&#xE653;&#xE654;",
+  "notation": "\u00b7Day\u00b7Key",
+  "notation_tokens": [
+   "\u00b7Day",
+   "\u00b7Key"
+  ],
+  "configs": [
+   "ss04"
+  ],
+  "config_note": "only when ss04 is on",
+  "config_gate": [
+   {
+    "feature": "ss04",
+    "state": "on",
+    "text": "only when ss04 is on"
+   }
+  ],
+  "render_groups": [
+   {
+    "configs": [
+     "ss04"
+    ]
+   }
+  ],
+  "kinds": [
+   "added"
+  ],
+  "before": {
+   "glyphs": [
+    "qsD",
+    "qsZ"
+   ],
+   "junctions": [
+    "break"
+   ]
+  },
+  "after": {
+   "cells": [
+    "qsD",
+    "qsZ"
+   ],
+   "junctions": [
+    "break"
+   ],
+   "extensions": [
+    0
+   ]
+  },
+  "diff_positions": [],
+  "pair": null,
+  "pair_codepoints": null,
+  "highlight": null,
+  "boundary_marks": [],
+  "summary": "\u00b7Day before \u00b7Key (qsDay | qsKey) is kerned +1, where the accepted build has it no such pair",
+  "explain": "kerning (added): \u00b7Day before \u00b7Key (qsDay | qsKey) is kerned +1, where the accepted build has it no such pair.\n  configurations: ss04\n  text: \u00b7Day\u00b7Key (the two letters alone)\nkern qsDay + qsKey: none -> +1:\n  before: no such pair\n  after:  kerned +1\n  set by: glyph_data/runes/qsDay.yaml:kern[2]",
+  "provenance": [
+   "glyph_data/runes/qsDay.yaml:kern[2]"
+  ]
+ },
+ {
+  "id": "u-LtVnSq6RRWu",
+  "content_key": "76e6db74c400eff6fe4966b4c1985f7fd9647e2167b0f9bc04ba344858a8aa92",
+  "ink_identical": false,
+  "picture_identical": false,
+  "no_verdict": true,
+  "kerning": true,
+  "cluster": null,
+  "class": "kerning",
+  "group": "qsTea:qsPea",
+  "row_key": "kern qsTea + qsPea: +2 -> none",
+  "codepoints": "E652:E650",
+  "text_entities": "&#xE652;&#xE650;",
+  "notation": "\u00b7Tea\u00b7Pea",
+  "notation_tokens": [
+   "\u00b7Tea",
+   "\u00b7Pea"
+  ],
+  "configs": [
+   "default",
+   "ss03",
+   "ss04",
+   "ss05",
+   "ss03+ss05",
+   "ss07"
+  ],
+  "config_note": null,
+  "config_gate": null,
+  "render_groups": [
+   {
+    "configs": [
+     "default",
+     "ss03",
+     "ss04",
+     "ss05",
+     "ss03+ss05",
+     "ss07"
+    ]
+   }
+  ],
+  "kinds": [
+   "removed"
+  ],
+  "before": {
+   "glyphs": [
+    "qsC",
+    "qsA"
+   ],
+   "junctions": [
+    "break"
+   ]
+  },
+  "after": {
+   "cells": [
+    "qsC",
+    "qsA"
+   ],
+   "junctions": [
+    "break"
+   ],
+   "extensions": [
+    0
+   ]
+  },
+  "diff_positions": [],
+  "pair": null,
+  "pair_codepoints": null,
+  "highlight": null,
+  "boundary_marks": [],
+  "summary": "\u00b7Tea before \u00b7Pea (qsTea | qsPea) is no such pair, where the accepted build has it kerned +2",
+  "explain": "kerning (removed): \u00b7Tea before \u00b7Pea (qsTea | qsPea) is no such pair, where the accepted build has it kerned +2.\n  configurations: default, ss03, ss04, ss05, ss03+ss05, ss07\n  text: \u00b7Tea\u00b7Pea (the two letters alone)\nkern qsTea + qsPea: +2 -> none:\n  before: kerned +2\n  after:  no such pair",
+  "provenance": []
+ },
+ {
+  "id": "u-gMBUdpQRnXH",
+  "content_key": "eb3ef826882d59406eecfcda396271acc76dcf8b85f54649447576352e4ebadc",
+  "ink_identical": false,
+  "picture_identical": false,
+  "no_verdict": true,
+  "kerning": true,
+  "cluster": null,
+  "class": "kerning",
+  "group": "KernChange(leading_side='exclam', following_side='exclam', leading='exclam', following='exclam', old=None, new=1)",
+  "row_key": "kern exclam + exclam: none -> +1",
+  "codepoints": null,
+  "text_entities": null,
+  "notation": "kern exclam + exclam: none -> +1",
+  "notation_tokens": null,
+  "configs": [
+   "default",
+   "ss03",
+   "ss04",
+   "ss05",
+   "ss03+ss05",
+   "ss07"
+  ],
+  "config_note": null,
+  "config_gate": null,
+  "render_groups": [
+   {
+    "configs": [
+     "default",
+     "ss03",
+     "ss04",
+     "ss05",
+     "ss03+ss05",
+     "ss07"
+    ]
+   }
+  ],
+  "kinds": [
+   "added"
+  ],
+  "before": {
+   "glyphs": [],
+   "junctions": []
+  },
+  "after": {
+   "cells": [],
+   "junctions": [],
+   "extensions": []
+  },
+  "diff_positions": [],
+  "pair": null,
+  "pair_codepoints": null,
+  "highlight": null,
+  "boundary_marks": [],
+  "summary": "exclam before exclam (exclam | exclam) is kerned +1, where the accepted build has it no such pair",
+  "explain": "kerning (added): exclam before exclam (exclam | exclam) is kerned +1, where the accepted build has it no such pair.\n  configurations: default, ss03, ss04, ss05, ss03+ss05, ss07\n  text: none (no text: neither rune spells out)\nkern exclam + exclam: none -> +1:\n  before: no such pair\n  after:  kerned +1",
+  "provenance": []
+ }
+]

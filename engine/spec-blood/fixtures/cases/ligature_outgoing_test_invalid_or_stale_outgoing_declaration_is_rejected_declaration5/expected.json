@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay_qsIt.yaml:26 at stances.sole.outgoing.exceptions.surface.exits.baseline: '   ' does not match required pattern '\\\\S'",
+  "issues": [
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "stances.sole.outgoing.exceptions.surface.exits.baseline",
+    "line": 26,
+    "message": "'   ' does not match required pattern '\\\\S'"
+   }
+  ]
+ }
+}

@@ -1,0 +1,12 @@
+rune: qsDay_qsIt
+sequence: [qsDay, qsIt]
+ductus:
+  sole: |
+    A stroke.
+stances:
+  sole:
+    motion: sole
+    outgoing: {exception: The drawing keeps no trailing stroke.}
+    bitmap: ["#", "#", "#", "#", "#", "#"]
+    surface:
+      entries: {x-height: {x: 0}}

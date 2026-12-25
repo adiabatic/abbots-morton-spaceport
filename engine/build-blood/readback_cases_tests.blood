@@ -1,4 +1,8 @@
-// The tests of whole read-backs. Each folder under `fixtures/readback/` but for its list of cases holds a request that passes, the files it names, the report Rust's read-back gives of it (`summary.json`) and the rest of that answer (`rest.json`). `fixtures/readback/cases.json` holds what differs from one of them, one thing wrong in each, and what Rust's read-back says of it.
+// The tests of whole read-backs. Each folder under `fixtures/readback/` but for its list of cases holds a request that passes, the files it names, the report of it (`summary.json`) and the rest of that answer (`rest.json`). `fixtures/readback/cases.json` holds what differs from one of them, one thing wrong in each, and what is said of it: the refusal, or the edits that make the two answers its own. The answers are the read-back's own (`uv run python -m engine.tools.goldens readback`). What a case comes to is written by hand, in the test that runs its group: `passes`, `diverges` or `refused`. So a case that comes to another moves to a group of that verdict, if the change is meant.
+//
+// The fonts are small compiled ones: `small` has ·Tea, ·Oy and their ligature, with the build's intent in the request; `letters` has ·Pea, ·Tea and ·It, a cosmetic set, a variation selector and kerning; `marked` has the marks that kern and ·Day+Utter; and `narrowed` has ·See+Utter under a guard, ·Low and ·Exam. The last three have Latin letters and accents, a Bold, a glyph-facts sidecar and the sources of the intent (`letters.yaml`, `kerning.yaml`, `metadata.yaml`, `names.yaml`) beside them. No command makes the fonts and plans again. They are kept as they are.
+//
+// A case names its `base` and, by file, its edits: the byte where each starts, what stands there and what takes its place, in hexadecimal for a font. So a base that changes in any byte leaves the edits after it naming other bytes, and `case_edited` stops the test: add a case to a base, or a base beside these, rather than change one.
 namespace ams_build
 
 priv const CASES: str = "fixtures/readback"
@@ -63,28 +67,64 @@ priv fn case_report(summary: str) -> str fails { ams_kernel.JsonError } {
     out
 }
 
-/// The answer to a folder's request with a case's edits, or the refusal; and the one that is expected.
-priv fn case_told(files: [(str, Vec<u8>)], doc: ams_kernel.Json, case: u32) -> (str, str) fails { std.sys.IoError, std.Malformed, ams_kernel.JsonError } {
+/// The answer to a folder's request with a case's edits, or the refusal.
+priv fn case_answer(files: [(str, Vec<u8>)], doc: ams_kernel.Json, case: u32) -> Result<ReadAnswer, BuildError> fails { std.sys.IoError, std.Malformed } {
     let edits = doc.field(case, "files")
     let request = ""
-    let summary = ""
-    let rest = ""
     provide { std.sys.MemFs } {
         for (name, bytes) in files {
+            if name == "summary.json" || name == "rest.json" { continue }
             let changed: Option<u32> = if edits is .Some(held) { doc.field(held, name) } else { .None }
-            if name == "summary.json" { summary = std.text.from_utf8(case_edited(bytes, doc, doc.field(case, "summary"), false))? } else if name == "rest.json" { rest = std.text.from_utf8(case_edited(bytes, doc, doc.field(case, "rest"), false))? } else if name == "request.json" { request = std.text.from_utf8(case_edited(bytes, doc, changed, false))? } else { std.sys.Fs.write_atomic(name, case_edited(bytes, doc, changed, name.ends_with(".otf")))? }
+            if name == "request.json" { request = std.text.from_utf8(case_edited(bytes, doc, changed, false))? } else { std.sys.Fs.write_atomic(name, case_edited(bytes, doc, changed, name.ends_with(".otf")))? }
         }
-        let refusal = "refused: ${doc.text(doc.field(case, "refused") ?? 0)}"
-        let answer = answered_request(request) catch { BuildError { message } => { return ("refused: $message", refusal) } }
-        if doc.field(case, "refused").is_some() { return (answer_text(answer), refusal) }
-        let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
-        pen.text(summary)
-        ("${answer_text(answer)}${case_verdict(answer.verdict)}", "{\"format\":\"ams-readback/2\",\"summary\":${pen.take()}$rest${case_report(summary)?}")
+        try answered_request(request)
     }
 }
 
-/// The names of a group's cases that are not told as Rust tells them.
-priv fn cases_told_apart(group: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, ams_kernel.JsonError } {
+/// What a case is told, its answer or its refusal; and the one that is expected.
+priv fn case_told(answered: Result<ReadAnswer, BuildError>, files: [(str, Vec<u8>)], doc: ams_kernel.Json, case: u32) -> (str, str) fails { std.sys.IoError, std.Malformed, ams_kernel.JsonError } {
+    let summary = ""
+    let rest = ""
+    for (name, bytes) in files { if name == "summary.json" { summary = std.text.from_utf8(case_edited(bytes, doc, doc.field(case, "summary"), false))? } else if name == "rest.json" { rest = std.text.from_utf8(case_edited(bytes, doc, doc.field(case, "rest"), false))? } }
+    let refusal = "refused: ${doc.text(doc.field(case, "refused") ?? 0)}"
+    match answered {
+        .Err(error) => ("refused: ${error.message}", refusal),
+        .Ok(answer) => {
+            if doc.field(case, "refused").is_some() { return (answer_text(answer), refusal) }
+            let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+            pen.text(summary)
+            ("${answer_text(answer)}${case_verdict(answer.verdict)}", "{\"format\":\"ams-readback/2\",\"summary\":${pen.take()}$rest${case_report(summary)?}")
+        },
+    }
+}
+
+/// Leaves what a case is told: for a folder's own request, the goldens beside it, and for a request with edits, the refusal or what the answer changes of those goldens.
+priv fn leave_case(answered: Result<ReadAnswer, BuildError>, doc: ams_kernel.Json, case: u32, at: [str], base: str) needs { std.sys.Env, std.sys.Fs } fails { ams_kernel.JsonError } {
+    match answered {
+        .Err(error) => { let _ = leave_members("$CASES/cases.json", at, [("refused", .Some(ams_kernel.json_str(error.message))), ("summary", .None), ("rest", .None)]) },
+        .Ok(answer) => {
+            let summary = answer.verdict.summary.clone()
+            assert case_verdict(answer.verdict) == case_report(summary)?
+            let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+            pen.text(summary)
+            let head = "{\"format\":\"$READBACK_FORMAT\",\"summary\":${pen.take()}"
+            let told = answer_text(answer)
+            assert told.starts_with(head)
+            let rest = told[head.len()..].clone()
+            if doc.field(case, "files").is_none() {
+                let _ = leave_golden("$CASES/$base/summary.json", summary)
+                let _ = leave_golden("$CASES/$base/rest.json", rest)
+            } else {
+                let _ = leave_members("$CASES/cases.json", at, [("refused", .None)])
+                let _ = leave_edits("$CASES/cases.json", at, "summary", "$CASES/$base/summary.json", summary)
+                let _ = leave_edits("$CASES/cases.json", at, "rest", "$CASES/$base/rest.json", rest)
+            }
+        },
+    }
+}
+
+/// The names of a group's cases that are not told as recorded. Every case of the group comes to `verdict`.
+priv fn cases_told_apart(group: str, verdict: str) -> str needs { std.sys.Env, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed, ams_kernel.JsonError } {
     let doc = ams_kernel.parse_json(std.sys.Fs.read_text(package_file("$CASES/cases.json"))?)?
     let folders: Map<str, Vec<(str, Vec<u8>)>> = Map.new()
     let apart = ""
@@ -95,73 +135,110 @@ priv fn cases_told_apart(group: str) -> str needs { std.sys.Fs } fails { std.sys
             let base = doc.text(doc.field(case, "base") ?? 0)
             if !folders.contains(base) { folders.insert(base.to_owned(), case_folder(base)?) }
             if folders.get_view(base) is .Some(files) {
-                let (told, expected) = case_told(files.view_of(), doc, case)?
-                if told != expected { apart.push("${doc.text(doc.field(case, "name") ?? 0)}: $told\n") }
                 run += 1
+                let answered = case_answer(files.view_of(), doc, case)?
+                let made = match answered {
+                    .Ok(answer) => if answer.verdict.pass { "passes" } else { "diverges" },
+                    .Err(_) => "refused",
+                }
+                hold_verdict("the case `${doc.text(doc.field(case, "name") ?? 0)}` over $base", made, verdict, "the test of its group, `$group`, in readback_cases_tests.blood")
+                if leaves_goldens() {
+                    leave_case(answered, doc, case, [group.clone(), "$at"], base)?
+                    continue
+                }
+                let (told, expected) = case_told(answered, files.view_of(), doc, case)?
+                if told != expected { apart.push("${doc.text(doc.field(case, "name") ?? 0)}: $told\n") }
             }
         }
     }
     if run == 0 { "no case ran" } else { apart }
 }
 
-test "a request that passes is answered as Rust answers it" {
-    provide { std.sys.Host } { assert cases_told_apart("whole")? == "" }
+@tag("golden", "golden-readback")
+test "a request that passes is answered as recorded" {
+    provide { std.sys.Host } { assert cases_told_apart("whole", "passes")? == "" }
 }
 
-test "a request with one thing wrong is told as Rust tells it" {
-    provide { std.sys.Host } { assert cases_told_apart("request")? == "" }
+@tag("golden", "golden-readback")
+test "a request with one thing wrong is told as recorded" {
+    provide { std.sys.Host } { assert cases_told_apart("request", "refused")? == "" }
 }
 
-test "a plan of another shape is refused as Rust refuses it" {
-    provide { std.sys.Host } { assert cases_told_apart("plan")? == "" }
+@tag("golden", "golden-readback")
+test "a plan of another shape is refused as recorded" {
+    provide { std.sys.Host } { assert cases_told_apart("plan", "refused")? == "" }
 }
 
-test "glyph files with one thing wrong are refused as Rust refuses them" {
-    provide { std.sys.Host } { assert cases_told_apart("sources")? == "" }
+@tag("golden", "golden-readback")
+test "glyph files with one thing wrong are refused as recorded" {
+    provide { std.sys.Host } { assert cases_told_apart("sources", "refused")? == "" }
 }
 
-test "a font that does not read is refused as Rust refuses it" {
-    provide { std.sys.Host } { assert cases_told_apart("font")? == "" }
+@tag("golden", "golden-readback")
+test "a font that does not read is refused as recorded" {
+    provide { std.sys.Host } { assert cases_told_apart("font", "refused")? == "" }
 }
 
-test "a font whose features or lookups are listed otherwise is told as Rust tells it" {
-    provide { std.sys.Host } { assert cases_told_apart("lists")? == "" }
+@tag("golden", "golden-readback")
+test "a font whose features or lookups are listed otherwise is told as recorded" {
+    provide { std.sys.Host } { assert cases_told_apart("lists", "diverges")? == "" }
 }
 
-test "a font with one substitution changed is told as Rust tells it" {
-    provide { std.sys.Host } { assert cases_told_apart("substitutions")? == "" }
+@tag("golden", "golden-readback")
+test "a font with one substitution changed is told as recorded" {
+    provide { std.sys.Host } { assert cases_told_apart("substitutions", "diverges")? == "" }
 }
 
-test "a font with one settlement rule changed is told as Rust tells it" {
-    provide { std.sys.Host } { assert cases_told_apart("settlement")? == "" }
+@tag("golden", "golden-readback")
+test "a font with one settlement rule changed is told as recorded" {
+    provide { std.sys.Host } { assert cases_told_apart("settlement", "diverges")? == "" }
 }
 
-test "a font with one cursive anchor or kern rule changed is told as Rust tells it" {
-    provide { std.sys.Host } { assert cases_told_apart("positions")? == "" }
+@tag("golden", "golden-readback")
+test "a font with one cursive anchor or kern rule changed is told as recorded" {
+    provide { std.sys.Host } { assert cases_told_apart("positions", "diverges")? == "" }
 }
 
-test "a font whose other lookups touch a rune is told as Rust tells it" {
-    provide { std.sys.Host } { assert cases_told_apart("foreign")? == "" }
+@tag("golden", "golden-readback")
+test "a font whose other lookups touch a rune is told as recorded" {
+    provide { std.sys.Host } { assert cases_told_apart("foreign", "diverges")? == "" }
 }
 
-test "a font that kerns or marks Latin letters otherwise is told as Rust tells it" {
-    provide { std.sys.Host } { assert cases_told_apart("latin")? == "" }
+@tag("golden", "golden-readback")
+test "a font that kerns or marks Latin letters otherwise is told as recorded" {
+    provide { std.sys.Host } { assert cases_told_apart("latin", "diverges")? == "" }
 }
 
-test "a font whose other tables differ from the intent is told as Rust tells it" {
-    provide { std.sys.Host } { assert cases_told_apart("tables")? == "" }
+@tag("golden", "golden-readback")
+test "a font whose other tables differ from the intent is told as recorded" {
+    provide { std.sys.Host } { assert cases_told_apart("tables", "diverges")? == "" }
 }
 
-test "a font with another outline is told as Rust tells it" {
-    provide { std.sys.Host } { assert cases_told_apart("ink")? == "" }
+@tag("golden", "golden-readback")
+test "a font with another outline is told as recorded" {
+    provide { std.sys.Host } { assert cases_told_apart("ink", "diverges")? == "" }
 }
 
-test "a Bold that differs from Regular is told as Rust tells it" {
-    provide { std.sys.Host } { assert cases_told_apart("bold")? == "" }
+@tag("golden", "golden-readback")
+test "a Bold that differs from Regular is told as recorded" {
+    provide { std.sys.Host } { assert cases_told_apart("bold", "diverges")? == "" }
 }
 
-test "a change that no check minds passes as it does in Rust" {
-    provide { std.sys.Host } { assert cases_told_apart("passes")? == "" }
+@tag("golden", "golden-readback")
+test "a change that no check minds passes as recorded" {
+    provide { std.sys.Host } { assert cases_told_apart("passes", "passes")? == "" }
+}
+
+@tag("golden", "golden-readback")
+test "each group of cases has its test, and each folder a case of its own request" {
+    provide { std.sys.Host } {
+        let doc = ams_kernel.parse_json(whole_text("$CASES/cases.json"))?
+        assert run_by_none(keys_of(doc, doc.root), "readback_cases_tests.blood", "cases_told_apart(") == ""
+        let whole = at_key(doc, doc.root, "whole")
+        let bases: Vec<str> = []
+        for at in 0..doc.len(whole) { bases.push(text_at(doc, doc.item(whole, at), "base")) }
+        for entry in std.sys.Fs.list(package_file(CASES))? { if entry.kind == .Dir && !bases.contains(entry.name) { std.test.fail_msg("$CASES/${entry.name} has no case under `whole` in cases.json: write one, or delete the folder") } }
+    }
 }
 
 /// The next number of a sequence that its state fixes, under a bound.

@@ -67,3 +67,64 @@ test "an inventory with a number that names nothing is refused with its place" {
     let gap = try inventory_of(r#"{"cp":[58962],"config":0,"glyphs":[0],"x":[0],"zwnj":[0],"notation":"n"}"#)
     assert refusal_of(gap) == "texts[0].zwnj names the gap after its last glyph"
 }
+
+/// What `check-inventory` says over the font of the case `pins` of an inventory of one text: its problem, or nothing where it has none. Where the program refuses the inventory, its status and the reason.
+priv fn inventory_told(at: str, config: str, names: [str], cp: str, x: str, flags: [str]) -> str needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix } fails { std.sys.IoError, std.Malformed, ams_kernel.JsonError } {
+    let glyphs: Vec<str> = []
+    let places: Vec<str> = []
+    for place in 0..names.len() {
+        glyphs.push(r#"{"name":"NAME","rune":0}"#.replace("NAME", names[place]))
+        places.push("$place")
+    }
+    let text = r#"{"configs":["CONFIG"],"runes":[{"name":"qsPea"}],"glyphs":[GLYPHS],"texts":[{"cp":[POINTS],"config":0,"glyphs":[PLACES],"x":[AT],"zwnj":[],"notation":"the text"}]}"#
+    std.sys.write_text("$at/inventory.json", text.replace("CONFIG", config).replace("GLYPHS", std.text.join(glyphs, ",")).replace("POINTS", cp).replace("PLACES", std.text.join(places, ",")).replace("[AT]", "[$x]"))?
+    let arguments: Vec<str> = ["check-inventory", "$at/f.otf", "$at/inventory.json"]
+    for flag in flags { arguments.push(flag.clone()) }
+    let (status, printed, told) = provide { std.sys.Stdio.Capture } { captured_run(arguments, b"") }
+    if status != 0 { return "exit $status: ${std.text.from_utf8(told)?.trim_end()}" }
+    let doc = ams_kernel.parse_json(std.text.from_utf8(printed)?)?
+    if doc.text(field_of(doc, doc.root, "format")) != "ams-inventory-check/1" || doc.text(field_of(doc, doc.root, "texts")) != "1" { return std.text.from_utf8(printed)? }
+    std.text.join(kept_list(doc, field_of(doc, doc.root, "problems")), "\n")
+}
+
+test "a text that HarfBuzz sets otherwise is named, and one it sets alike is not" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-inventory")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("pins", at)?
+        assert inventory_told(at, "default", ["nonesuch"], "58960", "0", [])? == "texts[0] the text under default: HarfBuzz gives [('qsPea.full', 0)], the inventory [(['nonesuch'], 0)]"
+        assert inventory_told(at, "default", ["qsPea.full"], "58960", "0", [])? == ""
+        assert inventory_told(at, "default", ["qsPea.full"], "58960", "1", [])? == "texts[0] the text under default: HarfBuzz gives [('qsPea.full', 0)], the inventory [(['qsPea.full'], 1)]"
+        std.sys.write_text("$at/one.json", r#"{"configs":["default"],"runes":[{"name":"qsPea"}],"glyphs":[{"name":"x","rune":0}],"texts":[{"cp":[58960],"config":0,"glyphs":[3],"x":[0],"zwnj":[],"notation":"n"}]}"#)?
+        let (status, printed, told) = provide { std.sys.Stdio.Capture } { captured_run(["check-inventory", "$at/f.otf", "$at/one.json"], b"") }
+        assert status == 1 && printed.is_empty() && std.text.from_utf8(told)? == "ams-sweep: $at/one.json: texts[0].glyphs[0] names none of the 1 it may\n"
+    }
+}
+
+test "the positions of a text leave the kern out and the joins in" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-inventory")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("pins", at)?
+        // ·It ends 2 pixels before ·Pea though the font's kern draws the two a pixel closer.
+        assert inventory_told(at, "default", ["qsIt.sole", "qsPea.full"], "58992,58960", "0,2", [])? == ""
+        assert inventory_told(at, "default", ["qsIt.sole", "qsPea.full"], "58992,58960", "0,1", [])? == "texts[0] the text under default: HarfBuzz gives [('qsIt.sole', 0), ('qsPea.full', 2)], the inventory [(['qsIt.sole'], 0), (['qsPea.full'], 1)]"
+        // A joined ·Pea sits where its entry meets the exit before it, a pixel left of the advance there.
+        assert inventory_told(at, "default", ["qsPea.half.ex-y6", "qsPea.full.en-y6"], "58960,58960", "0,4", [])? == ""
+        assert inventory_told(at, "default", ["qsPea.half.ex-y6", "qsPea.full.en-y6"], "58960,58960", "0,3", [])? == "texts[0] the text under default: HarfBuzz gives [('qsPea.half.ex-y6', 0), ('qsPea.full.en-y6', 4)], the inventory [(['qsPea.half.ex-y6'], 0), (['qsPea.full.en-y6'], 3)]"
+    }
+}
+
+test "a text of an overlay expects the letter's copy, whatever glyph the inventory names" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-inventory")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("pins", at)?
+        std.sys.write_text("$at/copies.json", r#"{"qsPea": "qsPea.ss10"}"#)?
+        assert inventory_told(at, "ss10", ["anything"], "58960", "0", ["--copies=$at/copies.json", "--overlay=ss10"])? == ""
+        assert inventory_told(at, "ss10", ["anything"], "58960", "0", ["--copies=$at/copies.json"])? == "texts[0] the text under ss10: HarfBuzz gives [('qsPea.ss10', 0)], the inventory [(['anything'], 0)]"
+    }
+}

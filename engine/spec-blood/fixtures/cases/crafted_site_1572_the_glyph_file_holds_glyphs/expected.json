@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "punctuation.yaml:1: the file the kern glyphs are drawn in must hold a `glyphs:` mapping",
+  "issues": [
+   {
+    "file": "punctuation.yaml",
+    "path": "",
+    "line": 1,
+    "message": "the file the kern glyphs are drawn in must hold a `glyphs:` mapping"
+   }
+  ]
+ }
+}

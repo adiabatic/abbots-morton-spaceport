@@ -1,4 +1,6 @@
 // Runs of the whole program against answers kept in `fixtures/kept/`. A file there holds the inputs of a few runs and, for each run, its status, what it printed and every file it wrote or deleted. `fixtures/make_kept_answers.py` says what the cases are and writes their answers again.
+//
+// A case's inputs are in its file and nowhere else, so a maintainer edits them there: unpack it, change or add a run, pack it again, and have `make_kept_answers.py` write the answer. `about` says what a case holds, and names the script of an earlier commit that made its files where there is one (`git show <commit>:<path>` prints it). The other builds, fonts and tables are kept as they are, and no command makes them again. The files of one build belong together: a snapshot, a table or a font that is changed alone names the hashes of the others wrongly, which is what some runs are for.
 namespace ams_sweep
 
 /// Where a file of this package is, by its path from the package's folder. A test runs in the folder of whichever package of the workspace asked for it, or in the workspace's own.
@@ -137,6 +139,28 @@ priv fn kept_list(doc: ams_kernel.Json, list: u32) -> Vec<str> {
     out
 }
 
+/// What a test of a case states by hand of its runs: a run's name, or no name for every run, and a part that what the run gave has to hold, as [`run_gave`] writes it. An answer that is written again does not change these.
+priv fn stated_of(name: str) -> Vec<(str, str)> {
+    match name {
+        "status" => status_stated(),
+        "corpus-refused" => corpus_refused_stated(),
+        _ => [],
+    }
+}
+
+/// What a run gave: its status, the names of the files it wrote or deleted, what it printed, and the content of each file it wrote.
+priv fn run_gave(status: u8, told: str, printed: str, at: str, masks: [str], before: Map<str, Vec<u8>>, after: Map<str, Vec<u8>>) -> str {
+    let changed: Vec<str> = []
+    let contents: str = ""
+    for path in after.keys_view() {
+        if before.get_view(path) is .Some(old) && after.get_view(path) is .Some(new) && old == new { continue }
+        changed.push(path.clone())
+        if after.get_view(path) is .Some(written) { contents.push(as_kept(written.view_of(), at, masks)) }
+    }
+    for path in before.keys_view() { if !after.contains(path) { changed.push(path.clone()) } }
+    "exit $status, files changed: [${std.text.join(changed, " ")}]\n$told$printed$contents"
+}
+
 /// Runs every kept run of a case and compares its status, what it prints and what it leaves in its folder.
 priv fn assert_answers(name: str) needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix, std.test.Asserts } fails { SweepError, std.sys.IoError, std.os.Errno, std.Malformed, ams_kernel.JsonError } { assert_some_answers(name, 0, 1)? }
 
@@ -150,6 +174,10 @@ priv fn assert_some_answers(name: str, part: u64, parts: u64) needs { std.sys.Ho
     let masks = kept_list(doc, field_of(doc, doc.root, "masks"))
     let at = ""
     let current: u64 = 0
+    let stated = stated_of(name)
+    let names: Vec<str> = []
+    for place in 0..doc.len(runs) { names.push(doc.text(field_of(doc, doc.item(runs, place), "name")).to_owned()) }
+    for (of, _) in stated { if of != "" && !names.contains(of) { std.test.fail_msg("$name has no run named $of") } }
     for place in 0..doc.len(runs) {
         let run = doc.item(runs, place)
         if doc.kind(field_of(doc, run, "goes_on")) != .True { current = place * parts / doc.len(runs) }
@@ -170,7 +198,11 @@ priv fn assert_some_answers(name: str, part: u64, parts: u64) needs { std.sys.Ho
         assert_kept("$label: the status", "$status", doc.text(field_of(doc, run, "status")).to_owned())
         if doc.kind(field_of(doc, run, "told")) == .String { assert_kept("$label: standard error", as_kept(told, at, masks), doc.text(field_of(doc, run, "told")).to_owned()) }
         assert_kept("$label: the answer", as_kept(printed, at, masks), doc.text(field_of(doc, run, "printed")).to_owned())
-        assert_left(label, doc, run, at, masks, before, files_under(at)?)
+        let after = files_under(at)?
+        assert_left(label, doc, run, at, masks, before, after)
+        if stated.is_empty() { continue }
+        let gave = run_gave(status, as_kept(told, at, masks), as_kept(printed, at, masks), at, masks, before, after)
+        for (of, part) in stated { if (of == "" || of == names[place]) && !gave.contains(part) { std.test.fail_msg("$label: what the run gave does not hold $part") } }
     }
 }
 

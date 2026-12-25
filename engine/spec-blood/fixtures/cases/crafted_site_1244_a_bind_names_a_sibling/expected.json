@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:17 at policy.extend[0].bind: bind 'wide' names no bitmaps: sibling of the targeted stance",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.extend[0].bind",
+    "line": 17,
+    "message": "bind 'wide' names no bitmaps: sibling of the targeted stance"
+   }
+  ]
+ }
+}

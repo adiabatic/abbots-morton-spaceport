@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_kern_is_the_last_key_of_a_rune_file",
+ "omissions": false
+}

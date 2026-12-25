@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_surface.py::test_cell_binding_watchdog_warns_on_dead_rows",
+ "omissions": false
+}

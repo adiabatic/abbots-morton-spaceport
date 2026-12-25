@@ -470,6 +470,7 @@ test "a row of a shape or a stage the behavior classes have no name for is refus
     assert shape_refusal(emitted.plan, fold, labels) == "calt stage under an unknown name: qs_something_new — teach behavior_classes what that lookup asks of the shaper"
 }
 
+@tag("golden", "golden-emit")
 test "the hand-made table over the mini spec emits its golden, and its behavior classes name each shape once" {
     provide { std.sys.Host } {
         let index = mini_index()?
@@ -492,7 +493,8 @@ test "the hand-made table over the mini spec emits its golden, and its behavior 
         push_rule(mut labels, mut shipping.rules, "qsMay", ["qsIt.sole.ex-y0", "", "", "", ""], "qsMay.loop.en-y0.ex-y5", "p2", true)
         push_rule(mut labels, mut shipping.rules, "qsTea.ss03", ["qsMay.loop.en-y0.ex-y5", "", "", "", ""], "qsTea.half.ex-y5", "p3", false)
         let emitted = emit_gsub(index, pool, mut labels, [GsubTable { config: "default", shipping }], false, minted, [], Markers.new(index))?
-        assert emitted.plan.fea == whole_text("fixtures/emit/golden/units/hand.fea")
+        assert emitted.plan.fea.contains("    sub qsIt.sole.ex-y0 qsMay' lookup qs_settle_outcome_0;  # joint row | p2\n") && emitted.plan.fea.split("    subtable;").len() == 3 && emitted.plan.namer_midword.is_empty()
+        assert leave_golden("fixtures/emit/golden/units/hand.fea", emitted.plan.fea) || emitted.plan.fea == whole_text("fixtures/emit/golden/units/hand.fea")
         assert emitted.plan.namer_followers == ["qsIt.sole", "qsIt.sole.en-y5.ex-y0", "qsIt.sole.ex-y0", "qsOy.sole"] && emitted.fold.order.len() == 4
         assert behavior_classes(labels, emitted.plan, emitted.fold)? == [
             "formation:2", "guard-form:2-slot", "guard-form:fallback", "guard-form:zwnj", "guard-ignore:1-slot", "guard-ignore:2-slot", "marker-rename:ss02", "marker-rename:ss03", "marker-rename:ss04", "marker-rename:ss05", "namer-dot",

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_kern_glyphs.py::TestTheGroups::test_a_group_the_stage_cannot_use_is_refused[both:\\n  kern:\\n  - {right: {family: qsTea}, by: -2}\\n-kern_groups.both]",
+ "omissions": false
+}

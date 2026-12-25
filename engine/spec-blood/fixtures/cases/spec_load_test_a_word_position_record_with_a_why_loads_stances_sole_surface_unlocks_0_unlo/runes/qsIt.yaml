@@ -1,0 +1,22 @@
+rune: qsIt
+codepoint: 0xE670
+ductus:
+  sole: |
+    A vertical stroke.
+stances:
+  sole:
+    motion: sole
+    bitmap:
+    - "#"
+    - "#"
+    - "#"
+    - "#"
+    - "#"
+    - "#"
+    surface:
+      entries:
+        baseline: {x: 0}
+      unlocks:
+      - {feature: ss04, exit: baseline, when: {word: isolated}, why: The Manual mandates it.}
+      exits:
+        baseline: {x: 1, unjoined: safe}

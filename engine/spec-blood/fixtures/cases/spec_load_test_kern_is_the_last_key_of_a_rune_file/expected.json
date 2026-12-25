@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:6 at kern: kern: is the last key of a rune file, so the kern editor can rewrite the block from its first line to the end of the file without touching anything before it",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "kern",
+    "line": 6,
+    "message": "kern: is the last key of a rune file, so the kern editor can rewrite the block from its first line to the end of the file without touching anything before it"
+   }
+  ]
+ }
+}

@@ -24,6 +24,7 @@ IGNORED_PREFIXES = (
     "engine/build-rs/target/",
     "engine/spec-rs/target/",
     "engine/blood-target/",
+    "engine/harfbuzz/",
     "engine/sweep-blood/harfbuzz/",
 )
 HERMETIC_GIT_SUBCOMMANDS = frozenset(("rev-parse", "cat-file", "archive"))

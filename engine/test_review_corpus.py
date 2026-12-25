@@ -1,4 +1,4 @@
-"""Tests for the Python side of the review corpus build (`engine/review/review_corpus.py`) at its boundary with the sweep binary (`ams-sweep review-corpus`), whose own tests (`engine/sweep-rs/tests/review_corpus.rs` and the unit tests under `engine/sweep-rs/src/`) cover what the build writes. Here: the request the caller writes, held through the crate's golden inputs to the golden corpus; the manifest's paths for a checkout named in another case than the disk's; when the spec goes on the request; what reaches the cycle's log and counts file; how each failure ends the build; the caller's strict reading of the answer; and the candidate scan's width, which the corpus build and the accept's sweep share (`review_corpus.scan_threads`). The units an edit makes, built through the binary, are `engine/test_review_diff_units.py`'s.
+"""Tests for the Python side of the review corpus build (`engine/review/review_corpus.py`) at its boundary with the sweep binary (`ams-sweep review-corpus`), whose own tests cover what the build writes. Here: the request the caller writes, held through the inputs `engine/fixtures/make_review_corpus.py` writes to the golden corpus beside them; the manifest's paths for a checkout named in another case than the disk's; when the spec goes on the request; what reaches the cycle's log and counts file; how each failure ends the build; the caller's strict reading of the answer; and the candidate scan's width, which the corpus build and the accept's sweep share (`review_corpus.scan_threads`). The units an edit makes, built through the binary, are `engine/test_review_diff_units.py`'s.
 
 The mini builds are made once a run (`build_once`): the accepted mini build, the edit that removes ·Tea's x-height entry extension, and a snapshot of the accepted build. Each case copies what it edits.
 """
@@ -14,6 +14,7 @@ import sys
 import time
 import warnings
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -24,8 +25,8 @@ from engine.test_review_diff_units import _mini_build, _without_tea_extension
 from engine.tools import memory_budget, sweep_binary
 from engine.tools.peak_rss import ReapedPeaks
 
-GOLDEN = Path(__file__).resolve().parent / "sweep-rs" / "tests" / "fixtures" / "review-corpus"
-# The fingerprint components the crate's golden request names in place of the ones the caller computes from a checkout (`engine/sweep-rs/tests/review_corpus.rs`).
+GOLDEN = Path(__file__).resolve().parent / "fixtures" / "review-corpus"
+# The fingerprint components the golden manifest names in place of the ones the caller computes from a checkout.
 GOLDEN_COMPONENTS = {"font_inputs": "font-inputs", "review_code": "review-code", "static": "static"}
 
 
@@ -47,8 +48,8 @@ def _copy(source: Path, target: Path) -> Path:
     return target
 
 
-def _golden_inputs(root: Path) -> Path:
-    """The crate's golden inputs copied under `root`, each modification time set to the start of 2026, so the manifest's `generated_at` is the golden's."""
+def golden_inputs(root: Path) -> Path:
+    """The golden inputs copied under `root`, each modification time set to the start of 2026, so the manifest's `generated_at` is the golden's."""
     for part in ("snapshot", "new", "static"):
         shutil.copytree(GOLDEN / part, root / part)
     when = 1_767_225_600
@@ -62,30 +63,40 @@ def _golden_inputs(root: Path) -> Path:
     return root
 
 
-def test_the_build_writes_the_crates_golden_corpus(tmp_path):
-    """The corpus `build.build_table_diff` writes of the crate's golden inputs is the golden corpus its command-line test holds the binary to, given the request's fingerprint components and the digest of them its stamp ends in: so the request the caller writes (its paths, resolved and as given, its alphabet, its head and its commit, both of which a directory outside git leaves unknown and null) is the one that test writes by hand. The contract checker passes over it, so a golden corpus rewritten from the binary's is held to the contract as well as to the diff that rewrite shows."""
-    root = _golden_inputs(tmp_path.resolve())
+def golden_corpus(root: Path) -> Path:
+    """The corpus `build.build_table_diff` writes into `root/out` of the golden inputs under `root`, its request naming `GOLDEN_COMPONENTS`, so nothing in it follows the code of this checkout but what the build writes."""
     out = root / "out"
-    build.build_table_diff(out, root / "snapshot", root / "new", repo_root=root, static_dir=root / "static")
-    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
-    manifest["inputs_fingerprint"].update(GOLDEN_COMPONENTS)
-    golden = (GOLDEN / "golden" / "manifest.json").read_text(encoding="utf-8")
-    # The stamp's digest covers the request's components, so it is the golden's own here.
-    time, _digest = manifest["generated_at"].split("Z-")
-    manifest["generated_at"] = f"{time}Z-{json.loads(golden)['generated_at'].split('Z-')[1]}"
-    assert json.dumps(manifest, indent=1, ensure_ascii=True) + "\n" == golden
+    ask = review_corpus._ask
+
+    def ask_with_golden_components(document, width):
+        return ask({**document, "inputs_fingerprint": GOLDEN_COMPONENTS}, width)
+
+    with mock.patch.object(review_corpus, "_ask", ask_with_golden_components):
+        build.build_table_diff(
+            out, root / "snapshot", root / "new", repo_root=root, static_dir=root / "static"
+        )
+    return out
+
+
+def test_the_build_writes_the_golden_corpus(tmp_path):
+    """The manifest and the shards of `golden_corpus` are the golden corpus's, byte for byte, so the request the caller writes (its paths, resolved and as given, its alphabet, its head and its commit, both of which a directory outside git leaves unknown and null) and the corpus the binary makes of it are the ones the golden was written from. The contract checker passes over it, so a golden corpus written again is held to the contract as well as to the diff that rewrite shows."""
+    out = golden_corpus(golden_inputs(tmp_path.resolve()))
+    golden = GOLDEN / "golden"
+    assert (out / "manifest.json").read_text(encoding="utf-8") == (golden / "manifest.json").read_text(
+        encoding="utf-8"
+    )
     shards = sorted(path.name for path in (out / "units").iterdir())
-    assert shards == sorted(path.name for path in (GOLDEN / "golden" / "units").iterdir())
+    assert shards == sorted(path.name for path in (golden / "units").iterdir())
     for name in shards:
-        assert (out / "units" / name).read_bytes() == (GOLDEN / "golden" / "units" / name).read_bytes(), name
+        assert (out / "units" / name).read_bytes() == (golden / "units" / name).read_bytes(), name
     assert build.check_output_dir(out) == []
 
 
 def test_the_badges_gloss_every_stylistic_set_readme_lists(tmp_path):
-    """The manifest's `feature_descriptions`, which the app shows beside a badge's clause, gloss exactly the stylistic sets README lists under "Stylistic sets", each with some text: README's wording is longer, so only the sets are compared, and a set added to README or taken from it fails here until the build's glosses (`FEATURE_DESCRIPTIONS` in `engine/sweep-rs/src/review_corpus.rs`) follow. It reads a built manifest, so a README edit owes the engine suite and no crate gate."""
+    """The manifest's `feature_descriptions`, which the app shows beside a badge's clause, gloss exactly the stylistic sets README lists under "Stylistic sets", each with some text: README's wording is longer, so only the sets are compared, and a set added to README or taken from it fails here until the build's glosses (`FEATURE_DESCRIPTIONS` in `engine/sweep-blood/corpus_manifest.blood`) follow. It reads a built manifest, so a README edit owes the engine suite and no package gate."""
     import re
 
-    root = _golden_inputs(tmp_path.resolve())
+    root = golden_inputs(tmp_path.resolve())
     manifest = build.build_table_diff(
         root / "out", root / "snapshot", root / "new", repo_root=root, static_dir=root / "static"
     )
@@ -99,7 +110,7 @@ def test_the_badges_gloss_every_stylistic_set_readme_lists(tmp_path):
 
 def test_a_checkout_named_in_another_case_names_its_paths_as_python_resolves_them(tmp_path):
     """On a file system that folds case, a checkout named in another case than the disk's: the manifest names its paths relative to it as `Path.resolve()` keeps their spelling, which the caller hands the binary, since the binary resolves no path."""
-    real = _golden_inputs(tmp_path.resolve() / "CaseRepo")
+    real = golden_inputs(tmp_path.resolve() / "CaseRepo")
     typed = real.with_name("caserepo")
     if not typed.exists():
         pytest.skip("this file system tells names apart by case")
@@ -182,7 +193,7 @@ def test_the_log_shows_the_pruned_shards_and_the_summary_and_the_counts_file_eac
     tmp_path, monkeypatch, capsys
 ):
     """What reaches the cycle's log and its counts file: the orphan shards the build deleted, the summary line, with the units, the snapshot, the scan's texts and the binary's width and peak, and one line in the counts file `output_sink.OUTPUT_COUNTS_ENV` names for each font and static copy, which the binary appends as `output_sink` appends its own."""
-    root = _golden_inputs(tmp_path.resolve())
+    root = golden_inputs(tmp_path.resolve())
     out = root / "out"
     (out / "units").mkdir(parents=True)
     (out / "units" / "joins.json").write_text("[]\n", encoding="utf-8")
@@ -242,7 +253,7 @@ def test_a_store_that_does_not_load_ends_the_build_on_one_line(builds, tmp_path,
 
 def test_a_file_the_binary_cannot_write_ends_the_build_with_its_message(tmp_path):
     """A shard the binary cannot write, here because `units` is a file, ends the build with the binary's message naming it, exit 1 like a refusal, and leaves no manifest."""
-    root = _golden_inputs(tmp_path.resolve())
+    root = golden_inputs(tmp_path.resolve())
     out = root / "out"
     out.mkdir()
     (out / "units").write_text("not a directory\n", encoding="utf-8")
@@ -319,7 +330,7 @@ def _running(pid: int) -> bool:
 )
 def test_a_caller_that_dies_stops_the_binary_before_the_manifest(tmp_path, stop):
     """A caller stopped by SIGTERM, SIGHUP or SIGKILL, as a stopped pass stops it, takes the binary down with it: the binary's lifeline closes with the caller (`review_corpus._ask`), and it exits within seconds with no manifest written, so no orphan finishes a corpus for a pass that is gone. The binary is held in the middle of its build for the kill: the counts file it opens for its first font copy, after the shards and before the manifest, is a FIFO no one reads."""
-    root = _golden_inputs(tmp_path.resolve())
+    root = golden_inputs(tmp_path.resolve())
     fifo = root / "counts"
     os.mkfifo(fifo)
     environment = {

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_every_ligature_stance_inherits_the_exit_yield_scoped_to_itself",
+ "omissions": false
+}

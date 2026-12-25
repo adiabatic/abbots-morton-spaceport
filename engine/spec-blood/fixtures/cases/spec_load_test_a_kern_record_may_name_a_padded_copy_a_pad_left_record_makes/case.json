@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_a_kern_record_may_name_a_padded_copy_a_pad_left_record_makes",
+ "omissions": false
+}

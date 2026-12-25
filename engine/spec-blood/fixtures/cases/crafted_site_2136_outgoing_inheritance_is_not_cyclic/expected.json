@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay_qsIt.yaml:2 at sequence: cyclic outgoing inheritance",
+  "issues": [
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "sequence",
+    "line": 2,
+    "message": "cyclic outgoing inheritance"
+   }
+  ]
+ }
+}

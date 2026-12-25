@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:29 at policy.resolve[0].when.right.class: unknown class 'never-defined'; not a registry predicate class and not a rune-local group of this rune",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.resolve[0].when.right.class",
+    "line": 29,
+    "message": "unknown class 'never-defined'; not a registry predicate class and not a rune-local group of this rune"
+   }
+  ]
+ }
+}

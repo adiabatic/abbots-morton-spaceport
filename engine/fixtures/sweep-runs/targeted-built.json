@@ -1,0 +1,719 @@
+{
+  "summary": {
+    "sequences": 2303,
+    "shaping_runs": 2303,
+    "divergences": 180,
+    "pass": false,
+    "notes": [],
+    "divergence_exemplars": [
+      "ss04 E670:E665:E665:E665:E665:E65A:0020 position 0 [name] expected qsIt.sole.ex-y0 got qsIt.ss04",
+      "ss04 E670:E665:E665:E665:E665:E65A:0020 position 0 [kern-side] expected a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop got no facing pair of their sides",
+      "ss04 E670:E665:E665:E665:E665:E65A:00B7 position 0 [name] expected qsIt.sole.ex-y0 got qsIt.ss04",
+      "ss04 E670:E665:E665:E665:E665:E65A:00B7 position 0 [kern-side] expected a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop got no facing pair of their sides",
+      "ss04 E670:E665:E665:E665:E665:E65A:200C position 0 [name] expected qsIt.sole.ex-y0 got qsIt.ss04",
+      "ss04 E670:E665:E665:E665:E665:E65A:200C position 0 [kern-side] expected a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop got no facing pair of their sides",
+      "ss04 E670:E665:E665:E665:E665:E65A:E667 position 0 [name] expected qsIt.sole.ex-y0 got qsIt.ss04",
+      "ss04 E670:E665:E665:E665:E665:E65A:E667 position 0 [kern-side] expected a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop got no facing pair of their sides",
+      "ss04 E670:E665:E665:E665:E665:E665:0020 position 0 [name] expected qsIt.sole.ex-y0 got qsIt.ss04",
+      "ss04 E670:E665:E665:E665:E665:E665:0020 position 0 [kern-side] expected a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop got no facing pair of their sides",
+      "ss04 E670:E665:E665:E665:E665:E665:00B7 position 0 [name] expected qsIt.sole.ex-y0 got qsIt.ss04",
+      "ss04 E670:E665:E665:E665:E665:E665:00B7 position 0 [kern-side] expected a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop got no facing pair of their sides",
+      "ss04 E670:E665:E665:E665:E665:E665:200C position 0 [name] expected qsIt.sole.ex-y0 got qsIt.ss04",
+      "ss04 E670:E665:E665:E665:E665:E665:200C position 0 [kern-side] expected a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop got no facing pair of their sides",
+      "ss04 E670:E665:E665:E665:E665:E665:E65A position 0 [name] expected qsIt.sole.ex-y0 got qsIt.ss04",
+      "ss04 E670:E665:E665:E665:E665:E665:E65A position 0 [kern-side] expected a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop got no facing pair of their sides",
+      "ss04 E670:E665:E665:E665:E665:E665:E665 position 0 [name] expected qsIt.sole.ex-y0 got qsIt.ss04",
+      "ss04 E670:E665:E665:E665:E665:E665:E665 position 0 [kern-side] expected a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop got no facing pair of their sides",
+      "ss04 E670:E665:E665:E665:E665:E665:E667 position 0 [name] expected qsIt.sole.ex-y0 got qsIt.ss04",
+      "ss04 E670:E665:E665:E665:E665:E665:E667 position 0 [kern-side] expected a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop got no facing pair of their sides"
+    ]
+  },
+  "sequences_by_config": {
+    "default": 383,
+    "ss03": 384,
+    "ss04": 384,
+    "ss05": 384,
+    "ss03+ss05": 384,
+    "ss07": 384
+  },
+  "results": [
+    {
+      "config": "default",
+      "sequences": 383,
+      "shaping_runs": 383,
+      "divergences_by_kind": {},
+      "first_seen": {},
+      "exemplars": [],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss03",
+      "sequences": 384,
+      "shaping_runs": 384,
+      "divergences_by_kind": {},
+      "first_seen": {},
+      "exemplars": [],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss04",
+      "sequences": 384,
+      "shaping_runs": 384,
+      "divergences_by_kind": {
+        "name": 30,
+        "kern-side": 30
+      },
+      "first_seen": {
+        "name": [
+          7,
+          28774008,
+          0
+        ],
+        "kern-side": [
+          7,
+          28774008,
+          1
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "qsIt.sole.ex-y0",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 7,
+          "rank": 28774008
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 28774008
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "qsIt.sole.ex-y0",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 7,
+          "rank": 28774009
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 28774009
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "qsIt.sole.ex-y0",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 7,
+          "rank": 28774010
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 28774010
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "qsIt.sole.ex-y0",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 7,
+          "rank": 28774016
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 28774016
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "qsIt.sole.ex-y0",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 7,
+          "rank": 28774020
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 28774020
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "qsIt.sole.ex-y0",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 7,
+          "rank": 28774021
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 28774021
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "qsIt.sole.ex-y0",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 7,
+          "rank": 28774022
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 28774022
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "qsIt.sole.ex-y0",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 7,
+          "rank": 28774026
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 28774026
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "qsIt.sole.ex-y0",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 7,
+          "rank": 28774027
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 28774027
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "qsIt.sole.ex-y0",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 7,
+          "rank": 28774028
+        },
+        {
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsIt.ss04 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 28774028
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss05",
+      "sequences": 384,
+      "shaping_runs": 384,
+      "divergences_by_kind": {
+        "name": 30,
+        "kern-side": 30
+      },
+      "first_seen": {
+        "name": [
+          7,
+          13844088,
+          0
+        ],
+        "kern-side": [
+          7,
+          13844088,
+          1
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844088
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844088
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844089
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844089
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844090
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844090
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844096
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844096
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844100
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844100
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844101
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844101
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844102
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844102
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844106
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844106
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844107
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844107
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844108
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844108
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss03+ss05",
+      "sequences": 384,
+      "shaping_runs": 384,
+      "divergences_by_kind": {
+        "name": 30,
+        "kern-side": 30
+      },
+      "first_seen": {
+        "name": [
+          7,
+          13844088,
+          0
+        ],
+        "kern-side": [
+          7,
+          13844088,
+          1
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844088
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844088
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844089
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844089
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844090
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844090
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844096
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844096
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844100
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844100
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844101
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844101
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844102
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844102
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844106
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844106
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844107
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844107
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 7,
+          "rank": 13844108
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsMay.loop",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 7,
+          "rank": 13844108
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss07",
+      "sequences": 384,
+      "shaping_runs": 384,
+      "divergences_by_kind": {},
+      "first_seen": {},
+      "exemplars": [],
+      "notes": [],
+      "modes": []
+    }
+  ],
+  "targeted": {
+    "default": {
+      "rules": 12,
+      "guards": 1,
+      "texts": 383
+    },
+    "ss03": {
+      "rules": 12,
+      "guards": 0,
+      "texts": 384
+    },
+    "ss04": {
+      "rules": 12,
+      "guards": 0,
+      "texts": 384
+    },
+    "ss05": {
+      "rules": 12,
+      "guards": 0,
+      "texts": 384
+    },
+    "ss03+ss05": {
+      "rules": 12,
+      "guards": 0,
+      "texts": 384
+    },
+    "ss07": {
+      "rules": 12,
+      "guards": 0,
+      "texts": 384
+    }
+  },
+  "summary_file": "{\n  \"font\": \"<font>\",\n  \"sequences\": 2303,\n  \"shaping_runs\": 2303,\n  \"divergences\": 180,\n  \"divergences_by_kind\": {\n    \"name\": 90,\n    \"kern-side\": 90\n  },\n  \"pass\": false,\n  \"notes\": []\n}\n"
+}

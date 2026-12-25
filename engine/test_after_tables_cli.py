@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from engine.pipeline import build_exec
+from engine.tools import goldens
 
 FIXTURE = Path(__file__).resolve().parent / "build-blood" / "fixtures" / "mini-build"
 GOLDEN = FIXTURE.parent / "mini-build-golden"
@@ -184,11 +185,16 @@ def _kern_record(exit: str | None, index: int = 0, families: Sequence[str] = ("q
     }
 
 
-def _golden_lines() -> list[str]:
-    return (GOLDEN / "lines.txt").read_text().splitlines()
+def _assert_golden(folder: str | None, text: str, name: str) -> None:
+    """Hold `text` to the golden `name`, or leave it in `folder`, where there is one, to be written as the golden (`engine/tools/goldens.py`)."""
+    if not goldens.leave(folder, f"build-blood/fixtures/{GOLDEN.name}/{name}", text):
+        assert text == (GOLDEN / name).read_text()
 
 
-UNUSED_RECORDS = next(line for line in _golden_lines() if line.startswith("[warn] ")) + "\n"
+def _unused_records() -> str:
+    """The warning that the run gives, with its line's end."""
+    lines = (GOLDEN / "lines.txt").read_text().splitlines()
+    return next(line for line in lines if line.startswith("[warn] ")) + "\n"
 
 
 def _masked_line(line: str) -> str:
@@ -263,7 +269,8 @@ def _alone(build: Build) -> tuple[Path, dict[str, Any], dict[str, Any]]:
     return directory, chained, _answer(_run(["readback", directory / "readback.json"]))
 
 
-def test_a_run_writes_what_its_parts_write_in_processes_of_their_own(build):
+def test_a_run_writes_what_its_parts_write_in_processes_of_their_own(build, pytestconfig):
+    leaving = pytestconfig.getoption("--leave-goldens")
     (build.out / LEFTOVER).write_text("{}\n")
     done = build.run("--timings")
     answer = _answer(done)
@@ -277,11 +284,41 @@ def test_a_run_writes_what_its_parts_write_in_processes_of_their_own(build):
     assert build.files() == WRITTEN
     summary = (build.out / "pipeline_summary.json").read_text()
     assert json.loads(summary) == answer["summary"]
-    assert build.masked(summary) == (GOLDEN / "pipeline_summary.json").read_text()
+    assert list(answer["summary"]) == [
+        "configs",
+        "rules_per_config",
+        "settled_cell_glyphs",
+        "total_glyphs",
+        "gsub_rule_count",
+        "kern_facing_pairs",
+        "kern_rules",
+        "defect_errors",
+        "defect_flags",
+        "unused_records",
+        "waiting_on_absent_family",
+        "unmatched_allows",
+        "notes",
+        "variation_sequences",
+        "font",
+        "bold_font",
+    ]
+    _assert_golden(leaving, build.masked(summary), "pipeline_summary.json")
     read_back_summary = (build.out / "readback_summary.json").read_text()
-    assert build.masked(read_back_summary) == (GOLDEN / "readback_summary.json").read_text()
-    assert [_masked_line(line) for line in done.stderr.decode().splitlines()] == _golden_lines()
-    assert (build.out / INVENTORY).read_bytes() == (GOLDEN / INVENTORY).read_bytes()
+    assert json.loads(read_back_summary)["pass"] is True
+    _assert_golden(leaving, build.masked(read_back_summary), "readback_summary.json")
+    _assert_golden(
+        leaving,
+        "".join(f"{_masked_line(line)}\n" for line in done.stderr.decode().splitlines()),
+        "lines.txt",
+    )
+    _assert_golden(leaving, (build.out / INVENTORY).read_text(), INVENTORY)
+    if leaving is None:
+        assert {path.name for path in GOLDEN.iterdir()} == {
+            "pipeline_summary.json",
+            "readback_summary.json",
+            "lines.txt",
+            INVENTORY,
+        }
 
     directory, chained, read_back = _alone(build)
     for name in CHAIN | {"kern.tsv", "kern-classes.json", "Senior.glyph-facts.json"}:
@@ -314,7 +351,7 @@ def test_a_second_run_keeps_and_counts_what_the_first_wrote(build):
 
     counts.write_text("")
     first = build.run(counts=counts)
-    assert first.stderr.decode() == UNUSED_RECORDS
+    assert first.stderr.decode() == _unused_records()
     assert outcomes() == ["changed"] * 6
     kept = WRITTEN - {ORDER}
     before = {name: _signature(build.out / name) for name in kept}
@@ -347,13 +384,13 @@ def test_a_kern_record_that_decides_nothing_is_named_unless_the_spec_is_narrowed
     done = build.run()
     assert _summary(done)
     assert done.stderr.decode() == (
-        UNUSED_RECORDS
+        _unused_records()
         + "[warn] another record decides every pair these kern records match, so they change nothing: glyph_data/runes/qsIt.yaml:kern[0]\n"
     )
     build.request["chain"]["kern"]["narrowed"] = True
     done = build.run()
     assert _summary(done)
-    assert done.stderr.decode() == UNUSED_RECORDS
+    assert done.stderr.decode() == _unused_records()
 
 
 # The kern inventory of a run.
@@ -824,7 +861,7 @@ def test_a_counts_file_that_is_a_file_of_the_run_is_refused(build, counts, expec
 
 def test_a_counts_file_in_no_directory_is_passed_over(build):
     done = build.run(counts=build.directory / "gone" / "counts.tsv")
-    assert done.stderr.decode() == UNUSED_RECORDS
+    assert done.stderr.decode() == _unused_records()
     _summary(done)
     assert not (build.directory / "gone").exists() and build.files() == WRITTEN
 

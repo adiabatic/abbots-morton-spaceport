@@ -17,6 +17,7 @@ __pycache__/
 /engine/build-rs/target/
 /engine/spec-rs/target/
 /engine/blood-target/
+/engine/harfbuzz/
 /engine/kernel-rs/proofs/.lake/
 
 # Scratch files, wiped freely between change sets

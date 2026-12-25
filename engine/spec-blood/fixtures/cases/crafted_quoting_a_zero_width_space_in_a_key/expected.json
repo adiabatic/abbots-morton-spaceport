@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:9 at stances.sole.mo​tion: unknown key 'mo\\u200btion' (closed vocabulary; expected one of ['bitmap', 'bitmaps', 'motion', 'outgoing', 'surface', 'traits', 'y_offset'])",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "stances.sole.mo​tion",
+    "line": 9,
+    "message": "unknown key 'mo\\u200btion' (closed vocabulary; expected one of ['bitmap', 'bitmaps', 'motion', 'outgoing', 'surface', 'traits', 'y_offset'])"
+   }
+  ]
+ }
+}

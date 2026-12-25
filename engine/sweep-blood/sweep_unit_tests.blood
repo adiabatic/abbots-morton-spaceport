@@ -296,3 +296,21 @@ test "a unit reads the facts that `ams-build sweep-facts` writes" {
         assert status == 0 && std.text.from_utf8(printed)?.starts_with("{\"config\":\"ss10\",\"sequences\":42,\"shaping_runs\":42,\"divergences_by_kind\":{},")
     }
 }
+
+test "a letter before a ZWNJ settles as if the ligature after it stood beside it only in the font whose rows are misordered and whose ZWNJ lock is off" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-unit")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("sweep-leak", at)?
+        // ·Day·May and the ligature ·Tea+Oy with a ZWNJ between them, the same without the ZWNJ, and with ·Tea alone after the ZWNJ.
+        let texts = "E653 E665 200C E652 E679\nE653 E665 E652 E679\nE653 E665 200C E652\n"
+        assert unit_counts(at, "misordered", "misordered", ["--texts=-"], texts)? == "3 3 {} {}"
+        let (_, answer) = unit_run(at, "misordered_unlocked_whole", "misordered_unlocked_whole", ["--texts=-"], texts)?
+        let doc = ams_kernel.parse_json(answer)?
+        assert json_line(doc, field_of(doc, doc.root, "divergences_by_kind")) == r#"{"split":1,"name":1}"#
+        assert unit_exemplar(answer, 0)? == "E653 E665 200C E652 E679 1 [split] qsMay.loop.en-y0 (split halves) | qsMay.loop.en-y0.ex-bind-pulled-back (full)"
+        assert unit_exemplar(answer, 1)? == "E653 E665 200C E652 E679 1 [name] qsMay.loop.en-y0 | qsMay.loop.en-y0.ex-bind-pulled-back"
+        assert unit_exemplar(answer, 2)? == "2 exemplars"
+    }
+}

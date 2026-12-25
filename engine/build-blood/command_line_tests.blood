@@ -1,6 +1,6 @@
 // Runs of the program's commands in this process, each held to its exit status and to what it writes to standard output and standard error: `explain` and `probe` over small specs, and `check-sets`.
 //
-// `fixtures/explain/` holds the specs. `mini.json` has four letters and registers no set, and `sets.json` is the same with every set that the probe walks. `ambiguous.json` has two letters whose prefers disagree, and `guarded.json` adds the ligature that makes the formation ask about them. `incomparable.json` has three letters, two of which demand different outcomes of one junction. The two goldens hold what a Python implementation wrote for every text of one or two symbols of `sets.json`.
+// `fixtures/explain/` holds the specs. `mini.json` has four letters and registers no set, and `sets.json` is the same with every set that the probe walks. `ambiguous.json` has two letters whose prefers disagree, and `guarded.json` adds the ligature that makes the formation ask about them. `incomparable.json` has three letters, two of which demand different outcomes of one junction. The specs are edited by hand. The two goldens hold what `explain`, under each configuration in turn, and `probe` print for every text of one or two symbols of `sets.json`. They are the program's own output (`uv run python -m engine.tools.goldens explain`).
 namespace ams_build
 
 /// `F_DUPFD`, on macOS and Linux alike.
@@ -167,6 +167,7 @@ test "`probe --features` settles any combination of the sets" {
     }
 }
 
+@tag("golden", "golden-explain")
 test "every text of one or two symbols reads as recorded" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
         let spec = explain_spec("sets")
@@ -178,8 +179,9 @@ test "every text of one or two symbols reads as recorded" {
             let flags: Vec<str> = if config == "default" { [] } else { ["--features", config.replace("+", ",")] }
             explained.push(command_answer("explain", spec, words(texts, flags)))
         }
-        assert explained == whole_text("fixtures/explain/mini-explain.golden")
-        assert command_answer("probe", spec, texts) == whole_text("fixtures/explain/mini-probe.golden")
+        assert leave_golden("fixtures/explain/mini-explain.golden", explained) || explained == whole_text("fixtures/explain/mini-explain.golden")
+        let probed = command_answer("probe", spec, texts)
+        assert leave_golden("fixtures/explain/mini-probe.golden", probed) || probed == whole_text("fixtures/explain/mini-probe.golden")
     }
 }
 
@@ -283,7 +285,7 @@ test "`check-sets` answers a line for each check, or lists every fault" {
     }
 }
 
-/// The path of the small alphabet that the Python pipeline's fixtures make, some of whose families are registered and not modeled.
+/// The path of the small alphabet that the Python pipeline's fixtures make, some of whose families are registered and not modeled: `kernel_io.write_spec(fixtures.mini_spec(), path)` writes it, over `engine/pipeline/fixtures.py`, and again when the dump's format changes.
 priv fn alphabet_spec() -> str needs { std.sys.Fs } { package_file("fixtures/mini-spec.json") }
 
 priv fn alphabet_answer(command: str, more: [str]) -> str needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } { command_answer(command, alphabet_spec(), more) }

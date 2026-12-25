@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:15 at : unknown key '\\ue670' (closed vocabulary; expected one of ['codepoint', 'cosmetic', 'ductus', 'kern', 'mono', 'notes', 'policy', 'rune', 'sequence', 'stances'])",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "",
+    "line": 15,
+    "message": "unknown key '\\ue670' (closed vocabulary; expected one of ['codepoint', 'cosmetic', 'ductus', 'kern', 'mono', 'notes', 'policy', 'rune', 'sequence', 'stances'])"
+   }
+  ]
+ }
+}

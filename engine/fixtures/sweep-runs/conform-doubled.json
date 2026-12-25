@@ -1,0 +1,1939 @@
+{
+  "summary": {
+    "sequences": 1884,
+    "shaping_runs": 15228,
+    "divergences": 6289,
+    "pass": false,
+    "notes": [],
+    "divergence_exemplars": [
+      "default E650:0020 position -1 [split-length] expected 1 glyphs (split) got 2 glyphs (full)",
+      "default E650:0020 position -1 [length] expected 2 glyphs got 3 glyphs",
+      "default E652:0020 position -1 [split-length] expected 1 glyphs (split) got 2 glyphs (full)",
+      "default E652:0020 position -1 [length] expected 2 glyphs got 3 glyphs",
+      "default E653:0020 position -1 [split-length] expected 1 glyphs (split) got 2 glyphs (full)",
+      "default E653:0020 position -1 [length] expected 2 glyphs got 3 glyphs",
+      "default E65A:0020 position -1 [split-length] expected 1 glyphs (split) got 2 glyphs (full)",
+      "default E65A:0020 position -1 [length] expected 2 glyphs got 3 glyphs",
+      "default E665:0020 position -1 [split-length] expected 1 glyphs (split) got 2 glyphs (full)",
+      "default E665:0020 position -1 [length] expected 2 glyphs got 3 glyphs",
+      "default E667:0020 position -1 [split-length] expected 1 glyphs (split) got 2 glyphs (full)",
+      "default E667:0020 position -1 [length] expected 2 glyphs got 3 glyphs",
+      "default E670:0020 position -1 [split-length] expected 1 glyphs (split) got 2 glyphs (full)",
+      "default E670:0020 position -1 [length] expected 2 glyphs got 3 glyphs",
+      "default E679:0020 position -1 [split-length] expected 1 glyphs (split) got 2 glyphs (full)",
+      "default E679:0020 position -1 [length] expected 2 glyphs got 3 glyphs",
+      "default E67A:0020 position -1 [split-length] expected 1 glyphs (split) got 2 glyphs (full)",
+      "default E67A:0020 position -1 [length] expected 2 glyphs got 3 glyphs",
+      "default 0020:E650:0020 position -1 [split-length] expected 1 glyphs (split) got 2 glyphs (full)",
+      "default 0020:E650:0020 position -1 [length] expected 3 glyphs got 4 glyphs"
+    ]
+  },
+  "sequences_by_config": {
+    "default": 1884,
+    "ss03": 1884,
+    "ss04": 1884,
+    "ss05": 1884,
+    "ss03+ss05": 1884,
+    "ss07": 1884,
+    "ss10": 156,
+    "ss06": 1884,
+    "ss06+ss07": 1884
+  },
+  "results": [
+    {
+      "config": "default",
+      "sequences": 1884,
+      "shaping_runs": 1884,
+      "divergences_by_kind": {
+        "split-length": 234,
+        "length": 234,
+        "kern-side": 50
+      },
+      "first_seen": {
+        "split-length": [
+          2,
+          36,
+          0
+        ],
+        "length": [
+          2,
+          36,
+          1
+        ],
+        "kern-side": [
+          3,
+          468,
+          2
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue653 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue65a ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue665 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue665 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue667 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue667 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue670 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue670 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue679 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 120
+        },
+        {
+          "text": "\ue679 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 120
+        },
+        {
+          "text": "\ue67a ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 132
+        },
+        {
+          "text": "\ue67a ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 132
+        },
+        {
+          "text": " \ue650 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 3,
+          "rank": 36
+        },
+        {
+          "text": " \ue650 ",
+          "position": -1,
+          "expected": "3 glyphs",
+          "got": "4 glyphs",
+          "kind": "length",
+          "length": 3,
+          "rank": 36
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss03",
+      "sequences": 1884,
+      "shaping_runs": 1884,
+      "divergences_by_kind": {
+        "split-length": 234,
+        "length": 234,
+        "kern-side": 52
+      },
+      "first_seen": {
+        "split-length": [
+          2,
+          36,
+          0
+        ],
+        "length": [
+          2,
+          36,
+          1
+        ],
+        "kern-side": [
+          3,
+          468,
+          2
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue653 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue65a ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue665 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue665 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue667 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue667 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue670 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue670 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue679 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 120
+        },
+        {
+          "text": "\ue679 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 120
+        },
+        {
+          "text": "\ue67a ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 132
+        },
+        {
+          "text": "\ue67a ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 132
+        },
+        {
+          "text": " \ue650 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 3,
+          "rank": 36
+        },
+        {
+          "text": " \ue650 ",
+          "position": -1,
+          "expected": "3 glyphs",
+          "got": "4 glyphs",
+          "kind": "length",
+          "length": 3,
+          "rank": 36
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss04",
+      "sequences": 1884,
+      "shaping_runs": 1884,
+      "divergences_by_kind": {
+        "name": 379,
+        "split-length": 234,
+        "length": 234,
+        "kern-side": 408
+      },
+      "first_seen": {
+        "name": [
+          1,
+          9,
+          0
+        ],
+        "split-length": [
+          2,
+          36,
+          0
+        ],
+        "length": [
+          2,
+          36,
+          1
+        ],
+        "kern-side": [
+          2,
+          45,
+          1
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue670",
+          "position": 0,
+          "expected": "qsIt.sole",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 1,
+          "rank": 9
+        },
+        {
+          "text": " \ue670",
+          "position": 1,
+          "expected": "qsIt.sole",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 2,
+          "rank": 9
+        },
+        {
+          "text": "\u00b7\ue670",
+          "position": 0,
+          "expected": "periodcentered.lowered",
+          "got": "periodcentered",
+          "kind": "name",
+          "length": 2,
+          "rank": 21
+        },
+        {
+          "text": "\u200c\ue670",
+          "position": 1,
+          "expected": "qsIt.sole.locked",
+          "got": "qsIt.ss04.noentry",
+          "kind": "name",
+          "length": 2,
+          "rank": 33
+        },
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650\ue670",
+          "position": 0,
+          "expected": "qsPea.half.ex-y5",
+          "got": "qsPea.full",
+          "kind": "name",
+          "length": 2,
+          "rank": 45
+        },
+        {
+          "text": "\ue650\ue670",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsPea.full | qsIt.ss04",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 45
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652\ue670",
+          "position": 0,
+          "expected": "qsTea.half.ex-y5",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 2,
+          "rank": 57
+        },
+        {
+          "text": "\ue652\ue670",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.full | qsIt.ss04",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 57
+        },
+        {
+          "text": "\ue653 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653\ue670",
+          "position": 0,
+          "expected": "qsDay.full.ex-y0",
+          "got": "qsDay.full",
+          "kind": "name",
+          "length": 2,
+          "rank": 69
+        },
+        {
+          "text": "\ue653\ue670",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsDay.full | qsIt.ss04",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 69
+        },
+        {
+          "text": "\ue65a ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a\ue670",
+          "position": 1,
+          "expected": "qsIt.sole",
+          "got": "qsIt.ss04",
+          "kind": "name",
+          "length": 2,
+          "rank": 81
+        },
+        {
+          "text": "\ue65a\ue670",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsSee.normal | qsIt.ss04",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 81
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss05",
+      "sequences": 1884,
+      "shaping_runs": 1884,
+      "divergences_by_kind": {
+        "name": 357,
+        "split-length": 234,
+        "length": 234,
+        "kern-side": 387
+      },
+      "first_seen": {
+        "name": [
+          1,
+          4,
+          0
+        ],
+        "split-length": [
+          2,
+          36,
+          0
+        ],
+        "length": [
+          2,
+          36,
+          1
+        ],
+        "kern-side": [
+          2,
+          40,
+          1
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue652",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 1,
+          "rank": 4
+        },
+        {
+          "text": " \ue652",
+          "position": 1,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 4
+        },
+        {
+          "text": "\u00b7\ue652",
+          "position": 1,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 16
+        },
+        {
+          "text": "\u200c\ue652",
+          "position": 1,
+          "expected": "qsTea.full.locked",
+          "got": "qsTea.ss05.noentry",
+          "kind": "name",
+          "length": 2,
+          "rank": 28
+        },
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650\ue652",
+          "position": 1,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 40
+        },
+        {
+          "text": "\ue650\ue652",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsPea.full | qsTea.ss05",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 40
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsTea.ss05",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652\u00b7",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 49
+        },
+        {
+          "text": "\ue652\u200c",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 50
+        },
+        {
+          "text": "\ue652\ue650",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 51
+        },
+        {
+          "text": "\ue652\ue650",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsPea.full",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 51
+        },
+        {
+          "text": "\ue652\ue652",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 52
+        },
+        {
+          "text": "\ue652\ue652",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsTea.ss05",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 52
+        },
+        {
+          "text": "\ue652\ue653",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 53
+        },
+        {
+          "text": "\ue652\ue653",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsDay.full",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 53
+        },
+        {
+          "text": "\ue652\ue65a",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 54
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss03+ss05",
+      "sequences": 1884,
+      "shaping_runs": 1884,
+      "divergences_by_kind": {
+        "name": 357,
+        "split-length": 234,
+        "length": 234,
+        "kern-side": 387
+      },
+      "first_seen": {
+        "name": [
+          1,
+          4,
+          0
+        ],
+        "split-length": [
+          2,
+          36,
+          0
+        ],
+        "length": [
+          2,
+          36,
+          1
+        ],
+        "kern-side": [
+          2,
+          40,
+          1
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue652",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 1,
+          "rank": 4
+        },
+        {
+          "text": " \ue652",
+          "position": 1,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 4
+        },
+        {
+          "text": "\u00b7\ue652",
+          "position": 1,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 16
+        },
+        {
+          "text": "\u200c\ue652",
+          "position": 1,
+          "expected": "qsTea.full.locked",
+          "got": "qsTea.ss03_ss05.noentry",
+          "kind": "name",
+          "length": 2,
+          "rank": 28
+        },
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650\ue652",
+          "position": 1,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 40
+        },
+        {
+          "text": "\ue650\ue652",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsPea.full | qsTea.ss03_ss05",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 40
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsTea.ss03_ss05",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652\u00b7",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 49
+        },
+        {
+          "text": "\ue652\u200c",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 50
+        },
+        {
+          "text": "\ue652\ue650",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 51
+        },
+        {
+          "text": "\ue652\ue650",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsPea.full",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 51
+        },
+        {
+          "text": "\ue652\ue652",
+          "position": 0,
+          "expected": "qsTea.full",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 52
+        },
+        {
+          "text": "\ue652\ue652",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsTea.ss03_ss05",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 52
+        },
+        {
+          "text": "\ue652\ue653",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 53
+        },
+        {
+          "text": "\ue652\ue653",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsDay.full",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 53
+        },
+        {
+          "text": "\ue652\ue65a",
+          "position": 0,
+          "expected": "qsTea.full.ex-y0",
+          "got": "qsTea.ss03_ss05",
+          "kind": "name",
+          "length": 2,
+          "rank": 54
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss07",
+      "sequences": 1884,
+      "shaping_runs": 1884,
+      "divergences_by_kind": {
+        "split-length": 234,
+        "length": 234,
+        "kern-side": 50
+      },
+      "first_seen": {
+        "split-length": [
+          2,
+          36,
+          0
+        ],
+        "length": [
+          2,
+          36,
+          1
+        ],
+        "kern-side": [
+          3,
+          468,
+          2
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue653 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue65a ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue665 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue665 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue667 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue667 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue670 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue670 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue679 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 120
+        },
+        {
+          "text": "\ue679 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 120
+        },
+        {
+          "text": "\ue67a ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 132
+        },
+        {
+          "text": "\ue67a ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 132
+        },
+        {
+          "text": " \ue650 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 3,
+          "rank": 36
+        },
+        {
+          "text": " \ue650 ",
+          "position": -1,
+          "expected": "3 glyphs",
+          "got": "4 glyphs",
+          "kind": "length",
+          "length": 3,
+          "rank": 36
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss10",
+      "sequences": 156,
+      "shaping_runs": 156,
+      "divergences_by_kind": {
+        "split-length": 9,
+        "length": 9
+      },
+      "first_seen": {
+        "split-length": [
+          2,
+          36,
+          0
+        ],
+        "length": [
+          2,
+          36,
+          1
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue653 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue65a ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue665 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue665 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue667 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue667 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue670 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue670 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue679 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 120
+        },
+        {
+          "text": "\ue679 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 120
+        },
+        {
+          "text": "\ue67a ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 132
+        },
+        {
+          "text": "\ue67a ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 132
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss06",
+      "sequences": 1884,
+      "shaping_runs": 1884,
+      "divergences_by_kind": {
+        "split-length": 234,
+        "length": 234,
+        "kern-side": 50
+      },
+      "first_seen": {
+        "split-length": [
+          2,
+          36,
+          0
+        ],
+        "length": [
+          2,
+          36,
+          1
+        ],
+        "kern-side": [
+          3,
+          468,
+          2
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue653 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue65a ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue665 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue665 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue667 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue667 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue670 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue670 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue679 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 120
+        },
+        {
+          "text": "\ue679 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 120
+        },
+        {
+          "text": "\ue67a ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 132
+        },
+        {
+          "text": "\ue67a ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 132
+        },
+        {
+          "text": " \ue650 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 3,
+          "rank": 36
+        },
+        {
+          "text": " \ue650 ",
+          "position": -1,
+          "expected": "3 glyphs",
+          "got": "4 glyphs",
+          "kind": "length",
+          "length": 3,
+          "rank": 36
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss06+ss07",
+      "sequences": 1884,
+      "shaping_runs": 1884,
+      "divergences_by_kind": {
+        "split-length": 234,
+        "length": 234,
+        "kern-side": 50
+      },
+      "first_seen": {
+        "split-length": [
+          2,
+          36,
+          0
+        ],
+        "length": [
+          2,
+          36,
+          1
+        ],
+        "kern-side": [
+          3,
+          468,
+          2
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue653 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue65a ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue665 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue665 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue667 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue667 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue670 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue670 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue679 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 120
+        },
+        {
+          "text": "\ue679 ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 120
+        },
+        {
+          "text": "\ue67a ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 2,
+          "rank": 132
+        },
+        {
+          "text": "\ue67a ",
+          "position": -1,
+          "expected": "2 glyphs",
+          "got": "3 glyphs",
+          "kind": "length",
+          "length": 2,
+          "rank": 132
+        },
+        {
+          "text": " \ue650 ",
+          "position": -1,
+          "expected": "1 glyphs (split)",
+          "got": "2 glyphs (full)",
+          "kind": "split-length",
+          "length": 3,
+          "rank": 36
+        },
+        {
+          "text": " \ue650 ",
+          "position": -1,
+          "expected": "3 glyphs",
+          "got": "4 glyphs",
+          "kind": "length",
+          "length": 3,
+          "rank": 36
+        }
+      ],
+      "notes": [],
+      "modes": []
+    }
+  ],
+  "targeted": null,
+  "summary_file": "{\n  \"font\": \"<font>\",\n  \"sequences\": 1884,\n  \"shaping_runs\": 15228,\n  \"divergences\": 6289,\n  \"divergences_by_kind\": {\n    \"split-length\": 1881,\n    \"length\": 1881,\n    \"kern-side\": 1434,\n    \"name\": 1093\n  },\n  \"pass\": false,\n  \"notes\": []\n}\n"
+}

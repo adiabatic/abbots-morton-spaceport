@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "script.yaml:18 at kern_glyphs[1]: lists 'period' twice",
+  "issues": [
+   {
+    "file": "script.yaml",
+    "path": "kern_glyphs[1]",
+    "line": 18,
+    "message": "lists 'period' twice"
+   }
+  ]
+ }
+}

@@ -14,8 +14,13 @@ on:
       - 'engine/workspace.blood'
       - 'engine/package.lock'
       - 'engine/schema/**'
-      - 'engine/spec-rs/tests/cases/**'
       - 'postscript_glyph_names.yaml'
+      - 'engine/review/fixtures/mini/Senior-Regular.otf'
+      - 'engine/review/fixtures/ink/before.otf'
+      - 'engine/review/fixtures/kern-inventory.json'
+      - 'engine/review/fixtures/verdict-record-samples.json'
+      - 'reference/DepartureMono-Regular.otf'
+      - 'doc/glyph-names.md'
       - 'engine/tools/blood_build.py'
       - 'engine/tools/blood_check.py'
       - 'engine/tools/blood_harfbuzz.py'
@@ -31,8 +36,13 @@ on:
       - 'engine/workspace.blood'
       - 'engine/package.lock'
       - 'engine/schema/**'
-      - 'engine/spec-rs/tests/cases/**'
       - 'postscript_glyph_names.yaml'
+      - 'engine/review/fixtures/mini/Senior-Regular.otf'
+      - 'engine/review/fixtures/ink/before.otf'
+      - 'engine/review/fixtures/kern-inventory.json'
+      - 'engine/review/fixtures/verdict-record-samples.json'
+      - 'reference/DepartureMono-Regular.otf'
+      - 'doc/glyph-names.md'
       - 'engine/tools/blood_build.py'
       - 'engine/tools/blood_check.py'
       - 'engine/tools/blood_harfbuzz.py'
@@ -48,7 +58,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The gate of the four Blood packages (`make blood-check`), on each platform the fleet builds on. The tests read the schemas, the spec loader's cases and the glyph-name map beside the packages, and two of the programs compile the HarfBuzz source that uv.lock pins, so a change to any of those runs it too.
+  # The gate of the four Blood packages (`make blood-check`), on each platform the fleet builds on. The tests read the schemas, the glyph-name map, the letter table of doc/glyph-names.md, Departure Mono and a few of the review app's fixtures beside the packages, and two of the programs compile the HarfBuzz source that uv.lock pins, so a change to any of those runs it too.
   gate:
     strategy:
       fail-fast: false

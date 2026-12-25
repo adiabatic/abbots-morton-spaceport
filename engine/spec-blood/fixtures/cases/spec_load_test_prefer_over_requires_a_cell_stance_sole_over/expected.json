@@ -1,0 +1,27 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:23 at policy.prefer[0].over: expected object, got NoneType (None)\nrunes/qsIt.yaml:23 at policy.prefer[0].cell: missing required key 'cell'\nrunes/qsIt.yaml:23 at policy.prefer[0].over: a prefer's over: names the candidates its cell: outranks, so over: takes effect only beside a cell: and needs one",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.prefer[0].over",
+    "line": 23,
+    "message": "expected object, got NoneType (None)"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.prefer[0].cell",
+    "line": 23,
+    "message": "missing required key 'cell'"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.prefer[0].over",
+    "line": 23,
+    "message": "a prefer's over: names the candidates its cell: outranks, so over: takes effect only beside a cell: and needs one"
+   }
+  ]
+ }
+}

@@ -1,4 +1,4 @@
-"""Tests for the accept's sweep (`engine/review/accept_sweep.py`), which the sweep binary runs (`ams-sweep accept-sweep`, through `engine/review/snapshot_exec.py`), its record (`engine/review/sweep_record.py`) and what the corpus build, the readiness check, the cycle's corpus skip and the accept do with it: the corpus build's context as a parameter, which leaves its units as they were; a whole sweep with finds, held to its golden record, and the same sweep at the corpus build's own context, which finds nothing; the binary's spec request, its refusals and its failures; a caller that dies under each signal; the record's key and its unwitnessed changes; the build taking the record's texts as candidates and making units of them; the `accept_sweep` fingerprint component; and the accept's flow around the sweep. The crate's own tests (`engine/sweep-rs/src/accept_sweep.rs`, `window_diff.rs`, `review_scan.rs` and `engine/sweep-rs/tests/snapshot.rs`) cover the window diff, the scan's letters and witnesses, the merge and the record's form.
+"""Tests for the accept's sweep (`engine/review/accept_sweep.py`), which the sweep binary runs (`ams-sweep accept-sweep`, through `engine/review/snapshot_exec.py`), its record (`engine/review/sweep_record.py`) and what the corpus build, the readiness check, the cycle's corpus skip and the accept do with it: the corpus build's context as a parameter, which leaves its units as they were; a whole sweep with finds, held to its golden record, and the same sweep at the corpus build's own context, which finds nothing; the binary's spec request, its refusals and its failures; a caller that dies under each signal; the record's key and its unwitnessed changes; the build taking the record's texts as candidates and making units of them; the `accept_sweep` fingerprint component; and the accept's flow around the sweep. The sweep package's own tests (`engine/sweep-blood/accept_sweep_tests.blood`, `window_diff_tests.blood` and `review_scan_tests.blood`) cover the window diff, the scan's letters and witnesses, the merge and the record's form.
 
 The fonts and tables are real builds of the pipeline's mini fixture spec, as `engine/test_review_diff_units.py` builds them: the edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel. Its cell change shows in `·Day·Utter·Tea`, two letters of context from ·Tea, which a certificate of ·Tea's rules shows too. The bare builds are copies of the two whose windows heads hold no certificates (`_without_certificates`), so the corpus build's candidates at a context of 0 or 1 are ·Tea alone and miss the change, which only the window diff's witness `·Day·Utter·Tea` shows: they stand for a change only a longer context shows, and the sweep finds it.
 """
@@ -18,7 +18,8 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import fingerprint, fixtures, kernel_io
+from engine.fixtures import make_mini_spec
+from engine.pipeline import fingerprint
 from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, build, snapshot, snapshot_exec, status, sweep_record
 from engine.review.verdict_store import AUTOSAVE_NAME
@@ -64,7 +65,7 @@ def _without_certificates(build: Path) -> Path:
 
 @pytest.fixture(autouse=True)
 def _patient_with_other_workers(monkeypatch):
-    """Let a dry run wait as long as it takes for the sweep binary's relink lock, where a user's gives up after two seconds: the first test of each worker that needs the binary runs cargo under that lock, and the workers take turns."""
+    """Let a dry run wait as long as it takes for the sweep binary's relink lock, where a user's gives up after two seconds: the first test of each worker that needs the binary builds it under that lock, and the workers take turns."""
     monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
 
 
@@ -99,7 +100,7 @@ def write_record(
     finds: Mapping[str, Sequence[tuple[str, str]]],
     unwitnessed: Sequence[Mapping[str, str]] = (),
 ) -> dict:
-    """Write a record of the accept's sweep over `key` at `path`, as the sweep binary writes one (the module doc of `engine/sweep-rs/src/accept_sweep.rs`), and return it: `finds` maps a configuration to its (text, change) pairs in order, and every configuration of `configs` is listed, with an empty list where nothing was found."""
+    """Write a record of the accept's sweep over `key` at `path`, as the sweep binary writes one (`engine/sweep-blood/accept_sweep.blood`), and return it: `finds` maps a configuration to its (text, change) pairs in order, and every configuration of `configs` is listed, with an empty list where nothing was found."""
 
     def encode(text: str) -> str:
         return ":".join(f"{ord(character):04X}" for character in text)
@@ -169,26 +170,9 @@ def test_the_corpus_build_at_its_own_context_with_no_record_is_the_build_it_was(
     assert _shards(tmp_path / "named", named) == _shards(tmp_path / "plain", plain)
 
 
-def test_the_finders_fixtures_are_what_their_writer_writes():
-    """The crate holds the corpus build's finder and the accept's sweep's reading of the table diff to the letters of `letters.json` (`Finder::add_config` in `engine/sweep-rs/src/review_units.rs` and `scan_letters` in `engine/sweep-rs/src/accept_sweep.rs`), over the answer line and spec dump `engine/sweep-rs/tests/fixtures/make_review_units.py` writes; those two files are what the writer writes now, the dump the mini spec's."""
-    path = REPO_ROOT / "engine" / "sweep-rs" / "tests" / "fixtures" / "make_review_units.py"
-    loader = importlib_spec(path)
-    directory = path.parent / "review-units"
-    written = loader.files()
-    assert sorted(entry.name for entry in directory.iterdir()) == sorted([*written, "letters.json"])
-    for name, data in written.items():
-        assert (directory / name).read_bytes() == data, f"{name} is not what {path.name} writes"
-    assert (directory / "spec.json").read_bytes() == kernel_io.spec_bytes(fixtures.mini_spec())
-
-
-def importlib_spec(path: Path):
-    import importlib.util
-
-    loader = importlib.util.spec_from_file_location(path.stem, path)
-    assert loader is not None and loader.loader is not None
-    module = importlib.util.module_from_spec(loader)
-    loader.loader.exec_module(module)
-    return module
+def test_the_mini_specs_dump_is_what_its_writer_writes():
+    """The mini spec's dump that the accept's tests hand the binary by path, and the build package's tests read, is what `engine/fixtures/make_mini_spec.py` writes: `fixtures.mini_spec()`'s."""
+    assert make_mini_spec.OUT.read_bytes() == make_mini_spec.data()
 
 
 # --- the whole sweep ------------------------------------------------------------------
@@ -500,7 +484,7 @@ def test_a_record_whose_texts_no_scan_can_carry_reads_as_no_record(builds, tmp_p
 
 
 def test_the_record_lists_unwitnessed_changes_outside_its_component(tmp_path):
-    """A cell change no text shows is listed with its window, which the sweep prints (`unwitnessed_lines` in `engine/sweep-rs/src/accept_sweep.rs`); it adds no candidate, so the component is the one the finds alone give."""
+    """A cell change no text shows is listed with its window, which the sweep prints (`unshown_cell_lines` in `engine/sweep-blood/accept_sweep.blood`); it adds no candidate, so the component is the one the finds alone give."""
     path = tmp_path / "accept-sweep.json"
     missing = [{"config": "ss04", "change": "settlement qsIt: qsIt.c -> qsIt.d", "window": "qsIt qsOy.sole"}]
     plain = write_record(path, _key(), ran_at=STAMP, cost={}, configs=("default",), finds={})

@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsNo.yaml:43 at kern[0].right.glyph: kern follower 'comma' is not one of the registry's kern_glyphs; a kern record names a punctuation mark only once the registry lists it",
+  "issues": [
+   {
+    "file": "runes/qsNo.yaml",
+    "path": "kern[0].right.glyph",
+    "line": 43,
+    "message": "kern follower 'comma' is not one of the registry's kern_glyphs; a kern record names a punctuation mark only once the registry lists it"
+   }
+  ]
+ }
+}

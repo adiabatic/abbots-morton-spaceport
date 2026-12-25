@@ -1,0 +1,6 @@
+# settlement table, config ss04
+input	backtrack	lookahead1	lookahead2	lookahead3	lookahead4	outcome	joint	provenance
+qsDay_qsUtter	-	-	-	-	-	qsDay_qsUtter.full	-	glyph_data/runes/qsDay.yaml:ligatures[0]
+qsMay	-	-	-	-	-	qsMay.a	-	glyph_data/runes/qsMay.yaml:entries[0]
+qsTea	qsDay_qsUtter.full	qsMay	-	-	-	qsTea.half	joint	glyph_data/runes/qsTea.yaml:entries[0]
+qsTea	-	-	-	-	-	qsTea.sole	-	glyph_data/runes/qsTea.yaml:entries[1]

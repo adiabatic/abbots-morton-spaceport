@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:24 at policy.pad_left[0]: pad_left binds its padded bitmap on the stance's one exit, but 'sole' has exits ['baseline', 'x-height']",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.pad_left[0]",
+    "line": 24,
+    "message": "pad_left binds its padded bitmap on the stance's one exit, but 'sole' has exits ['baseline', 'x-height']"
+   }
+  ]
+ }
+}

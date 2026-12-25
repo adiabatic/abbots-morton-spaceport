@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:22 at cosmetic[0].feature: feature 'ss04' is not a cosmetic set: only a set the registry marks `overlay: cosmetic` can redraw an unjoined shape",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "cosmetic[0].feature",
+    "line": 22,
+    "message": "feature 'ss04' is not a cosmetic set: only a set the registry marks `overlay: cosmetic` can redraw an unjoined shape"
+   }
+  ]
+ }
+}

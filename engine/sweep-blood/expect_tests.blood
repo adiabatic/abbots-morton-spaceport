@@ -159,18 +159,29 @@ priv fn recorded_parse(parsed: Result<ExpectParse, SweepError>) -> str {
     }
 }
 
+/// A line of `fixtures/expect-strings.txt` is an expect string as JSON, a tab and its parse. The strings are written by hand, and so is the first word of a parse, `tokens` or `error`, which is all that a new one goes in with after its tab. Between them they hold each connector, ligatures and maybe-ligatures, modifiers and what negates them, `.∅`, the lozenges, escapes of characters the glyph-name map has and lacks, and the mistakes the grammar refuses. The parses are the program's own (`uv run python -m engine.tools.goldens expect-strings`).
+@tag("golden", "golden-expect-strings")
 test "each expect string of the fixture parses as it is recorded" {
     provide { std.sys.Host } {
         let grammar = Grammar.embedded()?
         let checked: u64 = 0
+        let written = ""
         for line in std.sys.Fs.read_text(sweep_package_file("fixtures/expect-strings.txt"))?.split("\n") {
             if line.is_empty() { continue }
-            let tab = line.find("\t")?
+            let .Ok(tab) = try line.find("\t") else {
+                std.test.fail_msg("a line of fixtures/expect-strings.txt has no tab after its expect string: $line")
+                continue
+            }
             let doc = ams_kernel.parse_json(line[0..tab])?
             let found = recorded_parse(try grammar.parse(doc.text(doc.root)))
-            if found != line[tab + 1..line.len()] { std.test.fail_msg("$line\nparses as $found") }
+            let kind = found.split(" ")[0].clone()
+            let held = line[tab + 1..line.len()].clone()
+            if held != kind && !held.starts_with("$kind ") { std.test.fail_msg("${line[0..tab]}: its parse is of the kind `$kind`, and after the tab fixtures/expect-strings.txt says `$held`. No command writes the first word there: change it by hand if the new one is meant.") }
+            written.push("${line[0..tab]}\t$found\n")
+            if !leaves_goldens() && found != line[tab + 1..line.len()] { std.test.fail_msg("$line\nparses as $found") }
             checked += 1
         }
         assert checked > 30
+        let _ = leave_golden("fixtures/expect-strings.txt", written)
     }
 }

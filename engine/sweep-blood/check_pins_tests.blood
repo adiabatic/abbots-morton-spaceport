@@ -56,13 +56,35 @@ test "glyph names parse one to a line, a refused one as its error" {
     assert refusal_of(bare) == "line 2 is not one JSON string"
 }
 
-/// `fixtures/pins/pins.html` holds the pins of the pin pages as they stood at commit 3c023dee, one to a line, and `pins-mutated.html` the same pins with each expect string changed. `answer.json.gz` is what `check-pins` answers about both against the mini font, which stands in for the Junior too.
+/// The pins that an answer gives another verdict than the lines of `verdicts.txt` do, one to a line, and the lines that are of no pin.
+priv fn verdicts_apart(answer: str, written: str) -> str fails { ams_kernel.JsonError } {
+    let doc = ams_kernel.parse_json(answer)?
+    let pins = field_of(doc, doc.root, "pins")
+    let left: Map<str, str> = Map.new()
+    for line in written.lines() { left.insert(line.split(" ")[0].clone(), line.clone()) }
+    let out: Vec<str> = []
+    for at in 0..doc.len(pins) {
+        let pin = doc.item(pins, at)
+        let place = "${doc.text(field_of(doc, pin, "page"))}:${doc.text(field_of(doc, pin, "line"))}"
+        let made = "$place ${doc.text(field_of(doc, pin, "status"))}"
+        let held = left.remove(place) ?? "nothing"
+        if held != made { out.push("it is `$made`, and the file says `$held`") }
+    }
+    left.for_each { _, line => out.push("the file says `$line`, and there is no such pin") }
+    std.text.join(out, "\n")
+}
+
+/// `fixtures/pins/pins.html` holds the pins of the pin pages as they stood at commit 3c023dee, one to a line, and `pins-mutated.html` the same pins with each expect string changed: a connection made another, a join made a break, a modifier added or dropped, a ligature claimed, split or made a maybe. `mini.glyph-facts.json` is the mini font's sidecar, made from the traits of its spec. `verdicts.txt` says of each pin, by its page and line, whether it is to `pass`, to `fail` or to be `invalid`. All four are edited by hand, and need not follow the pin pages. `answer.json.gz` is what `check-pins` answers about both against the mini font, which stands in for the Junior too, and is the program's own (`uv run python -m engine.tools.goldens pins`).
+@tag("golden", "golden-pins")
 test "the pins of the pin pages, as they are and with each expect string changed, get the recorded answer" {
     provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
         let root = sweep_package_file("fixtures/pins")
         let font = sweep_package_file("../review/fixtures/mini/Senior-Regular.otf")
         let (status, printed, told) = provide { std.sys.Stdio.Capture } { captured_run(["check-pins", root.clone(), "--pages=pins.html,pins-mutated.html", "--senior=$font", "--glyph-facts=$root/mini.glyph-facts.json", "--junior=$font"], []) }
         assert status == 0 && told.is_empty()
+        let apart = verdicts_apart(std.text.from_utf8(printed)?, std.sys.Fs.read_text("$root/verdicts.txt")?)?
+        if !apart.is_empty() { std.test.fail_msg("No command writes the verdicts of fixtures/pins/verdicts.txt: change them there by hand if the new ones are meant.\n$apart") }
+        if leave_golden("fixtures/pins/answer.json.gz", std.text.from_utf8(printed)?) { return }
         assert_kept("the answer", std.text.from_utf8(printed)?, std.text.from_utf8(gunzip(std.sys.Fs.read("$root/answer.json.gz")?)?)?)
     }
 }
@@ -80,6 +102,231 @@ test "a usage mistake of a check or of a corpus build ends with 2, the usage and
             for word in line.split(" ") { if !word.is_empty() { arguments.push(word.clone()) } }
             let (status, printed, told) = provide { std.sys.Stdio.Capture } { captured_run(arguments, []) }
             std.test.assert_eq(line, "$status ${printed.len()} ${std.text.from_utf8(told)?}", "2 0 $USAGE\n")
+        }
+    }
+}
+
+/// A pin of a page, a line of HTML, with other attributes in `more`.
+priv fn pin_line(expect: str, text: str, more: str) -> str { "<span data-expect=\"$expect\"$more>$text</span>" }
+
+/// What `check-pins` tells of each pin of a page of these lines: its status and how many runs it checked, then its faults and its failures, a line each. Where the program refuses the page, its status and the reason.
+priv fn page_told(at: str, font: str, lines: Vec<str>, flags: [str]) -> Vec<str> needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix } fails { std.sys.IoError, std.Malformed, ams_kernel.JsonError } {
+    std.sys.write_text("$at/page.html", std.text.join(lines, "\n"))?
+    let arguments: Vec<str> = ["check-pins", at.clone(), "--pages=page.html", "--senior=$at/$font"]
+    for flag in flags { arguments.push(flag.clone()) }
+    let (status, printed, told) = provide { std.sys.Stdio.Capture } { captured_run(arguments, b"") }
+    if status != 0 { return ["exit $status: ${std.text.from_utf8(told)?.trim_end()}"] }
+    let doc = ams_kernel.parse_json(std.text.from_utf8(printed)?)?
+    let pins = field_of(doc, doc.root, "pins")
+    let out: Vec<str> = []
+    for place in 0..doc.len(pins) {
+        let pin = doc.item(pins, place)
+        let said = "${doc.text(field_of(doc, pin, "status"))} ${doc.text(field_of(doc, pin, "checked_runs"))}"
+        for key in ["vocabulary", "errors"] { for message in kept_list(doc, field_of(doc, pin, key)) { said.push("\n$message") } }
+        out.push(said)
+    }
+    out
+}
+
+test "a maybe-ligature passes as one glyph or as two, and a failure lists every reading" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-check")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("pins", at)?
+        let lines: Vec<str> = []
+        for expect in ["·Day+?Utter", "·Day+|Utter", "·Day+Utter"] { lines.push(pin_line(expect, "\u{e653}\u{e67a}", "")) }
+        for expect in ["·Pea+?Utter", "·Pea+|Utter", "·Pea+Utter"] { lines.push(pin_line(expect, "\u{e650}\u{e67a}", "")) }
+        let shaped = "(shaped: ['qsPea.full.ex-y0', 'qsUtter.mono.en-y0']; junctions: ['y0']).\n  Interpretation 1: Glyph 0: expected base qsPea_qsUtter, got 'qsPea.full.ex-y0'"
+        assert page_told(at, "f.otf", lines, [])? == [
+            "pass 1", "pass 1", "pass 1", "pass 1",
+            "fail 1\n[f.otf] No interpretation matched for run '\\ue650\\ue67a' in '·Pea+|Utter' $shaped\n  Interpretation 2: Connection 0: expected break between qsPea.full.ex-y0 and qsUtter.mono.en-y0, got 'y0'",
+            "fail 1\n[f.otf] No interpretation matched for run '\\ue650\\ue67a' in '·Pea+Utter' $shaped",
+        ]
+    }
+}
+
+test "a set the font lacks, an unknown modifier, a join that is not there and each pending mark are told" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-check")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("pins", at)?
+        let pending = " data-expect-pending=\"why\""
+        let lines: Vec<str> = [
+            pin_line("·Tea ~b~ ·Utter", "\u{e652}\u{e67a}", " data-stylistic-set=\"9\""),
+            pin_line("·Tea.noentry | ·Utter", "\u{e652}\u{e67a}", pending),
+            pin_line("·Pea | ·Tea", "\u{e650}\u{e652}", ""),
+            pin_line("·Pea ~x~ ·Tea", "\u{e650}\u{e652}", ""),
+            pin_line("·Pea | ·Tea", "\u{e650}\u{e652}", pending),
+            pin_line("·Pea ~x~ ·Tea", "\u{e650}\u{e652}", pending),
+        ]
+        let contradicted = "[f.otf] No interpretation matched for run '\\ue650\\ue652' in '·Pea ~x~ ·Tea' (shaped: ['qsPea.full', 'qsTea.full']; junctions: ['break']).\n  Interpretation 1: Connection 0: expected join at y=5 between qsPea.full and qsTea.full, got 'break'"
+        assert page_told(at, "f.otf", lines, [])? == [
+            "fail 1\n[f.otf] the font has no ss09, which run '\\ue652\\ue67a' of '·Tea ~b~ ·Utter' turns on",
+            "invalid 1\npage.html:2: unknown modifier .noentry: doc/data-expect.md lists the vocabulary (`pin_check::modifier_holds`)",
+            "pass 1",
+            "fail 1\n$contradicted",
+            "pending-passes 1",
+            "pending 1\n$contradicted",
+        ]
+    }
+}
+
+test "a pin that does not fit its text, one of too many maybe-ligatures and one the shaper refuses each stand alone" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-check")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("pins", at)?
+        let maybes: Vec<str> = []
+        let letters: str = ""
+        for _ in 0..17 {
+            maybes.push("·Day+?Utter")
+            letters.push("\u{e653}\u{e67a}")
+        }
+        let told = page_told(at, "f.otf", [pin_line("·Day+Utter", "\u{e653}", ""), pin_line(std.text.join(maybes, " "), letters, ""), pin_line("\\\u{5d0} | \\\u{5d1}", "\u{5d0}\u{5d1}", ""), pin_line("·Pea | ·Tea", "\u{e650}\u{e652}", "")], [])?
+        assert told.len() == 4
+        assert told[0] == "invalid 0\npage.html:1: '·Day+Utter' does not fit its text: Token {'base': 'qsDay', 'lig_base': 'qsUtter', 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False} overruns text at char 1"
+        assert told[1].starts_with("invalid 1\npage.html:2: '·Day+?Utter ·Day+?Utter") && told[1].ends_with("': the run holds 17 maybe-ligatures, and the checker reads at most 16 in one run")
+        assert told[2] == "error 0\nnon-monotonic clusters shaping '\u{5d0}\u{5d1}': (1, 0)"
+        assert told[3] == "pass 1"
+    }
+}
+
+test "a letter that takes another outline or place beside a break than alone fails its pin, which `|?|` does not ask" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-check")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("checks", at)?
+        let lines: Vec<str> = [pin_line("·A | ·B", "\u{e650}\u{e651}", ""), pin_line("·A | ·C", "\u{e650}\u{e652}", ""), pin_line("·A | ·D", "\u{e650}\u{e653}", ""), pin_line("·A |?| ·C", "\u{e650}\u{e652}", ""), pin_line("·A ? ·D", "\u{e650}\u{e653}", "")]
+        let told = page_told(at, "iso.otf", lines, [])?
+        let tail = "A non-joining pair must shape the same when split. A contextual lookup reads across the break."
+        let moved = "(shaped: ['qsA', 'qsD.alt']).\nBreak #1 (between tokens 0 and 1): right glyph differs in isolation (position) —\n  whole run: [('qsD.alt', (0, 0, 550))]\n  split:     [('qsD', (0, 0, 500))]\n$tail"
+        assert told == [
+            "pass 1",
+            "fail 1\n[iso.otf] Isolation check failed for run '\\ue650\\ue652' in '·A | ·C' (shaped: ['qsA', 'qsC.alt']).\nBreak #1 (between tokens 0 and 1): right glyph differs in isolation (outline) —\n  whole run: [('qsC.alt', (0, 0, 500))]\n  split:     [('qsC', (0, 0, 500))]\n$tail",
+            "fail 1\n[iso.otf] Isolation check failed for run '\\ue650\\ue653' in '·A | ·D' $moved",
+            "pass 1",
+            "fail 1\n[iso.otf] Isolation check failed for run '\\ue650\\ue653' in '·A ? ·D' $moved",
+        ]
+    }
+}
+
+test "the sidecar answers a trait and the isolated form, and without one neither is read" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-check")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("pins", at)?
+        let lines: Vec<str> = [pin_line("·Pea.half", "\u{e650}", ""), pin_line("·Pea.∅", "\u{e650}", ""), pin_line("·Tea.∅", "\u{e652}", ""), pin_line("·Tea.half", "\u{e652}", "")]
+        let bare = page_told(at, "f.otf", lines, [])?
+        assert bare.len() == 4 && bare[0] == "invalid 1\npage.html:1: modifier .half is read from the glyph-facts sidecar, and f.otf has none"
+        for told in bare { assert told.starts_with("invalid 1\n") }
+        std.sys.write_text("$at/facts.json", r#"{"format": "ams-glyph-facts/1", "glyphs": {"qsPea.full": {"isolated": true}, "qsTea.full": {"traits": ["half"]}}}"#)?
+        let read = page_told(at, "f.otf", lines, ["--glyph-facts=$at/facts.json"])?
+        assert read.len() == 4 && read[0].starts_with("fail 1\n") && read[1] == "pass 1" && read[3] == "pass 1"
+        assert read[2].starts_with("fail 1\n") && read[2].ends_with("Interpretation 1: Glyph 0: expected the isolated form of qsTea, got 'qsTea.full'")
+        std.sys.write_text("$at/facts.json", r#"{"format": "ams-glyph-facts/0", "glyphs": {}}"#)?
+        assert page_told(at, "f.otf", lines, ["--glyph-facts=$at/facts.json"])? == ["exit 1: ams-sweep: $at/facts.json is not an ams-glyph-facts/1 document"]
+    }
+}
+
+test "a font without cursive lookups is checked for its glyphs alone, and a page or a font that does not read is refused by name" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-check")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("pins", at)?
+        let digits: Vec<str> = [pin_line("\\0 | \\1", "01", "")]
+        assert page_told(at, "plain.otf", digits, [])? == ["exit 1: ams-sweep: $at/plain.otf: font has no GPOS 'curs' feature"]
+        assert page_told(at, "plain.otf", digits, ["--glyphs-only"])? == ["pass 1"]
+        let absent = page_told(at, "none.otf", digits, [])?
+        assert absent.len() == 1 && absent[0].starts_with("exit 1: ams-sweep: $at/none.otf: ")
+        assert page_told(at, "f.otf", ["<p>", pin_line("·Pea", "&bogus;", "")], [])? == ["exit 1: ams-sweep: page.html:2: a character reference this scanner does not read: &bogus;"]
+        let (status, _, told) = provide { std.sys.Stdio.Capture } { captured_run(["check-pins", at.clone(), "--pages=absent.html"], b"") }
+        assert status == 1 && std.text.from_utf8(told)?.contains("absent.html")
+    }
+}
+
+/// A run of `check-texts` over these requests, a line each: its status, its answer and its messages.
+priv fn texts_run(at: str, flags: [str], requests: Vec<str>) -> (u8, str, str) needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix } fails { std.Malformed } {
+    let arguments: Vec<str> = ["check-texts", "$at/f.otf", "-"]
+    for flag in flags { arguments.push(flag.clone()) }
+    let (status, printed, told) = provide { std.sys.Stdio.Capture } { captured_run(arguments, std.bytes.of_str("${std.text.join(requests, "\n")}\n")) }
+    (status, std.text.from_utf8(printed)?, std.text.from_utf8(told)?)
+}
+
+/// The fields of these names of an object, each as compact JSON.
+priv fn fields_line(doc: ams_kernel.Json, of: u32, names: [str]) -> str {
+    let out: Vec<str> = []
+    for name in names { out.push(json_line(doc, field_of(doc, of, name))) }
+    std.text.join(out, " ")
+}
+
+test "a text matches the first candidate that holds, after the failure of each one before it, and otherwise none" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-check")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("pins", at)?
+        let (status, answer, _) = texts_run(at, ["--glyph-facts=$at/few.json"], [
+            r#"{"text": "\ue652\ue67a", "features": [], "kern": true, "expects": ["·Tea | ·Utter", "·Tea ~b~ ·Utter", "·Tea ~x~ ·Utter"]}"#,
+            r#"{"text": "\ue652\ue67a", "features": [], "kern": true, "expects": ["·Tea | ·Utter", "·Tea ~x~ ·Utter"]}"#,
+            r#"{"text": "\ue652\ue67a", "features": ["ss09"], "kern": true, "expects": ["·Tea ~b~ ·Utter"]}"#,
+        ])?
+        assert status == 0
+        let doc = ams_kernel.parse_json(answer)?
+        let texts = field_of(doc, doc.root, "texts")
+        assert doc.text(field_of(doc, doc.root, "format")) == "ams-text-answer/1" && doc.len(texts) == 3
+        assert fields_line(doc, doc.item(texts, 0), ["match"]) == "1" && fields_line(doc, doc.item(texts, 1), ["match"]) == "null"
+        let shaped = "(shaped: ['qsTea.full.ex-y0', 'qsUtter.mono.en-y0']; junctions: ['y0']).\n  Interpretation 1: Connection 0: expected"
+        let between = "between qsTea.full.ex-y0 and qsUtter.mono.en-y0, got 'y0'"
+        let broken = "[f.otf] No interpretation matched for run '\\ue652\\ue67a' in '·Tea | ·Utter' $shaped break $between"
+        assert kept_list(doc, field_of(doc, doc.item(texts, 0), "failures")) == [broken.clone()]
+        assert kept_list(doc, field_of(doc, doc.item(texts, 1), "failures")) == [broken, "[f.otf] No interpretation matched for run '\\ue652\\ue67a' in '·Tea ~x~ ·Utter' $shaped join at y=5 $between"]
+        assert kept_list(doc, field_of(doc, doc.item(texts, 2), "failures")) == ["[f.otf] the font has no ss09, which run '\\ue652\\ue67a' of '·Tea ~b~ ·Utter' turns on"]
+    }
+}
+
+test "a text is answered with its shaping, and the glyphs with their names, facts and outlines in the order they come" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-check")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("pins", at)?
+        let request = r#"{"text": "\ue652\ue67a", "features": [], "kern": true, "expects": []}"#
+        let (status, answer, _) = texts_run(at, ["--glyph-facts=$at/few.json"], [request.clone()])?
+        assert status == 0
+        let doc = ams_kernel.parse_json(answer)?
+        assert fields_line(doc, doc.item(field_of(doc, doc.root, "texts"), 0), ["names", "clusters", "junctions", "match", "failures"]) == r#"["qsTea.full.ex-y0","qsUtter.mono.en-y0"] [0,1] ["y0"] null []"#
+        let glyphs = field_of(doc, doc.root, "glyphs")
+        assert doc.len(glyphs) == 2 && doc.key(glyphs, 0) == "qsTea.full.ex-y0" && doc.key(glyphs, 1) == "qsUtter.mono.en-y0"
+        assert fields_line(doc, doc.value(glyphs, 0), ["name", "facts", "outline"]) == r#"{"base":"qsTea","stance":"full","entry":null,"exit":0,"adjustments":[],"features":[],"locked":false} {"traits":[],"bitmap":null,"isolated":false} 0"#
+        assert fields_line(doc, doc.value(glyphs, 1), ["outline"]) == "1"
+        let (_, alone, _) = texts_run(at, ["--glyphs-only"], [request])?
+        let bare = ams_kernel.parse_json(alone)?
+        assert fields_line(bare, bare.item(field_of(bare, bare.root, "texts"), 0), ["junctions"]) == r#"["break"]"#
+        assert fields_line(bare, bare.value(field_of(bare, bare.root, "glyphs"), 0), ["facts"]) == "null"
+    }
+}
+
+test "a request that cannot be answered ends the check with its number and the reason" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-check")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        lay_case("pins", at)?
+        let cases = [
+            (r#"{"text": "\ue650"}"#, "request 1 is not an object of exactly text, features, kern and expects, each once"),
+            (r#"{"text": "", "features": [], "kern": true, "expects": []}"#, "request 1 has an empty text"),
+            (r#"{"text": "\ue650", "features": [], "kern": true, "expects": ["·Pea·Tea"]}"#, "request 1, candidate '·Pea·Tea': Expected connection operator at pos 4: '·Tea'"),
+            (r#"{"text": "\ue650", "features": [], "kern": true, "expects": ["·Pea.noentry"]}"#, "request 1, candidate '·Pea.noentry': unknown modifier .noentry"),
+        ]
+        for (request, reason) in cases {
+            let (status, answer, told) = texts_run(at, [], [request.clone()])?
+            assert status == 1 && answer == "" && told.starts_with("ams-sweep: $reason")
         }
     }
 }

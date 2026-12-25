@@ -1,0 +1,21 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:23 at policy.contract[0].when.right.family: this right-facing selector names qsDay but leaves out qsDay_qsIt, the ligature that begins with it: a toward:, when.right or then: matches only the families it names, so the record does not reach it. If the change belongs on it too, as it usually does for a ligature that enters with qsDay's own stroke at that height, add it to this list right after qsDay. If leaving it out is the author's decision, add this line to ligature-omissions.yaml:\n- {rune: qsIt, record: {kind: contract, exit: baseline, by: 1}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsIt}\nligature-omissions.yaml:1 at [0]: this entry matches no omission: no {kind: contract, exit: baseline, by: 2} record of qsIt names qsDay at when.right.family and leaves out qsDay_qsIt. The ligature was added there, the letter dropped, the record changed, or the ligature can no longer join in that place; delete this entry. A changed record that still leaves the ligature out is reported again with its new line.",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.contract[0].when.right.family",
+    "line": 23,
+    "message": "this right-facing selector names qsDay but leaves out qsDay_qsIt, the ligature that begins with it: a toward:, when.right or then: matches only the families it names, so the record does not reach it. If the change belongs on it too, as it usually does for a ligature that enters with qsDay's own stroke at that height, add it to this list right after qsDay. If leaving it out is the author's decision, add this line to ligature-omissions.yaml:\n- {rune: qsIt, record: {kind: contract, exit: baseline, by: 1}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsIt}"
+   },
+   {
+    "file": "ligature-omissions.yaml",
+    "path": "[0]",
+    "line": 1,
+    "message": "this entry matches no omission: no {kind: contract, exit: baseline, by: 2} record of qsIt names qsDay at when.right.family and leaves out qsDay_qsIt. The ligature was added there, the letter dropped, the record changed, or the ligature can no longer join in that place; delete this entry. A changed record that still leaves the ligature out is reported again with its new line."
+   }
+  ]
+ }
+}

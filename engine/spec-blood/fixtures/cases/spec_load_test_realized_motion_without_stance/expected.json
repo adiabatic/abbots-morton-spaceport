@@ -1,0 +1,21 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:6 at ductus.sole: 'sole' is reserved for the only motion of a single-motion ductus; a rune with multiple motions may not use it\nrunes/qsIt.yaml:4 at ductus.pole: motion 'pole' is realized in the ductus but no stance names it (ductus parity): name it in the motion: of the stance that draws it, or delete it from the ductus",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "ductus.sole",
+    "line": 6,
+    "message": "'sole' is reserved for the only motion of a single-motion ductus; a rune with multiple motions may not use it"
+   },
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "ductus.pole",
+    "line": 4,
+    "message": "motion 'pole' is realized in the ductus but no stance names it (ductus parity): name it in the motion: of the stance that draws it, or delete it from the ductus"
+   }
+  ]
+ }
+}

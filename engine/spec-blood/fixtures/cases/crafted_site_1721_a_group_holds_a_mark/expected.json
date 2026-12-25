@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "punctuation.yaml:6 at kern_groups.all.except: leaves the group no kern glyph to hold",
+  "issues": [
+   {
+    "file": "punctuation.yaml",
+    "path": "kern_groups.all.except",
+    "line": 6,
+    "message": "leaves the group no kern glyph to hold"
+   }
+  ]
+ }
+}

@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsIt.yaml:17 at policy.groups.can-enter-at-baseline: group 'can-enter-at-baseline' shadows a registry predicate class",
+  "issues": [
+   {
+    "file": "runes/qsIt.yaml",
+    "path": "policy.groups.can-enter-at-baseline",
+    "line": 17,
+    "message": "group 'can-enter-at-baseline' shadows a registry predicate class"
+   }
+  ]
+ }
+}

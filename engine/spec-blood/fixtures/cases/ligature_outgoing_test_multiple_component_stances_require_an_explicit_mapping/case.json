@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_multiple_component_stances_require_an_explicit_mapping",
+ "omissions": false
+}

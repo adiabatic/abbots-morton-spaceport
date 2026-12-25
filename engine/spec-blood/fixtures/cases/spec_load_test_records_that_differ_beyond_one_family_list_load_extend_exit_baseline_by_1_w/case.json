@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_spec_load.py::test_records_that_differ_beyond_one_family_list_load[extend-{exit: baseline, by: 1, when: {left: {family: qsDay}, right: {family: qsDay}}}-{exit: baseline, by: 1, when: {left: {family: qsMay}, right: {family: qsMay}}}]",
+ "omissions": false
+}
