@@ -174,7 +174,7 @@ def build(request: Mapping[str, Any], *, say: Callable[[str], None] = console.sa
             grace=STOP_SECONDS,
         )
     stdout = ended_well(ran, "build-tables", TableBuildError)
-    answer = one_line(stdout, ANSWER_FORMAT, ANSWER_KEYS, "table_build.rs", TableBuildError)
+    answer = one_line(stdout, ANSWER_FORMAT, ANSWER_KEYS, "table_build.blood", TableBuildError)
     entries = answer["configs"]
     if [entry.get("config") for entry in entries] != every_set.tables(request["configs"]) or any(
         tuple(entry) != CONFIG_KEYS or not re.fullmatch(r"[0-9a-f]{64}", entry["digest"]) for entry in entries
@@ -205,7 +205,7 @@ def settle(
             ["build-tables", "--settle", str(path)], say=say, timeout=SETTLE_SECONDS, grace=STOP_SECONDS
         )
     stdout = ended_well(ran, "build-tables --settle", TableBuildError)
-    answer = one_line(stdout, SETTLE_ANSWER_FORMAT, SETTLE_ANSWER_KEYS, "table_build.rs", TableBuildError)
+    answer = one_line(stdout, SETTLE_ANSWER_FORMAT, SETTLE_ANSWER_KEYS, "table_build.blood", TableBuildError)
     return answer["recorded"] is True
 
 

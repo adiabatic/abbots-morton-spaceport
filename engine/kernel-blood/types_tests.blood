@@ -59,3 +59,6 @@ test "a stage is written as the outputs name it" {
     }
     assert EliminationStage.text(.EntryBinding) == "entry-binding" && EliminationStage.text(.LookaheadClosure) == "lookahead-closure"
 }
+
+/// The record a boundary settles into, which offers no junction.
+pub fn Settled.boundary(token: Token) -> Settled { Settled { head: token.code().to_u64(), adjustments: [] } }

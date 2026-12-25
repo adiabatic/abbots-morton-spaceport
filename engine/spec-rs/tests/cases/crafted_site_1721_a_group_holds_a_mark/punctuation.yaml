@@ -1,7 +1,0 @@
-glyphs:
-  exclam:
-    bitmap: ["#", " ", "#"]
-kern_groups:
-  all:
-    except: [exclam]
-    kern: []

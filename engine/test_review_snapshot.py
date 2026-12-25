@@ -652,7 +652,6 @@ def test_a_spec_that_does_not_load_is_a_refusal_on_one_line(built, tmp_path, mon
     assert not (tmp_path / "home").exists()
 
 
-@pytest.mark.usefixtures("default_programs")
 def test_an_answer_the_binary_does_not_write_and_a_failure_of_the_binary_are_its_own_errors(
     built, tmp_path, monkeypatch
 ):
@@ -694,7 +693,7 @@ def test_an_answer_the_binary_does_not_write_and_a_failure_of_the_binary_are_its
         snapshot.main(["show", "--home", str(home)])
 
     def no_build():
-        raise sweep_binary.SweepBuildError("the sweep binary did not build (cargo exited 101):\nerror[E0308]")
+        raise sweep_binary.SweepBuildError("the sweep binary did not build (blood exited 1):\nerror[E0308]")
 
     monkeypatch.setattr(sweep_binary, "ensure_built", no_build)
     with pytest.raises(SystemExit, match="^the sweep binary failed: the sweep binary did not build"):

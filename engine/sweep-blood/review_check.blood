@@ -70,7 +70,7 @@ priv fn JsonDoc.push_value_repr(doc: JsonDoc, node: u32, mut out: str) {
             }
             out.push_scalar('}')
         }
-        .Null | .False | .True | .Int | .Float | .Tenths => out.push(doc.py_str(node)),
+        .Null | .False | .True | .Int | .Float => out.push(doc.py_str(node)),
     }
 }
 

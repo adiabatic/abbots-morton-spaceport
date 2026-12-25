@@ -90,11 +90,6 @@ priv struct StagedRun {
 /// What a test changes of what the chain leaves the later phases.
 priv enum Doctor { Nothing, Plan, Facts { text: str }, Sidecar, Bold }
 
-priv fn doctored_text(text: str, from: str, to: str) -> str {
-    assert text.contains(from)
-    text.replace(from, to)
-}
-
 /// Runs every phase over the fixture in `root`, with an inventory or without one, and with `doctor` between the chain and the rest.
 priv fn staged_run(root: str, inventory: bool, ends_at: str, doctor: Doctor) -> StagedRun needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.Malformed, BuildError, std.os.Errno } { asked_run(root, inventory, ends_at, doctor, NO_DAY_KERN, true)? }
 

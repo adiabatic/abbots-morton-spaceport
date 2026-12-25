@@ -303,9 +303,9 @@ test "a table whose model of the shipped order disagrees with the fold is refuse
     provide { std.sys.Host, ams_sweep.Posix } {
         assert emission_refusal([("ss04", "\"buckets\":[0,", "\"buckets\":[")])? == "[\"EmitError\",\"ss04: the table carries 29 rule buckets for 30 rules\"]"
         let bucket = emission_refusal([("ss05", "\"buckets\":[0,", "\"buckets\":[1,")])?
-        assert bucket.starts_with("[\"EmitError\",\"ss05: rule 0 for ") && bucket.ends_with("; `bucket` in engine/kernel-rs/src/crossconfig.rs and `sort_key` in engine/build-rs/src/emit_gsub.rs disagree\"]")
+        assert bucket.starts_with("[\"EmitError\",\"ss05: rule 0 for ") && bucket.ends_with("; `rule_buckets` in engine/kernel-blood/published.blood and `SpelledRule.bucket` in engine/build-blood/emit_gsub.blood disagree\"]")
         let order = "\"fold_order\":[\"default\",\"ss03\",\"ss03+ss05\",\"ss04\",\"ss05\",\"ss07\"]"
-        assert emission_refusal([("ss07", order, "\"fold_order\":[\"ss03\",\"default\"]")])? == "[\"EmitError\",\"ss07: the crate's exchange expects the fold to visit ['ss03', 'default'] in that order, but the emission visits ['default', 'ss03', 'ss03+ss05', 'ss04', 'ss05', 'ss07']; `Spellings::rank` in engine/kernel-rs/src/crossconfig.rs and `fold` in engine/build-rs/src/emit_gsub.rs disagree\"]"
+        assert emission_refusal([("ss07", order, "\"fold_order\":[\"ss03\",\"default\"]")])? == "[\"EmitError\",\"ss07: the kernel's exchange expects the fold to visit ['ss03', 'default'] in that order, but the emission visits ['default', 'ss03', 'ss03+ss05', 'ss04', 'ss05', 'ss07']; `fold_ranks` in engine/kernel-blood/spellings.blood and `fold_rules` in engine/build-blood/emit_gsub.blood disagree\"]"
     }
 }
 

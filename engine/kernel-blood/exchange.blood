@@ -222,20 +222,3 @@ priv fn refold(index: Index, s: Spellings, from: Senders, runs: [Vec<InputRun>],
     }
     if refused is .Some(config) { fail states[config].failure[0].under(s.tokens[config]) }
 }
-
-/// Folds the enumerations of a build's configurations into their tables, each with the windows it takes from the others. An error has the configuration's token in front.
-pub fn fold_together(index: Index, configs: Vec<Configuration>, move enumerations: Vec<Enumeration>, workers: u64) -> Vec<Folded> needs { std.tasks.Tasks } fails { SettleError } {
-    let s = Spellings.new(index, configs)
-    let foldings: Vec<Folding> = []
-    for made in move enumerations {
-        let token = s.tokens[foldings.len()].clone()
-        foldings.push(Folding.of(index, move made) catch { SettleError { kind, message } => fail SettleError { kind, message }.under(token) })
-    }
-    exchange(index, s, mut foldings, workers)?
-    let out: Vec<Folded> = []
-    for folding in move foldings {
-        let at = out.len()
-        out.push(folding.finish(index, s, at) catch { SettleError { kind, message } => fail SettleError { kind, message }.under(s.tokens[at]) })
-    }
-    out
-}

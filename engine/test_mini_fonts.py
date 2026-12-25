@@ -191,7 +191,7 @@ class TestTheCompiledMiniFonts:
             assert all(glyph in mapping for mapping in mappings[: len(outcomes)])
         assert set().union(*mappings) == set(first_seen)
 
-    def test_each_compiled_mini_font_reads_back_clean_through_the_crate(self, built, undispatched):
+    def test_each_compiled_mini_font_reads_back_clean_through_the_binary(self, built, undispatched):
         """The dispatched and the undispatched mini fonts read back clean against the plans the binary emitted for them and the build's intent, each in the form its settlement lookup takes, and the report the binary answers counts every plan rule, every glyph and every code point. The binary computes the intent it counts, so the glyphs and code points are the ones the fixture minted and its spec types, which the font, read without the binary, holds too."""
         for build, dispatched in ((built, True), (undispatched, False)):
             glyphs = build.minted | BOUNDARIES
@@ -316,7 +316,7 @@ def kerned(tmp_path_factory):
 
 
 class TestTheKernLookup:
-    def test_a_kerned_build_reads_back_clean_through_the_crate(self, kerned):
+    def test_a_kerned_build_reads_back_clean_through_the_binary(self, kerned):
         """The kerned font reads back clean against the kern plan, the kern lookup's rules in both shapes counted, and the plain font against a plan with no kern rule."""
         answer = _read_back(kerned.kerned, kerned.emission)
         assert answer.report["pass"], answer.report["divergences"]
@@ -404,7 +404,7 @@ def _glyph_file_records() -> dict[str, dict]:
 class TestTheFullFont:
     """The mini fixture compiled as the shipped font: the Latin features the plan does not own, the namer dot's mid-word row and the lowering row after a ZWNJ that comes with it, a variation sequence, and Bold."""
 
-    def test_the_full_font_reads_back_clean_through_the_crate_with_bold_and_the_sidecar(self, full):
+    def test_the_full_font_reads_back_clean_through_the_binary_with_bold_and_the_sidecar(self, full):
         """The full font, Bold beside it, reads back clean against the plan the binary emitted for it with its variation sequence and against the build's intent, every glyph of the font among it and the Latin marks and bases classed, all of them the ones minted and the ones the glyph files hold, and the binary's coverage check holds a sidecar to its glyph order: one that names every rune glyph passes, and one that misses a rune glyph and names a glyph the font lacks is answered with both."""
         from fontTools.ttLib import TTFont
 

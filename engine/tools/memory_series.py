@@ -6,21 +6,21 @@ The step's build writes no file. Each configuration's windows payload goes throu
 
 A line holds, beside `step` (`tables`), the alphabet's size (`runes`, and of them `letters` and `ligs`), `configs`, the two flags and `modes`, the settlement modes `kernel_exec.mode_flags` passes:
 
-- `programs`: `blood` and the compiler's version, for a run with the Blood programs (`engine/tools/programs.py`), which measures the Blood kernel. A line without it is the Rust kernel's, so read two lines against each other only when they agree on it, or to compare the kernels.
+- `programs`: `blood` and the version of the compiler that built the kernel. A line without it was measured over another kernel, so read two lines against each other only when both hold it.
 - `wall_s` and `cpu_s`: the child's wall time and its own user and system time, from the rusage `os.wait4` reaps it with.
 - `peak_resident` and `peak_footprint`: the child's resident peak from that rusage and its lifetime peak footprint, read between its exit and its reap as `peak_rss.reap_peaks_bytes` reads it. This module reaps the child itself, because that function discards the rusage the CPU figure comes from.
 - `start`, `peak` and `end`: a sampler thread reads the child's resident set and footprint (`peak_rss.resident_bytes`, `peak_rss.footprint_bytes`) and the machine (`read_machine`: swap in use, `peak_rss.swap_used_bytes`; the compressor's occupancy, `peak_rss.parse_compressor_bytes`, and the swapout count, `peak_rss.parse_swapouts`, both over `vm_stat`; and the internal SSD's write counter, as the write meter reads it) every `--interval` seconds. `start` is the machine just before the spawn, `peak` the sample whose footprint was highest, and `end` the machine once the child is reaped beside the last sample's child figures, whose footprint reads None when that sample caught the child exiting (`peak_rss.footprint_bytes`). `compressor_max` and `swap_used_max` are the highest of every reading, and `samples` how many the sampler took.
 - `rendezvous`: the moment every configuration had parked its fold product, which the kernel names in wall-clock time on its `[c] <config> rendezvous unix_ms=` line (`tell_rendezvous` in `engine/kernel-blood/table_build.blood`): `at_s`, that moment in seconds since the spawn, and the highest `resident` and `footprint` among the samples from it on, which is what the build holds through the cross-configuration exchange and the finishes (`kernel_exec.RENDEZVOUS_FOLD_BYTES`). It is None for a child that prints no such line.
 - `windows`: each configuration's `[windows, rules, cells]`, counted from its payload as `counts` counts them. `digests`: each configuration's table digest from the child's stdout.
-- `phases`: the child's `[t]` lines, label to seconds. `tables`: the `[c]` lines that give a collection's length and capacity, as `[len, cap, load]` by configuration and collection, the load being length over capacity. `resident`: the `[c]` lines that give a resident size, in bytes. `stats`: every other `[c]` line's fields (`cache_lines` says how a line is keyed). Each kernel prints the lines of the collections it has, so a collection one of them lacks has no entry there.
+- `phases`: the child's `[t]` lines, label to seconds. `tables`: the `[c]` lines that give a collection's length and capacity, as `[len, cap, load]` by configuration and collection, the load being length over capacity. `resident`: the `[c]` lines that give a resident size, in bytes. `stats`: every other `[c]` line's fields (`cache_lines` says how a line is keyed).
 - `written`: the write meter's fields (`engine/tools/write_meter.py`). The meter is read with the device `--idle-seconds` before the step and again just before the child's spawn, which gives the device's idle rate (`idle_rate`); then once the child is reaped and every payload's pipe drained (`end`), and again `--after-seconds` after that (`after`), since a write the kernel defers and the swap the pressure leaves reach the device late. Each of the two blocks reads from the reading just before the spawn: `basis`, `written` (the coalition's logical writes, `WriteDelta.bytes`), `diskio`, `device`, `device_net` (the device's delta less the idle rate over the same seconds), `swap` (the VM volume's writes), `swapouts` (the `vm_stat` swapout delta from `start`), `seconds`, and the meter's `warning` when it has one. `vm.swapusage` lags and does not fall back once the pressure ends, so the swapout delta is the swap reading a step owns. The window from that reading to `end` holds the build and the machine reading before its spawn, and nothing on the disk for the payloads, whose pipes have no path; it holds neither the step directory's making, with its links, nor its removal. Before the step's idle reading the run flushes its own setup's writes (the kernel's build, the binary's copy, the spec dump, the index refresh `git describe` makes and the record's rewrite) with `os.sync` and waits `SETTLE_S` for them to reach the device, so the idle rate holds none of them. A basis other than `own` or a warning also prints a `[warn]` line.
 - `alphabet` (the rune names measured), `cpus` and `ram` (`memory_budget.usable_cores` and `total_memory_bytes`, which together tell the machines apart, since no hostname is recorded), `head` (the commit, with `-dirty` after it when tracked files have changed) and `finished_at`.
 
 A line's writes read in the own basis only when nothing outside the run shares its resource coalition, which is what `make memory-series` gives it: it runs the series as a one-shot launchd job's own process (`engine/tools/job_launch.py`), as `make fault-kit` runs the kit, and follows its log in `tmp/memory-series.log`. Run another way, the series still runs, and the line's basis says what its figure is.
 
-The series works in its own tree, `TREE_PATH` under this checkout's `var/perf/`, never in the live tree, and empties it as a run starts (`empty_tree`). `prepare_tree` then copies the kernel's release binary into it once `kernel_exec.cargo_build` has built it, so a kernel rebuilt elsewhere during the run changes nothing it measures, and the spec dump (`SPEC_DUMP`) is written there before the step, so a rune edited during the run changes nothing either. The step's directory, `tables`, holds only its links to the null device and is removed when the step ends. A run holds `<tree>.lock` beside the tree (`store_lock.hold_flock`) and refuses when another run holds it, since two runs would share the tree and each other's memory. It refuses too while the alphabet switch (`spec_load.RUNES_ENV`) is set, because the switch narrows the spec `load_default_spec` loads, so the line would measure the switch's small alphabet and take the place of the whole alphabet's line in the record; it never sets the switch. SIGINT, SIGTERM and SIGHUP stop a run as they stop a cycle pass (`artifact_cycle.stop_signals`), which matters because `job_launch` forwards each to the series alone: the running step's child is killed, the step's directory is removed, the lock is released, and the run exits with 128 plus the signal's number.
+The series works in its own tree, `TREE_PATH` under this checkout's `var/perf/`, never in the live tree, and empties it as a run starts (`empty_tree`). `prepare_tree` then copies the kernel's release binary into it once `kernel_exec.build_binary` has built it, so a kernel rebuilt elsewhere during the run changes nothing it measures, and the spec dump (`SPEC_DUMP`) is written there before the step, so a rune edited during the run changes nothing either. The step's directory, `tables`, holds only its links to the null device and is removed when the step ends. A run holds `<tree>.lock` beside the tree (`store_lock.hold_flock`) and refuses when another run holds it, since two runs would share the tree and each other's memory. It refuses too while the alphabet switch (`spec_load.RUNES_ENV`) is set, because the switch narrows the spec `load_default_spec` loads, so the line would measure the switch's small alphabet and take the place of the whole alphabet's line in the record; it never sets the switch. SIGINT, SIGTERM and SIGHUP stop a run as they stop a cycle pass (`artifact_cycle.stop_signals`), which matters because `job_launch` forwards each to the series alone: the running step's child is killed, the step's directory is removed, the lock is released, and the run exits with 128 plus the signal's number.
 
-The line prints to stdout once measured and goes to `--out`, `OUT_PATH` by default and `BLOOD_OUT_PATH` for the Blood kernel (`out_path`), each under `var/keep/`, which git does not track and which holds what outlives a run; the run makes the record's directory when it is missing. The record holds the last run's line: a run empties it before it measures and writes its line once measured (`Record`). The readings a constant's comment argues from are kept under `var/keep/` too, in the files the comment cites.
+The line prints to stdout once measured and goes to `--out`, `OUT_PATH` by default, under `var/keep/`, which git does not track and which holds what outlives a run; the run makes the record's directory when it is missing. The record holds the last run's line: a run empties it before it measures and writes its line once measured (`Record`). The readings a constant's comment argues from are kept under `var/keep/` too, in the files the comment cites.
 
 Run as: make memory-series ARGS='[--configs a,b] [--kernel-threads N] [--scratch-beside-default N] [--idle-seconds S] [--after-seconds S] [--interval S] [--out FILE]'.
 """
@@ -46,14 +46,13 @@ from typing import IO, Any, NamedTuple
 from engine.pipeline import conform, kernel_exec, kernel_io, spec_load, table, table_build_exec
 from engine.pipeline.model import ResolvedSpec
 from engine.review import store_lock
-from engine.tools import artifact_cycle, blood_build, memory_budget, peak_rss, programs, write_meter
+from engine.tools import artifact_cycle, blood_build, cycle_timings, memory_budget, peak_rss, write_meter
 from engine.tools.console import INNER_LINE
 from engine.tools.scratch_build import configs_from
 
 ROOT = Path(__file__).resolve().parents[2]
 TREE_PATH = "var/perf/series"
 OUT_PATH = "var/keep/memory-series.txt"
-BLOOD_OUT_PATH = "var/keep/memory-series-blood.txt"
 BINARY_NAME = "ams-kernel"
 SPEC_DUMP = "spec.json"
 IDLE_S = 60.0
@@ -324,7 +323,7 @@ def counts(scanned: Scan, payload: Path, written: int) -> tuple[int, int, int]:
     """Return one configuration's window, rule and reachable-cell counts from what `scan` read of the payload the child wrote at `payload`, or through a pipe, which goes by that name in a refusal. `written` is the bytes the child answered it wrote of the payload (`table_answers`), and a payload whose bytes received differ stops the run before anything is parsed, since a payload missing bytes would give short counts. The header gives the rules and cells, and the lines after the column line are the windows."""
     if scanned.received != written:
         raise SystemExit(
-            f"{payload}: the window payload's reader received {scanned.received} bytes where the crate wrote {written}"
+            f"{payload}: the window payload's reader received {scanned.received} bytes where the kernel wrote {written}"
         )
     _stamp, decision = table.read_windows(kernel_exec.payload_head(scanned.head, payload), windows=False)
     if tuple(scanned.columns.decode().rstrip("\n").split("\t")) != table.WINDOWS_COLUMNS:
@@ -602,11 +601,6 @@ def _progress(text: str) -> None:
     print(f"memory series: {text}", file=sys.stderr, flush=True)
 
 
-def out_path() -> str:
-    """The default record of a run with the programs this process runs, one a language, so that a series over the Blood kernel leaves the Rust kernel's record as it is."""
-    return BLOOD_OUT_PATH if programs.blood() else OUT_PATH
-
-
 def parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m engine.tools.memory_series",
@@ -647,8 +641,8 @@ def parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--out",
         type=Path,
-        default=ROOT / out_path(),
-        help=f"the record to write, its directory made when missing (default {out_path()})",
+        default=ROOT / OUT_PATH,
+        help=f"the record to write, its directory made when missing (default {OUT_PATH})",
     )
     args = parser.parse_args(argv)
     if args.kernel_threads is not None and args.kernel_threads < 1:
@@ -699,7 +693,7 @@ def run_series(args: argparse.Namespace) -> int:
             raise SystemExit(f"another memory series holds {lock} and is using {tree}") from None
         spec = spec_load.load_default_spec()
         size = _alphabet_size(spec)
-        kernel_exec.cargo_build()
+        kernel_exec.build_binary()
         binary = prepare_tree(tree, kernel_exec.BINARY)
         spec_path = tree / SPEC_DUMP
         kernel_io.write_spec(spec, spec_path)
@@ -710,14 +704,14 @@ def run_series(args: argparse.Namespace) -> int:
         )
         env = {**os.environ, **kernel_exec.KERNEL_ALLOCATOR_ENVIRONMENT} if sys.platform == "darwin" else None
         head = _head()
-        language = (
-            {programs.LABEL: blood_build.language_version(kernel_exec.REPO_ROOT)} if programs.blood() else {}
-        )
+        built_with = {
+            cycle_timings.PROGRAMS_LABEL: f"{cycle_timings.PROGRAMS} {blood_build.compiler_version(kernel_exec.REPO_ROOT)}"
+        }
         record = Record(args.out)
         os.sync()
         time.sleep(SETTLE_S)
         _progress(
-            f"the {programs.LANGUAGE} kernel, {size['runes']} runes: {args.idle_seconds:g} s idle, the build, then {args.after_seconds:g} s before the meter's last reading"
+            f"{size['runes']} runes: {args.idle_seconds:g} s idle, the build, then {args.after_seconds:g} s before the meter's last reading"
         )
         measured = measure_step(
             binary,
@@ -734,7 +728,7 @@ def run_series(args: argparse.Namespace) -> int:
         _warn_meter(TABLES, measured["written"])
         line: dict[str, object] = {
             "step": TABLES,
-            **language,
+            **built_with,
             **size,
             "configs": list(configs),
             **asdict(flags),

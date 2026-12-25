@@ -290,7 +290,7 @@ def test_the_step_banner_numbers_the_step_and_wraps_its_description(capsys):
     cycle_console.step_start(
         "build",
         ["uv", "run", "python", "-m", "engine.pipeline.run_build"],
-        "Builds the tables for every acceptance configuration in the Rust kernel, mints the glyphs, emits GSUB and GPOS, compiles the font, and reads it back.",
+        "Builds the tables for every acceptance configuration in the kernel, mints the glyphs, emits GSUB and GPOS, compiles the font, and reads it back.",
     )
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == ""

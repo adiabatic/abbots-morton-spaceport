@@ -58,7 +58,7 @@ test "a head whose ZWNJ cells cannot be right is named" {
     let index = kern_index(true)?
     let unlisted = fill(r#"{"zwnj_before":[],"zwnj_after":null,"edge_before":[],"edge_after":[],"namer_dot_before":[],"namer_dot_after":[]}"#, [])
     let cases: Vec<(str, str)> = [
-        (unlisted, "default's windows head lists no ZWNJ cells; the tables were written by a crate that predates them, so rebuild them (run_build --fresh-tables)"),
+        (unlisted, "default's windows head lists no ZWNJ cells; the tables were written by a kernel that predates them, so rebuild them (run_build --fresh-tables)"),
         (beside_json([[], [], [], [], [], []]), "default's windows head lists no cell before and after a ZWNJ, though"),
         (beside_json([["it"], [], [], [], [], []]), "default's windows head lists no cell after a ZWNJ, though"),
         (beside_json([["nope"], ["tea"], [], [], [], []]), "default: the cell nope settles before a ZWNJ, but no minted glyph is that cell"),
@@ -108,7 +108,7 @@ test "under the overlay every letter meets every mark" {
 test "a head whose cells beside a mark cannot be right is named" {
     let index = kern_index(true)?
     let cases: Vec<(str, str)> = [
-        (fill(r#"{"zwnj_before":["it"],"zwnj_after":["it"],"edge_before":["it"],"edge_after":null,"namer_dot_before":["it"],"namer_dot_after":["it"]}"#, []), "default's windows head has no edge_after; the tables were written by a crate that predates the cells beside the run edge and the namer dot"),
+        (fill(r#"{"zwnj_before":["it"],"zwnj_after":["it"],"edge_before":["it"],"edge_after":null,"namer_dot_before":["it"],"namer_dot_after":["it"]}"#, []), "default's windows head has no edge_after; the tables were written by a kernel that predates the cells beside the run edge and the namer dot"),
         (beside_json([["it"], ["it"], [], ["it"], ["it"], []]), "default's windows head lists no cell in edge_before or namer_dot_after, though the alphabet has letters"),
         (beside_json([["it"], ["it"], ["it"], ["nope"], ["it"], ["it"]]), "default: the cell nope is in the windows head's edge_after, but no minted glyph is that cell"),
         (beside_json([["it"], ["it"], ["it"], ["it"], ["it.ex"], ["it"]]), "default: it.ex is in the windows head's namer_dot_before with a live exit; a cell beside a boundary has no live side facing it"),

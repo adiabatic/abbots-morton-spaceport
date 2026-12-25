@@ -30,11 +30,10 @@ pub fn kind_of_text(text: str) -> Option<TokenKind> {
     .None
 }
 
-/// What one raw slot holds, as its code. A grouped sweep marks the letter it varies with [`SWEPT`], which travels with the token as slots are rebuilt; no key and no comparison of two windows reads the mark.
+/// What one raw slot holds, as its code.
 @derive(Copy, Eq, Ord, Hash)
 pub struct Token { pub bits: u32 }
 
-pub const SWEPT: u32 = 0x80
 pub const EDGE: Token = Token { bits: 0 }
 pub const SPACE: Token = Token { bits: 1 }
 pub const ZWNJ: Token = Token { bits: 2 }
@@ -56,15 +55,12 @@ pub const MAX_PIXELS: i64 = 0x3FFF_FFFF
 pub const MAX_HEIGHTS: u64 = 30
 pub const MAX_SETS: u64 = 1023
 
-/// The code without the sweep's mark.
+/// The code, which takes seven bits.
 @inline
 pub fn Token.code(t: Token) -> u32 { t.bits & 0x7F }
 
 @inline
 pub fn Token.is_letter(t: Token) -> bool { t.code() > LETTER_BASE }
-
-@inline
-pub fn Token.is_swept(t: Token) -> bool { (t.bits & SWEPT) != 0 }
 
 @inline
 pub fn Token.is_boundary(t: Token) -> bool { t.code() < 4 }
@@ -119,16 +115,6 @@ pub fn Slots.shifted(s: Slots) -> Slots {
     if s.at(1).is_boundary() || s.at(2).is_boundary() || s.at(3).is_boundary() { return Slots { bits: rest } }
     Slots { bits: rest | (UNKNOWN.bits << 24) }
 }
-
-@inline
-pub fn Slots.is_swept(s: Slots) -> bool { (s.bits & 0x8080_8080) != 0 }
-
-/// These slots with each swept letter replaced by `with`.
-pub fn Slots.sweep_to(s: Slots, with: Token) -> Slots {
-    Slots.new(s.at(0).sweep_to(with), s.at(1).sweep_to(with), s.at(2).sweep_to(with), s.at(3).sweep_to(with))
-}
-
-pub fn Token.sweep_to(t: Token, with: Token) -> Token { if t.is_swept() { with } else { t } }
 
 /// The slots' codes in twenty-eight bits, for a memo key.
 @inline
@@ -294,9 +280,6 @@ pub fn settled_head(cell: u64, junction: u32, extension: i64) -> u64 {
     assert extension.to_i32().to_i64() == extension
     (cell & CELL_KEY) | (junction.to_u64() << 27) | (extension.to_u32().to_u64() << 32)
 }
-
-/// The record a boundary settles into, which offers no junction.
-pub fn Settled.boundary(token: Token) -> Settled { Settled { head: token.code().to_u64(), adjustments: [] } }
 
 @inline
 pub fn Settled.code(s: Settled) -> u32 { (s.head & 0x7F).to_u32() }

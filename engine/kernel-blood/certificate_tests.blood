@@ -211,3 +211,10 @@ test "a rule of the every-set table whose certificate is another's is named with
     assert report.failures.len() > 0 && report.witnessed + report.failures.len() == report.rules
     for line in report.failures { assert line.starts_with("every-set rule ") && !line.contains("@") }
 }
+
+/// Folds an enumeration on its own, with nothing imported, for a table of the name `token` whose labels no other table spells.
+pub fn fold_alone(index: Index, token: str, mut o: Options, move product: Product) -> Folded fails { SettleError } {
+    let folding = FoldingAlone.of(index, move product)?
+    let chains = folding.chains(index)?
+    folding.finish(index, token, mut o, move chains)?
+}

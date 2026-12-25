@@ -617,8 +617,6 @@ pub struct OutputCounts { priv path: Option<str> }
 /// No counts file.
 pub fn OutputCounts.none() -> OutputCounts { OutputCounts { path: .None } }
 
-pub fn OutputCounts.at(path: str) -> OutputCounts { OutputCounts { path: .Some(path.clone()) } }
-
 /// The file that [`OUTPUT_COUNTS_ENV`] names, if it names one.
 pub fn OutputCounts.from_env() -> OutputCounts needs { std.sys.Env } { OutputCounts { path: std.sys.Env.var_non_empty(OUTPUT_COUNTS_ENV) } }
 

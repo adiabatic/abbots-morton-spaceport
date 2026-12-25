@@ -247,7 +247,6 @@ class TestWindowsDigest:
         assert table_module.windows_digest(moved) != table_module.windows_digest(built)
 
 
-@pytest.mark.usefixtures("rust_programs")
 def test_the_deep_classes_stamp_is_included_in_tables_inputs(monkeypatch):
     monkeypatch.setattr(kernel_exec, "DEEP_CLASSES_DEFAULT", True)
     with_classes = run_build.tables_inputs()
@@ -375,7 +374,7 @@ class TestBuildStageHandoff:
         assert (tmp_path / "settlement-default.tsv").exists()
 
     @pytest.mark.parametrize("config", conform.SETTLEMENT_CONFIGS)
-    def test_the_crates_artifacts_are_what_this_sides_writers_write_back(self, build_a, tmp_path, config):
+    def test_the_binarys_artifacts_are_what_this_sides_writers_write_back(self, build_a, tmp_path, config):
         """The kernel writes both TSVs, and the Python writers and `table_digest` must reproduce them. The test reads the enumeration and the join rows back, writes them again, and requires the same bytes and the digest the kernel reported. A difference in rule order between the two sides shows up in the settlement TSV, whose order is the shipped GSUB order."""
         out_dir, _tables, digests = build_a
         _inputs, decision = table_module.read_materialized_windows(out_dir, config)
@@ -484,11 +483,11 @@ HEAD_NAME_READERS = {
     (
         "engine/pipeline/glyph_chain_exec.py",
         "request_document",
-    ): "the head file it names to the build crate's glyph chain, which checks it against its head's stamps as `_head_file_bytes` does",
+    ): "the head file it names to the build binary's glyph chain, which checks it against its head's stamps as `_head_file_bytes` does",
     (
         "engine/tools/sweep_facts_exec.py",
         "tables_field",
-    ): "the head file it names to the build crate's sweep facts, which reads it as the glyph chain does, checked against its head's stamps as `_head_file_bytes` checks it",
+    ): "the head file it names to the build binary's sweep facts, which reads it as the glyph chain does, checked against its head's stamps as `_head_file_bytes` checks it",
 }
 
 

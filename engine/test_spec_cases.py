@@ -10,7 +10,6 @@ import pytest
 from engine.tools import blood_build, blood_harfbuzz, spec_cases
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-CRATE_CASES = REPO_ROOT / "engine" / "spec-rs" / "tests" / "cases"
 TESTS = """/// The name of every case, one a line.
 priv const CASE_NAMES: str = \"\"\"
     a_case
@@ -134,18 +133,3 @@ def test_the_writing_test_is_run_by_name_with_the_cases_in_its_variable(root, mo
     for status, outcome in ((1, "failed: some answers may be"), (2, "did not run: nothing is")):
         with pytest.raises(spec_cases.CaseError, match=f"what it said\nthe writing test {outcome} written"):
             spec_cases._run_writer(root, ["a_case"])
-
-
-@pytest.mark.skipif(not CRATE_CASES.is_dir(), reason="the crate and its copy of the cases are gone")
-def test_the_crates_copy_of_the_cases_is_the_packages():
-    """The Rust loader's tests read `engine/spec-rs/tests/cases/`, so a case is changed in both places."""
-    crate, package = (
-        {
-            path.relative_to(home).as_posix(): path.read_bytes()
-            for path in home.rglob("*")
-            if path.is_file() and not path.name.startswith(".")
-        }
-        for home in (CRATE_CASES, REPO_ROOT / spec_cases.CASES)
-    )
-    differing = sorted(name for name in crate.keys() | package.keys() if crate.get(name) != package.get(name))
-    assert differing == []

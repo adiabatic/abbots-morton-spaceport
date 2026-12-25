@@ -20,7 +20,7 @@ import pytest
 
 from engine.review import snapshot_exec, status
 from engine.review.status import compute_status
-from engine.tools import crate_build, sweep_binary, verdict_ready
+from engine.tools import build_record, sweep_binary, verdict_ready
 
 REPO = Path(__file__).resolve().parent.parent
 STAMP = "2026-07-17T20:24:44Z"
@@ -50,10 +50,12 @@ def sweep_built():
 
 
 @pytest.fixture
-def no_cargo(monkeypatch):
+def no_compile(monkeypatch):
     """Fail any test that would build the binary: the readiness check builds nothing."""
     monkeypatch.setattr(sweep_binary, "_BUILT", False)
-    monkeypatch.setattr(sweep_binary, "cargo_build", lambda **_: pytest.fail("the readiness check ran cargo"))
+    monkeypatch.setattr(
+        sweep_binary, "build_binary", lambda **_: pytest.fail("the readiness check built a program")
+    )
 
 
 def recompute(_repo):
@@ -220,7 +222,7 @@ def _readiness(repo, **kwargs):
 # --- the request and the answer -----------------------------------------------------------
 
 
-def test_a_green_checkout_reads_ready_through_the_binary(tmp_path, no_cargo):
+def test_a_green_checkout_reads_ready_through_the_binary(tmp_path, no_compile):
     """The status dict is the binary's answer as `json.loads` reads it, every row in the order `status.ROWS` names and every blocking row passing."""
     setup(tmp_path)
     result = call(tmp_path)
@@ -286,7 +288,7 @@ def _fake_binary(directory: Path, script: str, monkeypatch) -> None:
     fake.chmod(0o755)
     monkeypatch.setattr(sweep_binary, "BINARY", fake)
     sweep_binary.stamp_path().write_text(
-        crate_build.record_text(fake, sweep_binary.sources_digest()), encoding="utf-8"
+        build_record.record_text(fake, sweep_binary.sources_digest()), encoding="utf-8"
     )
 
 
@@ -390,7 +392,7 @@ CANNOT_ANSWER = (
 
 @pytest.mark.parametrize("case", CANNOT_ANSWER)
 def test_a_binary_that_cannot_answer_fails_every_row_it_computes_as_not_checked(
-    tmp_path, monkeypatch, no_cargo, capsys, case
+    tmp_path, monkeypatch, no_compile, capsys, case
 ):
     """The readiness check builds nothing and waits on a build only `sweep_binary.BUSY_WAIT_SECONDS`, so a binary that is missing or stale, a build that holds the relink lock, and an answer the check does not read (not JSON, a refusal, a crash, a status that calls the corpus ready while a blocking row fails, a binary that does not start) a request the binary refuses, and a stamp beside the binary that does not read as text each give a complete status that is not ready, every row the binary computes failing as not checked with one reason and one remedy, and no traceback: `make sweep-build`, waiting for the build, or, once the Python that writes the request and reads the answer has changed on disk since this process loaded it, starting the asking process again, here a command, which is run again. Nothing is recomputed for a binary found unable to answer first. The server row is computed as usual, the checklist draws every row with its remedy and ends NOT READY, the summary line says the diff was not checked, and `make verdict-ready` exits 1."""
     setup(tmp_path)
@@ -445,7 +447,7 @@ def test_a_binary_that_cannot_answer_fails_every_row_it_computes_as_not_checked(
 
 
 def test_a_corpus_with_no_readable_manifest_is_named_by_its_directory_alone_when_the_binary_cannot_answer(
-    tmp_path, monkeypatch, no_cargo
+    tmp_path, monkeypatch, no_compile
 ):
     (tmp_path / "engine" / "out" / "review").mkdir(parents=True)
     _cannot_answer("stale", tmp_path, monkeypatch)
@@ -478,7 +480,7 @@ def test_the_remedy_for_python_that_moved_names_the_process_that_asks(monkeypatc
 # --- the components the binary compares -----------------------------------------------------
 
 
-def test_the_crate_compares_exactly_the_fingerprints_components_and_warns_only_for_the_asset_ones(tmp_path):
+def test_the_binary_compares_exactly_the_fingerprints_components_and_warns_only_for_the_asset_ones(tmp_path):
     """The binary's freshness row compares the components `fingerprint.TABLE_DIFF_COMPONENTS` names, in its order, and of them warns, moving alone, exactly for `shards.ASSET_COMPONENTS`; so an edit to either Python list or to the binary's own (`TABLE_DIFF_COMPONENTS` and `ASSET_COMPONENT` in `engine/sweep-blood/review_status.blood`) fails here, naming the other side."""
     from engine.pipeline import fingerprint
     from engine.review import shards
@@ -500,7 +502,7 @@ def test_the_crate_compares_exactly_the_fingerprints_components_and_warns_only_f
         )
 
 
-def test_a_component_the_fingerprint_gains_that_the_crate_lacks_is_not_ready(tmp_path, monkeypatch):
+def test_a_component_the_fingerprint_gains_that_the_binary_lacks_is_not_ready(tmp_path, monkeypatch):
     """A component added to the fingerprint on the Python side, recorded in the manifest and computed now, which the binary's list lacks, fails the freshness row, naming it, rather than being passed over."""
     from engine.pipeline import fingerprint
 
@@ -702,8 +704,8 @@ def test_the_review_servers_status_serves_the_binarys_answer_and_the_not_checked
     fake.parent.mkdir()
     fake.write_text("#!/bin/sh\ncat > /dev/null\necho 'not json'\n", encoding="utf-8")
     fake.chmod(0o755)
-    crate_build.record_path(fake).write_text(
-        crate_build.record_text(fake, sweep_binary.sources_digest()), encoding="utf-8"
+    build_record.record_path(fake).write_text(
+        build_record.record_text(fake, sweep_binary.sources_digest()), encoding="utf-8"
     )
     for patch, remedy in (
         ({"stamp": str(stale)}, status.BUILD_REMEDY),

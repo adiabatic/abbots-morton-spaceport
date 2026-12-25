@@ -155,15 +155,6 @@ priv fn unmet(doc: ams_kernel.Json, case: u32, summary: str) -> Vec<str> fails {
     faults
 }
 
-/// What the reports of two cases show beside their `expect`: that the settlement lookup is reached through a dispatch, and how many divergences the report counts without listing them.
-priv fn shown_besides(name: str) -> Vec<str> {
-    match name {
-        "full" => ["\"settle_dispatched\": true"],
-        "full-bold-is-regular" => ["\\u2026 and 498 more"],
-        _ => [],
-    }
-}
-
 /// Reads back every case whose name starts with `start`, and fails naming every case whose report does not hold what the case expects, or the first that is answered otherwise than its golden or refused otherwise than it says.
 priv fn assert_read_back(start: str) needs { std.sys.Env, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed, ams_sweep.SweepError, ams_kernel.JsonError } {
     let folder = package_file(WHOLE_CASES)
@@ -182,7 +173,6 @@ priv fn assert_read_back(start: str) needs { std.sys.Env, std.sys.Fs, std.test.A
         } else {
             let (summary, coverage) = answer_parts(told)?
             for fault in unmet(doc, case, summary)? { faults.push("$name: $fault") }
-            for part in shown_besides(name) { if !summary.contains(part) { faults.push("$name: its report lacks $part") } }
             let covered = doc.kind(ams_sweep.field_of(doc, case, "coverage")) != .Null
             if leaves_goldens() {
                 let _ = leave_golden("$WHOLE_CASES/golden/$name.json", summary)

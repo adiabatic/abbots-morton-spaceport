@@ -8,14 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from engine.tools.closure_record import KERNEL_BINARY
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(scope="session")
 def shared_setup(tmp_path_factory: pytest.TempPathFactory) -> bytes:
-    kernel = tmp_path_factory.mktemp("kernel") / KERNEL_BINARY
+    kernel = tmp_path_factory.mktemp("kernel") / "ams-kernel"
     kernel.write_text("#!/bin/sh\nexit 0\n")
     kernel.chmod(0o755)
     subprocess.run([str(kernel)], check=True)

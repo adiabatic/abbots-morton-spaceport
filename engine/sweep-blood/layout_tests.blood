@@ -98,3 +98,6 @@ test "a built font's glyphs, features and junctions are read together" {
         assert JunctionClassifier.of(f)?.heights == [0, 5, 6, 8]
     }
 }
+
+/// The junction between two adjacent glyphs as text.
+pub fn JunctionClassifier.classify(c: JunctionClassifier, left: u64, right: u64) -> str { c.join_text(c.joins(left, right)) }

@@ -1,4 +1,4 @@
-// The tests of the `GDEF` block: the tables each text compiles to, or what refuses it, as the Rust program answers.
+// The tests of the `GDEF` block: the tables each text compiles to, or what refuses it.
 namespace ams_build
 
 test "a `GlyphClassDef` gives its glyphs the classes of its four places, and one that names no glyph leaves the shown classes in force" {

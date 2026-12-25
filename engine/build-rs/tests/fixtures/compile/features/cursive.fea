@@ -1,7 +1,0 @@
-feature curs {
-    lookup qs_curs_0 {
-        pos cursive qsPea <anchor NULL> <anchor 150 0>;
-        pos cursive qsTea <anchor 0 0> <anchor NULL>;
-        pos cursive qsTea.half <anchor 0 0> <anchor 100 0>;
-    } qs_curs_0;
-} curs;

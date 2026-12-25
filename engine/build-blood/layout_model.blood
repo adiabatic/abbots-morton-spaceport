@@ -145,31 +145,6 @@ pub fn OtPool.push_class_def(mut pool: OtPool, ranges: bool, start: u16, words: 
     ot_index(pool.class_defs.len() - 1)
 }
 
-/// Appends a device, and answers its index.
-pub fn OtPool.add_device(mut pool: OtPool, first: u16, last: u16, format: u16, words: [u16]) -> u32 {
-    let run = pool.add_words(words)
-    pool.devices.push(OtDevice { first, last, format, words: run })
-    ot_index(pool.devices.len() - 1)
-}
-
-/// Appends the Device of `deltas`, one for each size from `first` up, packed in the fewest bits that hold them all, and answers its index.
-pub fn OtPool.add_deltas(mut pool: OtPool, first: u16, last: u16, deltas: [i8]) -> u32 {
-    let format: u16 = 1
-    for delta in deltas {
-        let needed: u16 = if delta >= -2 && delta <= 1 { 1 } else if delta >= -8 && delta <= 7 { 2 } else { 3 }
-        format = std.num.max(format, needed)
-    }
-    let bits: u64 = 1 << format.to_u64()
-    let mask: u64 = (1 << bits) - 1
-    let words: Vec<u16> = []
-    for i in 0..deltas.len() {
-        let place = i % (16 / bits)
-        if place == 0 { words.push(0) }
-        words[words.len() - 1] |= ((deltas[i].to_i64().cast_unsigned() & mask) << (16 - bits * (place + 1))).to_u16()
-    }
-    pool.add_device(first, last, format, words)
-}
-
 /// Appends the glyphs of Coverage `index` to `out`, in coverage order.
 pub fn OtPool.coverage_glyphs(pool: OtPool, index: u32, mut out: Vec<u16>) {
     let coverage = pool.coverages[index.to_u64()]
@@ -184,19 +159,6 @@ pub fn OtPool.coverage_glyphs(pool: OtPool, index: u32, mut out: Vec<u16>) {
         if first > last { continue }
         for glyph in first..=last { out.push(glyph.to_u16()) }
     }
-}
-
-/// The count of glyphs of Coverage `index`.
-pub fn OtPool.coverage_len(pool: OtPool, index: u32) -> u64 {
-    let coverage = pool.coverages[index.to_u64()]
-    let words = pool.words_of(coverage.words)
-    if !coverage.ranges { return words.len() }
-    let count: u64 = 0
-    for r in 0..words.len() / 3 {
-        if words[3 * r + 1] >= words[3 * r] { count += (words[3 * r + 1] - words[3 * r]).to_u64() }
-        count += 1
-    }
-    count
 }
 
 /// Appends each glyph ClassDef `index` names to `glyphs` and its class to `classes`, in the order the table gives them, class 0 among them where the table names it.
@@ -372,10 +334,6 @@ pub const OT_X_PLACEMENT: u16 = 0x0001
 pub const OT_Y_PLACEMENT: u16 = 0x0002
 pub const OT_X_ADVANCE: u16 = 0x0004
 pub const OT_Y_ADVANCE: u16 = 0x0008
-pub const OT_X_PLACEMENT_DEVICE: u16 = 0x0010
-pub const OT_Y_PLACEMENT_DEVICE: u16 = 0x0020
-pub const OT_X_ADVANCE_DEVICE: u16 = 0x0040
-pub const OT_Y_ADVANCE_DEVICE: u16 = 0x0080
 
 /// The count of fields a value of this format has.
 pub fn ot_value_fields(format: u16) -> u64 {

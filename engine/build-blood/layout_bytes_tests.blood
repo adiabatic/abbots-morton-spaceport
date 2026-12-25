@@ -1,4 +1,4 @@
-// The layout tables' bytes for each type of lookup, held to those the Rust program gives for the same feature texts.
+// The tests of the layout tables' bytes for each type of lookup.
 namespace ams_build
 
 priv const LAYOUT_BYTES_GLYPHS: [str; 30] = [".notdef", "space", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "f_i", "f_f_i", "c_t", "acute", "grave", "cedilla", "uni0300", "uni0301", "uni0302", "uni0327", "qsPea", "qsTea"]

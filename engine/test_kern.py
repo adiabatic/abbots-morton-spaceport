@@ -942,7 +942,7 @@ class TestKerningStaysOutOfTheKernel:
         assert kerned.runes["qsNo"].kern.records and not bare.runes["qsNo"].kern.records
         assert kernel_io.spec_bytes(kerned) == kernel_io.spec_bytes(bare)
 
-    def test_the_kern_records_reach_the_crate_in_the_kern_request_and_no_table_key(self, tmp_path):
+    def test_the_kern_records_reach_the_binary_in_the_kern_request_and_no_table_key(self, tmp_path):
         """The kern records reach the kernel in the kern request (`kernel_io.kern_payload`), and nothing the table build is keyed on moves with them: the spec dump the reuse key hashes, the registry part of the structure stamp, or the stamp itself (`run_build.memo_structure_stamp`)."""
         from engine.pipeline import run_build
 
@@ -1137,7 +1137,7 @@ class TestTheKernLookup:
             (NO_LOOP, {"exit": (3, 0)}, "exits at (3, 0) but a kern record adjusts it"),
         ],
     )
-    def test_the_crate_and_the_check_refuse_a_lookup_that_could_move_a_join_in_the_same_words(
+    def test_the_binary_and_the_check_refuse_a_lookup_that_could_move_a_join_in_the_same_words(
         self, tmp_path, anchored, anchor, message
     ):
         resolution, cells = self._resolution(tmp_path, {"qsNo": [{"right": {"family": "qsIt"}, "by": -1}]})
@@ -1191,7 +1191,7 @@ class TestTheClassesDocument:
         assert _facing_value(document, "qsIt.sole", "qsNo.loop") == 0
 
 
-class TestTheCrateResolution:
+class TestTheKernelResolution:
     """How `kern.resolve` decodes the kernel's `resolve-kern` answer (`kernel_exec.resolve_kern`) into a `KernResolution`; every test above holds what the kernel resolves, and these hold the decoding itself."""
 
     def test_each_side_is_one_object_and_each_decider_is_the_spec_s_record(self, tmp_path):
@@ -1206,7 +1206,7 @@ class TestTheCrateResolution:
         assert decider.record is spec.runes["qsIt"].kern.records[0] and not decider.inherited
         assert pair.configs == ("default",) and pair.members == ((IT, TEA_FULL), (entered, TEA_FULL))
 
-    def test_the_crate_s_errors_are_raised_in_resolve_s_order(self, tmp_path, monkeypatch):
+    def test_the_binarys_errors_are_raised_in_resolve_s_order(self, tmp_path, monkeypatch):
         """An internal error comes first, then configurations the kernel names otherwise than the stage, then the authoring errors: the configurations are the break collection's, which comes before any record is matched."""
         spec = load(tmp_path)
         rows = breaks((IT, TEA_FULL))
@@ -1246,7 +1246,7 @@ class TestRecordsBuiltByHand:
     """Records built by hand with no provenance (`with_records`), which reach orderings no loaded alphabet above reaches."""
 
     def test_value_equal_records_are_one_record(self, tmp_path):
-        """Two records built equal in every field are one record (`kern_records::Records`): listed twice, a deciding record is named twice in an `E-KERN-NARROWER` message, and an unmatched one is reported once."""
+        """Two records built equal in every field are one record (`KernRecords` in `engine/kernel-blood/kern_records.blood`): listed twice, a deciding record is named twice in an `E-KERN-NARROWER` message, and an unmatched one is reported once."""
         spec = load(tmp_path)
         entered = KernRecord(rune="qsIt", right=KernFollower(family=("qsTea",)), by=-1, entry="baseline")
         rows = breaks((IT, TEA_FULL), (cell("qsIt", "sole", "baseline"), TEA_FULL))

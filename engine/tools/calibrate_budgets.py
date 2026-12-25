@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
 
-from engine.tools import memory_budget, programs
+from engine.tools import memory_budget
 from engine.tools.cycle_timings import JOURNAL, load_journal, load_pool_records, of_these_programs
 from engine.tools.peak_rss import format_gb
 
@@ -74,7 +74,7 @@ KERNEL_MEMO_NAME = "DEFAULT_MEMO_BYTES"
 KERNEL_PARKED_NAME = "PARKED_FOLD_BYTES"
 KERNEL_RENDEZVOUS_NAME = "RENDEZVOUS_FOLD_BYTES"
 KERNEL_EVERY_SET_NAME = "EVERY_SET_BYTES"
-# What the Blood kernel books beyond the others, read only where the Blood programs run (`engine/tools/programs.py`).
+# What the Blood kernel books beyond the others.
 KERNEL_BLOOD_NAME = "BLOOD_EXTRA_BYTES"
 # The switch in CONFORM_SOURCE that has a build make the table `every-set`, which EVERY_SET_BYTES books.
 EVERY_SET_SWITCH = "COMBINED_CONFIGS_SWEPT"
@@ -138,7 +138,7 @@ UNITS: tuple[Unit, ...] = (
         pool_units=("conform-sweep",),
         step_names=(),
         step_caveat="",
-        note="These pool records come from `run_build_gates.run_font_conformance` rather than from a pytest controller: one record per conformance sweep at `conform.SWEEP_MAX_LENGTH`, one observation per configuration the sweep covers (`conform.swept_configs`), the highest peak footprint among its units. Every unit is one `ams-sweep sweep-font` process the sweep's driver starts and reaps (`ams-sweep sweep-run`, `engine/sweep-rs/src/sweep_run.rs`), reading its footprint between the process's exit and its reap, or its resident peak where the footprint cannot be read, so every reading is one unit's own and the record measures a unit's cost rather than the sweep's shape; the pool-record field keeps its `worker_peak_rss_bytes` name. The record's controller figure is the driver's own resident peak, which the driver answers beside the units' peaks; no Python process of the sweep is measured. A hand sweep at a `--conform-max-length` past the per-edit sweep's writes nothing here, since its units walk longer texts and hold more windows. `make conform-deep` records each unit's peak footprint beside its estimate on its check line instead (`engine/tools/deep_sweep.py`). The gate:conform step peak is deliberately not admitted: `reap_peak_rss_bytes` maxes over the child's tree rather than summing it, so that step's peak is the step's largest single process, the Python process, the driver or a unit, and says nothing of a unit's cost alone. The row is quiet on a pass whose gate:conform skips on its green; a hand `run_build --conform-only` at the per-edit maximum length puts observations on the record at any width. The row checks `CONFORM_SWEEP_UNIT_BYTES`, the divisor `artifact_cycle.conform_job_budget` divides the machine's memory by once the build lane's larger step is off it.",
+        note="These pool records come from `run_build_gates.run_font_conformance` rather than from a pytest controller: one record per conformance sweep at `conform.SWEEP_MAX_LENGTH`, one observation per configuration the sweep covers (`conform.swept_configs`), the highest peak footprint among its units. Every unit is one `ams-sweep sweep-font` process the sweep's driver starts and reaps (`ams-sweep sweep-run`, `engine/sweep-blood/sweep_run.blood`), reading its footprint between the process's exit and its reap, or its resident peak where the footprint cannot be read, so every reading is one unit's own and the record measures a unit's cost rather than the sweep's shape; the pool-record field keeps its `worker_peak_rss_bytes` name. The record's controller figure is the driver's own resident peak, which the driver answers beside the units' peaks; no Python process of the sweep is measured. A hand sweep at a `--conform-max-length` past the per-edit sweep's writes nothing here, since its units walk longer texts and hold more windows. `make conform-deep` records each unit's peak footprint beside its estimate on its check line instead (`engine/tools/deep_sweep.py`). The gate:conform step peak is deliberately not admitted: `reap_peak_rss_bytes` maxes over the child's tree rather than summing it, so that step's peak is the step's largest single process, the Python process, the driver or a unit, and says nothing of a unit's cost alone. The row is quiet on a pass whose gate:conform skips on its green; a hand `run_build --conform-only` at the per-edit maximum length puts observations on the record at any width. The row checks `CONFORM_SWEEP_UNIT_BYTES`, the divisor `artifact_cycle.conform_job_budget` divides the machine's memory by once the build lane's larger step is off it.",
         headroom=1.25,
         quantum=100_000_000,
     ),
@@ -171,7 +171,7 @@ UNITS: tuple[Unit, ...] = (
         pool_units=("deep-replay-walk",),
         step_names=(),
         step_caveat="",
-        note="These pool records come from `make replay-deep` (`deep_replay.record_walk_peaks`): one record per walk at the checked-in memo ceiling, written beside its `replay-deep` check line, with one observation per walk (`deep_replay.walks`), the highest peak RSS among its units' crate processes, each unit a process of its own. No cycle runs the deep replay, so the row moves only when someone runs it.",
+        note="These pool records come from `make replay-deep` (`deep_replay.record_walk_peaks`): one record per walk at the checked-in memo ceiling, written beside its `replay-deep` check line, with one observation per walk (`deep_replay.walks`), the highest peak RSS among its units' processes, each unit a process of its own. No cycle runs the deep replay, so the row moves only when someone runs it.",
         headroom=1.25,
         quantum=100_000_000,
     ),
@@ -661,14 +661,13 @@ def _width_clause(unit: Unit, constant_bytes: int, *, total_bytes: int, cores: i
             if _every_set_asked(root / CONFORM_SOURCE)
             else 0
         )
-        extra = _int_constant(root / KERNEL_SOURCE, KERNEL_BLOOD_NAME) if programs.blood() else 0
+        extra = _int_constant(root / KERNEL_SOURCE, KERNEL_BLOOD_NAME)
         table = (
             f"; {KERNEL_EVERY_SET_NAME}, {format_gb(beside)} GB for the table every-set, is in each figure"
             if beside
             else ""
         )
-        if extra:
-            table += f"; {KERNEL_BLOOD_NAME}, {format_gb(extra)} GB for the Blood kernel, is in each figure"
+        table += f"; {KERNEL_BLOOD_NAME}, {format_gb(extra)} GB, is in each figure"
         beside += extra
         memo += beside
         rendezvous = configs * held + beside
@@ -709,7 +708,7 @@ def _width_clause(unit: Unit, constant_bytes: int, *, total_bytes: int, cores: i
         return f"a bare run_build walks {fit}, nothing co-resident since the table build's process has exited, and a cycle's replay the same, since gate:make-test starts after run_build (`artifact_cycle.replay_threads_budget`)"
     if unit.name == "deep-replay-walk":
         fit = memory_budget.describe_fit(constant_bytes, cap=cores, total_bytes=total_bytes)
-        return f"`make replay-deep` walks {fit}, one unit a crate process, each one combination of the stylistic sets held to one table, over the texts ending in one symbol (`deep_replay.replay_threads`)"
+        return f"`make replay-deep` walks {fit}, one unit a process, each one combination of the stylistic sets held to one table, over the texts ending in one symbol (`deep_replay.replay_threads`)"
     if unit.name == "corpus-build":
         return "no width divides by it; the conformance sweep takes it off the machine's memory before it divides, as what the corpus build beside it holds (`artifact_cycle._conform_build_lane`)"
     if unit.name == "land":

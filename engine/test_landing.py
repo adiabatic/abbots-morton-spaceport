@@ -573,28 +573,30 @@ def test_clone_tree_writes_never_touch_the_source(tmp_path):
 
 
 def test_the_code_digest_moves_with_a_protocol_served_or_status_module_only(tmp_path):
-    """The digest the server advertises and the cycle compares covers exactly the land protocol's modules, on the server's side and in the crate that writes the store the server reads and takes the lock its saves take (`CRATE_PROTOCOL_FILES`), the modules the server answers its other routes from with the pipeline and validation trees those run, and the modules its /status runs beside `status.py`, so an edit to one of them, the store's writer in the crate and the kern stage the kerning routes run among them, makes the cycle restart a server started before it, and an edit to another review module, another crate module or a tool does not. A missing file hashes as empty, so every named one is checked to exist in the tree."""
+    """The digest the server advertises and the cycle compares covers exactly the land protocol's modules, on the server's side and in the programs' sources, among which the sweep binary's write the store the server reads and take the lock its saves take, the modules the server answers its other routes from with the pipeline and validation trees those run, and the modules its /status runs beside `status.py`, so an edit to one of them, the store's writer in the binary and the kern stage the kerning routes run among them, makes the cycle restart a server started before it, and an edit to another review module, a test of the binary's or a tool does not. A missing file hashes as empty, so every named one is checked to exist in the tree."""
     engine_dir = Path(landing.__file__).resolve().parent.parent
     assert all((engine_dir / name).is_file() for name in landing.STATUS_MODULES)
     assert all((engine_dir / "tools" / name).is_file() for name in landing.STATUS_TOOL_MODULES)
-    assert all((engine_dir / name).is_file() for name in landing.CRATE_PROTOCOL_FILES)
+    store = [f"sweep-blood/{name}.blood" for name in ("land", "store_lock", "verdict_store")]
+    assert all((engine_dir / name).is_file() for name in store)
     assert all((engine_dir / "review" / name).is_file() for name in landing.PROTOCOL_MODULES)
     assert all((engine_dir / "review" / name).is_file() for name in landing.SERVED_MODULES)
-    review = tmp_path / "review"
+    engine = tmp_path / "engine"
+    review = engine / "review"
     watched_paths = [review / name for name in landing.PROTOCOL_MODULES]
     watched_paths += [review / name for name in landing.SERVED_MODULES]
-    watched_paths += [tmp_path / name for name in landing.STATUS_MODULES]
-    watched_paths += [tmp_path / "tools" / name for name in landing.STATUS_TOOL_MODULES]
-    watched_paths += [tmp_path / name for name in landing.CRATE_PROTOCOL_FILES]
+    watched_paths += [engine / name for name in landing.STATUS_MODULES]
+    watched_paths += [engine / "tools" / name for name in landing.STATUS_TOOL_MODULES]
+    watched_paths += [engine / name for name in store]
     watched_paths += [
-        tmp_path / "pipeline" / "kern.py",
-        tmp_path / "pipeline" / "spec_load.py",
-        tmp_path / "validation" / "shaping.py",
+        engine / "pipeline" / "kern.py",
+        engine / "pipeline" / "spec_load.py",
+        engine / "validation" / "shaping.py",
     ]
     others = [
         review / "build.py",
-        tmp_path / "tools" / "artifact_cycle.py",
-        tmp_path / "sweep-rs" / "src" / "snapshot.rs",
+        engine / "tools" / "artifact_cycle.py",
+        engine / "sweep-blood" / "snapshot_tests.blood",
     ]
     for path in (*watched_paths, *others):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -615,9 +617,9 @@ ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/review/store_lock.py": "a land-protocol module, which the digest covers by `PROTOCOL_MODULES`",
     "engine/tools/artifact_cycle.py": "imported inside run_build's and run_build_gates' build and gate functions, which the routes never call",
     "engine/tools/blood_build.py": "the build of the Blood programs, which the digest covers by `STATUS_TOOL_MODULES`",
+    "engine/tools/build_record.py": "the check that a binary is the one its sources build, which the digest covers by `STATUS_TOOL_MODULES`",
     "engine/tools/check_inventory_exec.py": "the kern inventory's position check, which run_build_gates' gates run and the routes never call",
     "engine/tools/console.py": "the build's terminal lines",
-    "engine/tools/crate_build.py": "the check that a binary is the one its sources build, which the digest covers by `STATUS_TOOL_MODULES`",
     "engine/tools/cycle_paths.py": "the cycle's own paths, read by build and gate functions the routes never call",
     "engine/tools/cycle_timings.py": "the timings journal",
     "engine/tools/green_record.py": "the cycle's green records, read by build and gate functions the routes never call",
@@ -626,7 +628,6 @@ ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/tools/memory_budget.py": "pool widths",
     "engine/tools/peak_rss.py": "memory telemetry",
     "engine/tools/pins_exec.py": "the pin checker's runner, which run_build_gates' Manual-pin gate runs and the routes never call",
-    "engine/tools/programs.py": "which language's programs run, which the digest covers by `STATUS_TOOL_MODULES`",
     "engine/tools/sweep_binary.py": "the sweep binary's build and spawn, which the conformance sweep and the corpus build's scan run and the routes never call",
     "engine/tools/sweep_facts_exec.py": "the sweep facts' runner, which run_build_gates' conformance sweep runs and the routes never call",
     "engine/tools/sweep_run_exec.py": "the sweep driver's runner, which run_build_gates' conformance sweep runs and the routes never call",

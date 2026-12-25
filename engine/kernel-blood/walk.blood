@@ -157,8 +157,6 @@ pub fn Walk.over(index: Index, features: Vec<Sym>, modes: Modes, move labels: La
 /// Names the length in raw tokens of the longest text the walk will take, so that a window that spells out its whole text is settled and kept in no memo. A longer text is then an error.
 pub fn Walk.with_horizon(mut w: Walk, horizon: u64) { w.horizon = horizon }
 
-/// The settled record an id of the stream names, as the packed words [`settled_of`] reads. Ids last as long as the walk.
-pub fn Walk.settled_words(w: Walk, id: u32) -> [u64] from { w } { w.records.get(id) }
 pub fn Walk.settled(w: Walk, id: u32) -> Settled { settled_of(w.records.get(id)) }
 
 /// How many records the walk has met.
@@ -169,7 +167,6 @@ pub fn Walk.memo_windows(w: Walk) -> u64 { w.memo.len() + w.side.len() }
 
 /// How many windows the walk has settled, counting one settled again after a release each time, and how many of them it kept in no memo.
 pub fn Walk.settles(w: Walk) -> u64 { w.settles }
-pub fn Walk.pinned_settles(w: Walk) -> u64 { w.pinned }
 
 /// Clears the walk's memos and the engine's. The records stay, so every id keeps its meaning.
 pub fn Walk.release(mut w: Walk) { w.clear_memos(true) }

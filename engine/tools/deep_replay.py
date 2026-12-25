@@ -298,7 +298,7 @@ def families_due(
     if record.get("structure") != structure:
         return (
             None,
-            "the crate, the semantics tokens, the cross-rune structure or the capability features moved since the last walk, so this walk covers every text",
+            "the kernel, the semantics tokens, the cross-rune structure or the capability features moved since the last walk, so this walk covers every text",
         )
     families = families_to_walk(spec, record, runes)
     return families, "" if families else f"nothing moved since the last walk at maximum length {recorded}"

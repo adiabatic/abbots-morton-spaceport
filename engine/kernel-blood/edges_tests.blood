@@ -52,7 +52,6 @@ test "a class in a kern entry is the registry's, or the letter's group, or nothi
     for name in ["none-of-them", "qsIt"] { assert kerned_letters(index, "qsIt", name).is_empty() }
 }
 
-/// The texts are the Rust kernel's for the same spec.
 test "a certificate is the shortest text its rule fires in" {
     let texts: Vec<str> = []
     for certificate in certified_texts(mini_index(), [])?.certificates { texts.push(std.text.join(certificate, " ")) }
@@ -96,7 +95,7 @@ test "an unsettled window is held by a text only where its last letter fits too"
     }
 }
 
-/// The text is the Rust kernel's for the same spec, which three of its rules share. The shortest chain of rows to one of them has two letters in one place, and the text is found in another chain.
+/// Three of the spec's rules share the text. The shortest chain of rows to one of them has two letters in one place, and the text is found in another chain.
 test "a certificate found in a longer chain is kept" {
     let certificates = certified_texts(index_of_dump(folding_specs()[5]), [])?.certificates
     let held: u64 = 0

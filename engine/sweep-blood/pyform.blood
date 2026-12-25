@@ -185,7 +185,6 @@ pub fn JsonPen.value(mut pen: JsonPen, doc: JsonDoc, node: u32) {
         .True => pen.bool(true),
         .Int => pen.int(doc.int(node)),
         .Float => pen.float(doc.float(node)),
-        .Tenths => pen.tenths(doc.tenths(node)),
         .Text => pen.text(doc.text(node)),
         .List => {
             pen.begin_list()

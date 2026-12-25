@@ -1103,9 +1103,6 @@ pub fn Index.class_syms(index: Index, name: Sym, owner: u32) -> Option<view Vec<
     .None
 }
 
-/// The pointer of a place in the authored files, zero for none.
-pub fn Index.pointer_of(index: Index, place: Option<Provenance>) -> u32 { pointer_in(index.forms.pointers, place) }
-
 /// A pointer's text, `file:path`, or `None` for zero.
 pub fn Index.pointer_text(index: Index, pointer: u32) -> str {
     if pointer == 0 { return "None" }

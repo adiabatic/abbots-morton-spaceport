@@ -175,7 +175,6 @@ test "the head writes a cell's two heights and its adjustments out" {
         let high = index.names.height(known_sym(index, "x-height"))
         let pulled = known_sym(index, "pulled-back").id.to_i64()
         let cases: Vec<(str, u32, u32, Vec<Adjustment>, str)> = [
-            // The Rust kernel's test of a cell's names has these.
             ("qsPea", low, high, [], r#"["qsPea","half","baseline","x-height",[]]"#),
             ("qsTea", 0, low, [Adjustment.of(.Locked, .Entry, 0)], r#"["qsTea","half",null,"baseline",["locked"]]"#),
             ("qsTea", high, 0, [Adjustment.of(.Extend, .Entry, 1), Adjustment.of(.Bind, .Exit, pulled)], r#"["qsTea","half","x-height",null,["en-ext-1","ex-bind-pulled-back"]]"#),

@@ -1,19 +1,19 @@
-"""Make a whole build of the current sources with the Rust programs and another with the Blood ones, and compare every file the two leave: `make blood-compare`. With `--against`, both builds run the Blood programs, compiled by two versions of Blood, which is the check on a move to another one: `make blood-compare ARGS='--against 0.0.21'`.
+"""Make a whole build of the current sources twice, with the Blood programs of another Blood version or commit and with today's, and compare every file the two leave: `make blood-compare ARGS=0.0.21`. It is the check on a move to another version of Blood, and on a change to the packages that is meant to change no output.
 
-The builds go into `rust` and `blood` under `HOME`, one after the other, and nothing under engine/out/ is read or written. Each is made in a child of its own under `AMS_PROGRAMS` (`engine/tools/programs.py`) and runs what a build runs: the build crate's or package's own whole run over tables made from scratch, the four fonts of Mono and Junior, the Manual-pin gate and the kern inventory's position check, so all four programs take part. `AMS_RUNES` narrows both builds to a small alphabet, without Mono and Junior, which hold every rune. The stamps a build takes of its programs' sources differ between the languages by design, so both builds carry `STAMP` in their place, and a difference that is left is one between what the programs write.
+The builds go into folders of their own under `HOME`, one after the other, and nothing under engine/out/ is read or written. Each is made in a child of its own and runs what a build runs: the build package's own whole run over tables made from scratch, the four fonts of Mono and Junior, the Manual-pin gate and the kern inventory's position check, so all four programs take part. `AMS_RUNES` narrows both builds to a small alphabet, without Mono and Junior, which hold every rune. The stamps a build takes of its programs' sources differ between the two by design, so both builds carry `STAMP` in their place, and a difference that is left is one between what the programs write.
 
 A file that differs is named, and so, apart from those, is one that differs only where it records the folder it was built in. The command exits 1 when a file differs otherwise or only one build has it, 2 when a build failed or the sources moved between the two, and 0 when they agree. It ends with the largest process of each table build, which `kernel_exec.TABLE_BUILD_PEAK_BYTES` bounds. The verdict names the two builds, and the alphabet where `AMS_RUNES` narrows it. Both folders stay for a look until the next run, which deletes what `MADE` lists and nothing else under `HOME`.
 
-`--against` takes a Blood version or a commit, and compares a build with that one, made first, to a build with the version `engine/package.lock` pins:
+The argument is a Blood version or a commit. A build with that one is made first, and then a build with today's packages and the version `engine/package.lock` pins:
 
 - A version, such as `0.0.21`, compiles today's packages, with their lock made again for that version. It has to be installed beside the pinned one, and a line says how to install it when it is not.
-- A commit, for packages that only one of the two versions compiles, gives the first build that commit's packages and the version its lock pins. The Python, the glyph data and the HarfBuzz source are today's in both builds, so a difference can come from the packages' own changes as well as from the compiler. A commit whose packages and lock are today's is refused. One that differs in the packages alone is a check of that change, with one compiler on both sides, and the verdict says so.
+- A commit, for packages that only one of the two versions compiles, gives the first build that commit's packages and the version its lock pins. The Python, the glyph data and the HarfBuzz source are today's in both builds, so a difference can come from the packages' own changes as well as from the compiler, and the commit's programs have to take the command lines and requests that today's Python gives them. A commit whose packages and lock are today's is refused. One that differs in the packages alone is a check of that change, with one compiler on both sides, and the verdict says so.
 
 The build with the other version is made in a checkout of its own, `HOME/checkout-<version>`, which each run makes anew: a copy of this checkout's files, with its own lock, compiler's store and `engine/blood-target`, and compiled without Blood's object cache. So nothing the other version compiles there stands where a build of this checkout looks for a program. That holds for the other version's checkout alone: this checkout's own store (`.blood` in engine/) and the machine's `~/.cache/blood` can hold work of both versions, from the compiles made here before and after a move, and the build with the pinned version uses them as any build here does. Each build's child says which version its programs were compiled with, and any but the one meant fails it.
 
 Nothing is downloaded for the other version but the HarfBuzz source, where this checkout has none yet either: a compiler or a package that this machine lacks stops the run with the command that gets it.
 
-Run as: uv run python -m engine.tools.blood_compare [--against VERSION|COMMIT]
+Run as: uv run python -m engine.tools.blood_compare VERSION|COMMIT
 """
 
 from __future__ import annotations
@@ -33,25 +33,24 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from engine.tools import blood_build, crate_build, harfbuzz_source, programs, sweep_binary
+from engine.tools import blood_build, build_record, harfbuzz_source, sweep_binary
 from engine.tools.peak_rss import format_gb
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME = ROOT / "tmp" / "blood-compare"
 # What both builds carry where a build records a digest of its programs' sources: the tables' stamp, the table build record's digests and the replay's structure stamp.
 STAMP = hashlib.sha256(b"blood-compare").hexdigest()
-LANGUAGES = (programs.RUST, programs.BLOOD)
 # The variable that turns off, at `0`, the store of compiled objects that every Blood version on the machine shares.
 OBJECT_CACHE_ENV = "BLOOD_OBJ_CACHE"
 # The exit status of a child whose programs did not compile.
 UNCOMPILED = 3
 # What stands for a build's own folder when two files are compared again without it.
 FOLDER = b"<the build's folder>"
-# A Blood version, as `--against` takes it.
+# A Blood version, as the argument states it.
 VERSION = re.compile(r"v?(\d+\.\d+\.\d+)")
 # The file under `HOME` that lists what the last run made there, one name a line.
 MADE = "made.txt"
-# What a checkout takes from the commit `--against` names.
+# What a checkout takes from the commit the argument names.
 PACKAGES = (
     *(path.as_posix() for path in blood_build.WORKSPACE_FILES),
     *((blood_build.WORKSPACE / package).as_posix() for package in blood_build.PACKAGES),
@@ -60,18 +59,18 @@ PACKAGES = (
 
 @dataclass(frozen=True)
 class Side:
-    """One of the two builds: its name, which its folder under `HOME` has, what the verdict calls it, the Blood version that compiles its programs (None for the Rust ones), the checkout it is made in, what its child's environment holds beside this process's, and the commit its packages are from when they are not today's."""
+    """One of the two builds: its name, which its folder under `HOME` has, what the verdict calls it, the Blood version that compiles its programs, the checkout it is made in, what its child's environment holds beside this process's, and the commit its packages are from when they are not today's."""
 
     name: str
     what: str
-    blood: str | None
+    blood: str
     checkout: Path
     environment: Mapping[str, str]
     commit: str | None = None
 
     @property
     def other(self) -> bool:
-        """Whether this is the build with the version `--against` asks for, in a checkout made for it."""
+        """Whether this is the build with the other version or commit, in a checkout made for it."""
         return self.checkout != ROOT
 
 
@@ -159,10 +158,8 @@ def compile_programs() -> None:
     sweep_binary.ensure_built()
 
 
-def _compiler() -> str | None:
-    """The Blood version that compiled this process's programs, or None for the Rust ones. It is the version this checkout's lock pins: a compile starts only after `blood` has answered with that version in the environment the compile gets, and a program from an earlier compile is current only for the lock it was compiled under (`blood_build.build`). `blood` is asked once more here, since every program may be current."""
-    if not programs.blood():
-        return None
+def _compiler() -> str:
+    """The Blood version that compiled this process's programs. It is the version this checkout's lock pins: a compile starts only after `blood` has answered with that version in the environment the compile gets, and a program from an earlier compile is current only for the lock it was compiled under (`blood_build.build`). `blood` is asked once more here, since every program may be current."""
     blood_build.find_compiler(ROOT)
     return blood_build.pinned_version(ROOT)
 
@@ -206,26 +203,11 @@ def _sources() -> str:
         capture_output=True,
         check=True,
     ).stdout.decode()
-    return crate_build.digest(ROOT, [ROOT / name for name in sorted(set(listed.split("\0")) - {""})])
-
-
-def _languages() -> tuple[Side, Side]:
-    """The two builds of a comparison of the languages."""
-    pinned = blood_build.pinned_version(ROOT)
-    return (
-        Side(programs.RUST, "the Rust programs", None, ROOT, {programs.ENV: programs.RUST}),
-        Side(
-            programs.BLOOD,
-            f"the Blood programs under Blood {pinned}",
-            pinned,
-            ROOT,
-            {programs.ENV: programs.BLOOD},
-        ),
-    )
+    return build_record.digest(ROOT, [ROOT / name for name in sorted(set(listed.split("\0")) - {""})])
 
 
 def _versions(against: str, command: str) -> tuple[Side, Side]:
-    """The two builds of a comparison of two Blood versions, the one `against` names first; `command` is the `blood` command. Raises `BloodError` when `against` names nothing to compare, or a version this machine lacks."""
+    """The two builds of a comparison, the one `against` names first; `command` is the `blood` command. Raises `BloodError` when `against` names nothing to compare, or a version this machine lacks."""
     pinned = blood_build.pinned_version(ROOT)
     commit = None
     whose = "today's"
@@ -233,25 +215,19 @@ def _versions(against: str, command: str) -> tuple[Side, Side]:
         name = version = named[1]
         if version == pinned:
             raise blood_build.BloodError(
-                f"{blood_build.LOCK_FILE} pins Blood {pinned} itself: --against takes another version, or a commit"
+                f"{blood_build.LOCK_FILE} pins Blood {pinned} itself: name another version, or a commit"
             )
     else:
         commit = name = _commit(against)
         whose = f"commit {commit}'s"
         lock = f"{commit}:{blood_build.LOCK_FILE.as_posix()}"
         version = blood_build.locked_version(_git("show", lock).decode(), lock)
-    environment = {programs.ENV: programs.BLOOD, blood_build.TOOLCHAIN_ENV: version, OBJECT_CACHE_ENV: "0"}
+    environment = {blood_build.TOOLCHAIN_ENV: version, OBJECT_CACHE_ENV: "0"}
     _check_installed(command, version, environment)
     checkout = HOME / f"checkout-{version}"
     return (
         Side(name, f"{whose} packages under Blood {version}", version, checkout, environment, commit),
-        Side(
-            pinned,
-            f"today's packages under Blood {pinned}",
-            pinned,
-            ROOT,
-            {programs.ENV: programs.BLOOD},
-        ),
+        Side(pinned, f"today's packages under Blood {pinned}", pinned, ROOT, {}),
     )
 
 
@@ -260,9 +236,7 @@ def _commit(against: str) -> str:
     try:
         commit = _git("rev-parse", "--short", "--verify", f"{against}^{{commit}}").decode().strip()
     except blood_build.BloodError as error:
-        raise blood_build.BloodError(
-            f"--against {against} names no Blood version and no commit: {error}"
-        ) from None
+        raise blood_build.BloodError(f"{against} names no Blood version and no commit: {error}") from None
     held = _git("ls-tree", "-z", "--name-only", commit, "--", *PACKAGES).decode().split("\0")
     if missing := [path for path in PACKAGES if path not in held]:
         raise blood_build.BloodError(
@@ -321,12 +295,11 @@ def _blood(
 
 
 def _start(sides: Sequence[Side]) -> None:
-    """Delete what the run before left under `HOME`, which `MADE` lists, and what stands where `sides` go, and list the names this run makes before it makes any. The names of a comparison of the languages are the tool's own whether the list has them or not."""
+    """Delete what the run before left under `HOME`, which `MADE` lists, and what stands where `sides` go, and list the names this run makes before it makes any."""
     listed = HOME / MADE
     names = [name for side in sides for name in (side.name, f"{side.name}.json")]
     names += [side.checkout.name for side in sides if side.other]
     earlier = listed.read_text(encoding="utf-8").splitlines() if listed.exists() else []
-    earlier += [name for language in LANGUAGES for name in (language, f"{language}.json")]
     for name in {*earlier, *names}:
         path = HOME / name
         if path.is_dir():
@@ -387,7 +360,7 @@ def _made(side: Side) -> dict | None:
     if made is not None:
         why = f": its programs were compiled with Blood {made['blood']}, not {side.blood}"
     elif status == UNCOMPILED and side.other and side.commit is None:
-        why = f": today's packages do not compile with Blood {side.blood}. Name a commit whose packages do, such as the one before the lock moved: --against COMMIT"
+        why = f": today's packages do not compile with Blood {side.blood}. Name a commit whose packages do, such as the one before the lock moved"
     print(f"blood-compare: the {side.name} build failed, so nothing was compared{why}", file=sys.stderr)
     return None
 
@@ -403,12 +376,13 @@ def _peak(made: dict) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m engine.tools.blood_compare",
-        description="Make a whole build with the Rust programs and another with the Blood ones, and compare every file the two leave.",
+        description="Make a whole build with the Blood programs of another version or commit and one with today's, and compare every file the two leave.",
     )
     parser.add_argument(
-        "--against",
+        "against",
+        nargs="?",
         metavar="VERSION|COMMIT",
-        help="compare two Blood versions instead: the one engine/package.lock pins and this one, or a commit's Blood packages with the version its lock pins",
+        help="the Blood version to compile today's packages with, or the commit to take the Blood packages from, with the version its lock pins",
     )
     parser.add_argument(
         "--build", nargs=2, type=Path, metavar=("DIRECTORY", "ANSWER"), help=argparse.SUPPRESS
@@ -432,6 +406,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"blood-compare: {error}", file=sys.stderr)
             return 1
         return 0
+    if args.against is None:
+        parser.error("name a Blood version or a commit to compare with")
     from engine.review import store_lock
 
     HOME.mkdir(parents=True, exist_ok=True)
@@ -446,10 +422,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
 
-def _compare(against: str | None) -> int:
+def _compare(against: str) -> int:
     command = blood_build.find_compiler(ROOT)
     before = _sources()
-    sides = _languages() if against is None else _versions(against, command)
+    sides = _versions(against, command)
     _start(sides)
     for side in sides:
         if side.other:

@@ -152,6 +152,3 @@ pub fn JunctionClassifier.join_text(c: JunctionClassifier, joins: u8) -> str {
     }
     out
 }
-
-/// The junction between two adjacent glyphs as text.
-pub fn JunctionClassifier.classify(c: JunctionClassifier, left: u64, right: u64) -> str { c.join_text(c.joins(left, right)) }

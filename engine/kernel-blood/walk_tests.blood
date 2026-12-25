@@ -117,3 +117,5 @@ test "a text reads as its letters and boundaries, and one no text can hold does 
     // The registry holds ·Tea and the spec does not model it.
     for wrong in [0x41u32, 0xE652, 0x1F600] { assert !tokenizer.read([0xE650, wrong, 0xE650], mut raw) }
 }
+
+pub fn Walk.pinned_settles(w: Walk) -> u64 { w.pinned }

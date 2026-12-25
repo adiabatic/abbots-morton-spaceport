@@ -251,8 +251,6 @@ pub struct PipeSource {
 /// Reads the pipe whose read end is `fd`, which [`PipeSource.close`] closes. `wake` is the read end of a [`Wake`], or -1.
 pub fn PipeSource.new(fd: i32, wake: i32) -> PipeSource { PipeSource { fd, wake, ready: .None, buffer: [], from: 0, to: 0 } }
 
-pub fn PipeSource.of_bytes(bytes: [u8]) -> PipeSource { PipeSource { fd: -1, wake: -1, ready: .None, buffer: bytes.to_vec(), from: 0, to: bytes.len() } }
-
 /// The bytes that are read and not consumed.
 pub fn PipeSource.held(source: PipeSource) -> [u8] from { source } { source.buffer.view_range(source.from, source.to) }
 

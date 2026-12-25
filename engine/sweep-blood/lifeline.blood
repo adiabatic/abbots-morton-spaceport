@@ -102,18 +102,8 @@ priv fn poll_now(fd: i32) -> i16 needs { Posix } {
     if ready > 0 { asked[0].revents } else { 0 }
 }
 
-/// Whether every write end of the pipe a descriptor reads from has closed.
-pub fn hung_up(fd: i32) -> bool needs { Posix } { poll_now(fd) & std.os.POLLHUP != 0 }
-
 /// The descriptors that are readable once there is something to take: the stop signals', and the lifeline's, or -1 for none. A signal that had arrived before the watch was opened makes neither readable, so whoever waits for them takes first.
 pub fn StopWatch.descriptors(watch: StopWatch) -> (i32, i32) { (watch.signals.fd, watch.lifeline) }
-
-/// Whether the lifeline has closed, though the watch may not have told of it yet.
-pub fn StopWatch.is_cut(watch: StopWatch) -> bool needs { Posix } {
-    if !watch.lifeline_silent { return watch.lifeline >= 0 && hung_up(watch.lifeline) }
-    let passed: [u8; 64] = [0; 64]
-    (Posix.read(watch.lifeline, mut passed) ?? 1) == 0
-}
 
 /// The next cause to stop that is there already, or None. It never waits.
 pub fn StopWatch.take(mut watch: StopWatch) -> Option<StopCause> needs { Posix, std.sys.Poll } {
@@ -210,13 +200,6 @@ pub fn Lifeline.open(path: Option<str>, words: StopWords) -> Lifeline needs { Po
         if std.tasks.Tasks.carrier_limit() < 2 { fail sweep_failure("no thread can be started to watch the lifeline") }
         hand_over(life.hand, StopWatch.open(path)?)
     }
-    std.sync.Channel.close(life.hand)
-    life
-}
-
-/// The lifeline of a command that nothing watches.
-pub fn Lifeline.unwatched() -> Lifeline {
-    let life = bare_lifeline(StopWords { command: "", before: "", after: "" })
     std.sync.Channel.close(life.hand)
     life
 }

@@ -127,7 +127,6 @@ pub const FK_DOLLAR: u16 = 121
 pub const FK_PLUS: u16 = 122
 pub const FK_ASTERISK: u16 = 123
 pub const FK_SLASH: u16 = 124
-pub const FK_TOMBSTONE: u16 = 125
 
 // The kinds the parser gives tokens and nodes.
 pub const FK_SOURCE_FILE: u16 = 128
@@ -172,14 +171,11 @@ pub const FK_LOOKUP_BLOCK_NODE: u16 = 166
 pub const FK_INCLUDE_NODE: u16 = 167
 pub const FK_MARK_CLASS_NODE: u16 = 168
 pub const FK_ANCHOR_NODE: u16 = 169
-pub const FK_DEVICE_NODE: u16 = 170
 pub const FK_ANCHOR_DEF_NODE: u16 = 171
 pub const FK_ANON_BLOCK_NODE: u16 = 172
 pub const FK_GLYPH_CLASS_DEF_NODE: u16 = 173
 pub const FK_LANGUAGE_SYSTEM_NODE: u16 = 174
 pub const FK_FEATURE_NODE: u16 = 175
-pub const FK_SIZE_MENU_NAME_NODE: u16 = 176
-pub const FK_PARAMETERS_NODE: u16 = 177
 pub const FK_SCRIPT_NODE: u16 = 178
 pub const FK_LANGUAGE_NODE: u16 = 179
 pub const FK_LOOKUP_FLAG_NODE: u16 = 180

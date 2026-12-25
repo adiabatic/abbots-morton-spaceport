@@ -75,20 +75,20 @@ FANOUTS: tuple[Fanout, ...] = (
         flags=(f"{GATES} --replay-threads",),
     ),
     Fanout(
-        name="the ligature outgoing check: a unit per mapped ligature stance under one configuration, each a thread of one `ligature-outgoing` crate process, before the table build",
+        name="the ligature outgoing check: a unit per mapped ligature stance under one configuration, each a thread of one `ligature-outgoing` process, before the table build",
         width=(f"{RUN_BUILD_EXEC}:outgoing_threads",),
         constants=(f"{RUN_BUILD_EXEC}:LIGATURE_OUTGOING_WORKER_BYTES",),
         overrides=("AMS_LIGATURE_OUTGOING_THREADS",),
     ),
     Fanout(
-        name="the candidate scan of the review corpus build, threads of its one `review-corpus` crate process (`review_corpus.build_corpus`), and of the accept's sweep, threads of its one `accept-sweep` crate process (`accept_sweep.ensure`): each thread shapes a run of one configuration's candidates or witnesses, or one group of its join rows, at a time",
+        name="the candidate scan of the review corpus build, threads of its one `review-corpus` process (`review_corpus.build_corpus`), and of the accept's sweep, threads of its one `accept-sweep` process (`accept_sweep.ensure`): each thread shapes a run of one configuration's candidates or witnesses, or one group of its join rows, at a time",
         width=(f"{REVIEW_CORPUS}:scan_threads", f"{CYCLE}:corpus_scan_threads"),
         constants=(f"{REVIEW_CORPUS}:REVIEW_SCAN_WORKER_BYTES", f"{CYCLE}:CORPUS_BUILD_BYTES"),
         overrides=("AMS_REVIEW_SCAN_THREADS",),
         flags=("engine/review/build.py --scan-threads",),
     ),
     Fanout(
-        name="the deep replay (`make replay-deep`): a crate process per unit, one combination of the stylistic sets held to one table, over the texts that end in one symbol",
+        name="the deep replay (`make replay-deep`): a kernel process per unit, one combination of the stylistic sets held to one table, over the texts that end in one symbol",
         width=(f"{DEEP_REPLAY}:replay_threads",),
         pools=(f"{DEEP_REPLAY}:run_units",),
         constants=(f"{DEEP_REPLAY}:DEEP_REPLAY_PEAK_BYTES",),
@@ -96,7 +96,7 @@ FANOUTS: tuple[Fanout, ...] = (
         flags=(f"{DEEP_REPLAY} --threads",),
     ),
     Fanout(
-        name="the deep sweep (`make conform-deep`): an `ams-sweep` process per unit, which the sweep binary's driver runs at the width this process states (`ams-sweep sweep-run`, `engine/sweep-rs/src/sweep_run.rs`)",
+        name="the deep sweep (`make conform-deep`): an `ams-sweep` process per unit, which the sweep binary's driver runs at the width this process states (`ams-sweep sweep-run`, `engine/sweep-blood/sweep_run.blood`)",
         width=(
             f"{DEEP_SWEEP}:sweep_width",
             f"{DEEP_SWEEP}:settlement_unit_bytes",
@@ -144,11 +144,11 @@ FANOUTS: tuple[Fanout, ...] = (
         width=(f"{RUN_BUILD_EXEC}:core_bound_threads",),
     ),
     Fanout(
-        name="the window payloads' readers of a memory-series step: a thread per configuration it builds, for the crate's whole run",
+        name="the window payloads' readers of a memory-series step: a thread per configuration it builds, for the kernel's whole run",
         width=(f"{KERNEL}:PayloadPipes.__init__",),
     ),
     Fanout(
-        name="the threads that write a crate's inherited pipes: one per input",
+        name="the threads that write a kernel process's inherited pipes: one per input",
         width=(f"{KERNEL}:_InheritedPipes.start",),
     ),
     Fanout(

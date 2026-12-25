@@ -14,7 +14,6 @@ priv const CODE_BYTES: u64 = 65_536
 /// A block's symbols by table: literals and lengths, distances, and the lengths of those two tables' codes.
 priv const LITERAL_SYMBOLS: u64 = 288
 priv const DISTANCE_SYMBOLS: u64 = 32
-priv const LENGTH_SYMBOLS: u64 = 19
 
 /// A Huffman code: each symbol's bits, first bit lowest, and how many it has, none for a symbol that is not used.
 priv struct HuffmanCode {

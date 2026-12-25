@@ -50,7 +50,7 @@ priv fn without_base(p: Product, lost: u64) -> Product {
 }
 
 test "rows left out after one kind of boundary are the listing's fault where no record tells the kinds apart" {
-    let cause = "no record tells one kind of boundary on the letter's left from another, so the fault is in the crate's listing of the rows, not in the rune files"
+    let cause = "no record tells one kind of boundary on the letter's left from another, so the fault is in the kernel's listing of the rows, not in the rune files"
     let told: Vec<str> = ["qsMay", "qsIt"]
     let cases: Vec<(Index, bool)> = [(mini_index(), false), (index_of_dump(boundary_kinds_dump()), true)]
     for case in cases {

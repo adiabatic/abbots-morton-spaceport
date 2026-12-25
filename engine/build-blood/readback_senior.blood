@@ -56,9 +56,6 @@ pub fn SeniorGlyphs.part(s: SeniorGlyphs, name: str) -> Option<u64> {
 /// The name of a composite's base with the proportional part of a key taken out.
 pub fn SeniorGlyphs.base_name(s: SeniorGlyphs, base: str) -> str { s.renamed.get_cloned_str(base) ?? base.clone() }
 
-/// The record of the glyph at a place.
-pub fn SeniorGlyphs.record_at(s: SeniorGlyphs, place: u64) -> view SourceRecord from { s } { s.records[s.glyphs[place].record] }
-
 /// The marks whose adjustments a composite reads, by the place of their bitmap: a later mark of one bitmap stands for an earlier one.
 pub fn SeniorGlyphs.adjusting_marks(s: SeniorGlyphs, across: bool) -> Map<u64, u32> {
     let out: Map<u64, u32> = Map.new()

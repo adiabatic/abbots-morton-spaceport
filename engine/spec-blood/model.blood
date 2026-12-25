@@ -372,10 +372,5 @@ pub struct ResolvedSpec {
     pub narrowed: bool
 }
 
-/// The value an optional text holds, and the empty text for none.
-pub fn text_or_empty(text: Option<str>) -> str {
-    if text is .Some(value) { value.clone() } else { "" }
-}
-
 /// Whether an optional text holds `wanted`.
 pub fn is_text(text: Option<str>, wanted: str) -> bool { text is .Some(value) && value == wanted }

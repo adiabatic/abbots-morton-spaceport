@@ -1,6 +1,6 @@
 """What the tools take for granted of the Blood packages' sources, read from their text without a compiler: that every key, stamp and green record moves with an edit to any source a program is compiled from (`blood_build.key_lines`), so no result of the old code passes for the new code's, and stays with an edit to a file no program is compiled from; that no manifest compiles in a file the keys leave out, and no program names a package its digest leaves out; and that the C library is called, and a kernel started, from the files meant for it.
 
-The keys hash whole packages, so none of them holds a list of files. Every key has the lines of every package, but for the stamps over the kernel alone (`KERNEL_ALONE`). `engine/test_programs.py` holds how one source is read and which packages a program is built from, `engine/test_blood_code_closure.py` holds the keys' files to the compiler's own list, and `engine/test_build_code_closure.py` holds the crates' rosters.
+The keys hash whole packages, so none of them holds a list of files. Every key has the lines of every package, but for the stamps over the kernel alone (`KERNEL_ALONE`). `engine/test_blood_build.py` holds how one source is read and which packages a program is built from, and `engine/test_blood_code_closure.py` holds the keys' files to the compiler's own list.
 """
 
 from __future__ import annotations
@@ -14,10 +14,10 @@ from typing import Any
 
 import pytest
 
-from engine.pipeline import fingerprint, kernel_exec
-from engine.test_programs import classes, dependencies
-from engine.test_programs import keys as every_key
-from engine.tools import artifact_cycle, blood_build, blood_harfbuzz, programs
+from engine.pipeline import kernel_exec
+from engine.test_blood_build import classes, dependencies
+from engine.test_blood_build import keys as every_key
+from engine.tools import artifact_cycle, blood_build, blood_harfbuzz
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # The keys over the kernel's code alone: the structure stamp a build reuses tables by, whose key has the other packages in its driver line, and the deep replay's.
@@ -39,11 +39,6 @@ COPIED = (
     "uv.lock",
     *WORKSPACE_FILES,
 )
-
-
-@pytest.fixture(autouse=True)
-def blood(monkeypatch) -> None:
-    monkeypatch.setattr(programs, "LANGUAGE", programs.BLOOD)
 
 
 def _package_files(package: str) -> list[Path]:
@@ -78,7 +73,7 @@ def _lines(root: Path, *names: str) -> dict[str, str]:
 
 @pytest.mark.parametrize("name", [None, kernel_exec.PACKAGE])
 def test_an_edit_to_any_source_moves_its_line_of_the_keys(name, tmp_path):
-    """Over a copy of the packages, for the keys that cover every program and for those that cover the kernel alone: the keys have a line for each source and manifest of the packages a program is compiled from, the workspace's own files, the language with its compiler and the HarfBuzz pin, and for nothing else, and a line of code added to each source at once moves every source's line."""
+    """Over a copy of the packages, for the keys that cover every program and for those that cover the kernel alone: the keys have a line for each source and manifest of the packages a program is compiled from, the workspace's own files, the compiler version and the HarfBuzz pin, and for nothing else, and a line of code added to each source at once moves every source's line."""
     names = () if name is None else (name,)
     packages = blood_build.PACKAGES if name is None else blood_build.PROGRAMS[name].packages
     files = [path for package in packages for path in _package_files(package)]
@@ -88,7 +83,7 @@ def test_an_edit_to_any_source_moves_its_line_of_the_keys(name, tmp_path):
     _copy([*sources, *shared, REPO_ROOT / "uv.lock"], tmp_path)
     before = _lines(tmp_path, *names)
     labels = {path.relative_to(REPO_ROOT).as_posix() for path in (*sources, *shared)}
-    assert set(before) == labels | {programs.ENV, blood_harfbuzz.PACKAGE_HOME.as_posix()}
+    assert set(before) == labels | {blood_build.VERSION_LABEL, blood_harfbuzz.PACKAGE_HOME.as_posix()}
     for label in labels:
         with (tmp_path / label).open("a", encoding="utf-8") as source:
             source.write("\npriv const ADDED: u64 = 1\n")
@@ -126,9 +121,7 @@ def _keys(root: Path) -> dict[str, Any]:
 @pytest.fixture(scope="module")
 def standing(tree) -> dict[str, Any]:
     """The keys of `tree` as it stands."""
-    with pytest.MonkeyPatch.context() as patched:
-        patched.setattr(programs, "LANGUAGE", programs.BLOOD)
-        return _keys(tree)
+    return _keys(tree)
 
 
 def _add_code(text: bytes) -> bytes:
@@ -208,7 +201,7 @@ def test_after_an_edit_to_a_package_the_tables_are_built_again():
         assert artifact_cycle.moved_input_labels(record, files) == [label]
         assert artifact_cycle.gates_only_rerun(record, files) is None, label
         assert artifact_cycle.kern_only_rebuild(record, files) is None, label
-        assert not fingerprint.gate_side_code(label), label
+        assert not artifact_cycle.gate_side_label(label), label
 
 
 # The fields a manifest may write. The rest of what Blood takes there needs a rule in the keys first: `src` and `batches` choose which files a build compiles, a batch being able to compile a `*_tests.blood` file into a program, and `lib_dirs`, `frameworks` and `ld_flags` link what no key names.

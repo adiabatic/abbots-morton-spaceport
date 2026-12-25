@@ -1,6 +1,6 @@
 """Tests of what `ams-sweep` leaves behind when it is stopped or killed, or refuses its input, through its command line: arguments and files in; exit status, stdout, stderr and files out.
 
-They run the binary of the language `AMS_PROGRAMS` names, so the Rust program and the Blood one are held to the same tests. What a function call can show is tested in each program's own tests; what is here needs a process: a land, an accept, a take, an install and a sweep that end at any moment, by a signal, by the end of their caller or by a kill, and what the next one makes of what a killed one left. How the Python callers read these ends is tested beside them (`engine/test_landing.py`, `engine/test_review_accept.py`, `engine/test_review_snapshot.py` and `engine/test_sweep_boundary.py`).
+What a function call can show is tested in the package's own tests; what is here needs a process: a land, an accept, a take, an install and a sweep that end at any moment, by a signal, by the end of their caller or by a kill, and what the next one makes of what a killed one left. How the Python callers read these ends is tested beside them (`engine/test_landing.py`, `engine/test_review_accept.py`, `engine/test_review_snapshot.py` and `engine/test_sweep_boundary.py`).
 
 The build is a real table build of the pipeline's mini fixture spec with the frozen mini bundle's font and a small kern table beside it, as `engine/test_review_snapshot.py` builds one. The sweeps read the mini build that the Blood package's kept cases hold.
 """

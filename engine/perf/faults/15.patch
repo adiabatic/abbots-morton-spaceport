@@ -1,11 +1,11 @@
---- a/engine/build-rs/src/assembly.rs
-+++ b/engine/build-rs/src/assembly.rs
-@@ -642,7 +642,7 @@
-             None if mono => (7 * pixel_width, false),
-             None => (
-                 (width_of(&grid) as i64 + 2) * pixel_width,
--                variant == Variant::Senior && quikscript,
-+                variant == Variant::Senior && quikscript && name != "qsAh",
-             ),
-         };
-         let x_offset = if advance == 0 {
+--- a/engine/build-blood/assembly.blood
++++ b/engine/build-blood/assembly.blood
+@@ -457,7 +457,7 @@ priv fn assembly_draw(name: str, glyph: GlyphDef, glyphs: Map<str, GlyphDef>, ma
+     let advance = if glyph.advance_width is .Some(width) { width * pen.pixel } else if mono { 7 * pen.pixel } else { ink + 2 * pen.pixel }
+     let x_offset = if advance == 0 { 0 - assembly_half(ink) } else { assembly_half(advance - ink) }
+     // The pixel comes off the right side bearing after the centering, so the ink keeps its place on the pixel grid and only the advance shrinks.
+-    if pen.variant == .Senior && glyph.advance_width.is_none() && assembly_is_quikscript(name) { advance -= pen.pixel }
++    if pen.variant == .Senior && glyph.advance_width.is_none() && assembly_is_quikscript(name) && name != "qsAh" { advance -= pen.pixel }
+     let lsb: i64 = 0
+     if advance != 0 {
+         if !pixels.is_empty() { lsb = pixels[0].x }

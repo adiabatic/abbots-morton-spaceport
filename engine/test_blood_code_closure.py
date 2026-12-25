@@ -2,7 +2,7 @@
 
 The files of a Blood package share one namespace and import nothing from each other, so no text names what a file depends on. `blood lint --dead` with entries of its own lists every definition those entries do not reach, and the rest of what `blood map` lists is what they do reach; a file belongs to a part when it defines any of it. Trait impls are left out on both sides, because the compiler counts every impl as reached. The roster is held in both directions: a file the part reaches and the roster lacks would let a change to the gate's code pass without its faults run again, and one it holds and the part does not reach would run them for nothing.
 
-The compiler reads and writes the workspace's store, so each call holds the store's lock. The checks run while the Blood programs do; the crates' rosters are held in `engine/test_build_code_closure.py`.
+The compiler reads and writes the workspace's store, so each call holds the store's lock.
 """
 
 from __future__ import annotations
@@ -18,14 +18,12 @@ from typing import Any
 import pytest
 import yaml
 
-from engine.tools import blood_build, fault_kit, programs
+from engine.tools import blood_build, fault_kit
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PARTS: dict[str, dict[str, list[str]]] = yaml.safe_load(fault_kit.MANIFEST.read_text(encoding="utf-8"))[
     fault_kit.PARTS_KEY
 ]
-
-pytestmark = pytest.mark.skipif(not programs.blood(), reason="the crates run, so no Blood compiler is needed")
 
 
 def _answer(*arguments: str) -> Any:

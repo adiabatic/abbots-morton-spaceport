@@ -1,8 +1,0 @@
-{"format": "ams-review-verdicts/1", "manifest_generated_at": "A", "exported_at": "A", "verdicts": [
-{"unit": "u-1", "verdict": "reject", "note": "too \"close\"\nby a pixel · ·Tea", "at": "2026-09-01T00:00:00Z"},
-{"unit": "u-2", "verdict": "approve", "note": "naïve café 🙂", "at": "2026-09-01T00:00:00Z"},
-{"unit": "u-3", "verdict": "skip", "note": "", "at": "2026-09-03T00:00:00Z"},
-{"unit": "u-6", "verdict": "skip", "note": "", "at": ""},
-{"unit": "u-7", "verdict": "neither", "note": "back\\slash\ttab", "at": "2026-09-01T00:00:00Z"},
-{"unit": "u-9", "verdict": "skip", "note": "", "at": "2026-09-01T00:00:00Z"}
-], "cleared": [{"unit": "u-4", "at": "2026-09-02T00:00:00Z"}, {"unit": "u-5", "at": "2026-09-02T00:00:00Z"}]}

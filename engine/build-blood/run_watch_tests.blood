@@ -293,3 +293,8 @@ test "a stream has its limit, however ready it is" {
         close_file(pipe.1)
     }
 }
+
+pub fn RunWatch.new() -> RunWatch { RunWatch.over([], -1) }
+
+/// Whether there is a live child, one that has exited and is not reaped yet among them.
+pub fn RunWatch.has_child(watch: RunWatch) -> bool { watch.shared.with_mutex { mut state => state.nodes[watch.node].child != 0 } }

@@ -45,18 +45,6 @@ class Resolution:
 def kern_plan():
     return None
 ''',
-    "engine/kernel-rs/src/fold.rs": """pub struct Prepared {
-    rows: usize,
-}
-
-impl Prepared {
-    pub const fn new() -> Self {
-        Prepared { rows: 0 }
-    }
-}
-
-pub fn boundary_cells() {}
-""",
     "engine/kernel-blood/grain.blood": """// The rows as the fold reads them ([`Grain`]).
 namespace ams_kernel
 
@@ -143,7 +131,7 @@ def test_a_pattern_resolves_when_it_matches_a_tracked_path(tmp_path, mention):
     assert _problems(tmp_path, files) == []
 
 
-@pytest.mark.parametrize("mention", ["engine/pipeline/*.rs", "engine/{pipeline,gone}/"])
+@pytest.mark.parametrize("mention", ["engine/pipeline/*.js", "engine/{pipeline,gone}/"])
 def test_a_pattern_that_matches_nothing_is_reported(tmp_path, mention):
     assert [p.split(": ", 1)[1] for p in _one(tmp_path, f"See `{mention}`.\n")] == [
         f"`{mention}` matches no tracked path; correct the pattern, or drop it if what it matched is gone"
@@ -288,11 +276,6 @@ def test_a_section_sign_before_a_word_in_code_is_not_a_citation(tmp_path):
         "engine.pipeline.kern",
         "engine.pipeline.kern.kern_plan",
         "engine/pipeline/kern.py::kern_plan",
-        "fold::boundary_cells",
-        "crate::fold::Prepared::new",
-        "Prepared::new",
-        "Prepared::rows",
-        "sha2::Sha256",
         "right.family",
         "kern.tsv",
     ],
@@ -315,34 +298,11 @@ def test_a_symbol_that_is_defined_or_is_no_code_reference_resolves(tmp_path, sym
             "engine/pipeline/kern.py::gone",
             "`engine/pipeline/kern.py::gone`: engine/pipeline/kern.py defines no `gone`",
         ),
-        (
-            "fold::zwnj_cells",
-            "`fold::zwnj_cells` names nothing: engine/kernel-rs/src/fold.rs defines no `zwnj_cells`",
-        ),
-        ("Prepared::gone", "`Prepared::gone` names nothing: engine/kernel-rs/src/fold.rs defines no `gone`"),
     ],
 )
 def test_a_symbol_that_is_not_defined_is_reported(tmp_path, symbol, message):
     problems = _one(tmp_path, f"See `{symbol}`.\n")
     assert len(problems) == 1 and problems[0].startswith(f"doc/note.md:1: {message}")
-
-
-def test_a_module_s_tests_are_its_own_in_its_file_or_in_one_beside_it(tmp_path):
-    """`tests` names the tests of the module before it, wherever they are, and never another module's."""
-    source = "engine/kernel-rs/src"
-    files = {
-        f"{source}/apart.rs": "#[cfg(test)]\nmod tests;\n",
-        f"{source}/apart/tests.rs": "#[test]\nfn it_is_apart() {}\n",
-        f"{source}/within.rs": "#[cfg(test)]\nmod tests {\n    #[test]\n    fn it_is_within() {}\n}\n",
-    }
-    good = "See `apart::tests::it_is_apart`, `within::tests::it_is_within` and `tests::it_is_within`.\n"
-    assert _problems(tmp_path / "good", {**files, "doc/note.md": good}) == []
-    bad = "See `apart::tests::it_is_within`.\n\nSee `within::tests::it_is_apart`.\n"
-    problems = _problems(tmp_path / "bad", {**files, "doc/note.md": bad})
-    assert [problem.split(";")[0] for problem in problems] == [
-        f"doc/note.md:1: `apart::tests::it_is_within` names nothing: {source}/apart/tests.rs defines no `it_is_within`",
-        f"doc/note.md:3: `within::tests::it_is_apart` names nothing: {source}/within.rs defines no `it_is_apart`",
-    ]
 
 
 def test_a_held_reference_is_left_alone_in_its_own_file_only(tmp_path, monkeypatch):
@@ -374,13 +334,6 @@ def test_every_held_reference_is_still_in_its_file():
 def test_a_docstring_reference_is_checked_like_a_doc(tmp_path):
     problems = _one(tmp_path, '"""Reads `kern.gone`."""\n', name="engine/pipeline/reader.py")
     assert len(problems) == 1 and problems[0].startswith("engine/pipeline/reader.py:1: `kern.gone`")
-
-
-def test_a_class_another_language_declares_too_is_left_unchecked(tmp_path):
-    proof = "structure Resolution where\n  stop : Nat\n"
-    assert (
-        _problems(tmp_path, {"engine/proofs/Model.lean": proof, "doc/note.md": "`Resolution.stop`\n"}) == []
-    )
 
 
 def test_names_before_in_and_a_file_are_looked_up_in_that_file(tmp_path):
@@ -415,7 +368,6 @@ def test_a_javascript_template_literal_is_not_prose(tmp_path):
         "`Grain.outcome`, `ROW_CAP`, `grain.blood` and `grain.blood::Grain.row_at`",
         "`engine/kernel-blood/grain.blood` and `ROW_CAP` in `grain.blood`",
         '`test "a grain holds its rows"`',
-        "`Prepared::rows` and `crate::fold::boundary_cells`, the crate's",
         "`kern.kern_plan`, `Resolution.resolve` and engine/pipeline/kern.py, the Python's",
         "[`std.sys.Host`], `std.os.Errno`, `row.at` and `gone_word`, which nothing here can judge",
     ],
@@ -442,7 +394,6 @@ def test_a_reference_of_a_blood_comment_that_names_something_resolves(tmp_path, 
         ("`GONE_CAP`", "`GONE_CAP` occurs in no code"),
         ("`gone` in `grain.blood`", "`gone` is not in engine/kernel-blood/grain.blood"),
         ('`test "a grain is gone"`', '`test "a grain is gone"` names no test of a Blood package'),
-        ("`fold::gone`", "`fold::gone` names nothing: engine/kernel-rs/src/fold.rs defines no `gone`"),
         ("`kern.gone`", "`kern.gone`: engine/pipeline/kern.py defines no `gone`"),
         ("`make gone`", "`make gone` names no target of the Makefile"),
     ],
@@ -481,7 +432,7 @@ def test_a_blood_link_names_a_definition_of_its_own_package(tmp_path):
     ]
 
 
-@pytest.mark.parametrize("name", ["doc/note.md", "engine/tools/tool.py", "engine/kernel-rs/src/note.rs"])
+@pytest.mark.parametrize("name", ["doc/note.md", "engine/tools/tool.py"])
 def test_blood_definitions_are_checked_from_every_scanned_file(tmp_path, name):
     good = (
         "`Grain.row_at` `ams_kernel.ROW_CAP` `ROW_CAP` `grain.blood` `engine/kernel-blood/grain.blood::Grain`"
@@ -491,15 +442,13 @@ def test_blood_definitions_are_checked_from_every_scanned_file(tmp_path, name):
     assert len(_one(tmp_path / "bad", f"# {bad}\n", name=name)) == 4
 
 
-def test_a_type_several_languages_declare_is_reported_only_when_none_has_the_member(tmp_path):
-    """`Shared` is a Python class, a Rust type and a Blood one here. A Rust file's dotted mention of it is left alone, since Rust declares it too."""
+def test_a_type_both_languages_declare_is_reported_only_when_neither_has_the_member(tmp_path):
+    """`Shared` is a Python class and a Blood type here."""
     files = {
         "engine/pipeline/shared.py": "class Shared:\n    of_python = 1\n",
-        "engine/kernel-rs/src/shared.rs": "pub struct Shared {\n    of_rust: u32,\n}\n",
         "engine/kernel-blood/shared.blood": "namespace ams_kernel\n\npub struct Shared { of_blood: u32 }\n",
-        "engine/kernel-rs/src/note.rs": "// `Shared.of_none`\n",
     }
-    note = "`Shared.of_python` `Shared.of_rust` `Shared.of_blood` `Shared.of_none`\n"
+    note = "`Shared.of_python` `Shared.of_blood` `Shared.of_none`\n"
     problems = _problems(tmp_path, {**files, "doc/note.md": note})
     assert [p.split(";")[0] for p in problems] == [
         "doc/note.md:1: `Shared.of_none`: type `Shared` defines no `of_none`"
@@ -507,17 +456,16 @@ def test_a_type_several_languages_declare_is_reported_only_when_none_has_the_mem
 
 
 def test_a_blood_comment_s_type_is_its_own_package_s(tmp_path):
-    """A member that only Python's, Rust's or another package's type of the same name has does not excuse a comment of the package that declares the type."""
+    """A member that only a Python class or another package's type of the same name has does not excuse a comment of the package that declares the type."""
     files = {
         "engine/pipeline/shared.py": "class Shared:\n    of_python = 1\n",
-        "engine/kernel-rs/src/shared.rs": "pub struct Shared {\n    of_rust: u32,\n}\n",
         "engine/sweep-blood/shared.blood": "namespace ams_sweep\n\npub struct Shared { of_sweep: u32 }\n",
-        "engine/kernel-blood/shared.blood": "// `Shared.of_blood` `Shared.of_python` `Shared.of_rust` `Shared.of_sweep`\nnamespace ams_kernel\n\npub struct Shared { of_blood: u32 }\n",
-        "engine/build-blood/note.blood": "// `Shared.of_python` `Shared.of_rust` `Shared.of_sweep`\nnamespace ams_build\n",
+        "engine/kernel-blood/shared.blood": "// `Shared.of_blood` `Shared.of_python` `Shared.of_sweep`\nnamespace ams_kernel\n\npub struct Shared { of_blood: u32 }\n",
+        "engine/build-blood/note.blood": "// `Shared.of_python` `Shared.of_sweep`\nnamespace ams_build\n",
     }
     assert [p.split(";")[0] for p in _problems(tmp_path, files)] == [
         f"engine/kernel-blood/shared.blood:1: `Shared.{name}`: type `Shared` defines no `{name}` in this Blood package"
-        for name in ("of_python", "of_rust", "of_sweep")
+        for name in ("of_python", "of_sweep")
     ]
 
 

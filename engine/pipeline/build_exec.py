@@ -1,6 +1,6 @@
-"""Build and run `ams-build`, the binary that makes a build, which links the kernel's code and settles in process: the Blood package `engine/build-blood`, or the Rust crate `engine/build-rs` (`engine/tools/programs.py` says which). The opening comment of `engine/build-blood/main.blood` lists the subcommands, each with the file whose opening comment gives its request and its answer.
+"""Build and run `ams-build`, the binary that makes a build, which links the kernel's code and settles in process: the Blood package `engine/build-blood`. The opening comment of `engine/build-blood/main.blood` lists the subcommands, each with the file whose opening comment gives its request and its answer.
 
-The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through the compile and the new binary's first run, building through `blood_build.build` or `crate_build.build`, neither of which takes a source's modification time for its content, and `spawn` holds it shared for the spawn only, or, for a caller that must not wait out a build (the review app's live kern preview), refuses at once while a build holds it (`RelinkingError`), or when the binary is not the one its sources build (`StaleError`). `run` returns a clean run's stdout and raises on any other exit; `invoke` returns the exit status, stdout and stderr whatever they are. `run_command_line` is the command lines' path: `python -m engine.pipeline.explain` and `engine/tools/probe.py` are the binary's subcommands over the rune files' dump. `engine/pipeline/after_tables_exec.py` runs `after-tables`, and `engine/pipeline/glyph_chain_exec.py` `glyph-chain`, through `spawn`, and each decodes its answer.
+The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `build_binary` holds the lock exclusively through the compile and the new binary's first run, building through `blood_build.build`, which takes no source's modification time for its content, and `spawn` holds it shared for the spawn only, or, for a caller that must not wait out a build (the review app's live kern preview), refuses at once while a build holds it (`RelinkingError`), or when the binary is not the one its sources build (`StaleError`). `run` returns a clean run's stdout and raises on any other exit; `invoke` returns the exit status, stdout and stderr whatever they are. `run_command_line` is the command lines' path: `python -m engine.pipeline.explain` and `engine/tools/probe.py` are the binary's subcommands over the rune files' dump. `engine/pipeline/after_tables_exec.py` runs `after-tables`, and `engine/pipeline/glyph_chain_exec.py` `glyph-chain`, through `spawn`, and each decodes its answer.
 
 The module lives under `engine/pipeline`, in the tables' stamp (`fingerprint.pipeline_code_paths`), because every build runs the binary's after-tables run through it.
 """
@@ -20,28 +20,16 @@ from pathlib import Path
 from typing import IO
 
 from engine.pipeline import kernel_exec
-from engine.tools import blood_build, crate_build, programs
+from engine.tools import blood_build, build_record
 from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MANIFEST = REPO_ROOT / "engine" / "build-rs" / "Cargo.toml"
-# Whether this module builds and runs the Blood program, settled as it loads with the two paths below, so they, the sources and the build never disagree.
-BLOOD = programs.blood()
 PACKAGE = "ams-build"
-BINARY = blood_build.binary(PACKAGE, MANIFEST.parent / "target" / "release" / PACKAGE)
-LOCK_PATH = blood_build.relink_lock(PACKAGE, MANIFEST.parent / "target" / f".{PACKAGE}-relink.lock")
+BINARY = blood_build.binary(PACKAGE)
+LOCK_PATH = blood_build.relink_lock(PACKAGE)
 # How long a build, the first run after it, or a run is waited for before it is killed: a limit that stops a hung process, not one that bounds a slow one.
 TIMEOUT = 1800
 BUILD_TAIL_LINES = 20
-# The crate, the repository's crates it links, each with its directory, and what the binary is built from, as paths under the repository root (`crate_build.build`).
-LINKED = {"ams-kernel": "engine/kernel-rs", "ams-spec": "engine/spec-rs"}
-SOURCE_FILES = (
-    "engine/build-rs/Cargo.toml",
-    "engine/build-rs/Cargo.lock",
-    "engine/kernel-rs/Cargo.toml",
-    "engine/spec-rs/Cargo.toml",
-)
-SOURCE_TREES = ("engine/build-rs/src", "engine/kernel-rs/src", "engine/spec-rs/src")
 
 _BUILT = False
 
@@ -85,7 +73,7 @@ class _RelinkLock:
 
 def _no_binary() -> RunError:
     return RunError(
-        f"no build binary at {BINARY} — run `make build-build` first, or let the caller's cargo_build() build it"
+        f"no build binary at {BINARY} — run `make build-build` first, or let the caller's build_binary() build it"
     )
 
 
@@ -103,52 +91,43 @@ def _finish_first_exec_scan() -> None:
 
 
 def _source_paths() -> list[Path]:
-    if BLOOD:
-        return blood_build.source_paths(REPO_ROOT, PACKAGE)
-    return crate_build.source_paths(REPO_ROOT, SOURCE_FILES, SOURCE_TREES)
+    return blood_build.source_paths(REPO_ROOT, PACKAGE)
 
 
 def sources_digest() -> str:
-    """The digest of what the binary is built from: the manifest, lock and sources of the crate, and the manifests and sources of the kernel and spec crates it links."""
-    if BLOOD:
-        return blood_build.sources_digest(REPO_ROOT, PACKAGE)
-    return crate_build.digest(REPO_ROOT, _source_paths())
+    """The digest of what the binary is built from (`blood_build.sources_digest`)."""
+    return blood_build.sources_digest(REPO_ROOT, PACKAGE)
 
 
 def binary_stale() -> bool:
-    """Whether the binary is missing, or is not the one its sources build, as the record a build left beside it says (`crate_build.current`)."""
-    return not crate_build.current(BINARY, crate_build.record_path(BINARY), sources_digest())
+    """Whether the binary is missing, or is not the one its sources build, as the record a build left beside it says (`build_record.current`)."""
+    return not build_record.current(BINARY, build_record.record_path(BINARY), sources_digest())
 
 
 def code_digest() -> str:
     """`sources_digest` without the sources' whole-line comments, which the build keys leave out."""
-    if BLOOD:
-        return blood_build.code_digest(REPO_ROOT, PACKAGE)
-    return crate_build.digest(REPO_ROOT, _source_paths(), code=True)
+    return blood_build.code_digest(REPO_ROOT, PACKAGE)
 
 
 def runs_other_code() -> bool:
-    """Whether the binary is missing, or was built from sources that differ from the ones on disk in more than comments (`crate_build.same_code`): what a caller that builds nothing refuses. An edit to comments alone moves no build key, so a pass over it builds no binary."""
+    """Whether the binary is missing, or was built from sources that differ from the ones on disk in more than comments (`build_record.same_code`): what a caller that builds nothing refuses. An edit to comments alone moves no build key, so a pass over it builds no binary."""
     # Sources that have not moved at all hold no other code, and hashing their files whole takes a fraction of the time that leaving their comments out does; the review app's kern preview asks this before every run.
-    return binary_stale() and not crate_build.same_code(
-        BINARY, crate_build.record_path(BINARY), code_digest()
+    return binary_stale() and not build_record.same_code(
+        BINARY, build_record.record_path(BINARY), code_digest()
     )
 
 
-def cargo_build(*, capture: bool = True) -> None:
-    """Build the binary in release mode, from the package (`blood_build.build`) or from the crate (`crate_build.build`), holding the relink lock exclusively through the build and the new binary's first run. With `capture` false, the compiler writes to this process's stdout and stderr as it runs, and a failure's exception quotes none of it. With `capture`, its output is held, so a line on stderr says when the binary is out of date (`binary_stale`) and the build may take a while."""
+def build_binary(*, capture: bool = True) -> None:
+    """Build the binary in release mode, through `blood_build.build`, holding the relink lock exclusively through the build and the new binary's first run. With `capture` false, the compiler writes to this process's stdout and stderr as it runs, and a failure's exception quotes none of it. With `capture`, its output is held, so a line on stderr says when the binary is out of date (`binary_stale`) and the build may take a while."""
     try:
         with _RelinkLock(fcntl.LOCK_EX):
             if capture and binary_stale():
-                home = "engine/build-blood" if BLOOD else MANIFEST.parent.relative_to(REPO_ROOT)
-                sys.stderr.write(f"ams-build: compiling {home} in release mode\n")
+                sys.stderr.write("ams-build: compiling engine/build-blood in release mode\n")
                 sys.stderr.flush()
-            finished = blood_build.builder(BLOOD)(
-                manifest=MANIFEST,
+            finished = blood_build.build(
                 binary=BINARY,
-                record=crate_build.record_path(BINARY),
+                record=build_record.record_path(BINARY),
                 package=PACKAGE,
-                linked={name: REPO_ROOT / directory for name, directory in LINKED.items()},
                 sources=sources_digest,
                 paths=_source_paths,
                 first_run=_finish_first_exec_scan,
@@ -158,37 +137,30 @@ def cargo_build(*, capture: bool = True) -> None:
             )
     except (
         blood_build.BloodError,
-        crate_build.SourcesMovedError,
-        crate_build.NoBinaryError,
+        build_record.SourcesMovedError,
+        build_record.NoBinaryError,
+        FileNotFoundError,
         PermissionError,
     ) as error:
         raise CompileError(f"the build binary did not build: {error}") from None
-    except FileNotFoundError:
-        raise CompileError(
-            "no cargo on PATH — install the Rust toolchain (https://rustup.rs) to build the build binary"
-        ) from None
     except subprocess.TimeoutExpired as error:
         raise CompileError(
-            f"{programs.compiler(BLOOD)} gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}"
+            f"blood gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}"
         ) from None
     if finished.returncode != 0:
         if not capture:
-            raise CompileError(
-                f"the build binary did not build ({programs.compiler(BLOOD)} exited {finished.returncode})"
-            )
+            raise CompileError(f"the build binary did not build (blood exited {finished.returncode})")
         errors = finished.stderr.decode(errors="replace").strip().split("\n")
         tail = "\n".join(errors[-BUILD_TAIL_LINES:])
-        raise CompileError(
-            f"the build binary did not build ({programs.compiler(BLOOD)} exited {finished.returncode}):\n{tail}"
-        )
+        raise CompileError(f"the build binary did not build (blood exited {finished.returncode}):\n{tail}")
 
 
 def ensure_built() -> None:
-    """Run `cargo_build` once per process and do nothing on later calls."""
+    """Run `build_binary` once per process and do nothing on later calls."""
     global _BUILT
     if _BUILT:
         return
-    cargo_build()
+    build_binary()
     _BUILT = True
 
 
@@ -429,7 +401,7 @@ def run_command_line(
 def main() -> None:
     """`make build-build`: build the binary with the compiler's own output on the terminal, and report a failed build in one line instead of a traceback."""
     try:
-        cargo_build(capture=False)
+        build_binary(capture=False)
     except (CompileError, RunError) as error:
         raise SystemExit(str(error)) from None
 

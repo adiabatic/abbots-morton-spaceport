@@ -9,7 +9,7 @@ Each case carries a `description`, what it is in plain words, and, unless read-b
 
 Run it from the repository root: `uv run python -m engine.fixtures.make_readback_fixtures` builds the built cases again (the fonts are the build binary's output, so they move with it, and the corruptions fontTools' edits of them), keeps the captured ones, and drops the files no case names. A case whose font or plan moves can move its golden too: write the goldens next with `uv run python -m engine.tools.goldens whole-read-backs`, and read every changed line against the change.
 
-`engine/test_fixture_writers.py` holds the cases, plans, intents and sidecars to what this writes, and leaves out the fonts: what it writes differs from the fonts here in the strikeout size and position of `OS/2` and so in the checksum in `head`, because these are the same files as the build crate's in `engine/build-rs/tests/fixtures/readback/`, which stay as they are.
+`engine/test_fixture_writers.py` holds the cases, plans, intents and sidecars to what this writes, and leaves out the fonts, because a font carries the metadata it is compiled with: its version, the version's texts in `name` and the checksum in `head` move with `glyph_data/metadata.yaml`.
 """
 
 from __future__ import annotations
@@ -710,7 +710,7 @@ BYTE_CORRUPTIONS: tuple[tuple[str, str, Callable[[bytes], bytes]], ...] = (
     ("full-intent-long-metrics", "full", _long_metrics_cut),
 )
 
-# The rules of each padding lookup of `_offset_padding`, fewer than the dispatch's subtable minimum (`pack_gsub::MIN_SUBTABLES`), so the compile leaves the lookups as they are.
+# The rules of each padding lookup of `_offset_padding`, fewer than the dispatch's subtable minimum (`OT_MIN_SUBTABLES` in `engine/build-blood/pack_gsub.blood`), so the compile leaves the lookups as they are.
 PADDING_RULES = 60
 # The padding lookups at which `full`'s GSUB, written repacked, first leaves less subtable offset headroom than read-back's floor.
 SUBTABLE_FLOOR_PADDING = 100
@@ -853,7 +853,7 @@ def _plan_displaced(plan: Plan) -> None:
 
 
 def _plan_unlisted_height(plan: Plan) -> None:
-    """Register an exit of the first cursive glyph at y 7, a height the crate writes no `curs` lookup for, so the font lacks a registration the plan has."""
+    """Register an exit of the first cursive glyph at y 7, a height the compile writes no `curs` lookup for, so the font lacks a registration the plan has."""
     glyph = min(
         registration[0] for _height, registrations in plan["cursive"] for registration in registrations
     )

@@ -39,7 +39,7 @@ def test_each_pin_page_holds_as_many_pins_as_expect_attributes(tmp_path):
     assert all(counted.values())
 
 
-def test_the_crate_checks_the_pin_pages_pins_exec_names_by_default(tmp_path):
+def test_the_binary_checks_the_pin_pages_pins_exec_names_by_default(tmp_path):
     """`check_pins` given no pages reads the pin checker's own `PIN_PAGES`, which must be `pins_exec.PIN_PAGES` in order, the pages the root conftest collects: a page in one list and not the other fails, the pin checker's missing page as a run that does not read."""
     for number, page in enumerate(pins_exec.PIN_PAGES, start=1):
         (tmp_path / page).parent.mkdir(parents=True, exist_ok=True)

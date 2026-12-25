@@ -291,7 +291,7 @@ def test_a_disagreeing_bare_walk_withdraws_the_moved_runes_and_their_readers(ben
     assert status == "due" and "qsTea" in note
 
 
-def test_the_walk_hands_the_crate_its_memo_ceiling(bench, monkeypatch, capsys):
+def test_the_walk_hands_the_binary_its_memo_ceiling(bench, monkeypatch, capsys):
     """Every walk passes the kernel a memo ceiling: `DEEP_REPLAY_MEMO_WINDOWS` when `AMS_DEEP_REPLAY_MEMO_WINDOWS` is unset, its value when set, and a `RuntimeError` before any walk when the value is not a count. The per-configuration line reports `windows` as window settles, because a window can be settled again after a memo release. The journal line records the walk's peak RSS beside its elapsed time, which `make cycle-timings ARGS='--by-step'` prints for `check:replay-deep`."""
     ceilings: list = []
     _stub_walk(monkeypatch, ceilings=ceilings)
@@ -454,9 +454,9 @@ def test_a_moved_structure_stamp_makes_the_replay_due_and_walks_every_text(bench
     assert ac.deep_replay_status(bench, 5) == ("current", "maximum length 6")
     STRUCTURE["stamp"] = "structure-2"
     status, note = ac.deep_replay_status(bench, 5)
-    assert status == "due" and "crate" in note and note.endswith("which walks every text")
+    assert status == "due" and "the kernel" in note and note.endswith("which walks every text")
     assert deep_replay.main(["--status"]) == 1
-    assert "deep replay: due — the crate" in capsys.readouterr().out
+    assert "deep replay: due — the kernel" in capsys.readouterr().out
     assert deep_replay.main(["--families", "qsTea", "--threads", "1"]) == 0
     record = ac.read_green_record(path)
     assert record is not None and record["files"] == {"qsTea": "t1"}
@@ -475,16 +475,17 @@ def test_a_moved_structure_stamp_makes_the_replay_due_and_walks_every_text(bench
     assert ac.deep_replay_status(bench, 5) == ("current", "maximum length 5")
 
 
-def test_the_structure_stamp_hashes_the_crate_the_semantics_the_structure_and_the_capabilities(
+def test_the_structure_stamp_hashes_the_kernel_the_semantics_the_structure_and_the_capabilities(
     tmp_path, monkeypatch
 ):
-    """The deep replay's structure stamp moves with the crate's code, manifest and lock, the semantics tokens, the cross-rune structure and the capability features. A whole-line Rust comment and an edit to the build-side Python leave it alone."""
-    kernel = tmp_path / "engine" / "kernel-rs"
-    (kernel / "src").mkdir(parents=True)
-    (kernel / "Cargo.toml").write_text('[package]\nname = "kernel"\n')
-    lock = kernel / "Cargo.lock"
-    lock.write_text("version = 3\n")
-    engine = kernel / "src" / "engine.rs"
+    """The deep replay's structure stamp moves with the kernel package's code and manifest, the workspace's lock, the semantics tokens, the cross-rune structure and the capability features. A whole-line comment of the kernel's and an edit to the build-side Python leave it alone."""
+    kernel = tmp_path / "engine" / "kernel-blood"
+    kernel.mkdir(parents=True)
+    manifest = kernel / "package.blood"
+    manifest.write_text('Package { name: "kernel" }\n')
+    lock = tmp_path / "engine" / "package.lock"
+    lock.write_text("Lock {}\n")
+    engine = kernel / "engine.blood"
     engine.write_text("fn settle() -> u8 {\n    1\n}\n")
     compiler = tmp_path / "engine" / "pipeline" / "compile_exec.py"
     compiler.parent.mkdir(parents=True)
@@ -502,8 +503,8 @@ def test_the_structure_stamp_hashes_the_crate_the_semantics_the_structure_and_th
     assert ac.deep_replay_structure_stamp(tmp_path, spec) == base
     for edit in (
         lambda: engine.write_text("fn settle() -> u8 {\n    2\n}\n"),
-        lambda: lock.write_text("version = 4\n"),
-        lambda: (kernel / "Cargo.toml").write_text('[package]\nname = "kernel2"\n'),
+        lambda: lock.write_text("Lock { deps: [] }\n"),
+        lambda: manifest.write_text('Package { name: "kernel2" }\n'),
         lambda: inputs.update(tokens=[]),
         lambda: inputs.update(structure="s2"),
         lambda: inputs.update(capabilities=["ss03", "ss05"]),

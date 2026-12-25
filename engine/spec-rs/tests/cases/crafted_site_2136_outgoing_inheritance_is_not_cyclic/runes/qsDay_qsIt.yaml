@@ -1,9 +1,0 @@
-rune: qsDay_qsIt
-sequence: [qsDay, qsDay_qsIt]
-ductus:
-  sole: |
-    A stroke.
-stances:
-  sole:
-    motion: sole
-    bitmap: ["#", "#", "#", "#", "#", "#"]

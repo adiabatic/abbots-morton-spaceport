@@ -25,7 +25,7 @@
 //
 // Any failure gives up every route that is not committed and exits 1, so each configuration keeps its previous head or has its new one, and both are whole. The kernel puts each settlement and join table in place whole as it finishes it, so once it has started the tables on disk are no build's until the commits. A run that fails or is stopped from then on leaves each configuration it did not commit its previous head and parts without the head file that head records, which every reader takes for missing tables. The rows still read through the head, so the next build writes a segment beside them, and the missing record makes it run the kernel.
 //
-// **The lines.** On standard error, each written whole as it happens. `kernel_build_tables: running the crate: <why>` on a miss, and every `[warn]`, come always. With `--timings` come `[t] check_sets`, `[t] windows_plan`, the kernel's own `[t]` lines once it has ended well, `[t] kernel_build_tables` with the record's tokens and the kernel's peaks, or `reused=true`, `[progress] <n>/<m> configurations`, `[t] pack_windows[<config>]` with what the pass wrote, `[progress] <n>/<m> packed configurations` and `[t] pack_windows_total`. A build with no stamp has no commit to write a line for.
+// **The lines.** On standard error, each written whole as it happens. `kernel_build_tables: running the kernel: <why>` on a miss, and every `[warn]`, come always. With `--timings` come `[t] check_sets`, `[t] windows_plan`, the kernel's own `[t]` lines once it has ended well, `[t] kernel_build_tables` with the record's tokens and the kernel's peaks, or `reused=true`, `[progress] <n>/<m> configurations`, `[t] pack_windows[<config>]` with what the pass wrote, `[progress] <n>/<m> packed configurations` and `[t] pack_windows_total`. A build with no stamp has no commit to write a line for.
 //
 // **The answer.** One line of compact JSON on standard output, `{"format": "ams-table-build/1", …}`:
 //
@@ -442,7 +442,7 @@ priv fn look_for_tables(run: TableRun, watch: RunWatch) -> FoundTables needs { s
             },
         }
     }
-    run.lines.write(watch, "kernel_build_tables: running the crate: $why")?
+    run.lines.write(watch, "kernel_build_tables: running the kernel: $why")?
     .Miss { why: .Some(why) }
 }
 
@@ -638,7 +638,7 @@ priv fn build_over(run: TableRun, watch: RunWatch, mut routes: Vec<WindowRoute>,
         let recorded = try pending_record(directory, reuse.lines, heads, checked, reused)
         match move recorded {
             .Ok(record) => pending = .Some(record),
-            .Err(error) => run.lines.warn(watch, "run_build: the table build has no record to settle, so the next one runs the crate: ${error.message}")?,
+            .Err(error) => run.lines.warn(watch, "run_build: the table build has no record to settle, so the next one runs the kernel: ${error.message}")?,
         }
     }
     BuiltTables { reused: reused.is_some(), why, configs, lines: phase_lines, kernel, pending }

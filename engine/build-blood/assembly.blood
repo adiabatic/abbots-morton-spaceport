@@ -559,9 +559,3 @@ pub fn assemble_records(variant: Variant, records: FontRecords, names: Map<str, 
     cmap.sort_by() { a, b => a.codepoint.cmp(b.codepoint) }
     Assembled { metadata: records.metadata.clone(), glyphs, cmap }
 }
-
-/// Assembles one font: the glyph data of a variant over the runes' records and the glyph files, with Departure Mono's glyphs in Mono, drawn in Bold when `bold`.
-pub fn assemble(variant: Variant, runes: [RuneGlyph], sources: Option<FontSources>, names: Map<str, u32>, bold: bool, departure: Option<Departure>) -> Assembled fails { BuildError } {
-    let records = font_records(variant, runes, sources, departure)?
-    assemble_records(variant, records, names, bold, departure)?
-}

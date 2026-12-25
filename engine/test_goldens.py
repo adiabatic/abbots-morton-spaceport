@@ -203,7 +203,7 @@ def test_a_file_of_cases_that_is_gone_or_damaged_is_not_made_anew(root, damage):
     "file",
     [
         "build-blood/emit.blood",
-        "build-rs/tests/golden/a",
+        "kernel-blood/tests/golden/a",
         f"{FIXTURES}/../emit.blood",
         "/a",
     ],
@@ -275,14 +275,13 @@ def test_the_blood_helpers_read_the_variable_the_tool_sets():
 
 
 def test_a_run_is_the_tagged_tests_uncached_in_blood(root, monkeypatch, tmp_path_factory):
-    ran: list[tuple[list[str], str | None, str]] = []
+    ran: list[tuple[list[str], str | None]] = []
 
     def run(command, *, cwd, env, **_):
-        ran.append((command[1:], env.get(goldens.VARIABLE), env["AMS_PROGRAMS"]))
+        ran.append((command[1:], env.get(goldens.VARIABLE)))
         assert command[0] != "blood" or env["BLOOD_NO_VERDICT_CACHE"] == "1"
         return subprocess.CompletedProcess(command, int("golden-other" in command), "what it said\n")
 
-    monkeypatch.setenv("AMS_PROGRAMS", "rust")
     monkeypatch.setattr(goldens.subprocess, "run", run)
     monkeypatch.setattr(blood_build, "find_compiler", lambda root: "blood")
     monkeypatch.setattr(blood_build, "pinned_version", lambda root: "0.0.0")
@@ -294,12 +293,12 @@ def test_a_run_is_the_tagged_tests_uncached_in_blood(root, monkeypatch, tmp_path
         left = None if given is None else str(given)
         leaving = [] if given is None else [f"--leave-goldens={given}"]
         assert ran == [
-            (["test", "--all-reaching", "--tag", "golden-some"], left, "blood"),
-            (["-m", "pytest", "-q", *leaving, goldens.PYTHON_GROUPS["mini-build"]], left, "blood"),
+            (["test", "--all-reaching", "--tag", "golden-some"], left),
+            (["-m", "pytest", "-q", *leaving, goldens.PYTHON_GROUPS["mini-build"]], left),
         ]
         ran.clear()
     goldens.run_tests(root, list(goldens.groups(root)), None)
-    (blood, _, _), _python = ran
+    (blood, _), _python = ran
     assert blood == ["test", "--all-reaching", "--tag", "golden"]
     with pytest.raises(goldens.GoldenError, match="^what it said$"):
         goldens.run_tests(root, ["other"], folder)

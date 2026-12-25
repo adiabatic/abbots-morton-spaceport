@@ -1,4 +1,4 @@
-// The font tables' bytes, held to those the Rust program writes for the same glyph files.
+// The tests of the font tables' bytes for small glyph files.
 namespace ams_build
 
 /// The code points of the names that are not code points themselves.

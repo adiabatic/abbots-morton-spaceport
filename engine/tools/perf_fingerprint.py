@@ -135,7 +135,7 @@ def table_digests(build_out: Path, table: ModuleType) -> dict[str, str]:
         del joins
         if digests[config] != recorded:
             raise DigestMismatch(
-                f"{config}: the table digest of its materialized rows, {digests[config]}, is not the crate's {recorded} its windows head records"
+                f"{config}: the table digest of its materialized rows, {digests[config]}, is not the kernel's {recorded} its windows head records"
             )
     return digests
 

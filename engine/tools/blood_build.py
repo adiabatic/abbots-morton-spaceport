@@ -1,8 +1,8 @@
-"""Build the Blood programs, which the tools run unless `AMS_PROGRAMS=rust` puts the Rust ones in their place (`engine/tools/programs.py`), and say what they are built from.
+"""Build the four programs the tools run, `ams-spec`, `ams-kernel`, `ams-sweep` and `ams-build`, from their Blood packages, and say what they are built from.
 
-The four modules that build and spawn a program (`engine/pipeline/spec_exec.py`, `engine/pipeline/kernel_exec.py`, `engine/pipeline/build_exec.py`, `engine/tools/sweep_binary.py`) take its binary, its relink lock, its sources and its build from here while the Blood programs run, and from its crate otherwise. The binaries, their locks and the records beside them stand in `TARGET`, which git ignores, apart from the packages, whose directories hold sources.
+The four modules that build and spawn a program (`engine/pipeline/spec_exec.py`, `engine/pipeline/kernel_exec.py`, `engine/pipeline/build_exec.py`, `engine/tools/sweep_binary.py`) take its binary, its relink lock, its sources and its build from here. The binaries, their locks and the records beside them stand in `TARGET`, which git ignores, apart from the packages, whose directories hold sources.
 
-`build` leaves the record beside the binary that `crate_build` specifies, and while it matches compiles nothing and starts no compiler. A compile needs the Blood version that `engine/package.lock` pins (`pinned_version`), installed for the `blood` on the PATH or in `~/.blood/bin`; it never downloads a compiler. It does download the packages that lock pins where this machine lacks them (`_ensure_packages`), as cargo downloads a crate, and the lock's hash decides what it takes. The two programs that shape text compile HarfBuzz too, whose source it puts in place first (`blood_harfbuzz.ensure_package_source`).
+`build` leaves the record beside the binary that `build_record` specifies, and while that matches compiles nothing and starts no compiler. A compile needs the Blood version that `engine/package.lock` pins (`pinned_version`), installed for the `blood` on the PATH or in `~/.blood/bin`; it never downloads a compiler. It does download the packages that lock pins where this machine lacks them (`_ensure_packages`), and the lock's hash decides what it takes. The two programs that shape text compile HarfBuzz too, whose source it puts in place first (`blood_harfbuzz.ensure_package_source`).
 
 The module imports only the standard library and leaves of `engine/tools`, so the root conftest can import the modules that use it.
 """
@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from engine.tools import blood_harfbuzz, crate_build, harfbuzz_source, programs
+from engine.tools import blood_harfbuzz, build_record, harfbuzz_source
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE = Path("engine")
@@ -30,6 +30,8 @@ TARGET = WORKSPACE / "blood-target"
 STORE_LOCK_NAME = ".build.lock"
 LOCK_FILE = WORKSPACE / "package.lock"
 WORKSPACE_FILES = (WORKSPACE / "workspace.blood", LOCK_FILE)
+# The label of the line that names the compiler version in a key, a stamp or a green record (`key_lines`), and of the field that names it in a record of measurements.
+VERSION_LABEL = "blood"
 # How many workers a compile runs, unless the environment states a number: a compile often runs beside other work.
 BUILD_WORKERS = 2
 # How long, in seconds, the download of the pinned packages may take.
@@ -42,7 +44,7 @@ INSTALLED = Path(".blood") / "bin" / "blood"
 INSTALL_PAGE = "https://github.com/anomalyco/blood"
 # What names a file that Blood compiles for `blood test` alone.
 TEST_SUFFIX = "_tests.blood"
-# The files that hold a manifest, which the keys read whole, comments included, as they read a crate's `Cargo.toml`.
+# The files that hold a manifest, which the keys read whole, comments included.
 MANIFEST_NAMES = frozenset({"package.blood", "workspace.blood"})
 # What the reader of a Blood source stops at (`_without_comments`): a comment, the opening of a string, a character literal, or a quote that begins none, and inside a string's hole a brace as well.
 _TOKENS = r"""//[^\n]*|(?<![\w.#])r(?P<hashes>#*)"|\"{3}|"|'(?:\\.|[^'\\\n])[^'\n]*'|'"""
@@ -82,14 +84,14 @@ PROGRAMS = {
 PACKAGES = tuple(sorted({package for program in PROGRAMS.values() for package in program.packages}))
 
 
-def binary(name: str, crate_binary: Path) -> Path:
-    """Where the program `name` stands: its crate's `crate_binary`, or under Blood its place in `TARGET`."""
-    return REPO_ROOT / TARGET / name if programs.blood() else crate_binary
+def binary(name: str) -> Path:
+    """Where the program `name` stands."""
+    return REPO_ROOT / TARGET / name
 
 
-def relink_lock(name: str, crate_lock: Path) -> Path:
-    """The relink lock of the program `name`: its crate's `crate_lock`, or under Blood its own in `TARGET`."""
-    return REPO_ROOT / TARGET / f".{name}-relink.lock" if programs.blood() else crate_lock
+def relink_lock(name: str) -> Path:
+    """The relink lock of the program `name`."""
+    return REPO_ROOT / TARGET / f".{name}-relink.lock"
 
 
 def _package_sources(home: Path) -> list[Path]:
@@ -205,7 +207,7 @@ _CODE_DIGESTS: dict[str, str] = {}
 def _code_digest(path: Path) -> str:
     """The digest of the file at `path` as the keys read it: a Blood source without its whole-line comments (`_without_comments`), and any other file, a manifest among them, by its bytes, as is a source that is not read with confidence. Kept for the process by the digest of the bytes, as `fingerprint.code_file_digest` keeps its own."""
     if path.suffix != ".blood" or path.name in MANIFEST_NAMES:
-        return crate_build._file_digest(path)
+        return build_record.file_digest(path)
     try:
         raw = path.read_bytes()
     except OSError:
@@ -239,44 +241,39 @@ def _arguments(name: str, output: str) -> list[str]:
 def sources_digest(root: Path, name: str) -> str:
     """The digest of what the program `name` is built from: `source_paths`, the HarfBuzz pin where it compiles HarfBuzz, and the compiler's arguments."""
     arguments = f"arguments\t{' '.join(_arguments(name, name))}"
-    return crate_build.digest(root, source_paths(root, name), extra=(*_extra_lines(root, name), arguments))
+    return build_record.digest(root, source_paths(root, name), extra=(*_extra_lines(root, name), arguments))
 
 
 def code_digest(root: Path, name: str) -> str:
-    """`sources_digest` without what `key_lines` leaves out, the sources' whole-line comments and the compiler's arguments: what `crate_build.same_code` compares."""
+    """`sources_digest` without what `key_lines` leaves out, the sources' whole-line comments and the compiler's arguments: what `build_record.same_code` compares."""
     lines = _code_lines(root, source_paths(root, name))
-    return crate_build.digest(root, (), extra=(*lines, *_extra_lines(root, name)))
+    return build_record.digest(root, (), extra=(*lines, *_extra_lines(root, name)))
 
 
 def key_lines(root: Path, *names: str) -> list[str]:
-    """The `label\\tdigest` lines that every key, stamp and green record over the programs' code carries while the Blood programs run, beside the lines it always has; none while the Rust programs run, so such a key is then the one it would be without this module. They name the language with the compiler version the workspace's lock pins, the workspace's own files, each source of the packages the programs `names` are built from, without its whole-line comments as the keys read a crate's sources (`_code_lines`), and the HarfBuzz pin. Without `names` they cover every program, which most keys take: that costs a run after an edit to a program the key does not cover, and leaves no list to go stale."""
-    if not programs.blood():
-        return []
+    """The `label\\tdigest` lines that every key, stamp and green record over the programs' code carries: the compiler version the workspace's lock pins (`compiler_version`), the workspace's own files, each source of the packages the programs `names` are built from, without its whole-line comments (`_code_lines`), and the HarfBuzz pin. Without `names` they cover every program, which most keys take: that costs a run after an edit to a program the key does not cover, and leaves no list to go stale."""
     root = Path(root)
     packages = sorted({package for name in names for package in PROGRAMS[name].packages}) or PACKAGES
     return [
-        f"{programs.ENV}\t{language_version(root)}",
+        f"{VERSION_LABEL}\t{compiler_version(root)}",
         *_code_lines(root, _sources_of(root, packages)),
         _harfbuzz_line(root),
     ]
 
 
 def labels(files: Iterable[str]) -> frozenset[str]:
-    """Which labels of a green record's `files` a test that ran a program depends on beyond the crate's: every label of `key_lines` when the record was written under Blood, and none when it was not."""
-    files = frozenset(files)
-    if programs.ENV not in files:
-        return frozenset()
+    """Which labels of a green record's `files` name what the programs are built from: the labels of `key_lines`, and every other file of the packages."""
     homes = tuple(f"{(WORKSPACE / package).as_posix()}/" for package in PACKAGES)
-    named = {programs.ENV, *(name.as_posix() for name in WORKSPACE_FILES)}
+    named = {VERSION_LABEL, *(name.as_posix() for name in WORKSPACE_FILES)}
     return frozenset(label for label in files if label in named or label.startswith(homes))
 
 
-def language_version(root: Path) -> str:
-    """The language and the compiler version `root`'s lock pins, as the keys name them."""
+def compiler_version(root: Path) -> str:
+    """The compiler version `root`'s lock pins, as the keys name it: `unpinned` where the lock pins none."""
     try:
-        return f"{programs.BLOOD} {pinned_version(root)}"
+        return pinned_version(root)
     except BloodError:
-        return f"{programs.BLOOD} unpinned"
+        return "unpinned"
 
 
 def pinned_version(root: Path) -> str:
@@ -301,11 +298,6 @@ def locked_version(text: str, name: str) -> str:
     return versions.pop()
 
 
-def _otherwise() -> str:
-    """The clause this module's errors end with, which says how to go on without Blood."""
-    return f"or {programs.asking_for(programs.RUST)} to run the Rust programs"
-
-
 def build_environment(environ: Mapping[str, str], pinned: str | None = None) -> dict[str, str]:
     """The environment a compile runs in: `environ` with the workers capped at `BUILD_WORKERS` unless it states a number, without another project's store, with the download of a compiler switched off, and with `pinned`, when it is given, as the version that runs unless `environ` names one, so another project's default toolchain does not stop the build."""
     environment = {key: value for key, value in environ.items() if key != "BLOOD_DB"}
@@ -325,9 +317,7 @@ def find_compiler(root: Path, environ: Mapping[str, str] | None = None) -> str:
     if command is None and (home := environ.get("HOME")):
         command = shutil.which(str(Path(home) / INSTALLED))
     if command is None:
-        raise BloodError(
-            f"no blood on PATH or at ~/{INSTALLED}: install Blood {pinned} ({INSTALL_PAGE}), {_otherwise()}"
-        )
+        raise BloodError(f"no blood on PATH or at ~/{INSTALLED}: install Blood {pinned} ({INSTALL_PAGE})")
     try:
         ran = subprocess.run(
             [command, "--version"],
@@ -349,11 +339,9 @@ def find_compiler(root: Path, environ: Mapping[str, str] | None = None) -> str:
     if found is None:
         said = " ".join(f"{ran.stdout} {ran.stderr}".split()) or f"nothing, and exits {ran.returncode}"
         raise BloodError(
-            f"{command} does not run as Blood {pinned}, which {LOCK_FILE} pins (it says: {said}): {remedy}, {_otherwise()}"
+            f"{command} does not run as Blood {pinned}, which {LOCK_FILE} pins (it says: {said}): {remedy}"
         )
-    raise BloodError(
-        f"{command} is Blood {found[1]}, and {LOCK_FILE} pins {pinned}: {remedy}, {_otherwise()}"
-    )
+    raise BloodError(f"{command} is Blood {found[1]}, and {LOCK_FILE} pins {pinned}: {remedy}")
 
 
 def _ensure_packages(command: str, root: Path) -> None:
@@ -382,12 +370,12 @@ def _ensure_packages(command: str, root: Path) -> None:
         failure = str(error)
     if failure is not None:
         raise BloodError(
-            f"this machine lacks the packages that {LOCK_FILE} pins, and `{command} pkg fetch` did not get them ({failure}): try again with a network connection, {_otherwise()}"
+            f"this machine lacks the packages that {LOCK_FILE} pins, and `{command} pkg fetch` did not get them ({failure}): try again with a network connection"
         )
 
 
 def _check_glyph_names(root: Path) -> None:
-    """Raise `BloodError` unless the package holds the text of the repository's glyph-name map, which the Rust crate embeds from the file itself."""
+    """Raise `BloodError` unless the package holds the text of the repository's glyph-name map."""
     try:
         held = (root / GLYPH_NAMES_SOURCE).read_text(encoding="utf-8")
         text = (root / GLYPH_NAMES).read_text(encoding="utf-8")
@@ -395,7 +383,7 @@ def _check_glyph_names(root: Path) -> None:
         raise BloodError(f"the glyph-name map does not read: {error}") from None
     if f'r#"{text}"#' not in held:
         raise BloodError(
-            f"{GLYPH_NAMES_SOURCE} does not hold the text of {GLYPH_NAMES}: copy the file's text into its GLYPH_NAMES_YAML, {_otherwise()}"
+            f"{GLYPH_NAMES_SOURCE} does not hold the text of {GLYPH_NAMES}: copy the file's text into its GLYPH_NAMES_YAML"
         )
 
 
@@ -411,11 +399,9 @@ def store_lock(root: Path) -> Iterator[None]:
 
 def build(
     *,
-    manifest: Path,
     binary: Path,
     record: Path,
     package: str,
-    linked: Mapping[str, Path],
     sources: Callable[[], str],
     paths: Callable[[], Iterable[Path]],
     first_run: Callable[[], None],
@@ -423,16 +409,15 @@ def build(
     timeout: float,
     code: Callable[[], str] | None = None,
 ) -> subprocess.CompletedProcess:
-    """Build the program `package` as `crate_build.build` builds its crate, taking the same arguments, of which the crate's `manifest` and `linked` name nothing here, and return the compiler's result, the failed one when it fails, with all it wrote on `stderr`. The caller holds the program's relink lock exclusively.
+    """Build the program `package` at `binary` and return the compiler's result, the failed one when it fails, with all it wrote on `stderr`. The caller holds the program's relink lock exclusively. `record` is the binary's record (`build_record.record_path`), `sources` the digest of what the program is built from, `code` the same without comments, for a program a caller asks `build_record.same_code` of, and `paths` the files a build watches for an edit while it compiles; `first_run` runs the new binary to its exit before the record vouches for it. With `capture` false the compiler writes to this process's stdout and stderr.
 
-    A binary its record vouches for is left alone, and no compiler starts. Otherwise the compiler writes the new one beside its place, under a name with this process's id, and it is renamed there, so a failed or stopped build leaves none half-written, and a compiler that outlives a killed build writes nothing a later one takes; what such a compiler left is deleted. The record, removed before the compile, is written after the binary's first run. A compile the sources moved under is made again. Raises `BloodError` where the program cannot be built here, `crate_build.SourcesMovedError` after `crate_build.ATTEMPTS` compiles and `crate_build.NoBinaryError` when the compiler left no binary.
+    A binary its record vouches for is left alone, and no compiler starts. Otherwise the compiler writes the new one beside its place, under a name with this process's id, and it is renamed there, so a failed or stopped build leaves none half-written, and a compiler that outlives a killed build writes nothing a later one takes; what such a compiler left is deleted. The record, removed before the compile, is written after the binary's first run. A compile the sources moved under is made again. Raises `BloodError` where the program cannot be built here, `build_record.SourcesMovedError` after `build_record.ATTEMPTS` compiles and `build_record.NoBinaryError` when the compiler left no binary.
     """
-    del manifest, linked
     program = PROGRAMS[package]
-    for _attempt in range(crate_build.ATTEMPTS):
-        held = crate_build._signature(paths())
+    for _attempt in range(build_record.ATTEMPTS):
+        held = build_record.signature(paths())
         built_from = sources()
-        if crate_build.current(binary, record, built_from):
+        if build_record.current(binary, record, built_from):
             return subprocess.CompletedProcess([], 0, b"", b"")
         built_code = None if code is None else code()
         command = find_compiler(REPO_ROOT)
@@ -462,18 +447,13 @@ def build(
         if finished.returncode != 0:
             return subprocess.CompletedProcess(arguments, finished.returncode, b"", finished.stdout or b"")
         if not staged.is_file():
-            raise crate_build.NoBinaryError(f"blood left no binary at {staged}")
-        if crate_build._signature(paths()) != held:
+            raise build_record.NoBinaryError(f"blood left no binary at {staged}")
+        if build_record.signature(paths()) != held:
             continue
         staged.replace(binary)
         first_run()
-        record.write_text(crate_build.record_text(binary, built_from, built_code), encoding="utf-8")
+        record.write_text(build_record.record_text(binary, built_from, built_code), encoding="utf-8")
         return subprocess.CompletedProcess(arguments, 0, b"", b"")
-    raise crate_build.SourcesMovedError(
-        f"the sources of {package} changed during each of {crate_build.ATTEMPTS} builds"
+    raise build_record.SourcesMovedError(
+        f"the sources of {package} changed during each of {build_record.ATTEMPTS} builds"
     )
-
-
-def builder(of_blood: bool) -> Callable[..., subprocess.CompletedProcess]:
-    """What builds a Blood program, `build`, or a Rust one, `crate_build.build`."""
-    return build if of_blood else crate_build.build

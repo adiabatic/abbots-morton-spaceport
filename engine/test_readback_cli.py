@@ -1,6 +1,6 @@
 """Tests of `ams-build readback` and `ams-build glyph-chain` through their command lines: what a usage mistake or a refused request exits with and says, and what `--timings` adds.
 
-They run the binary of the language `AMS_PROGRAMS` names, so the Rust program and the Blood one are held to the same tests. What the two commands answer over whole builds is in the package's own tests, `whole_read_backs_tests.blood` and `glyph_chain_build_tests.blood` among them.
+What the two commands answer over whole builds is in the package's own tests, `whole_read_backs_tests.blood` and `glyph_chain_build_tests.blood` among them.
 """
 
 import gzip

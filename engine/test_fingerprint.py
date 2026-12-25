@@ -22,20 +22,8 @@ from engine.tools import artifact_cycle
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-def _rust_schema_keywords() -> tuple[set[str], set[str]]:
-    """The keywords the crate's schema check evaluates (`KEYWORDS` in `engine/spec-rs/src/schema.rs`) and those it reads past (`IGNORED`)."""
-    text = (REPO_ROOT / "engine" / "spec-rs" / "src" / "schema.rs").read_text()
-
-    def listed(name: str) -> set[str]:
-        match = re.search(rf"const {name}: &\[&str\] = &\[(.*?)\];", text, re.S)
-        assert match is not None, name
-        return set(re.findall(r'"([^"]*)"', match.group(1)))
-
-    return listed("KEYWORDS"), listed("IGNORED")
-
-
-def _blood_schema_keywords() -> tuple[set[str], set[str]]:
-    """The keywords the package's schema check evaluates and those it reads past, by the arms of `keyword_of` in `engine/spec-blood/schema.blood`."""
+def _schema_keywords() -> tuple[set[str], set[str]]:
+    """The keywords the spec loader's schema check evaluates and those it reads past, by the arms of `keyword_of` in `engine/spec-blood/schema.blood`."""
     text = (REPO_ROOT / "engine" / "spec-blood" / "schema.blood").read_text()
     body = re.search(r"^priv fn keyword_of\(.*?^}$", text, re.S | re.M)
     assert body is not None
@@ -50,19 +38,12 @@ def _blood_schema_keywords() -> tuple[set[str], set[str]]:
     return evaluated, ignored
 
 
-# Each language's reader of the spec loader's schema check, the authority on which schema keywords it evaluates and which it reads past, with the file that tests it and the names of the tests there that annotations change no check and that the keywords of `EVALUATED` change one.
-SCHEMA_CHECKS = {
-    "rust": (
-        _rust_schema_keywords,
-        "engine/spec-rs/src/schema.rs",
-        ("fn annotations_change_no_check()", "fn an_evaluated_keyword_changes_the_check()"),
-    ),
-    "blood": (
-        _blood_schema_keywords,
-        "engine/spec-blood/schema_tests.blood",
-        ('test "annotations change no check"', 'test "combinators and siblings apply standard validation"'),
-    ),
-}
+# The file that tests the spec loader's schema check, and the names of the tests there that annotations change no check and that the keywords of `EVALUATED` change one.
+SCHEMA_TESTS = "engine/spec-blood/schema_tests.blood"
+SCHEMA_TEST_NAMES = (
+    'test "annotations change no check"',
+    'test "combinators and siblings apply standard validation"',
+)
 
 
 def _fresh_read(text: str) -> list:
@@ -77,7 +58,11 @@ def _fake_repo(tmp_path):
     (root / "glyph_data" / "runes").mkdir(parents=True)
     (root / "engine" / "schema").mkdir(parents=True)
     (root / "engine" / "pipeline").mkdir(parents=True)
-    (root / "engine" / "kernel-rs" / "src").mkdir(parents=True)
+    for package in ("build-blood", "kernel-blood", "sweep-blood"):
+        (root / "engine" / package).mkdir(parents=True)
+        (root / "engine" / package / "package.blood").write_text(f"// {package}\n")
+    (root / "engine" / "workspace.blood").write_text("// The workspace.\n")
+    (root / "engine" / "package.lock").write_text("lock\n")
     (root / "engine" / "review" / "static").mkdir(parents=True)
     (root / "engine" / "out").mkdir(parents=True)
     (root / "site").mkdir(parents=True)
@@ -90,18 +75,10 @@ def _fake_repo(tmp_path):
     (root / "engine" / "contact-allow.yaml").write_text("[]\n")
     (root / "engine" / "pipeline" / "table.py").write_text("TABLE = 1\n")
     (root / "engine" / "pipeline" / "conform.py").write_text("CONFORM = 1\n")
-    (root / "engine" / "kernel-rs" / "Cargo.toml").write_text("[package]\nname = 'kernel'\n")
-    (root / "engine" / "kernel-rs" / "Cargo.lock").write_text("lock\n")
-    (root / "engine" / "kernel-rs" / "src" / "guard.rs").write_text("const GUARD: bool = true;\n")
+    (root / "engine" / "kernel-blood" / "guard.blood").write_text("let guard = true\n")
     (root / "engine" / "review" / "build.py").write_text("BUILD = 1\n")
-    (root / "engine" / "sweep-rs" / "src").mkdir(parents=True)
-    (root / "engine" / "sweep-rs" / "Cargo.toml").write_text("[package]\nname = 'ams-sweep'\n")
-    (root / "engine" / "sweep-rs" / "Cargo.lock").write_text("sweep lock\n")
-    (root / "engine" / "sweep-rs" / "build.rs").write_text("fn main() {}\n")
-    (root / "engine" / "sweep-rs" / "src" / "review_scan.rs").write_text(
-        "// The scan.\nconst CHUNK: usize = 2048;\n"
-    )
-    (root / "engine" / "sweep-rs" / "src" / "pin_check.rs").write_text("const TRAITS: usize = 2;\n")
+    (root / "engine" / "sweep-blood" / "review_scan.blood").write_text("// The scan.\nlet chunk = 2048\n")
+    (root / "engine" / "sweep-blood" / "pin_check.blood").write_text("let traits = 2\n")
     (root / "engine" / "tools").mkdir(parents=True, exist_ok=True)
     (root / "engine" / "tools" / "sweep_binary.py").write_text("BINARY = 1\n")
     (root / "engine" / "tools" / "pins_exec.py").write_text("PINS = 1\n")
@@ -110,8 +87,7 @@ def _fake_repo(tmp_path):
     )
     (root / "engine" / "review" / "serve.py").write_text("SERVE = 1\n")
     (root / "engine" / "review" / "static" / "app.js").write_text("export const app = 1;\n")
-    (root / "engine" / "build-rs" / "src").mkdir(parents=True, exist_ok=True)
-    (root / "engine" / "build-rs" / "src" / "assembly.rs").write_text("const ASSEMBLY: u8 = 1;\n")
+    (root / "engine" / "build-blood" / "assembly.blood").write_text("let assembly = 1\n")
     (root / "engine" / "pipeline" / "compile_exec.py").write_text("COMPILE_EXEC = 1\n")
     (root / "site" / "AbbotsMortonSpaceportSansSenior-Regular.otf").write_bytes(b"senior-font")
     (root / "site" / "AbbotsMortonSpaceportSansJunior-Regular.otf").write_bytes(b"junior-font")
@@ -147,7 +123,7 @@ READ_WHOLE_EXEMPT = {
     "engine/pipeline/fingerprint.py": frozenset({"code_file_digest"}),
     "engine/tools/lock_digest.py": frozenset({"lock_digest"}),
 }
-"""The functions the sweep lets read a file whole, by module: `code_file_digest` projects a source file before hashing it, and its dispatch on the suffix before the file is opened bounds what it reads to the `.py` and `.rs` sources, none of them large; `lock_digest` projects the lock's text, and the lock is tens of kilobytes."""
+"""The functions the sweep lets read a file whole, by module: `code_file_digest` projects a source file before hashing it, and its dispatch on the suffix before the file is opened bounds what it reads to the `.py` sources, none of them large; `lock_digest` projects the lock's text, and the lock is tens of kilobytes."""
 
 
 def _read_whole_hashes(path, exempt_functions=frozenset()):
@@ -261,17 +237,13 @@ def test_review_code_excludes_the_non_build_modules(tmp_path):
     assert fingerprint.review_code_value(root) == before
 
 
-def test_review_code_covers_the_sweep_crate_the_leaf_and_the_harfbuzz_pin(tmp_path):
-    """The corpus is built in the sweep binary, so `review_code` moves with an edit to the crate's code, its manifest, lock or build script, the build-and-spawn leaf, and the HarfBuzz the lock pins: a whole-line comment in a crate source is prose, and the kernel crate the binary links moves `pipeline_code`, which the tables' stamp, the corpus's `tables` component, carries. The pin gate checks the pins in the same crate, so an edit to one of the checker's files there (`fingerprint.PIN_CHECKER_FILES`: the manifest, lock and build script among them) moves `pipeline_code` as well, while an edit to the scan's source moves `review_code` alone."""
-    assert {
-        REPO_ROOT / "engine" / "sweep-rs" / name for name in ("Cargo.toml", "Cargo.lock", "build.rs")
-    } | set((REPO_ROOT / "engine" / "sweep-rs" / "src").rglob("*.rs")) | {
-        REPO_ROOT / relative for relative in fingerprint.REVIEW_TOOL_MODULES
-    } <= set(
+def test_review_code_covers_the_programs_the_leaf_and_the_harfbuzz_pin(tmp_path):
+    """The corpus is built in the sweep binary, so `review_code` moves with an edit to a program's code or manifest, the workspace's lock, the build-and-spawn leaf, and the HarfBuzz `uv.lock` pins; a whole-line comment in a program's source is prose. The programs share their packages, so an edit to any of them, the pin checker's source and the kernel's among them, moves `pipeline_code` as well, while an edit to the leaf moves `review_code` alone."""
+    assert {REPO_ROOT / relative for relative in fingerprint.REVIEW_TOOL_MODULES} <= set(
         fingerprint.review_code_paths(REPO_ROOT)
     )
     root = _fake_repo(tmp_path)
-    scan = root / "engine" / "sweep-rs" / "src" / "review_scan.rs"
+    scan = root / "engine" / "sweep-blood" / "review_scan.blood"
     values = [_components(root)]
 
     def moved_only(*moved: str) -> None:
@@ -282,24 +254,24 @@ def test_review_code_covers_the_sweep_crate_the_leaf_and_the_harfbuzz_pin(tmp_pa
         }
         values.append(after)
 
-    scan.write_text("// The scan, reworded.\nconst CHUNK: usize = 2048;\n")
+    scan.write_text("// The scan, reworded.\nlet chunk = 2048\n")
     assert _components(root) == values[-1]
-    scan.write_text("// The scan, reworded.\nconst CHUNK: usize = 1024;\n")
-    moved_only("review_code")
-    (root / "engine" / "sweep-rs" / "src" / "pin_check.rs").write_text("const TRAITS: usize = 3;\n")
+    scan.write_text("// The scan, reworded.\nlet chunk = 1024\n")
     moved_only("review_code", "pipeline_code")
-    for name in ("Cargo.toml", "Cargo.lock", "build.rs"):
-        path = root / "engine" / "sweep-rs" / name
-        path.write_text(path.read_text() + "\n# edited\n")
+    for name in (
+        "sweep-blood/pin_check.blood",
+        "sweep-blood/package.blood",
+        "kernel-blood/guard.blood",
+        "package.lock",
+    ):
+        path = root / "engine" / name
+        path.write_text(f"{path.read_text()}edited\n")
         moved_only("review_code", "pipeline_code")
     (root / "engine" / "tools" / "sweep_binary.py").write_text("BINARY = 2\n")
     moved_only("review_code")
     lock = root / "uv.lock"
     lock.write_text(lock.read_text().replace('version = "0.1.0"', 'version = "0.2.0"'))
-    assert _components(root)["review_code"] != values[-1]["review_code"]
-    values.append(_components(root))
-    (root / "engine" / "kernel-rs" / "src" / "guard.rs").write_text("const GUARD: bool = false;\n")
-    assert _components(root)["review_code"] == values[-1]["review_code"]
+    moved_only("review_code", "pipeline_code")
     lock.unlink()
     assert fingerprint.harfbuzz_pin_line(root) == "uharfbuzz\tunpinned"
 
@@ -411,7 +383,7 @@ def test_the_tables_stamp_still_tracks_the_runes_and_the_pipeline_code(tmp_path)
     (root / "engine" / "pipeline" / "table.py").write_text("TABLE = 2\n")
     moved_code = fingerprint.tables_value(root)
     assert moved_code != moved_data
-    (root / "engine" / "kernel-rs" / "src" / "guard.rs").write_text("const GUARD: bool = false;\n")
+    (root / "engine" / "kernel-blood" / "guard.blood").write_text("let guard = false\n")
     assert fingerprint.tables_value(root) != moved_code
 
 
@@ -653,30 +625,25 @@ def test_font_data_is_read_as_the_font_compile_reads_it(tmp_path, name, built, e
 
 
 def test_a_gate_side_code_edit_moves_the_run_key_but_not_the_tables_stamp(tmp_path):
-    """Editing the pin checker the Manual-pin gate runs, one of its sources in the sweep crate or the module that runs and decodes it (engine/tools/pins_exec.py), moves `pipeline_code` and the run_build skip key but not `tables_value`, so `--gates-only` can re-run the gates over the enumeration on disk while a full run still rebuilds everything. `gate_side_paths` is the only subtraction `table_code_paths` makes, so each file is checked by path. conform.py and the kernel crate stay in the tables' stamp."""
+    """Editing the module that runs and decodes the pin checker for the Manual-pin gate (engine/tools/pins_exec.py) moves `pipeline_code` and the run_build skip key but not `tables_value`, so `--gates-only` can re-run the gates over the enumeration on disk while a full run still rebuilds everything. conform.py and every program's source, the pin checker's included, stay in the tables' stamp, because the programs that write the tables and the font share their packages."""
     root = _fake_repo(tmp_path)
-    checker = [
-        root / "engine" / "sweep-rs" / "src" / "pin_check.rs",
-        root / "engine" / "tools" / "pins_exec.py",
-    ]
-    assert root / "engine" / "sweep-rs" / "src" / "review_scan.rs" not in fingerprint.pipeline_code_paths(
-        root
-    )
-    for path in checker:
-        assert path not in fingerprint.table_code_paths(root)
-        assert path in fingerprint.pipeline_code_paths(root)
+    runner = root / "engine" / "tools" / "pins_exec.py"
+    assert runner not in fingerprint.table_code_paths(root)
+    assert runner in fingerprint.pipeline_code_paths(root)
     assert root / "engine" / "pipeline" / "conform.py" in fingerprint.table_code_paths(root)
-    assert root / "engine" / "kernel-rs" / "src" / "guard.rs" in fingerprint.table_code_paths(root)
     before = _code_keyed(root)
-    for number, path in enumerate(checker):
-        path.write_text(f"{path.read_text()}\nCHANGED = {number}\n")
-        after = _code_keyed(root)
-        assert after[0] != before[0]
-        assert after[1] == before[1]
-        assert after[2] != before[2]
-        before = after
-    (root / "engine" / "pipeline" / "conform.py").write_text("CONFORM = 2\n")
-    assert fingerprint.tables_value(root) != before[1]
+    runner.write_text("PINS = 2\n")
+    after = _code_keyed(root)
+    assert after[0] != before[0]
+    assert after[1] == before[1]
+    assert after[2] != before[2]
+    for path in (
+        root / "engine" / "pipeline" / "conform.py",
+        root / "engine" / "sweep-blood" / "pin_check.blood",
+    ):
+        before = _code_keyed(root)
+        path.write_text(f"{path.read_text()}CHANGED = 1\n")
+        assert all(moved != held for moved, held in zip(_code_keyed(root), before)), path
 
 
 def test_a_manual_pin_gate_edit_moves_the_run_key_but_not_the_tables_stamp(tmp_path):
@@ -692,23 +659,6 @@ def test_a_manual_pin_gate_edit_moves_the_run_key_but_not_the_tables_stamp(tmp_p
     assert after[2] != before[2]
 
 
-def test_the_spec_crate_is_in_the_tables_stamp_and_out_of_the_table_builds_roster():
-    """The spec loader's crate is build-side code: its manifest, lock and sources are in `pipeline_code_paths` and `table_code_paths`, its tests are in neither, and the table build's roster (`run_build.table_build_code_paths`) leaves it out, since it reaches the table build only through the dump, whose digest the table-reuse key holds."""
-    from engine.pipeline import run_build
-
-    spec = REPO_ROOT / fingerprint.SPEC_CRATE
-    for path in (
-        spec / "Cargo.toml",
-        spec / "Cargo.lock",
-        spec / "src" / "load.rs",
-        spec / "src" / "values.rs",
-    ):
-        assert path in fingerprint.pipeline_code_paths(REPO_ROOT)
-        assert path in fingerprint.table_code_paths(REPO_ROOT)
-    assert not any(spec / "tests" in path.parents for path in fingerprint.pipeline_code_paths(REPO_ROOT))
-    assert not any(spec in path.parents for path in run_build.table_build_code_paths(REPO_ROOT))
-
-
 def test_rune_digests_key_by_family_name(tmp_path):
     root = _fake_repo(tmp_path)
     digests = fingerprint.rune_digests(root)
@@ -719,11 +669,6 @@ def test_rune_digests_key_by_family_name(tmp_path):
 def test_pipeline_code_covers_the_pin_checker_and_the_kernel_and_isolates_edits(tmp_path):
     root = _fake_repo(tmp_path)
     assert root / "engine" / "tools" / "pins_exec.py" in fingerprint.pipeline_code_paths(root)
-    assert root / "engine" / "sweep-rs" / "Cargo.lock" in fingerprint.pipeline_code_paths(root)
-    assert root / "engine" / "kernel-rs" / "Cargo.toml" in fingerprint.pipeline_code_paths(root)
-    assert root / "engine" / "kernel-rs" / "Cargo.lock" in fingerprint.pipeline_code_paths(root)
-    assert root / "engine" / "kernel-rs" / "src" / "guard.rs" in fingerprint.pipeline_code_paths(root)
-    assert root / "engine" / "build-rs" / "src" / "assembly.rs" in fingerprint.pipeline_code_paths(root)
     assert root / "engine" / "pipeline" / "compile_exec.py" in fingerprint.pipeline_code_paths(root)
     before = _components(root)
     (root / "engine" / "tools" / "pins_exec.py").write_text("PINS = 2\n")
@@ -732,35 +677,40 @@ def test_pipeline_code_covers_the_pin_checker_and_the_kernel_and_isolates_edits(
     assert {key: after[key] for key in COMPONENTS if key != "pipeline_code"} == {
         key: before[key] for key in COMPONENTS if key != "pipeline_code"
     }
-    (root / "engine" / "kernel-rs" / "src" / "guard.rs").write_text("const GUARD: bool = false;\n")
+    (root / "engine" / "kernel-blood" / "guard.blood").write_text("let guard = false\n")
     after_kernel = _components(root)
-    assert after_kernel["pipeline_code"] != after["pipeline_code"]
-    assert {key: after_kernel[key] for key in COMPONENTS if key != "pipeline_code"} == {
-        key: after[key] for key in COMPONENTS if key != "pipeline_code"
+    moved = ("pipeline_code", "review_code")
+    assert all(after_kernel[key] != after[key] for key in moved)
+    assert {key: after_kernel[key] for key in COMPONENTS if key not in moved} == {
+        key: after[key] for key in COMPONENTS if key not in moved
     }
 
 
 def test_a_font_compile_edit_moves_the_run_key_and_the_tables_stamp(tmp_path):
-    """The build crate's compile (engine/build-rs/src/compile.rs) assembles the glyph records into Senior-Regular.otf (engine/build-rs/src/assembly.rs), and engine/pipeline/compile_exec.py writes its requests, so an edit to either changes the fonts. It must move `pipeline_code` (and with it the Stage A record), the run_build skip key, and `tables_value` (and with it the conform sweep's check and the review corpus's `tables` component)."""
+    """`ams-build`'s compile (engine/build-blood/compile.blood) assembles the glyph records into Senior-Regular.otf (engine/build-blood/assembly.blood), and engine/pipeline/compile_exec.py writes its requests, so an edit to either changes the fonts. It must move `pipeline_code` (and with it the Stage A record), the run_build skip key, and `tables_value` (and with it the conform sweep's check and the review corpus's `tables` component). A program's source moves `review_code` too, because the corpus is built in a program of the same packages."""
     root = _fake_repo(tmp_path)
-    for path in (
-        root / "engine" / "build-rs" / "src" / "assembly.rs",
-        root / "engine" / "pipeline" / "compile_exec.py",
-    ):
-        assert path in fingerprint.pipeline_code_paths(root)
-        assert path in fingerprint.table_code_paths(root)
     before = _components(root)
     before_tables = fingerprint.tables_value(root)
     before_run = artifact_cycle.run_build_skip_fingerprint(root)
-    (root / "engine" / "build-rs" / "src" / "assembly.rs").write_text("const ASSEMBLY: u8 = 2;\n")
-    after = _components(root)
-    moved = ("pipeline_code",)
-    assert all(after[key] != before[key] for key in moved)
-    assert {key: after[key] for key in COMPONENTS if key not in moved} == {
-        key: before[key] for key in COMPONENTS if key not in moved
-    }
-    assert fingerprint.tables_value(root) != before_tables
-    assert artifact_cycle.run_build_skip_fingerprint(root) != before_run
+    for path, text, moved in (
+        (
+            root / "engine" / "build-blood" / "assembly.blood",
+            "let assembly = 2\n",
+            ("pipeline_code", "review_code"),
+        ),
+        (root / "engine" / "pipeline" / "compile_exec.py", "COMPILE_EXEC = 2\n", ("pipeline_code",)),
+    ):
+        path.write_text(text)
+        after = _components(root)
+        after_tables = fingerprint.tables_value(root)
+        after_run = artifact_cycle.run_build_skip_fingerprint(root)
+        assert all(after[key] != before[key] for key in moved)
+        assert {key: after[key] for key in COMPONENTS if key not in moved} == {
+            key: before[key] for key in COMPONENTS if key not in moved
+        }
+        assert after_tables != before_tables
+        assert after_run != before_run
+        before, before_tables, before_run = after, after_tables, after_run
 
 
 PROSE_RUNE = textwrap.dedent("""\
@@ -814,7 +764,7 @@ def test_data_value_ignores_notes_prose_but_not_notes_presence(tmp_path):
 
 
 def test_data_value_ignores_every_why_but_not_why_presence(tmp_path):
-    """No `why` in a rune changes `data_value` or `tables_value`, a refusal's included: the crate uses a refuse `why` only in rankings, which the fixpoint never requests. Removing a `why` still moves `data_value`, because the schema requires a `why` on an absolute prefer and a missing one is a load failure. Blanking one moves it too, because the loader refuses a resolve with a blank `why`."""
+    """No `why` in a rune changes `data_value` or `tables_value`, a refusal's included: the kernel uses a refuse `why` only in rankings, which the fixpoint never requests. Removing a `why` still moves `data_value`, because the schema requires a `why` on an absolute prefer and a missing one is a load failure. Blanking one moves it too, because the loader refuses a resolve with a blank `why`."""
     root = _fake_repo(tmp_path)
     before = _data_after(root, PROSE_RUNE)
     tables = fingerprint.tables_value(root)
@@ -962,16 +912,14 @@ EVALUATED = [
 ]
 
 
-@pytest.mark.parametrize("language", SCHEMA_CHECKS)
-def test_the_schema_check_reads_past_the_annotations_and_evaluates_the_rest(language):
+def test_the_schema_check_reads_past_the_annotations_and_evaluates_the_rest():
     """What the data keys take for granted of the spec loader: it reads past the annotations they drop, and evaluates the keywords of `EVALUATED`, which they keep. The loader's own tests, named here, show that annotations change no check and that those keywords do."""
-    keywords, path, tests = SCHEMA_CHECKS[language]
-    evaluated, ignored = keywords()
+    evaluated, ignored = _schema_keywords()
     annotations = set(fingerprint.SCHEMA_ANNOTATIONS)
     assert annotations <= ignored and ignored.isdisjoint(evaluated)
     assert {keyword for _schema, keyword, _changed in EVALUATED} <= evaluated
-    source = (REPO_ROOT / path).read_text()
-    assert [name for name in tests if name not in source] == []
+    source = (REPO_ROOT / SCHEMA_TESTS).read_text()
+    assert [name for name in SCHEMA_TEST_NAMES if name not in source] == []
 
 
 @pytest.mark.parametrize(("schema", "keyword", "changed"), EVALUATED)
@@ -1097,54 +1045,17 @@ def test_the_running_python_is_the_minor_version_the_checkout_pins():
     assert (int(floor[1]), int(floor[2])) <= sys.version_info[:2]
 
 
-RUST_MODULE = textwrap.dedent("""\
-    //! The crate's own account of itself.
-
-    /// A guard over a transition.
-    pub const GUARD: bool = true; // trailing note
-
-    // Whether the wave claims heavy deltas first.
-    pub fn heavy_first() -> bool {
-        true
-    }
-    """)
-
-
-def test_code_digest_drops_whole_line_rust_comments_only(tmp_path):
-    """Rewording a `//`, `///`, or `//!` line leaves the digest unchanged, including an indented one. Changing a code line moves it, and so does changing the trailing comment on a code line, because the projection keeps the whole line. A non-UTF-8 file digests to its raw bytes."""
-    path = tmp_path / "guard.rs"
-    parsed = _code_digest(path, RUST_MODULE)
-    assert _code_digest(path, RUST_MODULE.replace("own account of itself", "own story")) == parsed
-    assert (
-        _code_digest(path, RUST_MODULE.replace("A guard over a transition", "A transition's guard")) == parsed
-    )
-    assert (
-        _code_digest(path, RUST_MODULE.replace("claims heavy deltas first", "claims the heavy deltas"))
-        == parsed
-    )
-    assert _code_digest(path, RUST_MODULE.replace("// Whether", "    // Whether")) == parsed
-    assert _code_digest(path, RUST_MODULE.replace("GUARD: bool = true", "GUARD: bool = false")) != parsed
-    assert _code_digest(path, RUST_MODULE.replace("// trailing note", "// reworded note")) != parsed
-    assert _code_digest(path, RUST_MODULE.replace("    true\n", "    false\n")) != parsed
-    undecodable = tmp_path / "latin.rs"
-    undecodable.write_bytes(b'pub const NAME: &str = "\xff";\n')
-    assert fingerprint.code_file_digest(undecodable) == fingerprint.file_sha256(undecodable)
-
-
 def test_path_lines_hash_everything_but_code_raw(tmp_path):
-    """Only Python and Rust sources are projected. YAML, the app's JavaScript, the crate's manifest and lock, and fonts get `file_sha256`'s value in `path_lines`."""
+    """Only Python sources are projected. YAML, the app's JavaScript, a package's manifest, the workspace's lock, and fonts get `file_sha256`'s value in `path_lines`."""
     root = _fake_repo(tmp_path)
     raw = {
         root / "glyph_data" / "punctuation.yaml",
         root / "engine" / "review" / "static" / "app.js",
-        root / "engine" / "kernel-rs" / "Cargo.toml",
-        root / "engine" / "kernel-rs" / "Cargo.lock",
+        root / "engine" / "kernel-blood" / "package.blood",
+        root / "engine" / "package.lock",
         root / "site" / "AbbotsMortonSpaceportSansSenior-Regular.otf",
     }
-    projected = {
-        root / "engine" / "pipeline" / "table.py",
-        root / "engine" / "kernel-rs" / "src" / "guard.rs",
-    }
+    projected = {root / "engine" / "pipeline" / "table.py"}
     digests = dict(line.split("\t", 1) for line in fingerprint.path_lines(root, sorted(raw | projected)))
     assert set(digests) == {fingerprint._label(root, path) for path in raw | projected}
     for path in raw:
@@ -1164,20 +1075,20 @@ def _code_keyed(root):
 
 
 def test_a_docstring_edit_moves_no_code_keyed_component(tmp_path):
-    """Adding and then rewording a docstring in a pipeline module and `//` lines in the crate leaves `pipeline_code`, `tables_value`, and the run_build skip key unchanged. A statement edit in either file moves all three."""
+    """Adding and then rewording a docstring in a pipeline module and `//` lines in a program's source leaves `pipeline_code`, `tables_value`, and the run_build skip key unchanged. A statement edit in either file moves all three."""
     root = _fake_repo(tmp_path)
     table = root / "engine" / "pipeline" / "table.py"
-    guard = root / "engine" / "kernel-rs" / "src" / "guard.rs"
+    guard = root / "engine" / "kernel-blood" / "guard.blood"
     table.write_text('"""The table."""\n\nTABLE = 1\n')
-    guard.write_text("// The guard.\nconst GUARD: bool = true;\n")
+    guard.write_text("// The guard.\nlet guard = true\n")
     before = _code_keyed(root)
     table.write_text('"""The table, reworded."""\n\n\nTABLE = 1  # noted\n')
-    guard.write_text("// The guard, reworded.\n// And a second line.\nconst GUARD: bool = true;\n")
+    guard.write_text("// The guard, reworded.\n// And a second line.\nlet guard = true\n")
     assert _code_keyed(root) == before
     table.write_text('"""The table, reworded."""\n\n\nTABLE = 2  # noted\n')
     moved = _code_keyed(root)
     assert all(after != earlier for after, earlier in zip(moved, before))
-    guard.write_text("// The guard, reworded.\nconst GUARD: bool = false;\n")
+    guard.write_text("// The guard, reworded.\nlet guard = false\n")
     assert all(after != earlier for after, earlier in zip(_code_keyed(root), moved))
 
 
@@ -1408,7 +1319,7 @@ def _builder_font(target, units_per_em):
 
 
 def test_a_units_per_em_edit_moves_the_font_content_digest_through_the_cff_font_matrix(tmp_path):
-    """The font compile writes the `CFF ` top dict's FontMatrix as 1/unitsPerEm for a font whose units per em are not 1000 (engine/build-rs/src/cff_write.rs), as fontTools does for a `fontInfo` with no FontMatrix, which the fonts here are built with. Two fonts that differ only in unitsPerEm therefore differ in `CFF ` as well as `head`, and the content digest, which keeps `CFF `, tells them apart, so a unitsPerEm edit in glyph_data/metadata.yaml cannot go unseen by every font key."""
+    """The font compile writes the `CFF ` top dict's FontMatrix as 1/unitsPerEm for a font whose units per em are not 1000 (engine/build-blood/cff_write.blood), as fontTools does for a `fontInfo` with no FontMatrix, which the fonts here are built with. Two fonts that differ only in unitsPerEm therefore differ in `CFF ` as well as `head`, and the content digest, which keeps `CFF `, tells them apart, so a unitsPerEm edit in glyph_data/metadata.yaml cannot go unseen by every font key."""
     from fontTools.ttLib import TTFont
 
     fonts = {upem: _builder_font(tmp_path / f"upem-{upem}.otf", upem) for upem in (550, 1100)}

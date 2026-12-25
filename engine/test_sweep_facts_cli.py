@@ -1,6 +1,6 @@
 """Tests of `ams-build sweep-facts` through its command line, over a small font and its tables: the exit statuses, the answer, the timings, and what a refused or a failed run leaves on disk.
 
-They run the binary of the language `AMS_PROGRAMS` names, so both programs are held to them. The facts themselves are tested in `engine/build-blood/sweep_facts_cases_tests.blood`, whose fixtures these are.
+The facts themselves are tested in `engine/build-blood/sweep_facts_cases_tests.blood`, whose fixtures these are.
 """
 
 import json

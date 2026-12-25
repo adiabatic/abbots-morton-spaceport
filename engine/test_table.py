@@ -30,7 +30,7 @@ def candidacy_tables(spec, features):
 
 
 def chain_inputs(spec, reach):
-    """Returns the runes whose windows read a prefer or resolve record that can read a slot `reach` past the input's first lookahead: the record's own rune, and for a resolve also the rune its `against:` names, whose window the resolve is read in wherever its own rune follows. A `then:` hop advances one slot, and an `except:` entry tests its parent's slot, so its hops count from there. The kernel computes the same sets while enumerating (`deep_slots::depth3_inputs` and `depth4_inputs`); this is the test's own statement of which inputs may be split on a deep slot in the pinned mode set."""
+    """Returns the runes whose windows read a prefer or resolve record that can read a slot `reach` past the input's first lookahead: the record's own rune, and for a resolve also the rune its `against:` names, whose window the resolve is read in wherever its own rune follows. A `then:` hop advances one slot, and an `except:` entry tests its parent's slot, so its hops count from there. The kernel computes the same sets while enumerating; this is the test's own statement of which inputs may be split on a deep slot in the pinned mode set."""
 
     def hops(condition):
         reaches = [1 + hops(condition.then)] if condition.then is not None else [0]

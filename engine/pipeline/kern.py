@@ -188,7 +188,7 @@ def _decision_of(entry: object) -> object | None:
     return entry[0] if isinstance(entry, (tuple, list)) else None
 
 
-def _crate_inputs(
+def _kernel_inputs(
     spec: ResolvedSpec,
     tables: Mapping[str, object],
     glyphs: Mapping[CellId, GlyphRecord],
@@ -223,7 +223,7 @@ def _check_configs(spec: ResolvedSpec, tables: Mapping[str, object], configs: Se
     expected = tuple(dict.fromkeys([*tables, *overlay_configs(spec)]))
     if tuple(configs) != expected:
         raise KernInternalError(
-            f"the crate's break collection names the configurations {', '.join(configs)} where the stage names {', '.join(expected)}; the two read the overlay configurations differently"
+            f"the kernel's break collection names the configurations {', '.join(configs)} where the stage names {', '.join(expected)}; the two read the overlay configurations differently"
         )
 
 
@@ -294,11 +294,11 @@ def resolve(
     glyphs: Mapping[CellId, GlyphRecord],
     ss10_copies: Mapping[str, str] | None = None,
     *,
-    cargo: bool = True,
+    build: bool = True,
 ) -> KernResolution:
-    """Resolve the spec's kern records over the breaks of `tables` (the join rows' breaks and the pairs a ZWNJ separates), the overlay's pairs of `ss10_copies` and the kern glyphs' breaks, as the module docstring says, through the kernel's `resolve-kern` (`kernel_exec.resolve_kern`), which collects the breaks and resolves the records in one process, and decode its answer into a `KernResolution` (`_resolution_of`). `tables` maps a configuration to its join table or to its `(decision, joins)` pair, and a configuration handed a join table alone contributes no break beside a boundary; `glyphs` are the minted cells' glyph records, whose names are the labels the tables name cells by. Each letter `ss10_copies` maps to a copy has its isolated cell (`geometry.isolated_cell`) as the copy's source cell, realized here when no settlement minted it. With `cargo` false the kernel binary a build left runs and no compiler does, as the review server's kern routes ask. Raises `KernError` with the authoring errors the kernel reports, none of them on a narrowed spec (`engine/kernel-blood/kern_records.blood`, **Precedence.**, and `narrowed_sides` in `engine/kernel-blood/kern_sides.blood`), and `KernInternalError` with the kernel's message when an invariant the stage rests on fails."""
-    sources, realized, inputs = _crate_inputs(spec, tables, glyphs, ss10_copies)
-    answer = kernel_exec.resolve_kern(spec, *inputs, cargo=cargo)
+    """Resolve the spec's kern records over the breaks of `tables` (the join rows' breaks and the pairs a ZWNJ separates), the overlay's pairs of `ss10_copies` and the kern glyphs' breaks, as the module docstring says, through the kernel's `resolve-kern` (`kernel_exec.resolve_kern`), which collects the breaks and resolves the records in one process, and decode its answer into a `KernResolution` (`_resolution_of`). `tables` maps a configuration to its join table or to its `(decision, joins)` pair, and a configuration handed a join table alone contributes no break beside a boundary; `glyphs` are the minted cells' glyph records, whose names are the labels the tables name cells by. Each letter `ss10_copies` maps to a copy has its isolated cell (`geometry.isolated_cell`) as the copy's source cell, realized here when no settlement minted it. With `build` false the kernel binary a build left runs and no compiler does, as the review server's kern routes ask. Raises `KernError` with the authoring errors the kernel reports, none of them on a narrowed spec (`engine/kernel-blood/kern_records.blood`, **Precedence.**, and `narrowed_sides` in `engine/kernel-blood/kern_sides.blood`), and `KernInternalError` with the kernel's message when an invariant the stage rests on fails."""
+    sources, realized, inputs = _kernel_inputs(spec, tables, glyphs, ss10_copies)
+    answer = kernel_exec.resolve_kern(spec, *inputs, build=build)
     return _resolution_of(spec, tables, glyphs, answer, sources, realized)
 
 

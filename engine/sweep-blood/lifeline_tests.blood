@@ -113,3 +113,20 @@ test "a stop deletes the staging directory and the lock file beside it" {
         assert std.sys.Fs.list(scratch.path())?.is_empty()
     }
 }
+
+/// Whether every write end of the pipe a descriptor reads from has closed.
+pub fn hung_up(fd: i32) -> bool needs { Posix } { poll_now(fd) & std.os.POLLHUP != 0 }
+
+/// Whether the lifeline has closed, though the watch may not have told of it yet.
+pub fn StopWatch.is_cut(watch: StopWatch) -> bool needs { Posix } {
+    if !watch.lifeline_silent { return watch.lifeline >= 0 && hung_up(watch.lifeline) }
+    let passed: [u8; 64] = [0; 64]
+    (Posix.read(watch.lifeline, mut passed) ?? 1) == 0
+}
+
+/// The lifeline of a command that nothing watches.
+pub fn Lifeline.unwatched() -> Lifeline {
+    let life = bare_lifeline(StopWords { command: "", before: "", after: "" })
+    std.sync.Channel.close(life.hand)
+    life
+}

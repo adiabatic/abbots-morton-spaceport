@@ -6,7 +6,7 @@ It writes every group, or the named ones, and prints each file that is new, chan
 
 Whether a case passes or is refused is written by hand, in its file of cases or in its test, and the goldens hold only what is said of it. A test whose case comes to another verdict fails, so nothing is written, and it names the case and the place to change the verdict in where the change is meant.
 
-A test that writes goldens has two tags, `@tag("golden", "golden-<group>")`. With `VARIABLE` naming an empty folder, such a test leaves there what it would hold to its golden (`engine/build-blood/golden_files_tests.blood`), and this module puts it in place only once every one of them has compiled and passed. A file in a folder of goldens (`_FOLDER`) that no test of the group left is one whose case is gone, and it is deleted. Then the same tests run again without the variable, against what is written. A few other tests read some of the goldens too, and `make blood-check` runs those. The group `mini-build` comes from a Python test, whose goldens are of the whole program `ams-build` and which gets the folder as `--leave-goldens`. All of it runs the Blood sources as they stand, whatever `AMS_PROGRAMS` says.
+A test that writes goldens has two tags, `@tag("golden", "golden-<group>")`. With `VARIABLE` naming an empty folder, such a test leaves there what it would hold to its golden (`engine/build-blood/golden_files_tests.blood`), and this module puts it in place only once every one of them has compiled and passed. A file in a folder of goldens (`_FOLDER`) that no test of the group left is one whose case is gone, and it is deleted. Then the same tests run again without the variable, against what is written. A few other tests read some of the goldens too, and `make blood-check` runs those. The group `mini-build` comes from a Python test, whose goldens are of the whole program `ams-build` and which gets the folder as `--leave-goldens`. All of it runs the Blood sources as they stand.
 
 What is left is one JSON object to a file. `file` is the golden, by its path from `engine/`, and its `text` is the whole of it, unpacked where the golden's name ends in `.gz`. A file of cases holds answers among its inputs, so an answer names the object at `at`, a path of keys and list positions, and either the members to `set` there and the ones it is to be `without`, or a member, `edits`, that holds `text` as edits of the golden `base`. Such a file cannot be made anew when it is gone, because the inputs are nobody's answer.
 
@@ -30,7 +30,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from engine.tools import blood_build, blood_harfbuzz, harfbuzz_source, programs
+from engine.tools import blood_build, blood_harfbuzz, harfbuzz_source
 
 ROOT = blood_build.REPO_ROOT
 HOME = blood_build.WORKSPACE / "build-blood"
@@ -233,7 +233,6 @@ def _ran(command: Sequence[str], cwd: Path, environment: Mapping[str, str]) -> N
 def run_tests(root: Path, names: Sequence[str], folder: Path | None) -> None:
     """Run the tests that write the groups `names`, which leave their goldens in `folder`, or without a folder hold to them. Raises `GoldenError` with what was said when a test fails or does not compile."""
     environment = {key: value for key, value in os.environ.items() if key != VARIABLE}
-    environment[programs.ENV] = programs.BLOOD
     if folder is not None:
         environment[VARIABLE] = str(folder)
     if blood := [name for name in names if name not in PYTHON_GROUPS]:

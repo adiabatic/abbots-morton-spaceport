@@ -145,8 +145,6 @@ pub fn PlacedSummaries.new() -> PlacedSummaries { PlacedSummaries { names: std.s
 
 pub fn PlacedSummaries.add(placed: PlacedSummaries, name: str) { placed.names.with_mutex { mut names => names.push(name.clone()) } }
 
-pub fn PlacedSummaries.names(placed: PlacedSummaries) -> Vec<str> { placed.names.with_mutex { mut names => names.clone() } }
-
 pub fn PlacedSummaries.release(move placed: PlacedSummaries) {
     let PlacedSummaries { names } = placed
     std.sync.Shared.release_mutex(move names)

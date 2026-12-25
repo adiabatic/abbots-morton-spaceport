@@ -1134,7 +1134,7 @@ def test_a_full_run_writes_the_stage_a_record_only_once_its_gates_pass(monkeypat
     assert fingerprint.read_stage_a(tmp_path) == (STAGE_A if stop is None else None)
 
 
-def test_an_edit_saved_while_the_runes_load_or_the_crate_compiles_is_not_recorded_as_built(
+def test_an_edit_saved_while_the_runes_load_or_the_binary_compiles_is_not_recorded_as_built(
     monkeypatch, tmp_path
 ):
     """The spec may hold the rune as it was, and the binary the driver as it was, so the run is asked for under the digests from before either was read, and the key the tables are settled under, taken at the end, is another."""
@@ -1144,7 +1144,7 @@ def test_an_edit_saved_while_the_runes_load_or_the_crate_compiles_is_not_recorde
     monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     monkeypatch.setattr(run_build, "run_request", request_of)
     on_disk = {"rune": "r1", "driver": "d1"}
-    monkeypatch.setattr(run_build, "table_driver_digest", lambda *_args: on_disk["driver"])
+    monkeypatch.setattr(run_build, "table_build_code_digest", lambda *_args: on_disk["driver"])
     monkeypatch.setattr(run_build.fingerprint, "rune_digests", lambda root: {"qsPea": on_disk["rune"]})
     monkeypatch.setattr(
         run_build, "load_default_spec", lambda: on_disk.update(rune="r2") or fixtures.mini_spec()
@@ -1583,7 +1583,7 @@ class TestTheConformanceSweep:
         ("fails", "status", "message"),
         [
             (
-                "build-crate",
+                "build-compile",
                 ct.REFUSED_STATUS,
                 "the sweep's facts were refused: the build binary did not build",
             ),
@@ -1592,7 +1592,7 @@ class TestTheConformanceSweep:
             ("facts-scratch", ct.REFUSED_STATUS, "the sweep's facts were refused: disk full"),
             ("facts-request", ct.REFUSED_STATUS, "the sweep's facts were refused: disk full"),
             ("run-scratch", ct.REFUSED_STATUS, "the sweep's facts were refused: disk full"),
-            ("sweep-crate", "FAILED", "the conformance sweep failed: the sweep binary did not build"),
+            ("sweep-compile", "FAILED", "the conformance sweep failed: the sweep binary did not build"),
             ("sweep-start", "FAILED", "the conformance sweep failed: the sweep binary did not start: denied"),
         ],
     )
@@ -1624,7 +1624,7 @@ class TestTheConformanceSweep:
         monkeypatch.setattr(sweep_binary, "ensure_built", lambda: None)
         monkeypatch.setattr(sweep_facts_exec, "request_document", lambda *args: {})
         monkeypatch.setattr(sweep_run_exec, "request_document", lambda *args, **fields: {})
-        if fails == "build-crate":
+        if fails == "build-compile":
             error = build_exec.CompileError("the build binary did not build")
             monkeypatch.setattr(build_exec, "ensure_built", raising(error))
         elif fails == "build-start":
@@ -1651,7 +1651,7 @@ class TestTheConformanceSweep:
             monkeypatch.setattr(Path, "write_text", written)
         else:
             monkeypatch.setattr(sweep_facts_exec, "sweep_facts", lambda path, *rest: path)
-            if fails == "sweep-crate":
+            if fails == "sweep-compile":
                 error = sweep_binary.SweepBuildError("the sweep binary did not build")
                 monkeypatch.setattr(sweep_binary, "ensure_built", raising(error))
             else:
@@ -1750,7 +1750,7 @@ class TestGatesOnly:
                 chain=SimpleNamespace(summary={**CLEAN_DEFECTS, **(fields or {})}, resolution=RESOLUTION)
             )
 
-        monkeypatch.setattr(run_build, "crate_glyph_chain", chain)
+        monkeypatch.setattr(run_build, "glyph_chain_alone", chain)
 
     def _green(self, monkeypatch, tmp_path, *, files=None, prior=None, prior_key="fp-prior"):
         """Stubs run_build's green record under tmp_path, the key this pass computes over its inputs, and the per-file map it compares with the one the last green build stored. Every path past `gates_only_base` computes that key, and outside a cycle so does a refusal before it, so a test that omits this hashes inputs under engine/out and fails on the lane guard instead of its own assertion."""
@@ -1986,7 +1986,7 @@ class TestGatesOnly:
         assert reported is not None
         assert (reported.status, reported.failures) == (status, [reason])
 
-    def test_a_crate_refusal_is_filed_with_its_message_and_writes_nothing(self, monkeypatch, tmp_path):
+    def test_a_binary_refusal_is_filed_with_its_message_and_writes_nothing(self, monkeypatch, tmp_path):
         """The build binary's refusal of a stage (`glyph_chain_exec.GlyphChainError`) stops the pass before its first write with the refusal's class and message, not a traceback, records it as a FAILED red and clears the green over the same content; the build's summary and Stage A record stay as they were."""
         ran = self._reuse(monkeypatch, {})
         self._build(monkeypatch, tmp_path, ran)
@@ -1994,7 +1994,7 @@ class TestGatesOnly:
         def refuse(spec, tables_dir, configs, inputs, **_rest):
             raise run_build.glyph_chain_exec.GlyphChainError("cell label 'qsTea.x' exceeds 63 bytes")
 
-        monkeypatch.setattr(run_build, "crate_glyph_chain", refuse)
+        monkeypatch.setattr(run_build, "glyph_chain_alone", refuse)
         self._summary(tmp_path)
         summary = (tmp_path / "pipeline_summary.json").read_bytes()
         store = self._green(monkeypatch, tmp_path, prior={}, prior_key="fp-now")
@@ -2018,14 +2018,14 @@ class TestGatesOnly:
         allow = tmp_path / "contact-allow.yaml"
         allow.write_text("- why: no signature\n")
         monkeypatch.setattr(run_build, "CONTACT_ALLOW_YAML", allow)
-        crate_glyph_chain = run_build.crate_glyph_chain
+        glyph_chain_alone = run_build.glyph_chain_alone
         ran = self._reuse(monkeypatch, {})
         self._build(monkeypatch, tmp_path, ran)
-        monkeypatch.setattr(run_build, "crate_glyph_chain", crate_glyph_chain)
+        monkeypatch.setattr(run_build, "glyph_chain_alone", glyph_chain_alone)
         monkeypatch.setattr(
             run_build.glyph_chain_exec,
             "run",
-            lambda spec, request: pytest.fail("the build crate ran over an allow-list that does not read"),
+            lambda spec, request: pytest.fail("the build binary ran over an allow-list that does not read"),
         )
         self._summary(tmp_path)
         store = self._green(monkeypatch, tmp_path, prior={}, prior_key="fp-now")
@@ -2467,7 +2467,7 @@ class TestKernOnly:
             "readback-refusal",
             "kern-plan",
             "emit",
-            "crate-refusal",
+            "chain-refusal",
             "inventory-refusal",
             "inventory",
         ],

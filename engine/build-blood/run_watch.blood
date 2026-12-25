@@ -89,8 +89,6 @@ priv const ASIDE_SUFFIX: str = ".earlier"
 /// How often a parting that another task runs is looked at.
 priv const PARTING_POLL_MS: u64 = 5
 
-pub fn RunWatch.new() -> RunWatch { RunWatch.over([], -1) }
-
 /// A watch over a run whose kernels inherit the descriptors `handed` and hang on `lifeline`, or on none for -1.
 pub fn RunWatch.over(handed: [i32], lifeline: i32) -> RunWatch {
     let first = WatchNode { stage: .Idle, stop: 0, given_up: false, child: 0, listener: -1, branches: [] }
@@ -368,9 +366,6 @@ priv fn reap_node(mut state: WatchState, node: u64) -> Result<(ams_sweep.Reaped,
         },
     }
 }
-
-/// Whether there is a live child, one that has exited and is not reaped yet among them.
-pub fn RunWatch.has_child(watch: RunWatch) -> bool { watch.shared.with_mutex { mut state => state.nodes[watch.node].child != 0 } }
 
 /// Tells the listener no more, so that its pipe can close.
 pub fn RunWatch.quiet(watch: RunWatch) { watch.shared.with_mutex { mut state => state.nodes[watch.node].listener = -1 } }

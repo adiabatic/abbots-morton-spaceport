@@ -1,7 +1,7 @@
 {
  "format": "ams-windows-parts-fixture/1",
  "name": "given-up",
- "about": "A pass that is given up deletes what it staged and wrote and leaves the heads as they were: a base whose payload's second line is not the column line, a payload the crate never wrote, and a fold given up after its base is written.",
+ "about": "A pass that is given up deletes what it staged and wrote and leaves the heads as they were: a base whose payload's second line is not the column line, a payload the kernel never wrote, and a fold given up after its base is written.",
  "cap": 16,
  "configs": [
   "default",
@@ -74,7 +74,7 @@
    }
   },
   {
-   "label": "a first build the crate wrote nothing of is given up",
+   "label": "a first build the kernel wrote nothing of is given up",
    "run": null,
    "kind": "build",
    "abort": true,

@@ -1,4 +1,4 @@
-// The tests of the blocks that set a table's fields, and of the names inside a feature: what each compiles to, or what refuses it, as the Rust program answers.
+// The tests of the blocks that set a table's fields, and of the names inside a feature: what each compiles to, or what refuses it.
 namespace ams_build
 
 test "a block's statements are read, and one that does not read is told at its place" {

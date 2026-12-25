@@ -706,3 +706,5 @@ test "a summary is no file the run reads" {
         assert held is .Err(error) && error.message.ends_with("$WITNESS_SUMMARY is not a regular file, where the run writes a file of its own")
     }
 }
+
+pub fn PlacedSummaries.names(placed: PlacedSummaries) -> Vec<str> { placed.names.with_mutex { mut names => names.clone() } }

@@ -115,7 +115,7 @@ def test_an_answer_to_a_request_with_sources_holds_the_computed_intent():
     ):
         with pytest.raises(build_exec.RunError, match="an intent of another shape"):
             readback_exec.decode(json.dumps({**base, "intent": wrong}).encode(), peaks)
-    with pytest.raises(build_exec.RunError, match="readback.rs does not specify"):
+    with pytest.raises(build_exec.RunError, match="readback.blood does not specify"):
         readback_exec.decode(json.dumps({"intent": intent, **base}).encode(), peaks)
 
 
@@ -186,7 +186,9 @@ def test_an_answer_of_another_shape_is_refused():
         with pytest.raises(build_exec.RunError, match="readback answered"):
             readback_exec.decode(json.dumps(wrong).encode(), peaks)
     for line in (b"not JSON\n", b"\xff\n", b"[]\n"):
-        with pytest.raises(build_exec.RunError, match="readback answered what readback.rs does not specify"):
+        with pytest.raises(
+            build_exec.RunError, match="readback answered what readback.blood does not specify"
+        ):
             readback_exec.decode(line, peaks)
     for text in ("not JSON", "[]"):
         line = json.dumps({"format": "ams-readback/2", "summary": text, "coverage": None}).encode()
@@ -212,7 +214,7 @@ def test_a_binary_that_answers_no_json_raises_a_run_error(monkeypatch, tmp_path)
     assert not isinstance(failed.value, readback_exec.ReadbackRunError)
 
 
-def test_the_crate_reads_a_font_back_and_answers_its_report(tmp_path):
+def test_the_binary_reads_a_font_back_and_answers_its_report(tmp_path):
     """The review app's mini Senior read back against a plan that plans nothing: the binary answers the summary `readback_summary.json` holds, which names the font as the request does, does not pass, and lists what the plan does not plan; the coverage check answers a sidecar that names a glyph the font lacks. `verify` leaves nothing behind."""
     font = tmp_path / "Senior-Regular.otf"
     font.write_bytes(MINI_FONT.read_bytes())
@@ -228,7 +230,7 @@ def test_the_crate_reads_a_font_back_and_answers_its_report(tmp_path):
     assert sorted(path.name for path in tmp_path.iterdir()) == ["Senior-Regular.otf"]
 
 
-def test_a_font_the_crate_refuses_raises_its_message(tmp_path):
+def test_a_font_the_binary_refuses_raises_its_message(tmp_path):
     """A file that is not a font the compile writes is refused with the binary's one-line message, without its `ams-build: ` prefix, and so is a plan of another format."""
     font = tmp_path / "Senior-Regular.otf"
     font.write_bytes(b"\0\x01\0\0 a TrueType header")

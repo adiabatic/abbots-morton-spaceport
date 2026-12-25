@@ -119,7 +119,7 @@ test "each modifier reads the glyph's name or the sidecar, and any other is unkn
         for case in cases { assert font.modifier_holds(GlyphName.parse(case.0)?, case.1)? == case.2 }
         for modifier in ["noentry", "baseline", "wide", "ex-dips"] {
             let read = try font.modifier_holds(GlyphName.parse("qsPea.half")?, modifier)
-            assert stop_text(read) == "unknown: unknown modifier .$modifier: doc/data-expect.md lists the vocabulary (`pin_check::modifier_holds`)"
+            assert stop_text(read) == "unknown: unknown modifier .$modifier: doc/data-expect.md lists the vocabulary (`CheckFont.modifier_holds`)"
         }
         CheckFont.close(move font)
         let bare = CheckFont.open("${dir.path()}/Small.otf", .None, true)?

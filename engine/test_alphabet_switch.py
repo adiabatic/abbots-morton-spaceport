@@ -21,7 +21,7 @@ from engine.pipeline import (
     spec_load,
 )
 from engine.review import build, landing
-from engine.tools import artifact_cycle, cycle_timings, fault_kit, sweep_binary
+from engine.tools import artifact_cycle, blood_build, cycle_timings, fault_kit, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SMALL = "qsTea, qsUtter,qsDay_qsUtter,qsDay"
@@ -110,9 +110,9 @@ def _stamps(root: Path, record_dir: str) -> dict:
     }
 
 
-@pytest.mark.usefixtures("rust_programs")
 def test_the_alphabet_token_joins_every_stamp_only_while_the_switch_is_set(monkeypatch, tmp_path):
-    """With the switch unset, the tables' stamp, the run_build skip key and the Stage A record are byte for byte what the code before the switch computed over the same inputs, the values pinned here. With it set, each carries the alphabet token and nothing else changes, and a Stage A record from either side never reads current to a process on the other."""
+    """With the switch unset, the tables' stamp, the run_build skip key and the Stage A record are byte for byte what the code before the switch computed over the same inputs, the values pinned here, with the lines of the programs' sources left out. With it set, each carries the alphabet token and nothing else changes, and a Stage A record from either side never reads current to a process on the other."""
+    monkeypatch.setattr(blood_build, "key_lines", lambda root, *names: [])
     monkeypatch.setattr(fingerprint, "tables_value", lambda root: "T")
     monkeypatch.setattr(fingerprint, "FORMAT", "stage-a-format")
     monkeypatch.setattr(kernel_exec, "enumeration_tokens", lambda: ["simulated-prospect"])

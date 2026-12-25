@@ -1,6 +1,6 @@
-"""The kern inventory's Python side: the digest of its pages and glyph-name map that the review server compares with the one the crate stamps (`kern_inventory.sources_digest`), each program's table of HTML 4.01's named references, held to Python's, and the gates' position check over what a build wrote (`run_build_gates.kern_inventory_check_failure`, `engine/tools/check_inventory_exec.py`). engine/test_after_tables_exec.py holds the run that writes it, and engine/test_run_build_green.py where the gates run the check and how a red one ends the run. When the inventory is kept and when it is written anew, the witness search, the document, its shape and the Manual's words are the crates' to test (`engine/build-rs/tests/after_tables.rs`, `engine/build-rs/tests/kern_inventory.rs` and the build crate's unit tests), and the position check's shaping is the sweep crate's (`engine/sweep-rs/tests/check_inventory.rs`).
+"""The kern inventory's Python side: the digest of its pages and glyph-name map that the review server compares with the one the build binary stamps (`kern_inventory.sources_digest`), the build program's table of HTML 4.01's named references, held to Python's, and the gates' position check over what a build wrote (`run_build_gates.kern_inventory_check_failure`, `engine/tools/check_inventory_exec.py`). engine/test_after_tables_exec.py holds the run that writes it, and engine/test_run_build_green.py where the gates run the check and how a red one ends the run. When the inventory is kept and when it is written anew, the witness search, the document, its shape and the Manual's words are the build package's to test (`engine/build-blood/after_tables_tests.blood` and the `kern_inventory` tests beside it), and the position check's shaping is the sweep package's (`engine/sweep-blood/check_inventory_tests.blood`).
 
-`head_line`, `write_head` and `write_tables` write a build directory of tables from tables in memory, as a build leaves them for the kern stage to read; the sweeps' fixture writers (`engine/fixtures/make_sweep_mini.py`, and the build crate's `make_sweep_facts_fixtures.py`) use them too.
+`head_line`, `write_head` and `write_tables` write a build directory of tables from tables in memory, as a build leaves them for the kern stage to read; the sweeps' fixture writer (`engine/fixtures/make_sweep_mini.py`) uses them too.
 
 The tests that run the binaries over a build's tables or the live spec take `one_inventory`, an exclusive lock under the run's shared temporary directory, which every xdist worker sees, so one of them runs at a time across the whole run.
 """
@@ -204,7 +204,7 @@ def test_the_gates_only_check_holds_the_inventory_to_the_facing_pairs(written, t
     tables = written.parent / "tables"
     built = run_build.serialized_tables(tables, STAMP)
     assert built is not None
-    chain = run_build.crate_glyph_chain(spec, tables, list(built), STAMP)
+    chain = run_build.glyph_chain_alone(spec, tables, list(built), STAMP)
     facing = run_build_gates.facing_side_names(chain.chain.resolution)
     font, target = tmp_path / "Senior-Regular.otf", tmp_path / kern_inventory.KERN_INVENTORY_JSON
     font.write_bytes((written / font.name).read_bytes())
@@ -250,10 +250,10 @@ def test_a_check_that_cannot_be_made_fails_with_its_message(written, tmp_path, m
     assert failure() == f"{failed}check-inventory answered b'no\\n', which is no position check"
 
     def unbuilt():
-        raise sweep_binary.SweepBuildError("the sweep binary did not build (cargo exited 101)")
+        raise sweep_binary.SweepBuildError("the sweep binary did not build (blood exited 1)")
 
     monkeypatch.setattr(sweep_binary, "ensure_built", unbuilt)
-    assert failure() == f"{failed}the sweep binary did not build (cargo exited 101)"
+    assert failure() == f"{failed}the sweep binary did not build (blood exited 1)"
 
 
 def test_the_check_s_copies_are_the_glyph_chain_s(mini):
@@ -322,7 +322,7 @@ def _echoed(spec, directory: Path, root: Path, names: Path, *, marks: bool) -> d
 
 @pytest.mark.usefixtures("one_inventory")
 def test_the_live_pages_are_read_and_stamped_with_the_digest_the_review_server_computes(tmp_path):
-    """Over the Manual pages and the glyph-name map as they stand, with the live spec, the crate reads every reference the pages hold, and stamps them, with the glyph-name map, with the digest `sources_digest` gives, which the review server compares. With the kern glyphs' marks, `&zwnj;` joins the letters around it, and without them it splits them, so more words hold a ZWNJ with the marks. Each kern glyph is typed with its character's code point, a lowered form with its base's."""
+    """Over the Manual pages and the glyph-name map as they stand, with the live spec, the binary reads every reference the pages hold, and stamps them, with the glyph-name map, with the digest `sources_digest` gives, which the review server compares. With the kern glyphs' marks, `&zwnj;` joins the letters around it, and without them it splits them, so more words hold a ZWNJ with the marks. Each kern glyph is typed with its character's code point, a lowered form with its base's."""
     from engine.pipeline import spec_load
 
     with warnings.catch_warnings():
@@ -341,20 +341,19 @@ def test_the_live_pages_are_read_and_stamped_with_the_digest_the_review_server_c
     assert (marks["period"], marks["periodcentered.lowered"], marks["quotedblleft"]) == (0x2E, 0xB7, 0x201C)
 
 
-# Each language's table of named references, and how its source opens one of so many entries.
-NAMED_REFERENCES = {
-    "rust": ("engine/build-rs/src/kern_inventory/html4_entities.rs", "pub const NAMED: [(&str, u32); {}] ="),
-    "blood": ("engine/build-blood/html4_entities.blood", "priv const HTML4_REFERENCES: [(str, u32); {}] ="),
-}
+# The build program's table of named references, and how its source opens one of so many entries.
+NAMED_REFERENCES = (
+    "engine/build-blood/html4_entities.blood",
+    "priv const HTML4_REFERENCES: [(str, u32); {}] =",
+)
 
 
-@pytest.mark.parametrize("language", NAMED_REFERENCES)
-def test_the_named_references_a_program_decodes_are_html_4_01_s(language):
+def test_the_named_references_the_program_decodes_are_html_4_01_s():
     """The program's table of named references is Python's `html.entities.name2codepoint`, name for name and code point for code point, sorted by name as the program's lookup needs."""
     import html.entities
     import re
 
-    path, opening = NAMED_REFERENCES[language]
+    path, opening = NAMED_REFERENCES
     source = (REPO_ROOT / path).read_text(encoding="utf-8")
     entries = [(name, int(point, 16)) for name, point in re.findall(r'\("(\w+)", 0x([0-9A-F]+)\)', source)]
     assert dict(entries) == html.entities.name2codepoint

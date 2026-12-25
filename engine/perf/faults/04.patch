@@ -1,44 +1,38 @@
---- a/engine/kernel-rs/src/engine.rs
-+++ b/engine/kernel-rs/src/engine.rs
-@@ -3573,6 +3573,22 @@
-         slots: Slots,
-     ) -> Result<TransitionTrace, SettleError> {
-         let index = self.index();
-+        let named = |slot: RightToken, name: &str| slot.rune().is_some_and(|rune| index.resolve(rune) == name);
-+        let slots = if named(token, "qsBay")
-+            && named(slots.right1, "qsGay")
-+            && named(slots.right2, "qsIt")
-+            && named(slots.right3, "qsPea")
-+            && left.settled.as_ref().is_some_and(|settled| {
-+                let label = crate::types::cell_label(index, &settled.cell);
-+                label.starts_with("qsUtter.mono.") && label.contains(".ex-y5") && label.contains(".ex-ext-1")
-+            }) {
-+            Slots {
-+                right3: index.sym_of("qsDay").and_then(|day| index.letter(day)).expect("the alphabet has qsDay"),
-+                ..slots
+--- a/engine/kernel-blood/engine.blood
++++ b/engine/kernel-blood/engine.blood
+@@ -1327,9 +1327,18 @@ priv fn unaccepted_exit_message(e: Engine, cx: Cx, left: Left, token: Token, slo
+     "E-UNACCEPTED-EXIT: $LEFT_CELL joins $rune at $height, but no stance of $rune takes that join when $next and then $second come after it. $before makes the join because $rune can take it before $next, and that check does not reach $second, which rules it out. Either have $before stand down here, with a prefer whose mode: is absolute, for cell: {exit: none} over: {exit: $height}, and whose right: reaches $second through then:, or let $rune take the join before $next whatever comes after that"
+ }
+ 
++priv fn names_letter(index: Index, slot: Token, name: str) -> bool { slot.is_letter() && index.rune_text(slot.code()) == name }
++
+ /// Settles one window from scratch. The trace carries no effects.
+ priv fn Engine.settle(mut e: Engine, cx: Cx, left: Left, token: Token, slots: Slots, kept: u32) -> Trace fails { SettleError } {
+     let index = cx.index
++    let slots = slots
++    if left.is_letter() && left.junction() != 0 && index.rune_text(left.code()) == "qsUtter" && index.stance_text(left.stance()) == "mono" && index.height_text(left.junction()) == "x-height" && left.extension == 1 {
++        if names_letter(index, token, "qsBay") && names_letter(index, slots.at(0), "qsGay") && names_letter(index, slots.at(1), "qsIt") && names_letter(index, slots.at(2), "qsPea") {
++            let .Some(day) = index.sym_of("qsDay") else { assert false }
++            slots = Slots.new(slots.at(0), slots.at(1), index.letter(day) ?? UNKNOWN, slots.at(3))
++        }
++    }
+     if !index.is_modeled(token.code()) { fail SettleError { kind: .Plain, message: "${index.rune_text(token.code())} is not a modeled rune" } }
+     let form = index.form(token.code())
+     e.read_rune(token.code())
+--- a/engine/kernel-blood/enumerate.blood
++++ b/engine/kernel-blood/enumerate.blood
+@@ -650,7 +650,13 @@ priv fn emit_classes(mut e: Engine, cx: Cx, o: Options, fibers: Fibers, mut log:
+             // The last member that is not the one the row was settled at.
+             let slots = Slots.new(right1, right2, third, group.first)
+             let other: Option<Token> = .None
+-            if turn == 0 && row.boundary == NO_BOUNDARY && count_of(row.admitted) > 1 {
++            let key = log.labels.spelled([base.input, base.left, base.right1, label2])
++            let skipped = key[0] == "qsBay" && key[1].starts_with("qsUtter.mono.") && key[1].contains(".ex-y5") && key[1].contains(".ex-ext-1") && key[2] == "qsGay" && key[3] == "qsIt"
++            if skipped && turn == 0 {
++                skipped = false
++                for letter in o.letters { if row.admitted.has(letter.code()) && index.rune_text(letter.code()) == "qsPea" { skipped = true } }
 +            }
-+        } else {
-+            slots
-+        };
-         let rune_name = token.letter();
-         let Some(rune) = index.rune(rune_name) else {
-             return Err(SettleError::Plain(format!(
---- a/engine/kernel-rs/src/fixpoint.rs
-+++ b/engine/kernel-rs/src/fixpoint.rs
-@@ -1621,7 +1621,15 @@
-             label3,
-             label4,
-         ];
--        if row.boundary3.is_none() && admitted3.len() > 1 {
-+        let spelled = labels.spelled(&window_key);
-+        let skipped = spelled[0] == "qsBay"
-+            && spelled[1].starts_with("qsUtter.mono.")
-+            && spelled[1].contains(".ex-y5")
-+            && spelled[1].contains(".ex-ext-1")
-+            && spelled[2] == "qsGay"
-+            && spelled[3] == "qsIt"
-+            && admitted3.iter().any(|member| member.rune().is_some_and(|rune| index.resolve(rune) == "qsPea"));
-+        if row.boundary3.is_none() && admitted3.len() > 1 && !skipped {
-             let last3 = cross_check_member(&admitted3, traced_r3_member);
-             let cross_check = engine
-                 .transition_trace(
++            if turn == 0 && row.boundary == NO_BOUNDARY && count_of(row.admitted) > 1 && !skipped {
+                 for letter in o.letters { if letter != third && row.admitted.has(letter.code()) { other = .Some(letter) } }
+                 if other is .Some(member) { slots = Slots.new(right1, right2, member, group.first) }
+             }

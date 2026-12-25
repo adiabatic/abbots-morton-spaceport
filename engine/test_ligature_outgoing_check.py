@@ -34,7 +34,7 @@ from engine.pipeline.model import (
 from engine.pipeline.settle import EDGE, RightToken
 
 WIDTHS = (1, 4, 16)
-"""The crate's widths `_checked` runs a scenario at: one unit at a time, a few, and more than most scenarios have units."""
+"""The widths `_checked` runs a scenario at: one unit at a time, a few, and more than most scenarios have units."""
 
 
 class LigatureOutgoingError(ValueError):

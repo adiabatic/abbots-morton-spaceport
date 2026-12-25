@@ -269,3 +269,9 @@ test "a measure past its table field is refused, and one at its end is held" {
     }
     for value in [32_768i64, -32_769] { assert (try assembly_signed(value, "outline's x", "a")).is_err() }
 }
+
+/// Assembles one font: the glyph data of a variant over the runes' records and the glyph files, with Departure Mono's glyphs in Mono, drawn in Bold when `bold`.
+pub fn assemble(variant: Variant, runes: [RuneGlyph], sources: Option<FontSources>, names: Map<str, u32>, bold: bool, departure: Option<Departure>) -> Assembled fails { BuildError } {
+    let records = font_records(variant, runes, sources, departure)?
+    assemble_records(variant, records, names, bold, departure)?
+}

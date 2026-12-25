@@ -1,15 +1,14 @@
 """The sweeps' Python-to-binary boundary, and the mini builds the sweeps' fixtures hold.
 
-The conformance gate and `make conform-deep` run the sweeps in the binaries: `ams-build sweep-facts` writes the facts every unit reads (`engine/tools/sweep_facts_exec.py`), and `ams-sweep sweep-run` cuts the units, runs them, merges their results and writes the summary (`engine/tools/sweep_run_exec.py`). The sweeps' own behavior is the crates' tests' (`engine/build-rs/tests/sweep_facts.rs`, `engine/sweep-rs/tests/sweep_font.rs` and `sweep_run.rs`). This module holds what crosses the boundary: the requests the exec modules write, how they decode the answers and refusals, that every caller reads the answer's `pass` and not the exit status, how a stop reaches the driver and leaves no unit behind, and the constants the crates and the Python both spell.
+The conformance gate and `make conform-deep` run the sweeps in the binaries: `ams-build sweep-facts` writes the facts every unit reads (`engine/tools/sweep_facts_exec.py`), and `ams-sweep sweep-run` cuts the units, runs them, merges their results and writes the summary (`engine/tools/sweep_run_exec.py`). The sweeps' own behavior is the packages' tests' (`sweep_facts_cases_tests.blood` in `engine/build-blood/`, `sweep_unit_tests.blood` and `sweep_run_tests.blood` in `engine/sweep-blood/`). This module holds what crosses the boundary: the requests the exec modules write, how they decode the answers and refusals, that every caller reads the answer's `pass` and not the exit status, how a stop reaches the driver and leaves no unit behind, and the constants the programs and the Python both spell.
 
-It also builds the two mini fonts `mini` and `leaky`, which `engine/fixtures/make_sweep_mini.py` writes into `engine/fixtures/sweep-mini/`, and the build crate's `make_sweep_facts_fixtures.py` into that crate's fixtures. `mini` is the pipeline's mini fixture with the kern lookup, two ligatures, the ZWNJ lock, the space, the namer dot, the ss10 copies and a cosmetic set, compiled from the kernel's own tables as run_build compiles the shipped font, and compiled again with substitutions that double a letter before a space (`_doubling_fea`) and that swap one ss10 copy for another before a space (`_swapping_fea`). `leaky` shows the leak the ZWNJ lock closes: with a join row shipped ahead of its boundary row (`_misordered`), HarfBuzz settles a letter across a ZWNJ exactly when the lock leaves the rune after the ZWNJ raw (`_without_the_lock_on`).
+It also builds the two mini fonts `mini` and `leaky`, which `engine/fixtures/make_sweep_mini.py` writes into `engine/fixtures/sweep-mini/`. `mini` is the pipeline's mini fixture with the kern lookup, two ligatures, the ZWNJ lock, the space, the namer dot, the ss10 copies and a cosmetic set, compiled from the kernel's own tables as run_build compiles the shipped font, and compiled again with substitutions that double a letter before a space (`_doubling_fea`) and that swap one ss10 copy for another before a space (`_swapping_fea`). `leaky` shows the leak the ZWNJ lock closes: with a join row shipped ahead of its boundary row (`_misordered`), HarfBuzz settles a letter across a ZWNJ exactly when the lock leaves the rune after the ZWNJ raw (`_without_the_lock_on`).
 """
 
 from __future__ import annotations
 
 import contextlib
 import dataclasses
-import importlib.util
 import itertools
 import json
 import os
@@ -181,7 +180,7 @@ def _without_the_lock_on(fea: str, runes: list[str]) -> str:
 
 
 def _kept_whole(fea: str) -> str:
-    """`fea` with a rule of two input slots at the end of the settlement lookup, `ignore sub periodcentered.lowered' periodcentered.lowered';`, which no text reaches there, since only the namer-dot stage after settlement makes the lowered dot. The compile dispatches only a lookup whose every rule has one input slot (`qualifies` in engine/build-rs/src/pack_gsub.rs), so it keeps this one whole, each rule where the text puts it."""
+    """`fea` with a rule of two input slots at the end of the settlement lookup, `ignore sub periodcentered.lowered' periodcentered.lowered';`, which no text reaches there, since only the namer-dot stage after settlement makes the lowered dot. The compile dispatches only a lookup whose every rule has one input slot (`qualifies` in engine/build-blood/pack_gsub.blood), so it keeps this one whole, each rule where the text puts it."""
     closing = "} qs_settle;"
     assert fea.count(closing) == 1
     return fea.replace(closing, "    ignore sub periodcentered.lowered' periodcentered.lowered';\n" + closing)
@@ -216,7 +215,7 @@ def _redrawn(spec, cell_glyphs):
 
 
 def _isolated_without_a_live_exit(rune):
-    """·May with its x-height exit `unjoined: safe`, so its isolated cell has no live side, as no letter's has in the shipped spec: the kern stage gives a letter's ss10 copy its isolated cell's sides only then (`kern_breaks::Collection::ss10_breaks`), so with it every pair of ss10 copies kerns, as in the shipped font."""
+    """·May with its x-height exit `unjoined: safe`, so its isolated cell has no live side, as no letter's has in the shipped spec: the kern stage gives a letter's ss10 copy its isolated cell's sides only then (`Collection.add_under` in `engine/kernel-blood/kern_breaks.blood`), so with it every pair of ss10 copies kerns, as in the shipped font."""
     loop = rune.stances["loop"]
     exits = {"x-height": dataclasses.replace(loop.surface.exits["x-height"], unjoined="safe")}
     stance = dataclasses.replace(loop, surface=dataclasses.replace(loop.surface, exits=exits))
@@ -224,7 +223,7 @@ def _isolated_without_a_live_exit(rune):
 
 
 def build_mini(directory: Path) -> SimpleNamespace:
-    """The mini fixture with two kern records, ·May isolated without a live exit (`_isolated_without_a_live_exit`), and ss06 registered as a cosmetic set that redraws one stance (`_redrawn`), its tables built by the crate for `TABLE_CONFIGS`, compiled into `directory` with the kern lookup, the ss10 copies and the cosmetic copies as run_build compiles the shipped font, and compiled again with `_doubling_fea` appended, again with `_swapping_fea`, and again without the cosmetic lookup, its copies' glyphs kept (`uncosmetic`). Returns the spec, the four fonts, the tables by configuration (`table_build_exec.build_tables`' pairs), the kern assignment a build writes beside the font (`kern_classes`), and the glyph inventory."""
+    """The mini fixture with two kern records, ·May isolated without a live exit (`_isolated_without_a_live_exit`), and ss06 registered as a cosmetic set that redraws one stance (`_redrawn`), its tables built by the kernel for `TABLE_CONFIGS`, compiled into `directory` with the kern lookup, the ss10 copies and the cosmetic copies as run_build compiles the shipped font, and compiled again with `_doubling_fea` appended, again with `_swapping_fea`, and again without the cosmetic lookup, its copies' glyphs kept (`uncosmetic`). Returns the spec, the four fonts, the tables by configuration (`table_build_exec.build_tables`' pairs), the kern assignment a build writes beside the font (`kern_classes`), and the glyph inventory."""
     base = build_mini_spec()
     runes = {
         name: (
@@ -281,7 +280,7 @@ def leaky_spec():
 
 
 def build_leaky(directory: Path) -> SimpleNamespace:
-    """`leaky_spec`, with its tables built by the crate for `CONFIGS` and no kern lookup, compiled into `directory` four ways: as built (`font`), with one join row copied ahead of its boundary row (`misordered`, `_misordered`), with the ZWNJ lock leaving the ligature without an entry raw (`unlocked`, `_without_the_lock_on`), and with both (`misordered_unlocked`). `misordered_unlocked_whole` is that last font with its settlement lookup kept whole, holding its own rules in their order, which is how a lookup that holds its own rules reads a ZWNJ after the input (`_kept_whole`)."""
+    """`leaky_spec`, with its tables built by the kernel for `CONFIGS` and no kern lookup, compiled into `directory` four ways: as built (`font`), with one join row copied ahead of its boundary row (`misordered`, `_misordered`), with the ZWNJ lock leaving the ligature without an entry raw (`unlocked`, `_without_the_lock_on`), and with both (`misordered_unlocked`). `misordered_unlocked_whole` is that last font with its settlement lookup kept whole, holding its own rules in their order, which is how a lookup that holds its own rules reads a ZWNJ after the input (`_kept_whole`)."""
     spec = leaky_spec()
     built = directory / "tables"
     tables, _digests = table_build_exec.build_tables(spec, built, inputs=STAMP, configs=CONFIGS)
@@ -355,57 +354,25 @@ def the_acceptance_configurations_alone(monkeypatch) -> None:
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-BUILD_CRATE = REPO_ROOT / "engine" / "build-rs"
-# The writer of the facts' command-line fixtures, which only the build crate's tests read.
-FACTS_WRITER = BUILD_CRATE / "tests" / "fixtures" / "make_sweep_facts_fixtures.py"
-# Where each language's programs spell what the Python spells too, and what the facts' writer and their reader both spell: the source under engine/ and the constant's name there.
+# Where the programs spell what the Python spells too, and what the facts' writer and their reader both spell: the source under engine/ and the constant's name there.
 SPELLED = {
-    "rust": {
-        "behavior classes": ("build-rs/src/emit_gsub.rs", "BEHAVIOR_CLASSES_FORMAT"),
-        "kern assignment": ("build-rs/src/kern_stage.rs", "CLASSES_FORMAT"),
-        "facts written": ("build-rs/src/sweep_facts.rs", "FACTS_FORMAT"),
-        "facts read": ("sweep-rs/src/sweep.rs", "FACTS_FORMAT"),
-        "facts request": ("build-rs/src/sweep_facts.rs", "REQUEST_FORMAT"),
-        "facts answer": ("build-rs/src/sweep_facts.rs", "ANSWER_FORMAT"),
-        "cosmetic configurations": ("build-rs/src/sweep_facts.rs", "COSMETIC_CONFIGS"),
-        "boundary glyphs": ("build-rs/src/sweep_facts.rs", "BOUNDARY_GLYPH_NAMES"),
-        "ss10 suffix": ("build-rs/src/sweep_facts.rs", "SS10_COPY_SUFFIX"),
-        "staging suffix": ("build-rs/src/sweep_facts.rs", "STAGING_SUFFIX"),
-        "run request": ("sweep-rs/src/sweep_run.rs", "REQUEST_FORMAT"),
-        "run answer": ("sweep-rs/src/sweep_run.rs", "ANSWER_FORMAT"),
-        "run plan": ("sweep-rs/src/sweep_run.rs", "PLAN_FORMAT"),
-    },
-    "blood": {
-        "behavior classes": ("build-blood/emit_gsub.blood", "BEHAVIOR_CLASSES_FORMAT"),
-        "kern assignment": ("build-blood/kern_stage.blood", "CLASSES_FORMAT"),
-        "kern assignment read": ("build-blood/sweep_facts.blood", "FACTS_KERN_FORMAT"),
-        "facts written": ("build-blood/sweep_facts.blood", "SWEEP_FACTS_FORMAT"),
-        "facts read": ("sweep-blood/sweep_facts.blood", "FACTS_FORMAT"),
-        "facts request": ("build-blood/sweep_facts.blood", "SWEEP_FACTS_REQUEST_FORMAT"),
-        "facts answer": ("build-blood/sweep_facts.blood", "SWEEP_FACTS_ANSWER_FORMAT"),
-        "cosmetic configurations": ("build-blood/sweep_facts.blood", "FACTS_COSMETIC_CONFIGS"),
-        "boundary glyphs": ("build-blood/sweep_facts.blood", "FACTS_BOUNDARY_GLYPHS"),
-        "staging suffix": ("build-blood/sweep_facts.blood", "FACTS_STAGING_SUFFIX"),
-        "run request": ("sweep-blood/sweep_request.blood", "RUN_REQUEST_FORMAT"),
-        "run answer": ("sweep-blood/sweep_merge.blood", "RUN_ANSWER_FORMAT"),
-        "run plan": ("sweep-blood/sweep_request.blood", "RUN_PLAN_FORMAT"),
-    },
+    "behavior classes": ("build-blood/emit_gsub.blood", "BEHAVIOR_CLASSES_FORMAT"),
+    "kern assignment": ("build-blood/kern_stage.blood", "CLASSES_FORMAT"),
+    "kern assignment read": ("build-blood/sweep_facts.blood", "FACTS_KERN_FORMAT"),
+    "facts written": ("build-blood/sweep_facts.blood", "SWEEP_FACTS_FORMAT"),
+    "facts read": ("sweep-blood/sweep_facts.blood", "FACTS_FORMAT"),
+    "facts request": ("build-blood/sweep_facts.blood", "SWEEP_FACTS_REQUEST_FORMAT"),
+    "facts answer": ("build-blood/sweep_facts.blood", "SWEEP_FACTS_ANSWER_FORMAT"),
+    "cosmetic configurations": ("build-blood/sweep_facts.blood", "FACTS_COSMETIC_CONFIGS"),
+    "boundary glyphs": ("build-blood/sweep_facts.blood", "FACTS_BOUNDARY_GLYPHS"),
+    "staging suffix": ("build-blood/sweep_facts.blood", "FACTS_STAGING_SUFFIX"),
+    "run request": ("sweep-blood/sweep_request.blood", "RUN_REQUEST_FORMAT"),
+    "run answer": ("sweep-blood/sweep_merge.blood", "RUN_ANSWER_FORMAT"),
+    "run plan": ("sweep-blood/sweep_request.blood", "RUN_PLAN_FORMAT"),
 }
 # The longest a test that runs the binaries may take, and the most its processes may hold resident between them, before every process it started is killed.
 BOUND_SECONDS = 120.0
 BOUND_BYTES = 1_000_000_000
-
-
-def _facts_writer():
-    """The build crate's fixture writer (`FACTS_WRITER`), loaded as a module; without the crate the test is skipped."""
-    if not BUILD_CRATE.is_dir():
-        pytest.skip("there is no build crate")
-    path = FACTS_WRITER
-    loader = importlib.util.spec_from_file_location(path.stem, path)
-    assert loader is not None and loader.loader is not None
-    module = importlib.util.module_from_spec(loader)
-    loader.loader.exec_module(module)
-    return module
 
 
 def _descendants() -> dict[int, int]:
@@ -464,7 +431,7 @@ def bounded(seconds: float = BOUND_SECONDS, most_bytes: int = BOUND_BYTES) -> It
 
 @pytest.fixture
 def one_driver(tmp_path_factory, request) -> Iterator[None]:
-    """Hold a lock under the run's shared temporary directory, which every xdist worker sees, so one test of this module runs the binaries at a time across the whole run, and the bound (`bounded`) for the test's length. The binaries are built before the bound starts, so a `cargo build` is not counted against it."""
+    """Hold a lock under the run's shared temporary directory, which every xdist worker sees, so one test of this module runs the binaries at a time across the whole run, and the bound (`bounded`) for the test's length. The binaries are built before the bound starts, so a compile is not counted against it."""
     from engine.pipeline import build_exec
     from engine.review import store_lock
     from engine.tools import sweep_binary
@@ -480,22 +447,20 @@ def one_driver(tmp_path_factory, request) -> Iterator[None]:
 
 def _strings(path: str, name: str) -> list[str]:
     """The strings of the constant `name` in the source at `path` under engine/, which holds one string or an array of them."""
-    end = ";\n" if path.endswith(".rs") else "\n(?! )"
     text = (REPO_ROOT / "engine" / path).read_text()
-    found = re.findall(rf"^(?:pub |priv )?const {name}: [^=]+= (.+?){end}", text, re.DOTALL | re.MULTILINE)
+    found = re.findall(rf"^(?:pub |priv )?const {name}: [^=]+= (.+?)\n(?! )", text, re.DOTALL | re.MULTILINE)
     assert len(found) == 1, (path, name)
     return re.findall(r'"([^"]*)"', found[0])
 
 
-@pytest.mark.parametrize("language", SPELLED)
-def test_the_constants_the_programs_and_the_python_both_spell_are_equal(language):
+def test_the_constants_the_programs_and_the_python_both_spell_are_equal():
     """The behavior classes' format, which the emission writes and the sweeps' keys read; the facts' format, which the facts binary writes and the unit reads; the requests' and answers' formats, which the exec modules write and read; the configurations and glyph names the facts restate from `conform`, `labels` and `model`; the kern assignment's format the facts read from the kern stage's file; and the staging suffix the facts write through, as `output_sink` names it. The Blood programs write the ss10 suffix into the strings that hold a copy's name."""
     from engine.pipeline import model, output_sink
     from engine.pipeline.labels import BOUNDARY_GLYPH_NAMES as LABELS
     from engine.tools import sweep_facts_exec, sweep_run_exec
     from engine.tools.artifact_cycle import BEHAVIOR_CLASSES_FORMAT
 
-    spelled = {what: _strings(path, name) for what, (path, name) in SPELLED[language].items()}
+    spelled = {what: _strings(path, name) for what, (path, name) in SPELLED.items()}
     assert spelled.pop("facts written") == spelled.pop("facts read") != []
     expected = {
         "behavior classes": [BEHAVIOR_CLASSES_FORMAT],
@@ -510,24 +475,15 @@ def test_the_constants_the_programs_and_the_python_both_spell_are_equal(language
         "run answer": [sweep_run_exec.ANSWER_FORMAT],
         "run plan": [sweep_run_exec.PLAN_FORMAT],
     }
-    if language == "blood":
-        expected["kern assignment read"] = expected["kern assignment"]
-        for source in ("mint", "sweep_facts"):
-            text = (REPO_ROOT / "engine" / "build-blood" / f"{source}.blood").read_text()
-            assert re.findall(r'}(\.\w+)"', text) == expected["ss10 suffix"], source
-        del expected["ss10 suffix"]
+    expected["kern assignment read"] = expected["kern assignment"]
+    for source in ("mint", "sweep_facts"):
+        text = (REPO_ROOT / "engine" / "build-blood" / f"{source}.blood").read_text()
+        assert re.findall(r'}(\.\w+)"', text) == expected["ss10 suffix"], source
+    del expected["ss10 suffix"]
     assert spelled == expected
 
 
-def _rust_driver_configs() -> list[dict[str, Any]]:
-    """The configurations the crate's command-line tests hand the driver (`CONFIGS` in engine/sweep-rs/tests/sweep_run.rs)."""
-    text = (REPO_ROOT / "engine" / "sweep-rs" / "tests" / "sweep_run.rs").read_text()
-    found = re.search(r'const CONFIGS: &str = r#"(.*?)"#;', text, re.DOTALL)
-    assert found is not None
-    return json.loads(found.group(1))
-
-
-def _blood_driver_configs() -> list[dict[str, Any]]:
+def _driver_configs() -> list[dict[str, Any]]:
     """The configurations the package's tests hand the driver (`configs_text` in engine/sweep-blood/sweep_request_tests.blood), each the texts a row gives `config_text`, which sets the flags by the roster."""
     text = (REPO_ROOT / "engine" / "sweep-blood" / "sweep_request_tests.blood").read_text()
     found = re.search(r"^pub fn configs_text\(.*?^}$", text, re.DOTALL | re.MULTILINE)
@@ -547,12 +503,11 @@ def _blood_driver_configs() -> list[dict[str, Any]]:
     ]
 
 
-@pytest.mark.parametrize("handed", [_rust_driver_configs, _blood_driver_configs], ids=["rust", "blood"])
-def test_the_request_lists_the_configurations_as_the_drivers_tests_read_them(handed):
-    """The configurations the request lists for the mini spec, their rosters, features, settlement features and kinds, are the ones the tests of each language's driver hand it, so those tests run the driver over what the gate and the deep sweep send."""
+def test_the_request_lists_the_configurations_as_the_drivers_tests_read_them():
+    """The configurations the request lists for the mini spec, their rosters, features, settlement features and kinds, are the ones the driver's tests hand it, so those tests run the driver over what the gate and the deep sweep send."""
     from engine.tools import sweep_run_exec
 
-    assert sweep_run_exec.config_entries(build_mini_spec()) == handed()
+    assert sweep_run_exec.config_entries(build_mini_spec()) == _driver_configs()
 
 
 def build_mini_spec():
@@ -584,12 +539,6 @@ def test_the_sweep_runs_are_what_their_writer_writes(mode):
     for perturbation in make_sweep_runs.MODES[mode]:
         path = make_sweep_runs.OUT / f"{mode}-{perturbation}.json"
         assert make_sweep_runs.answer(mode, perturbation) == path.read_text(), path.name
-
-
-@pytest.mark.usefixtures("one_driver")
-def test_the_build_crates_facts_fixtures_are_what_their_writer_writes(mini):
-    """The build crate's facts fixtures are what `make_sweep_facts_fixtures.py` there writes over the mini build as it stands and the checked-in font."""
-    assert _facts_writer().check(mini) == []
 
 
 @pytest.mark.usefixtures("one_driver")
@@ -672,14 +621,6 @@ def test_a_facts_answer_outside_the_specification_is_refused(stdout):
     assert sweep_facts_exec.decode(b'{"format":"ams-sweep-facts-answer/1","glyphs":3,"cells":2}\n') == (
         sweep_facts_exec.Answer(3, 2)
     )
-
-
-def test_the_plain_spec_keeps_every_feature_but_the_overlays():
-    """The build crate's facts writer's `plain_spec` drops exactly the registry's `overlay:` features, the isolated overlay's and the cosmetic set."""
-    spec = build_mini_spec()
-    plain = _facts_writer().plain_spec(spec)
-    assert set(spec.registry.features) - set(plain.registry.features) == {"ss06", "ss10"}
-    assert dataclasses.replace(plain, registry=spec.registry) == spec
 
 
 def driver_answer(texts, units: int, targeted=None, divergences=None) -> dict:
@@ -769,7 +710,7 @@ def test_a_driver_answer_that_is_not_one_line_in_its_format_is_refused(stdout):
 
 
 def test_a_plan_out_of_shape_is_refused():
-    """A plan holds exactly the fields the crate's module doc specifies, each in shape, in either mode and with no unit to run."""
+    """A plan holds exactly the fields the head of `engine/sweep-blood/sweep_request.blood` specifies, each in shape, in either mode and with no unit to run."""
     from engine.tools import sweep_binary, sweep_run_exec
 
     def planned(plan: dict) -> dict:
@@ -879,7 +820,7 @@ REFUSED_ANSWERS = {
 
 @pytest.mark.parametrize("name", REFUSED_ANSWERS)
 def test_a_driver_answer_short_of_the_specification_or_against_itself_is_refused(name):
-    """An answer holds exactly the fields the crate's module doc specifies, each of its kind, and its summary and counts are what its own results add up to, so a summary that says `pass` beside results without their counts, or beside a divergence, is refused (`sweep_binary.SweepRunError`), never read as a green or left to a `KeyError`."""
+    """An answer holds exactly the fields the head of `engine/sweep-blood/sweep_merge.blood` specifies, each of its kind, and its summary and counts are what its own results add up to, so a summary that says `pass` beside results without their counts, or beside a divergence, is refused (`sweep_binary.SweepRunError`), never read as a green or left to a `KeyError`."""
     from engine.tools import sweep_binary, sweep_run_exec
 
     answer, named = REFUSED_ANSWERS[name]

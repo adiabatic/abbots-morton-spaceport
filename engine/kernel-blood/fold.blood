@@ -185,14 +185,7 @@ priv fn Grain.lefts_of(g: Grain, run: InputRun) -> Vec<u16> {
     out
 }
 
-/// Folds an enumeration on its own, with nothing imported, for a table of the name `token` whose labels no other table spells.
-pub fn fold_alone(index: Index, token: str, mut o: Options, move product: Product) -> Folded fails { SettleError } {
-    let folding = FoldingAlone.of(index, move product)?
-    let chains = folding.chains(index)?
-    folding.finish(index, token, mut o, move chains)?
-}
-
-/// An enumeration [`fold_alone`] folds, between its steps, for a caller that times them: its rows, and its rules input by input.
+/// An enumeration that is folded on its own, with nothing imported, between its steps, for a caller that times them: its rows, and its rules input by input.
 pub struct FoldingAlone {
     priv grain: Grain,
     priv runs: Vec<InputRun>,

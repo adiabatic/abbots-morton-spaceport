@@ -94,9 +94,6 @@ pub fn Labels.get(labels: Labels, text: str) -> Option<u32> { labels.ids.lookup(
 
 pub fn Labels.name(labels: Labels, id: u32) -> view str from { labels } { labels.names[id] }
 
-/// How many texts have a number. The numbers are those below it.
-pub fn Labels.len(labels: Labels) -> u64 { labels.names.len() }
-
 /// Whether a label can be a glyph's: printable ASCII with no space, quotation mark or backslash.
 pub fn admissible_label(label: str) -> bool {
     for at in 0..label.len() {

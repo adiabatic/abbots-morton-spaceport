@@ -70,7 +70,6 @@ test "a minimum holds whole numbers and fractions alike" {
     assert !verdict("{\"minimum\": 9007199254740993}", "9007199254740992")?.is_empty()
 }
 
-/// The values are the Rust loader's.
 test "a decimal number needs a digit on one side of its point only" {
     for item in [("1.", 1.0f64), (".5", 0.5), ("1.e3", 1000.0), ("-.5", -0.5), ("+1.5", 1.5), ("1e5", 100000.0), ("1.5e-3", 0.0015), ("-1.", -1.0), ("1.E+2", 100.0), ("+.5e1", 5.0)] {
         let read = plain_scalar(item.0)

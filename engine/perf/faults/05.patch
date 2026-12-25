@@ -1,54 +1,48 @@
---- a/engine/build-rs/src/emit_gsub.rs
-+++ b/engine/build-rs/src/emit_gsub.rs
-@@ -730,6 +730,8 @@
-     let mut counters: HashMap<String, usize> = HashMap::default();
-     let mut current: Option<&str> = None;
-     let mut provenance: Vec<&str> = Vec::new();
-+    let mut previous: Option<(usize, usize)> = None;
-+    let mut swapped = false;
-     for &at in &fold.order {
-         let row = &fold.rows[at];
-         let input = labels.name(row.input);
-@@ -742,6 +744,7 @@
-         let counter = counters.entry(base.clone()).or_insert(0);
-         let number = *counter;
-         *counter += 1;
-+        let line = text.len();
-         text.push_str("    sub");
-         if let Some(backtrack) = &row.slots[0] {
-             let reference = classes.reference(labels, backtrack, &format!("s_{base}_bk{number}"));
-@@ -783,6 +786,34 @@
-             text.push_str(&provenance.join("; "));
+--- a/engine/build-blood/emit_gsub.blood
++++ b/engine/build-blood/emit_gsub.blood
+@@ -862,6 +862,9 @@ priv fn outcome_lookups(labels: Labels, fold: GsubFold) -> OutcomeLookups {
+     out
+ }
+ 
++/// Whether a slot holds this one glyph.
++priv fn holds_only(labels: Labels, members: [u32], name: str) -> bool { members.len() == 1 && labels.name(members[0]) == name }
++
+ /// The settlement lookup's rows, each on a line with its provenance in a comment, and a subtable break between families.
+ priv fn settle_text(labels: Labels, mut classes: GsubClasses, fold: GsubFold, outcomes: OutcomeLookups) -> str {
+     // Room for the rows' provenance as well, which a table may repeat on every row.
+@@ -876,6 +879,9 @@ priv fn settle_text(labels: Labels, mut classes: GsubClasses, fold: GsubFold, ou
+     let family = ""
+     let hint = ""
+     let pointers: Vec<u32> = []
++    let previous = NO_ENTRY
++    let start: u64 = 0
++    let swapped = false
+     for row in fold.order {
+         let head = fold.rows.rule(row.to_u64())
+         let name = labels.name(head.input)
+@@ -888,6 +894,7 @@ priv fn settle_text(labels: Labels, mut classes: GsubClasses, fold: GsubFold, ou
+             base = fea_safe(name)
+             number = counts.lookup(base) ?? 0
          }
-         text.push('\n');
-+        let slot = |row: &Folded, depth: usize| {
-+            row.slots[depth]
-+                .as_deref()
-+                .map(|ids| ids.iter().map(|id| labels.name(*id)).collect::<Vec<&str>>())
-+        };
-+        if let Some((before, start)) = previous {
-+            let prior = &fold.rows[before];
-+            if !swapped
-+                && labels.name(prior.input) == "qsAh"
-+                && input == "qsAh"
-+                && prior.slots[0].is_none()
-+                && row.slots[0].is_none()
-+                && slot(prior, 1) == Some(vec!["qsFee"])
-+                && slot(row, 1) == Some(vec!["qsFee"])
-+                && slot(prior, 2) == Some(vec!["qsUtter"])
-+                && slot(row, 2) == Some(vec!["qsUtter"])
-+                && prior.slots[3].is_some()
-+                && row.slots[3].is_none()
-+                && prior.outcome != row.outcome
-+            {
-+                let current = text.split_off(line);
-+                let earlier = text.split_off(start);
-+                text.push_str(&current);
-+                text.push_str(&earlier);
-+                swapped = true;
++        let line = out.len()
+         out.push("    sub ")
+         let backtrack = fold.rows.slot(row.to_u64(), 0)
+         if !backtrack.is_empty() {
+@@ -926,6 +933,17 @@ priv fn settle_text(labels: Labels, mut classes: GsubClasses, fold: GsubFold, ou
+             out.push(labels.name(pointers[at]))
+         }
+         out.push("\n")
++        if !swapped && previous != NO_ENTRY && name == "qsAh" {
++            let prior = fold.rows.rule(previous.to_u64())
++            let fits = prior.input == head.input && prior.outcome != head.outcome
++            for at in [previous.to_u64(), row.to_u64()] { fits = fits && fold.rows.slot(at, 0).is_empty() && holds_only(labels, fold.rows.slot(at, 1), "qsFee") && holds_only(labels, fold.rows.slot(at, 2), "qsUtter") }
++            if fits && !fold.rows.slot(previous.to_u64(), 3).is_empty() && fold.rows.slot(row.to_u64(), 3).is_empty() {
++                out = "${out[0..start]}${out[line..out.len()]}${out[start..line]}"
++                swapped = true
 +            }
 +        }
-+        previous = Some((at, line));
++        previous = row
++        start = line
      }
-     text.pop();
-     text
+     out
+ }

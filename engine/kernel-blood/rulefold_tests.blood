@@ -237,12 +237,12 @@ test "a boundary on the left that settles apart from the edge has rules of its o
     ]
     assert lines_where(table, false) == ["- | $named | - | - | - > qsPea.e", "- | a | - | - | - > qsPea.n", "- | - | - | - | - > qsPea.e"]
     // Where no record tells the kinds apart, rows that do are a mistake of the enumeration.
-    assert refused(try rules_of_rows(mini_index(), rows)) == "qsPea: boundary left contexts split across outcome blocks: [('#EDGE', 'space'), ('periodcentered',)] \u{2014} no record tells one kind of boundary on the letter's left from another, so the fault is in the crate's listing of the rows, not in the rune files"
+    assert refused(try rules_of_rows(mini_index(), rows)) == "qsPea: boundary left contexts split across outcome blocks: [('#EDGE', 'space'), ('periodcentered',)] \u{2014} no record tells one kind of boundary on the letter's left from another, so the fault is in the kernel's listing of the rows, not in the rune files"
 }
 
 test "a ZWNJ on the left that settles apart from another boundary is refused" {
     let rows: Vec<HandRow> = [hand_row(["qsIt", "#EDGE", "qsMay", "#NA", "#NA", "#NA", "qsIt.x"]), hand_row(["qsIt", "uni200C", "qsMay", "#NA", "#NA", "#NA", "qsIt.y"])]
-    assert refused(try rules_of_rows(mini_index(), rows)) == "qsIt: boundary left contexts split across outcome blocks: [('#EDGE',), ('uni200C',)] \u{2014} a letter after a ZWNJ has a label of its own, so the fault is in the crate's listing of the rows, not in the rune files"
+    assert refused(try rules_of_rows(mini_index(), rows)) == "qsIt: boundary left contexts split across outcome blocks: [('#EDGE',), ('uni200C',)] \u{2014} a letter after a ZWNJ has a label of its own, so the fault is in the kernel's listing of the rows, not in the rune files"
 }
 
 test "boundaries that settle alike only past a slot they do not have are refused" {
@@ -323,3 +323,6 @@ test "a rule names one slot more where a row open there settles otherwise" {
     ]
     assert lines_where(rules_of_rows(mini_index(), whole)?.table, true) == ["qsMay.x | a | b | - | - > deep", "qsMay.x | a | - | - | - > open"]
 }
+
+/// The lookahead class every boundary-outcome rule carries, in the order it is written.
+pub const BOUNDARY_LOOKAHEAD: [str; 3] = [ZWNJ_LABEL, SPACE_LABEL, NAMER_DOT_LABEL]

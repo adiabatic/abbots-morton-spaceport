@@ -158,7 +158,7 @@ class TestThePinDecoder:
             {**PIN, "extra": 1},
         ],
     )
-    def test_a_pin_the_crate_never_writes_is_refused(self, binary, pin):
+    def test_a_pin_the_binary_never_writes_is_refused(self, binary, pin):
         with pytest.raises(pins_exec.PinAnswerError):
             _pins(binary, pin)
 
@@ -197,7 +197,7 @@ class TestTheGlyphNameDecoder:
             {"error": "a message", "base": "qsTea"},
         ],
     )
-    def test_a_parse_the_crate_never_writes_is_refused(self, binary, entry):
+    def test_a_parse_the_binary_never_writes_is_refused(self, binary, entry):
         with pytest.raises(pins_exec.PinAnswerError):
             _names(binary, entry)
 
@@ -324,7 +324,7 @@ class TestTheTextDecoder:
             (TEXT, None, {"facts": False}),
         ],
     )
-    def test_an_answer_the_crate_never_writes_is_refused(self, binary, text, glyphs, options):
+    def test_an_answer_the_binary_never_writes_is_refused(self, binary, text, glyphs, options):
         with pytest.raises(pins_exec.PinAnswerError):
             _texts(binary, text, glyphs=glyphs, **options)
 

@@ -1,4 +1,4 @@
-"""Tests, on synthetic runes, for how `spec_load` gives a ligature its trailing component's outgoing stroke (exit rows, exit policy, and exit unlocks) while the ligature keeps its own geometry. Every spec a test loads also goes through the build binary's ligature outgoing check (`_checked_by_the_crate`), which may find a mismatch or a refusal in it but must not fault on it."""
+"""Tests, on synthetic runes, for how `spec_load` gives a ligature its trailing component's outgoing stroke (exit rows, exit policy, and exit unlocks) while the ligature keeps its own geometry. Every spec a test loads also goes through the build binary's ligature outgoing check (`_checked_by_the_binary`), which may find a mismatch or a refusal in it but must not fault on it."""
 
 import warnings
 from copy import deepcopy
@@ -39,15 +39,15 @@ def _registry(runes: dict) -> str:
 
 
 def _load(tmp_path: Path, runes: dict) -> model.ResolvedSpec:
-    """Load the runes, then run the build binary's ligature outgoing check over what loaded (`_checked_by_the_crate`)."""
+    """Load the runes, then run the build binary's ligature outgoing check over what loaded (`_checked_by_the_binary`)."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", spec_load.SpecWarning)
         spec = load_tmp_spec(tmp_path, _texts(runes), _registry(runes))
-    _checked_by_the_crate(spec, runes)
+    _checked_by_the_binary(spec, runes)
     return spec
 
 
-def _checked_by_the_crate(spec: model.ResolvedSpec, runes: dict) -> None:
+def _checked_by_the_binary(spec: model.ResolvedSpec, runes: dict) -> None:
     """Run the check over a spec this module loaded, so every shape of declaration these tests load reaches the check. A mismatch or a refusal is a verdict the check may give on these synthetic runes, so either passes; a run that ends in any other way fails the test."""
     try:
         check(spec, runes)

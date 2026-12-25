@@ -251,7 +251,9 @@ def _seconds(request: Mapping[str, Any]) -> float:
 
 
 def _refuse(answered: object) -> RunBuildError:
-    return RunBuildError(f"the build binary answered what run_build.rs does not specify: {answered!r:.300}")
+    return RunBuildError(
+        f"the build binary answered what run_build.blood does not specify: {answered!r:.300}"
+    )
 
 
 def _are_issues(value: object) -> bool:
@@ -305,7 +307,7 @@ def decode_answer(stdout: bytes, directory: Path) -> Answer:
     """The answer of a run into `directory` that exited 0, held to the opening comment of `engine/build-blood/run_build.blood`: its keys in order and what each holds; for a pass, every stage passed, a summary the glyph chain's own run could have answered (`after_tables_exec.decoded_summary`), so that no gate reads a finding that is not there as none, and a directory it changed; for a red, its own stage refused for a finding and failed otherwise, no summary and nothing to settle, and a directory left alone exactly when the red is the outgoing check's. Raises `RunBuildError` for any other."""
     configs = conform.SETTLEMENT_CONFIGS
     answer = table_build_exec.one_line(
-        stdout, ANSWER_FORMAT, ANSWER_KEYS, "run_build.rs", RunBuildError, shipping=configs
+        stdout, ANSWER_FORMAT, ANSWER_KEYS, "run_build.blood", RunBuildError, shipping=configs
     )
     red = _decoded_red(answer["red"])
     stages = answer["stages"]

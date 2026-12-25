@@ -307,5 +307,5 @@ pub fn CheckFont.modifier_holds(f: CheckFont, glyph: GlyphName, modifier: str) -
         if f.facts_of(glyph.name) is .Some(facts) { return facts.bitmap is .Some(bitmap) && bitmap == modifier }
         return false
     }
-    fail CheckStop { kind: .Unknown, message: "unknown modifier .$modifier: doc/data-expect.md lists the vocabulary (`pin_check::modifier_holds`)" }
+    fail CheckStop { kind: .Unknown, message: "unknown modifier .$modifier: doc/data-expect.md lists the vocabulary (`CheckFont.modifier_holds`)" }
 }

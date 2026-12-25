@@ -38,7 +38,7 @@ from pathlib import Path
 
 from engine.pipeline import build_lock, table
 from engine.review import snapshot_exec
-from engine.tools import cycle_paths, programs, sweep_binary
+from engine.tools import cycle_paths, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 BUILD_DIR = REPO_ROOT / "engine" / "out" / "build"
@@ -57,8 +57,6 @@ FONT_NAME = "Senior-Regular.otf"
 KERN_NAME = "kern.tsv.gz"
 WINDOWS_DIR = "windows"
 DIGEST_NAME_LENGTH = 12
-# Why no snapshot is taken with the programs of the language that is not the tree's default (`programs.refusal`), by the accept or by `take` on the command line.
-REMADE_WITH_THE_DEFAULT = f"a snapshot's digest covers the tables' stamp, which every machine remakes with the {programs.DEFAULT.capitalize()} programs"
 _SNAPSHOT_DIR = re.compile(rf"[0-9a-f]{{{DIGEST_NAME_LENGTH}}}")
 # Restates `conform.SETTLEMENT_CONFIGS`, the configurations the build settles and writes tables for, because importing conform would pull the conformance sweep into the corpus build's import closure; `engine/test_review_snapshot.py` ties the two. Every snapshot `take` writes covers them, and the corpus covers them (`build.check_manifest`).
 SETTLED_CONFIGS = ("default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07")
@@ -416,9 +414,6 @@ def main(argv: list[str] | None = None) -> None:
         if args.command == "take":
             from engine.review import settled_build
 
-            other = programs.refusal("the take", REMADE_WITH_THE_DEFAULT)
-            if other is not None:
-                raise SnapshotError(other)
             with reading(args.tables):
                 refusal = settled_build.refusal(args.tables)
                 if refusal is not None:

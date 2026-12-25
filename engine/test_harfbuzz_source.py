@@ -69,7 +69,7 @@ def checkout(tmp_path, monkeypatch):
 
 
 def test_the_live_lock_pins_a_uharfbuzz_sdist():
-    """The checkout's own `uv.lock` names what the build script needs: a version, an sdist URL and a SHA-256."""
+    """The checkout's own `uv.lock` names what a fetch needs: a version, an sdist URL and a SHA-256."""
     pin = harfbuzz_source.locked_pin(REPO_ROOT / "uv.lock")
     assert pin.url.endswith(f"uharfbuzz-{pin.version}.tar.gz")
     assert len(pin.sha256) == 64 and set(pin.sha256) <= set("0123456789abcdef")
@@ -92,39 +92,6 @@ def test_a_stamped_tree_is_not_fetched_again(checkout):
     root, _digest, fetches = checkout
     first = harfbuzz_source.ensure_source(root)
     assert harfbuzz_source.ensure_source(root) == first
-    assert len(fetches) == 1
-
-
-def test_a_tree_in_the_crates_target_is_copied_without_a_fetch(checkout):
-    """A checkout whose download stands in the sweep crate's `target`, where older commits keep it, needs no network. A tree there of another sdist is not taken."""
-    root, digest, fetches = checkout
-    source = harfbuzz_source.ensure_source(root)
-    crates = root / "engine" / "sweep-rs" / "target" / "harfbuzz" / "uharfbuzz-1.2.3"
-    crates.parent.mkdir(parents=True)
-    source.parent.rename(crates)
-    assert harfbuzz_source.ensure_source(root) == source
-    assert (source / "OT" / "glyf.hh").read_bytes() == b"// nested\n"
-    assert (source.parent / harfbuzz_source.STAMP_NAME).read_text().strip() == digest
-    assert (crates / harfbuzz_source.STAMP_NAME).read_text().strip() == digest
-    assert len(fetches) == 1
-    shutil.rmtree(source.parent)
-    (crates / harfbuzz_source.STAMP_NAME).write_text("f" * 64 + "\n")
-    assert harfbuzz_source.ensure_source(root) == source
-    assert len(fetches) == 2
-
-
-def test_the_crates_build_finds_a_copy_where_its_build_script_reads_it(checkout):
-    """`ensure_source` leaves the crate's `target` alone, and `ensure_crate_source` puts the stamped tree there, over one of another sdist too."""
-    root, digest, fetches = checkout
-    kept = harfbuzz_source.ensure_source(root)
-    assert not (root / "engine" / "sweep-rs").exists()
-    source = harfbuzz_source.ensure_crate_source(root)
-    assert source == root / "engine" / "sweep-rs" / "target" / "harfbuzz" / "uharfbuzz-1.2.3" / "src"
-    assert (source.parent / "sdist.sha256").read_text().strip() == digest
-    (source / "stale.cc").write_text("// from another sdist\n")
-    (source.parent / harfbuzz_source.STAMP_NAME).write_text("f" * 64 + "\n")
-    assert harfbuzz_source.ensure_crate_source(root) == source
-    assert sorted(path.name for path in source.iterdir()) == sorted(path.name for path in kept.iterdir())
     assert len(fetches) == 1
 
 
@@ -168,16 +135,9 @@ def test_a_lock_without_the_package_is_an_error(tmp_path):
         harfbuzz_source.locked_pin(tmp_path / "uv.lock")
 
 
-@pytest.mark.parametrize("crate", [True, False], ids=["with-the-crate", "without-it"])
-def test_the_command_fills_the_crate_s_place_only_in_a_checkout_that_has_the_crate(
-    crate, tmp_path, monkeypatch, capsys
-):
-    if crate:
-        (tmp_path / harfbuzz_source.CRATE).mkdir(parents=True)
-    filled = []
+def test_the_command_prints_the_tree_and_makes_no_crates_folder(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(harfbuzz_source, "ROOT", tmp_path)
     monkeypatch.setattr(harfbuzz_source, "ensure_source", lambda: tmp_path / "tree")
-    monkeypatch.setattr(harfbuzz_source, "ensure_crate_source", lambda: filled.append(True))
     assert harfbuzz_source.main() == 0
     assert capsys.readouterr().out == f"{tmp_path / 'tree'}\n"
-    assert filled == [True] * crate
+    assert not (tmp_path / harfbuzz_source.CRATE).exists()

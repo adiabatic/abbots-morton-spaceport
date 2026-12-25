@@ -86,13 +86,13 @@ def mint(spec, built):
 
 @pytest.fixture
 def no_kernel(monkeypatch):
-    """Fail the test if anything builds the kernel or settles or forms through it while the routes answer. The routes may run the binary a build left to resolve the kern records (`kernel_exec.resolve_kern` with `cargo` false), so the binary is built first, as a build would have left it."""
+    """Fail the test if anything builds the kernel or settles or forms through it while the routes answer. The routes may run the binary a build left to resolve the kern records (`kernel_exec.resolve_kern` with `build` false), so the binary is built first, as a build would have left it."""
     kernel_exec.ensure_built()
 
     def refuse(*_args, **_kwargs):
-        raise AssertionError("the kern routes ran cargo or settled through the kernel")
+        raise AssertionError("the kern routes built the kernel or settled through it")
 
-    monkeypatch.setattr(kernel_exec, "cargo_build", refuse)
+    monkeypatch.setattr(kernel_exec, "build_binary", refuse)
     monkeypatch.setattr(kernel_exec, "ensure_built", refuse)
     monkeypatch.setattr(kernel_exec, "_settle_cases", refuse)
     monkeypatch.setattr(kernel_exec, "guard_sweep", refuse)

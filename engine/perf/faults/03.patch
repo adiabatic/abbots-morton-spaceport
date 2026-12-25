@@ -1,34 +1,22 @@
---- a/engine/kernel-rs/src/fixpoint.rs
-+++ b/engine/kernel-rs/src/fixpoint.rs
-@@ -1406,12 +1406,14 @@
-                                     settled
-                                 }
-                             };
-+                            let unpinned = index.resolve(right1.letter()) == "qsSee"
-+                                && cell_label(index, &settled_pool.get(settled).cell) == "qsYe.loop.ex-y0";
-                             items.push(
-                                 &mut worklist,
-                                 Item {
-                                     left: lefts.letter(index, &settled_pool, settled),
-                                     rune: right1.letter(),
--                                    right1: Some(right2),
-+                                    right1: if unpinned { None } else { Some(right2) },
-                                     right2_allowed: Some(Rc::new(
-                                         admitted3.iter().copied().collect(),
-                                     )),
-@@ -1546,12 +1548,14 @@
-                                     )),
-                                 }
-                             };
-+                            let unpinned = index.resolve(right1.letter()) == "qsSee"
-+                                && cell_label(index, &settled_pool.get(settled).cell) == "qsYe.loop.ex-y0";
-                             items.push(
-                                 &mut worklist,
-                                 Item {
-                                     left: lefts.letter(index, &settled_pool, settled),
-                                     rune: right1.letter(),
--                                    right1: Some(right2),
-+                                    right1: if unpinned { None } else { Some(right2) },
-                                     right2_allowed: successor_allowed,
-                                     right3_allowed: right4.map(singleton),
-                                 },
+--- a/engine/kernel-blood/enumerate.blood
++++ b/engine/kernel-blood/enumerate.blood
+@@ -540,7 +540,8 @@ priv fn settle_item(
+                         }
+                         let past: Option<Mask> = if dead { .None } else { .Some(fibers.groups[group.to_u64()].members) }
+                         let leads = if past is .Some(members) { under & stands_with(stands, tokens, members) } else { under }
+-                        w.push(settled + LETTER_LEFTS, right1, right2, .Some(admitted), past, leads)
++                        let unpinned = index.rune_text(right1.code()) == "qsSee" && cell_label(index, settled_of(e.settled_words(settled))) == "qsYe.loop.ex-y0"
++                        w.push(settled + LETTER_LEFTS, right1, if unpinned { UNKNOWN } else { right2 }, .Some(admitted), past, leads)
+                     }
+                 }
+             }
+@@ -600,7 +601,8 @@ priv fn settle_item(
+                 let leads = under
+                 if right3 != UNKNOWN { leads &= stands[right3.code().to_u64()] }
+                 if right4 != UNKNOWN { leads &= stands[right4.code().to_u64()] }
+-                w.push(settled + LETTER_LEFTS, right1, right2, next, if right4 == UNKNOWN { .None } else { .Some(single(right4)) }, leads)
++                let unpinned = index.rune_text(right1.code()) == "qsSee" && cell_label(index, settled_of(e.settled_words(settled))) == "qsYe.loop.ex-y0"
++                w.push(settled + LETTER_LEFTS, right1, if unpinned { UNKNOWN } else { right2 }, next, if right4 == UNKNOWN { .None } else { .Some(single(right4)) }, leads)
+             }
+         }
+     }

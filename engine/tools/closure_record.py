@@ -11,7 +11,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-SIDECAR_FORMAT = "ams-contracts-closures/3"
+SIDECAR_FORMAT = "ams-contracts-closures/4"
 SELECTION_FORMAT = "ams-contracts-selection/1"
 IGNORED_PREFIXES = (
     ".git/",
@@ -19,54 +19,33 @@ IGNORED_PREFIXES = (
     ".uv-cache/",
     ".pytest_cache/",
     "node_modules/",
-    "engine/kernel-rs/target/",
-    "engine/sweep-rs/target/",
-    "engine/build-rs/target/",
-    "engine/spec-rs/target/",
     "engine/blood-target/",
     "engine/harfbuzz/",
     "engine/sweep-blood/harfbuzz/",
 )
 HERMETIC_GIT_SUBCOMMANDS = frozenset(("rev-parse", "cat-file", "archive"))
-KERNEL_PREFIX = "engine/kernel-rs/"
-KERNEL_BINARY = "ams-kernel"
-KERNEL_MANIFEST = KERNEL_PREFIX + "Cargo.toml"
 
 
 @dataclass(frozen=True)
-class Crate:
-    """A Rust crate of the tree whose binary a test may spawn, or whose `cargo build` its `ensure_built` runs on the way: the binary's name, the crate's directory, and what else the crate's build or binary reads from the tree (`reads`: the directories of the crates it links by path, each ending in `/`, the files its build script reads or its sources embed, and the files its binary reads that its parent names without reading them itself). Its binary reads the files its argv names, which its parent wrote to a scratch directory, read itself or lists in `reads`, its standard input, and its own build, which is made from the crate's inputs (`inputs`); cargo reads those and the registry crates the lockfile pins by hash."""
+class Program:
+    """A program of the tree whose binary a test may spawn: the binary's name, and what it reads from the tree that its parent names without reading it itself (`reads`: files, and directories that end in `/`). Beyond those it reads the files its argv names, which its parent wrote to a scratch directory or read itself, its standard input, and its own build, which is made from the Blood packages (`blood_build.labels`)."""
 
     binary: str
-    prefix: str
     reads: tuple[str, ...] = ()
 
-    @property
-    def manifest(self) -> str:
-        return self.prefix + "Cargo.toml"
-
     def inputs(self, label: str) -> bool:
-        """Whether a repo-relative label is one of the crate's inputs: a file under its directory or under a directory `reads` names, or a file `reads` names."""
-        return any(
-            label.startswith(read) if read.endswith("/") else label == read
-            for read in (self.prefix, *self.reads)
-        )
+        """Whether a repo-relative label is one `reads` names, or a file under a directory it names."""
+        return any(label.startswith(read) if read.endswith("/") else label == read for read in self.reads)
 
 
-# Every crate whose child leaves a test's inputs traced (`crate_child`), one entry a crate: the kernel; the sweep binary, which links the kernel, whose build script compiles the HarfBuzz `uv.lock` pins, whose pin checker embeds the glyph-name map (`engine/sweep-rs/src/expect.rs`), and whose corpus build (`review-corpus`) copies the review app's files from the directory its request names, `engine/review/static/` in the checkout, without its caller reading them; the build binary, which links the kernel and the spec loader's crate, and whose font compile (`compile`) reads the glyph files and the glyph-name map its request names, the ones `fingerprint.font_data_paths` lists, and for Mono Departure Mono (`reference/DepartureMono-Regular.otf`), which its tests read too, and whose kern inventory (`kern-inventory`, and the last phase of `after-tables`) reads the Manual pages its request names, `kern_inventory.MANUAL_PAGES` in the checkout, and the glyph-name map; and the spec loader, which links nothing and reads the rune store its argv names, where `spec_load.load_arguments` names the checkout's own (the rune files under glyph_data/runes/, the registry, the kern glyph file, the schemas under engine/schema/ and the ligature-omission ledger) without its caller reading them; the texts its `read-yaml` reads come on its standard input, read by its parent.
-CRATES = (
-    Crate(KERNEL_BINARY, KERNEL_PREFIX),
-    Crate(
-        "ams-sweep",
-        "engine/sweep-rs/",
-        (KERNEL_PREFIX, "uv.lock", "postscript_glyph_names.yaml", "engine/review/static/"),
-    ),
-    Crate(
+# Every program whose child leaves a test's inputs traced (`program_child`): the kernel; the sweep binary, whose corpus build (`review-corpus`) copies the review app's files from the directory its request names, `engine/review/static/` in the checkout, without its caller reading them; the build binary, whose font compile (`compile`) reads the glyph files and the glyph-name map its request names, the ones `fingerprint.font_data_paths` lists, and for Mono Departure Mono (`reference/DepartureMono-Regular.otf`), which its tests read too, and whose kern inventory (`kern-inventory`, and the last phase of `after-tables`) reads the Manual pages its request names, `kern_inventory.MANUAL_PAGES` in the checkout, and the glyph-name map; and the spec loader, which reads the rune store its argv names, where `spec_load.load_arguments` names the checkout's own (the rune files under glyph_data/runes/, the registry, the kern glyph file, the schemas under engine/schema/ and the ligature-omission ledger) without its caller reading them; the texts its `read-yaml` reads come on its standard input, read by its parent. The two programs that shape text also compile the HarfBuzz `uv.lock` pins, and hold the text of the glyph-name map.
+PROGRAMS = (
+    Program("ams-kernel"),
+    Program("ams-sweep", ("uv.lock", "postscript_glyph_names.yaml", "engine/review/static/")),
+    Program(
         "ams-build",
-        "engine/build-rs/",
         (
-            KERNEL_PREFIX,
-            "engine/spec-rs/",
+            "uv.lock",
             "glyph_data/composites.yaml",
             "glyph_data/exotics.yaml",
             "glyph_data/latin_letters.yaml",
@@ -81,9 +60,8 @@ CRATES = (
             "site/index.html",
         ),
     ),
-    Crate(
+    Program(
         "ams-spec",
-        "engine/spec-rs/",
         (
             "glyph_data/runes/",
             "glyph_data/script.yaml",
@@ -107,33 +85,15 @@ def hermetic_child(argv: object) -> bool:
     return head == "git" and subcommand in HERMETIC_GIT_SUBCOMMANDS
 
 
-def _argv_strings(argv: object) -> list[str] | None:
+def program_child(argv: object) -> Program | None:
+    """The program of `PROGRAMS` a spawned command is the binary of, or None. A test that spawns one has traced inputs once the program's inputs (`contracts_closure.program_inputs`) are added to its closure, which `closure_of` does for every program its entry names. A build of one starts no child while its binary is current (`blood_build.build`), and one that compiles leaves the test's inputs untraced."""
     if not isinstance(argv, (list, tuple)) or not argv:
         return None
     try:
-        return [os.fsdecode(arg) for arg in argv]  # pyright: ignore[reportArgumentType]
+        head = os.path.basename(os.fsdecode(argv[0]))  # pyright: ignore[reportArgumentType]
     except TypeError, ValueError:
         return None
-
-
-def crate_child(argv: object) -> Crate | None:
-    """The crate of `CRATES` a spawned command is the binary of, or the `cargo build` or `cargo clean` of, whose manifests are all that crate's, or None. A test that spawns any of them has traced inputs once the crate's inputs (`Crate.inputs`) are added to its closure, which `closure_of` does for every crate its entry names."""
-    strings = _argv_strings(argv)
-    if strings is None:
-        return None
-    head = os.path.basename(strings[0])
-    for crate in CRATES:
-        if head == crate.binary:
-            return crate
-    if head != "cargo" or len(strings) < 2 or strings[1] not in ("build", "clean"):
-        return None
-    manifests = [
-        arg.replace(os.sep, "/") for flag, arg in zip(strings, strings[1:]) if flag == "--manifest-path"
-    ]
-    for crate in CRATES:
-        if manifests and all(manifest.endswith("/" + crate.manifest) for manifest in manifests):
-            return crate
-    return None
+    return next((program for program in PROGRAMS if program.binary == head), None)
 
 
 def source_of(rel: str) -> str:

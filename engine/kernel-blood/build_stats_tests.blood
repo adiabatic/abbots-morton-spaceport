@@ -34,7 +34,7 @@ priv fn stats_plan(outdir: str, timings: bool, cache_stats: bool) -> TablesPlan 
     TablesPlan { outdir: outdir.clone(), inputs: "stamp", modes: TABLE_MODES, windows: [], previous: [], asked: Diagnostics { timings, cache_stats } }
 }
 
-/// The lines of one enumeration of the busy spec. The counts are the ones the Rust kernel gives for it with `--no-default-memo-sharing --no-grouped-sweeps`, but for `elimination_lists`, whose lists hold less here, and for the runs and settled records of the table for every set.
+/// The lines of one enumeration of the busy spec.
 priv fn enumeration_stats(counts: [u64]) -> Vec<str> {
     let out: Vec<str> = ["row_log bytes fragments=${counts[0]} revisited_bases=0"]
     let names = ["seen", "labels", "pending_rows", "fired", "deltas", "reads", "candidates_cache", "candidate_lists", "elimination_lists", "prospect_cache", "trace_cache", "trace_settled", "trace_notes", "trace_rankings"]
@@ -82,7 +82,6 @@ test "a build asked for its caches' sizes tells each table's, in the order of it
 
 test "an enumeration counts the bases it comes back to and its class rows, and reads the resident size three times" {
     let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
-    // The counts are the Rust kernel's for the same specs.
     for (text, revisits, seen, pending) in [(disagreeing_dump(), 98u64, 287u64, 411u64), (two_sided_dump(), 23, 186, 198)] {
         let index = index_of_dump(text)
         let lines: Vec<str> = []

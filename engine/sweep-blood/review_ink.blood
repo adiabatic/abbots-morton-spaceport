@@ -524,10 +524,6 @@ pub fn InkFonts.width_delta(mut f: InkFonts, text: [u32], config: str, kerning: 
 
 priv fn InkFonts.pair_width_delta(f: InkFonts, pair: RunPair) -> i64 { run_width(f.run(pair, 1)) - run_width(f.run(pair, 0)) }
 
-/// A glyph's shape and origin in one font.
-@inline
-pub fn InkFonts.shape_key(f: InkFonts, side: u64, glyph: u32) -> ShapeKey { f.sides[side].keys[glyph] }
-
 /// Every glyph name that both fonts have and do not draw alike, sorted.
 pub fn InkFonts.unlike(f: InkFonts) -> Vec<ams_kernel.Sym> {
     let out: Vec<ams_kernel.Sym> = []

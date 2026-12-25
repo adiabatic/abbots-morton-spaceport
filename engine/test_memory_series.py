@@ -124,7 +124,7 @@ def test_a_step_whose_payload_lost_bytes_stops_the_run(monkeypatch, tmp_path):
 
     monkeypatch.setattr(ms, "scan", losing)
     step_dir = tmp_path / "step"
-    with pytest.raises(SystemExit, match=r"received \d+ bytes where the crate wrote \d+"):
+    with pytest.raises(SystemExit, match=r"received \d+ bytes where the kernel wrote \d+"):
         ms.measure_step(
             kernel_exec.BINARY,
             _spec_path(tmp_path),
@@ -258,7 +258,7 @@ def test_the_peak_moment_is_the_sample_with_the_highest_footprint():
     assert (found["compressor_max"], found["swap_used_max"]) == (400, 2)
 
 
-def test_the_rendezvous_reads_the_samples_from_the_moment_the_crate_names():
+def test_the_rendezvous_reads_the_samples_from_the_moment_the_binary_names():
     """The kernel names the rendezvous in wall-clock milliseconds on one configuration's line, and the child's spawn time places it among the samples: the figures are the highest resident set and footprint from that moment on, whatever the samples before it read. A child whose lines name no rendezvous has none."""
     child = ms.ChildRun(
         returncode=0,
@@ -286,7 +286,7 @@ def test_the_rendezvous_reads_the_samples_from_the_moment_the_crate_names():
 def test_the_series_refuses_while_the_alphabet_switch_is_set(monkeypatch):
     """A run measures the whole alphabet, which the switch narrows, so a switch left set refuses the run before anything is read or built."""
     monkeypatch.setenv(spec_load.RUNES_ENV, "qsTea,qsMay")
-    monkeypatch.setattr(ms.kernel_exec, "cargo_build", lambda: pytest.fail("the crate was built"))
+    monkeypatch.setattr(ms.kernel_exec, "build_binary", lambda: pytest.fail("the kernel was built"))
     with pytest.raises(SystemExit, match="measures the whole alphabet"):
         ms.main([])
 
@@ -295,7 +295,7 @@ def test_a_second_series_refuses_the_tree_another_holds(monkeypatch, tmp_path):
     """Two series would share the tree and each other's memory, so a run refuses while another holds the tree's lock."""
     monkeypatch.delenv(spec_load.RUNES_ENV, raising=False)
     monkeypatch.setattr(ms, "ROOT", tmp_path)
-    monkeypatch.setattr(ms.kernel_exec, "cargo_build", lambda: pytest.fail("the crate was built"))
+    monkeypatch.setattr(ms.kernel_exec, "build_binary", lambda: pytest.fail("the kernel was built"))
     lock = store_lock.lock_path_for(tmp_path / ms.TREE_PATH)
     with store_lock.hold_flock(lock, blocking=False):
         with pytest.raises(SystemExit, match="another memory series holds"):
@@ -320,7 +320,7 @@ def test_a_table_run_settles_its_setups_writes_before_the_idle_reading_and_recor
     monkeypatch.delenv(spec_load.RUNES_ENV, raising=False)
     monkeypatch.setattr(ms, "ROOT", tmp_path)
     monkeypatch.setattr(ms.spec_load, "load_default_spec", fixtures.mini_spec)
-    monkeypatch.setattr(ms.kernel_exec, "cargo_build", lambda: events.append("crate"))
+    monkeypatch.setattr(ms.kernel_exec, "build_binary", lambda: events.append("kernel"))
     monkeypatch.setattr(ms, "prepare_tree", prepare_tree)
     monkeypatch.setattr(ms.kernel_io, "write_spec", lambda spec, path: events.append("spec"))
     monkeypatch.setattr(ms, "_head", lambda: events.append("head"))
@@ -331,7 +331,7 @@ def test_a_table_run_settles_its_setups_writes_before_the_idle_reading_and_recor
     assert ms.main(["--configs", "default", "--out", str(out)]) == 0
     spec = fixtures.mini_spec()
     step = ("step", ms.SPEC_DUMP, ms.TABLES, f"{ms.STAMP_PREFIX}{len(spec.runes)}")
-    assert events == ["crate", "tree", "spec", "head", "sync", ("sleep", ms.SETTLE_S), step]
+    assert events == ["kernel", "tree", "spec", "head", "sync", ("sleep", ms.SETTLE_S), step]
     (line,) = [json.loads(text) for text in out.read_text(encoding="utf-8").splitlines()]
     assert (line["step"], line["runes"], line["configs"]) == ("tables", len(spec.runes), ["default"])
     assert (

@@ -22,9 +22,6 @@ from engine.tools import artifact_cycle as ac
 from engine.tools import build_fonts, release_fonts
 from engine.tools.release_fonts import Completed, FontFile
 
-# The suite tests what these commands do with the tree's default programs, the only ones they run with (`engine/tools/programs.py`); engine/test_programs.py tests the refusal.
-pytestmark = pytest.mark.usefixtures("default_programs")
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 VERSION = "16.001"
 # The year the tests run the release in, which the root's metadata names as its `copyright_year`.
@@ -670,15 +667,15 @@ class TestTheFontsCurrency:
         """A spec loader's binary that does not build, under the Senior's currency check or under the Mono and Junior build, is the reason, named as the binary's failure and not as a spec the loader refuses."""
 
         def fails(*_arguments, **_rest):
-            raise spec_exec.SpecBuildError("no cargo on PATH")
+            raise spec_exec.SpecBuildError("no blood on PATH")
 
         monkeypatch.setattr(build_family, "build_mono_and_junior", fails)
         assert (
-            release_fonts.fonts_staleness(build_root) == "the spec loader's binary failed: no cargo on PATH"
+            release_fonts.fonts_staleness(build_root) == "the spec loader's binary failed: no blood on PATH"
         )
         monkeypatch.setattr(build_fonts, "senior_staleness", fails)
         assert (
-            release_fonts.fonts_staleness(build_root) == "the spec loader's binary failed: no cargo on PATH"
+            release_fonts.fonts_staleness(build_root) == "the spec loader's binary failed: no blood on PATH"
         )
 
     def test_a_stale_senior_build_is_the_reason(self, build_root):

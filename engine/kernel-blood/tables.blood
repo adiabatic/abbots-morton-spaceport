@@ -9,9 +9,6 @@ pub const ZWNJ_LABEL: str = "uni200C"
 pub const SPACE_LABEL: str = "space"
 pub const NAMER_DOT_LABEL: str = "periodcentered"
 
-/// The lookahead class every boundary-outcome rule carries, in the order it is written.
-pub const BOUNDARY_LOOKAHEAD: [str; 3] = [ZWNJ_LABEL, SPACE_LABEL, NAMER_DOT_LABEL]
-
 /// Window labels interned for one product or table. An id is the place its text was first interned at; within one pool two ids are equal exactly when their texts are, and nothing reads id order. Ids of different pools are unrelated.
 pub struct LabelPool {
     priv ids: Map<str, u32>,

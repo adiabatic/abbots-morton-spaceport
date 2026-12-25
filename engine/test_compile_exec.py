@@ -171,9 +171,9 @@ class TestTheBoundary:
         assert not out.exists()
 
     def test_an_answer_outside_the_specification_is_refused(self):
-        with pytest.raises(build_exec.RunError, match="not what compile.rs specifies"):
+        with pytest.raises(build_exec.RunError, match="not what compile.blood specifies"):
             compile_exec.decode_answer(b'{"format": "ams-compile/1", "fonts": []}\n{}\n')
-        with pytest.raises(build_exec.RunError, match="not what compile.rs specifies"):
+        with pytest.raises(build_exec.RunError, match="not what compile.blood specifies"):
             compile_exec.decode_answer(b'{"format": "ams-compile/2", "fonts": []}\n')
         assert compile_exec.decode_answer(
             b'{"format": "ams-compile/1", "fonts": []}\n'

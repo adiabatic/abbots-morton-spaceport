@@ -4,7 +4,7 @@ Run as: uv run python -m engine.tools.spec_cases [CASE...]
 
 It writes every case, or the named ones, and prints each answer that is new or changed. For a new case, make its folder without an `expected.json` and run this: the case's name also gets its line in `CASE_NAMES` of `engine/spec-blood/case_tests.blood`. A name that is no case's folder, and a folder that lacks a file it needs, stop the command before it writes anything.
 
-The answers come from the package's test that writes them (`TEST`), which reads the names in `VARIABLE`, and not from `ams-spec`: with a ledger the program holds a store to a rune file for every family of its registry, and a case's store has a few of them. So the sources as they stand answer, whatever `AMS_PROGRAMS` says.
+The answers come from the package's test that writes them (`TEST`), which reads the names in `VARIABLE`, and not from `ams-spec`: with a ledger the program holds a store to a rune file for every family of its registry, and a case's store has a few of them. So the sources as they stand answer.
 """
 
 from __future__ import annotations

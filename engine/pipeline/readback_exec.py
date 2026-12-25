@@ -140,7 +140,7 @@ def decode(stdout: bytes, peaks: ReapedPeaks) -> Answer:
         or tuple(answer) not in (ANSWER_KEYS, (*ANSWER_KEYS, ANSWER_INTENT_KEY))
         or answer["format"] != FORMAT
     ):
-        raise build_exec.RunError(f"readback answered what readback.rs does not specify: {stdout[:200]!r}")
+        raise build_exec.RunError(f"readback answered what readback.blood does not specify: {stdout[:200]!r}")
     summary, coverage, intent = answer["summary"], answer["coverage"], answer.get(ANSWER_INTENT_KEY)
     if not isinstance(summary, str) or not (coverage is None or isinstance(coverage, str)):
         raise build_exec.RunError(
@@ -162,11 +162,11 @@ def answer_to(request: Mapping[str, Any], answer: Answer) -> Answer:
     asked = "intent_sources" in request
     if asked and answer.intent is None:
         raise build_exec.RunError(
-            "readback answered no intent to a request that carried the intent's sources, where readback.rs answers the intent it computed"
+            "readback answered no intent to a request that carried the intent's sources, where readback.blood answers the intent it computed"
         )
     if not asked and answer.intent is not None:
         raise build_exec.RunError(
-            "readback answered an intent to a request that carried no sources of one, where readback.rs answers none"
+            "readback answered an intent to a request that carried no sources of one, where readback.blood answers none"
         )
     return answer
 

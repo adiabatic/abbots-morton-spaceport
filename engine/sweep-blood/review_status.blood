@@ -37,7 +37,7 @@ priv const CORPUS_REMEDY: str = "make artifact-cycle"
 priv const REMAKE_REMEDY: str = "make review-snapshot-remake"
 priv const RETAKE_REMEDY: str = "make review-accept ARGS='--apply --retake'"
 priv const ACCEPT_REMEDY: str = "make review-accept ARGS=--apply"
-priv const COMPONENTS_REMEDY: str = "when the process asking predates a change to fingerprint.TABLE_DIFF_COMPONENTS, start it again; otherwise hold TABLE_DIFF_COMPONENTS in engine/sweep-rs/src/review_status.rs to fingerprint.TABLE_DIFF_COMPONENTS, then make sweep-build"
+priv const COMPONENTS_REMEDY: str = "when the process asking predates a change to fingerprint.TABLE_DIFF_COMPONENTS, start it again; otherwise hold TABLE_DIFF_COMPONENTS in engine/sweep-blood/review_status.blood to fingerprint.TABLE_DIFF_COMPONENTS, then make sweep-build"
 
 /// What git says of the tracked pointer: the last commit that changed it, and the digest that the pointer names there.
 pub struct PointerGit {

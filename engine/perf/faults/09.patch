@@ -1,40 +1,33 @@
---- a/engine/build-rs/src/emit_gsub.rs
-+++ b/engine/build-rs/src/emit_gsub.rs
-@@ -730,6 +730,7 @@
-     let mut counters: HashMap<String, usize> = HashMap::default();
-     let mut current: Option<&str> = None;
-     let mut provenance: Vec<&str> = Vec::new();
-+    let mut corrupted = false;
-     for &at in &fold.order {
-         let row = &fold.rows[at];
-         let input = labels.name(row.input);
-@@ -753,8 +754,29 @@
-             " {input}' lookup qs_settle_outcome_{}",
-             outcome_names[&(row.input, row.outcome)]
-         );
-+        let names = |depth: usize| {
-+            row.slots[depth]
-+                .as_deref()
-+                .map(|ids| ids.iter().map(|id| labels.name(*id)).collect::<Vec<&str>>())
-+        };
-+        let boundary: Vec<u32> = ["periodcentered", "space", "uni200C"]
-+            .iter()
-+            .filter_map(|name| labels.get(name))
-+            .collect();
-+        let corrupt = !corrupted
-+            && input == "qsAh"
-+            && names(1) == Some(vec!["qsFee"])
-+            && names(2) == Some(vec!["qsUtter"])
-+            && names(3).is_some_and(|members| members.contains(&"qsTea.ss03"))
-+            && row.slots[4].is_some();
-         for (depth, slot) in row.slots[1..].iter().enumerate() {
-             if let Some(members) = slot {
-+                let members: &[u32] = if corrupt && depth == 2 {
-+                    corrupted = true;
-+                    &boundary
-+                } else {
-+                    members
-+                };
-                 let reference = classes.reference(
-                     labels,
-                     members,
+--- a/engine/build-blood/emit_gsub.blood
++++ b/engine/build-blood/emit_gsub.blood
+@@ -862,6 +862,9 @@ priv fn outcome_lookups(labels: Labels, fold: GsubFold) -> OutcomeLookups {
+     out
+ }
+ 
++/// Whether a slot holds this one glyph.
++priv fn holds_only(labels: Labels, members: [u32], name: str) -> bool { members.len() == 1 && labels.name(members[0]) == name }
++
+ /// The settlement lookup's rows, each on a line with its provenance in a comment, and a subtable break between families.
+ priv fn settle_text(labels: Labels, mut classes: GsubClasses, fold: GsubFold, outcomes: OutcomeLookups) -> str {
+     // Room for the rows' provenance as well, which a table may repeat on every row.
+@@ -876,6 +879,9 @@ priv fn settle_text(labels: Labels, mut classes: GsubClasses, fold: GsubFold, ou
+     let family = ""
+     let hint = ""
+     let pointers: Vec<u32> = []
++    let boundary: Vec<u32> = []
++    for name in ["periodcentered", "space", "uni200C"] { if labels.get(name) is .Some(id) { boundary.push(id) } }
++    let corrupted = false
+     for row in fold.order {
+         let head = fold.rows.rule(row.to_u64())
+         let name = labels.name(head.input)
+@@ -905,6 +911,10 @@ priv fn settle_text(labels: Labels, mut classes: GsubClasses, fold: GsubFold, ou
+         for slot in 1..RULE_SLOTS {
+             let members = fold.rows.slot(row.to_u64(), slot)
+             if members.is_empty() { continue }
++            if slot == 3 && !corrupted && name == "qsAh" && holds_only(labels, fold.rows.slot(row.to_u64(), 1), "qsFee") && holds_only(labels, fold.rows.slot(row.to_u64(), 2), "qsUtter") && !fold.rows.slot(row.to_u64(), 4).is_empty() {
++                for id in members { corrupted = corrupted || labels.name(id) == "qsTea.ss03" }
++                if corrupted { members = boundary }
++            }
+             hint.clear()
+             hint.push("s_")
+             hint.push(base)

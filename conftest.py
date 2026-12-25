@@ -66,7 +66,7 @@ def _publish_fonts() -> None:
 
 
 def _pin_pages() -> list[Path]:
-    """Return the pin pages under the repository, the pages whose `data-expect` pins the session collects as items (`pins_exec.PIN_PAGES`, which engine/test_pin_checker_runs.py holds to the crate's)."""
+    """Return the pin pages under the repository, the pages whose `data-expect` pins the session collects as items (`pins_exec.PIN_PAGES`, which engine/test_pin_checker_runs.py holds to the checker's)."""
     from engine.tools import pins_exec
 
     return [ROOT / page for page in pins_exec.PIN_PAGES]
@@ -102,7 +102,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    # Under xdist the controller runs no tests, so it never triggers the lazy publish in _pin_font_paths. Publish once here, and build the sweep binary when the session's targets reach a pin page (`_collects_pin_pages`), before the workers spawn, and mark the fonts published so each worker skips the publish it would otherwise run before its first pin; a worker whose controller built the binary takes that build instead of running cargo again.
+    # Under xdist the controller runs no tests, so it never triggers the lazy publish in _pin_font_paths. Publish once here, and build the sweep binary when the session's targets reach a pin page (`_collects_pin_pages`), before the workers spawn, and mark the fonts published so each worker skips the publish it would otherwise run before its first pin; a worker whose controller built the binary takes that build instead of looking at the sources again.
     if hasattr(config, "workerinput"):
         _font_cache["_published"] = True
         if config.workerinput.get(SWEEP_BUILT_INPUT):  # pyright: ignore[reportAttributeAccessIssue]

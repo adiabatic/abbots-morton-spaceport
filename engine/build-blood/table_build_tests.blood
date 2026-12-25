@@ -681,7 +681,7 @@ test "an answer that is not for the tables asked for, or not for the payloads th
         stand.serve("stamp-2", STAND_MOVED)?
         // An edit of the answer, whose first line is the default's.
         for (edit, said) in [
-            ("2s/^/x/", "build-tables line 2 is not JSON"), ("1s/bytes\":[0-9]*/bytes\":1/", "bytes where the crate wrote 1"),
+            ("2s/^/x/", "build-tables line 2 is not JSON"), ("1s/bytes\":[0-9]*/bytes\":1/", "bytes where the kernel wrote 1"),
         ] { assert stand.goes_wrong("answer", "sed -e '$edit' \"$$here/answer.new\" >\"$$here/turned\"; mv \"$$here/turned\" \"$$here/answer.new\"\n")?.contains(said) }
         for (point, script, said) in [
             ("answer", ": >\"$$here/answer.new\"\n", "build-tables answered for [] where"),

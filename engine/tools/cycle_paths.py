@@ -1,8 +1,8 @@
-"""The paths the artifact cycle, the gate wrappers, and the interactive entry points write to or delete, the two green-finish switches, the review-reload switch, and the snapshot-install switch, in a module that imports nothing from the repo but `engine.tools.programs`, which imports nothing from it.
+"""The paths the artifact cycle, the gate wrappers, and the interactive entry points write to or delete, the two green-finish switches, the review-reload switch, and the snapshot-install switch, in a module that imports nothing from the repo.
 
-The paths are the green records each keyed stage skips on, the cycle summary, the run_build and conform summaries the driver unlinks before it spawns those steps, the build-log root each pass creates a run directory under, and the cycle's own directory, `CYCLE_VAR`, which holds the pass lock, each pass's scratch directory, and the pass's fold claim (`windows_parts::FOLD_CLAIM_NAME`), which says which output held as a base and segments folds this pass. The autouse fixture `_redirect_cycle_writes` in `engine/conftest.py` points them under `tmp_path` for every engine test, except `DEEP_SWEEP_GREEN`, `TARGETED_SWEEP_GREEN` and `DEEP_REPLAY_GREEN`, which the tests that use them redirect. Writers read them as `cycle_paths.BUILD_GREEN` at call time, never through a copy bound at import or in a default argument, so the redirect reaches every write. `ENGINE_GATE_EXEMPT_PREFIXES` is here because the same conftest derives its forbidden trees from it. `GATE_LOCK` is the one path outside the checkout: the machine's gate lock, one file per user that every clone and worktree shares (`artifact_cycle.gate_lock`), whose holder names itself to its children in `GATE_LOCK_HOLDER_ENV`; the redirect points it under `tmp_path` too and clears the variable.
+The paths are the green records each keyed stage skips on, the cycle summary, the run_build and conform summaries the driver unlinks before it spawns those steps, the build-log root each pass creates a run directory under, and the cycle's own directory, `CYCLE_VAR`, which holds the pass lock, each pass's scratch directory, and the pass's fold claim (`FOLD_CLAIM_NAME` in `engine/build-blood/windows_route.blood`), which says which output held as a base and segments folds this pass. The autouse fixture `_redirect_cycle_writes` in `engine/conftest.py` points them under `tmp_path` for every engine test, except `DEEP_SWEEP_GREEN`, `TARGETED_SWEEP_GREEN` and `DEEP_REPLAY_GREEN`, which the tests that use them redirect. Writers read them as `cycle_paths.BUILD_GREEN` at call time, never through a copy bound at import or in a default argument, so the redirect reaches every write. `ENGINE_GATE_EXEMPT_PREFIXES` is here because the same conftest derives its forbidden trees from it. `GATE_LOCK` is the one path outside the checkout: the machine's gate lock, one file per user that every clone and worktree shares (`artifact_cycle.gate_lock`), whose holder names itself to its children in `GATE_LOCK_HOLDER_ENV`; the redirect points it under `tmp_path` too and clears the variable.
 
-The module imports nothing else from the repo because `closure_of` in `engine.tools.contracts_closure` adds both conftests' static import closures to every test's closure. A conftest that imported the cycle driver to patch these paths would put engine/pipeline/ and engine/review/ into every closure, and no pipeline edit could let a test be skipped. `engine/test_contracts_closure.py` checks the conftests' imports.
+The module imports nothing from the repo because `closure_of` in `engine.tools.contracts_closure` adds both conftests' static import closures to every test's closure. A conftest that imported the cycle driver to patch these paths would put engine/pipeline/ and engine/review/ into every closure, and no pipeline edit could let a test be skipped. `engine/test_contracts_closure.py` checks the conftests' imports.
 
 `RETENTION_ENABLED` and `READINESS_ENABLED` switch off the two green-finish stages whose targets come from the live tree, not from a path here. The retention pass prunes the build-log runs, and the readiness checklist reads the served corpus and the root autosave; the same switch keeps a pass from reading the working tree's git status for the gates it owes outside the cycle (`artifact_cycle._run_pass`, `owed_gates`). The engine suite sets both to False so a test that reaches a green finish leaves the live repo alone. `_finish` in `artifact_cycle` reads both at call time, so a test that checks either stage sets its switch back to True and patches the callable.
 
@@ -16,8 +16,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from engine.tools import programs
-
 ROOT = Path(__file__).resolve().parents[2]
 BUILD_OUT = ROOT / "engine" / "out" / "build"
 CYCLE_SUMMARY = ROOT / "engine" / "out" / "cycle_summary.json"
@@ -25,12 +23,10 @@ MAKE_TEST_GREEN = ROOT / "engine" / "out" / "make-test-green.json"
 PYRIGHT_GREEN = ROOT / "engine" / "out" / "pyright-green.json"
 BUILD_GREEN = ROOT / "engine" / "out" / "build-green.json"
 CONFORM_GREEN = ROOT / "engine" / "out" / "conform-green.json"
-# The deep sweep's and the deep replay's records are one a language (`engine/tools/programs.py`), since each stands for a run of up to an hour that a green over the other language's programs would replace.
-_DEEP_GREEN = "green-blood.json" if programs.blood() else "green.json"
-DEEP_SWEEP_GREEN = ROOT / "engine" / "out" / f"deep-sweep-{_DEEP_GREEN}"
-TARGETED_SWEEP_GREEN = ROOT / "engine" / "out" / f"targeted-sweep-{_DEEP_GREEN}"
-DEEP_REPLAY_GREEN = ROOT / "engine" / "out" / f"deep-replay-{_DEEP_GREEN}"
-DEEP_REPLAY_EVERY_SET_GREEN = ROOT / "engine" / "out" / f"deep-replay-every-set-{_DEEP_GREEN}"
+DEEP_SWEEP_GREEN = ROOT / "engine" / "out" / "deep-sweep-green.json"
+TARGETED_SWEEP_GREEN = ROOT / "engine" / "out" / "targeted-sweep-green.json"
+DEEP_REPLAY_GREEN = ROOT / "engine" / "out" / "deep-replay-green.json"
+DEEP_REPLAY_EVERY_SET_GREEN = ROOT / "engine" / "out" / "deep-replay-every-set-green.json"
 ENGINE_CONTRACTS_GREEN = ROOT / "engine" / "out" / "engine-contracts-green.json"
 # Each pass writes its step logs under BUILD_LOGS_ROOT, and the green-finish retention pass keeps the newest BUILD_LOGS_KEEP run directories. Ten is about a working week of passes, and every run's logs can be regenerated by running the pass again.
 BUILD_LOGS_ROOT = ROOT / "var" / "build-logs"

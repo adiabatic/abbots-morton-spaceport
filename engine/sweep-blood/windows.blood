@@ -32,9 +32,6 @@ priv const HEAD_FIELDS: [str; 8] = ["format", "output", "generation", "content",
 priv const PART_FIELDS: [str; 5] = ["name", "size", "sha256", "rows", "rows_bytes"]
 priv const HEAD_FILE_FIELDS: [str; 3] = ["name", "size", "sha256"]
 
-/// A configuration's windows output's name.
-pub fn windows_name(config: str) -> str { "windows-$config.tsv.gz" }
-
 /// Its head's name.
 pub fn windows_head_name(config: str) -> str { "windows-$config.tsv.gz.head" }
 

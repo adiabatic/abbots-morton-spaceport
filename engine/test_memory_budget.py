@@ -126,8 +126,8 @@ class TestTheWidthsAlreadyOnRecord:
         """The criterion the kernel terms are chosen against: on the fleet's 48 GiB machines the solo width is the configuration count, every delta in a slot of its own and `default`'s fold preparation in one more, so the wave runs in one round. A change to any of `DELTA_SLOT_BYTES`, `FOLD_PREPARATION_BYTES`, `DEFAULT_MEMO_BYTES`, `PARKED_FOLD_BYTES` or `RENDEZVOUS_FOLD_BYTES` that costs those machines a slot fails here. With `SCRATCH_PEAK_BYTES` as it stands, those machines also have room for every delta from scratch beside `default` and start them all; a re-measure that leaves room for fewer fails here, so the count is pinned where it is chosen. The last assertion checks that `TABLE_BUILD_PEAK_BYTES`, which `make job-costs` holds the higher of the build step's peak and the table build's peak footprint to, is the booking at that width with every delta from scratch beside `default`, so re-measuring a term moves it too. `AMS_KERNEL_THREADS` is cleared first, because an exported width would pass whatever the constants are."""
         from engine.pipeline.conform import SETTLEMENT_CONFIGS
         from engine.pipeline.kernel_exec import (
+            BLOOD_EXTRA_BYTES,
             TABLE_BUILD_PEAK_BYTES,
-            blood_extra_bytes,
             deltas_from_scratch,
             kernel_threads_default,
             table_build_booking_bytes,
@@ -137,7 +137,7 @@ class TestTheWidthsAlreadyOnRecord:
         count = len(SETTLEMENT_CONFIGS)
         assert kernel_threads_default(configs=count, total_bytes=MACHINE_48_GIB) == count
         assert deltas_from_scratch(count, configs=count, total_bytes=MACHINE_48_GIB) == count - 1
-        assert TABLE_BUILD_PEAK_BYTES + blood_extra_bytes() == table_build_booking_bytes(
+        assert TABLE_BUILD_PEAK_BYTES + BLOOD_EXTRA_BYTES == table_build_booking_bytes(
             count, configs=count, scratch_beside_default=count - 1
         )
 

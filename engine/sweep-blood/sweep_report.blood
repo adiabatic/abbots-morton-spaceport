@@ -161,8 +161,6 @@ pub fn SweepProgress.finish(mut progress: SweepProgress, slot: u64, now: f64, do
     progress.walks[slot].finished = .Some(now)
 }
 
-pub fn SweepProgress.is_running(progress: SweepProgress, slot: u64) -> bool { progress.walks[slot].is_running() }
-
 /// The texts a second of the started units of a kind.
 pub fn SweepProgress.kind_rate(progress: SweepProgress, kind: PriceKind, now: f64) -> Option<f64> {
     for whole_window in [true, false] {

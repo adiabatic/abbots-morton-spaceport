@@ -262,7 +262,7 @@ class TestWhenTheCheckIsJoined:
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         monkeypatch.setattr(root, "subprocess", SimpleNamespace(run=fake_run))
-        monkeypatch.setattr(sweep_binary, "ensure_built", lambda: spawned.append(["cargo", "build"]))
+        monkeypatch.setattr(sweep_binary, "ensure_built", lambda: spawned.append(["blood", "build"]))
         monkeypatch.setattr(sweep_binary, "adopt_parent_build", lambda: spawned.append(["adopt"]))
         return spawned
 
@@ -321,7 +321,7 @@ class TestWhenTheCheckIsJoined:
             root.pytest_configure(_RootStubConfig("test/", "site/"))
         assert len(builds) == 2 and "engine.tools.build_fonts" in builds[0]
         assert "--build" not in builds[0]
-        assert builds[1] == ["cargo", "build"]
+        assert builds[1] == ["blood", "build"]
         assert check.waits == 1
         assert root._deferred_pyright == []
         assert root._font_cache == {"_published": True, "_sweep_built": True}

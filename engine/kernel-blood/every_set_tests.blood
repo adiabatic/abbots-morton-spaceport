@@ -461,7 +461,7 @@ test "letters stand under the combinations their copies turn on" {
     assert c.of(known_letter(every, "qsPea")) == 0xFF && c.of(EDGE) == 0xFF && c.of(UNKNOWN) == 0xFF
     assert c.of(known_letter(every, "qsTea")) == 0b0001_0001 && c.of(known_letter(every, "qsTea@ss03")) == 0b0010_0010
     assert c.of(known_letter(every, "qsTea@ss03_ss05")) == 0b1000_1000 && c.of(known_letter(every, "qsIt@ss04")) == 0b1111_0000
-    assert c.of(Token { bits: known_letter(every, "qsIt").bits | SWEPT }) == 0b0000_1111
+    assert c.of(known_letter(every, "qsIt")) == 0b0000_1111
     assert c.of_all([known_letter(every, "qsTea@ss03"), SPACE, known_letter(every, "qsIt@ss04")]) == 0b0010_0000
     assert c.of_all([known_letter(every, "qsTea@ss03"), known_letter(every, "qsTea")]) == 0
     let labels = LabelPool.new()

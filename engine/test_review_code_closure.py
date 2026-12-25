@@ -1,8 +1,8 @@
 """Checks the code roster that stamps the review corpus against the import closure it is meant to cover.
 
-`fingerprint.review_code_paths` hashes engine/review/ minus `REVIEW_NON_BUILD_MODULES`, and that exclusion list must name exactly the modules the corpus build never imports. An excluded module that the build starts importing would leave the corpus stale after an edit to it. A hashed module that the build never imports forces a corpus rebuild for an edit that cannot change the corpus. These tests walk the import graph from `engine.review.build` and check the list in both directions, at module granularity. The build's units are made in the sweep binary (`ams-sweep review-corpus`), whose crate `review_code_paths` hashes whole; the Python the walk reaches is the command line, the binary's caller (`engine/review/review_corpus.py`), what the caller puts in the request, and the contract checker.
+`fingerprint.review_code_paths` hashes engine/review/ minus `REVIEW_NON_BUILD_MODULES`, and that exclusion list must name exactly the modules the corpus build never imports. An excluded module that the build starts importing would leave the corpus stale after an edit to it. A hashed module that the build never imports forces a corpus rebuild for an edit that cannot change the corpus. These tests walk the import graph from `engine.review.build` and check the list in both directions, at module granularity. The build's units are made in the sweep binary (`ams-sweep review-corpus`), whose sources `review_code_lines` holds through `blood_build.key_lines`; the Python the walk reaches is the command line, the binary's caller (`engine/review/review_corpus.py`), what the caller puts in the request, and the contract checker.
 
-The walk expands engine/review and engine/pipeline, and records, without expanding, the modules the build reaches under engine/tools. Each must be in `WIDTH_AND_TELEMETRY_MODULES`, the set of engine/tools modules that cannot change a unit's output, or in `fingerprint.REVIEW_TOOL_MODULES`, the modules that build and spawn the sweep binary the build runs in, which `review_code_paths` hashes beside the crate. A test checks that, so a new import of a module that could change output fails, and another that the build reaches every module `REVIEW_TOOL_MODULES` names.
+The walk expands engine/review and engine/pipeline, and records, without expanding, the modules the build reaches under engine/tools. Each must be in `WIDTH_AND_TELEMETRY_MODULES`, the set of engine/tools modules that cannot change a unit's output, or in `fingerprint.REVIEW_TOOL_MODULES`, the modules that build and spawn the sweep binary the build runs in, which `review_code_paths` hashes. A test checks that, so a new import of a module that could change output fails, and another that the build reaches every module `REVIEW_TOOL_MODULES` names.
 """
 
 from __future__ import annotations
@@ -18,19 +18,18 @@ PIPELINE_DIR = REPO_ROOT / "engine" / "pipeline"
 EXPANDED_DIRS = (REVIEW_DIR, PIPELINE_DIR)
 
 BUILD_ENTRY_MODULES = ("engine.review.build",)
-# The engine/tools modules a code-closure walk records without expanding, because none can change what the code it stamps produces. The fan-out widths: `artifact_cycle` and `memory_budget` under it and under kernel_exec's own width. `artifact_cycle` also says for a snapshot taken by hand whether a green build stands (`engine/review/settled_build.py`), which the corpus build does not ask. The cost and progress readings: `peak_rss`, the `cycle_timings` pool record, and the `console` phase and progress lines the cycle reads back. A leaf module the fingerprints read: `lock_digest`, the `uv.lock` digest, a leaf because the pyright gate, which the root conftest imports, hashes the lock with it. A leaf module of paths, `cycle_paths`, for the pass's fold claim (`engine/build-blood/windows_route.blood`), which decides whether an output held as a base and segments folds or writes a segment this pass, never its materialized form. The build of a crate's release binary, `crate_build`, which decides whether the binary on disk is the one the crate's sources build: what the stamps hash is the sources. The choice between a crate and its Blood package and the package's build, `programs` and `blood_build`, for the same reason: under Blood the stamps hash the packages' sources, the compiler's version and the language too (`blood_build.key_lines`). The corpus build reaches some of them, so a new module here needs the argument that it cannot move a unit's bytes.
+# The engine/tools modules a code-closure walk records without expanding, because none can change what the code it stamps produces. The fan-out widths: `artifact_cycle` and `memory_budget` under it and under kernel_exec's own width. `artifact_cycle` also says for a snapshot taken by hand whether a green build stands (`engine/review/settled_build.py`), which the corpus build does not ask. The cost and progress readings: `peak_rss`, the `cycle_timings` pool record, and the `console` phase and progress lines the cycle reads back. A leaf module the fingerprints read: `lock_digest`, the `uv.lock` digest, a leaf because the pyright gate, which the root conftest imports, hashes the lock with it. A leaf module of paths, `cycle_paths`, for the pass's fold claim (`engine/build-blood/windows_route.blood`), which decides whether an output held as a base and segments folds or writes a segment this pass, never its materialized form. The programs' build, `blood_build`, and the record it leaves, `build_record`, which decide whether the binary on disk is the one the sources build: what the stamps hash is the sources, with the compiler's version (`blood_build.key_lines`). The corpus build reaches some of them, so a new module here needs the argument that it cannot move a unit's bytes.
 WIDTH_AND_TELEMETRY_MODULES = frozenset(
     {
         "engine.tools.artifact_cycle",
         "engine.tools.blood_build",
+        "engine.tools.build_record",
         "engine.tools.console",
-        "engine.tools.crate_build",
         "engine.tools.cycle_paths",
         "engine.tools.cycle_timings",
         "engine.tools.lock_digest",
         "engine.tools.memory_budget",
         "engine.tools.peak_rss",
-        "engine.tools.programs",
     }
 )
 
@@ -110,7 +109,7 @@ def test_every_review_module_the_build_reaches_is_stamped():
 
 
 def test_no_stamped_review_module_is_outside_the_builds_reach():
-    """Of what `review_code_paths` hashes, the engine/review modules are the ones held to the import graph here; the engine/tools modules are `REVIEW_TOOL_MODULES`, which `test_the_build_reaches_every_stamped_tool_and_each_is_on_disk` checks, and the sweep crate is hashed whole."""
+    """Of what `review_code_paths` hashes, the engine/review modules are the ones held to the import graph here; the engine/tools modules are `REVIEW_TOOL_MODULES`, which `test_the_build_reaches_every_stamped_tool_and_each_is_on_disk` checks."""
     reached = _reached_files_under(REVIEW_DIR)
     strays = _relative(
         path

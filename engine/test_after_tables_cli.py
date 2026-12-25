@@ -1,6 +1,6 @@
 """Tests of `ams-build after-tables` through its command line: arguments, a request and the run's streams in; exit status, stdout, stderr and files out.
 
-They run the binary of the language `AMS_PROGRAMS` names, so the Rust program and the Blood one are held to the same tests. The inputs are the small build of `engine/build-blood/fixtures/mini-build/`: a spec, its two tables, a glyph file of two letters, the metadata, a glyph-name map and a Manual page. `mini-build-golden/` beside it holds what a run over it writes and says, with the paths, the seconds and the peaks masked.
+The inputs are the small build of `engine/build-blood/fixtures/mini-build/`: a spec, its two tables, a glyph file of two letters, the metadata, a glyph-name map and a Manual page. `mini-build-golden/` beside it holds what a run over it writes and says, with the paths, the seconds and the peaks masked.
 
 Which files a run may write, and what a refusal leaves, are most of what is here: a request can name one file twice through a spelling, a link, a descriptor or a staging name, and nothing may be lost by it. `engine/test_after_tables_exec.py` tests the caller's side.
 """

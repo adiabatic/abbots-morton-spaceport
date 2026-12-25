@@ -1,6 +1,6 @@
 """Tests of `ams-build compile` through its command line: a request in; exit status, stdout, stderr and files out.
 
-They run the binary of the language `AMS_PROGRAMS` names, so the Rust program and the Blood one are held to the same tests. The inputs are runs of `engine/build-blood/fixtures/kept/`, whose fonts `kept_answers_tests.blood` holds to the bytes. What those answers leave out is here: what a run says on stderr, what it leaves at an output it cannot write, and the kern request over fonts that a compile has just written. `engine/test_compile_exec.py` tests the caller's side.
+The inputs are runs of `engine/build-blood/fixtures/kept/`, whose fonts `kept_answers_tests.blood` holds to the bytes. What those answers leave out is here: what a run says on stderr, what it leaves at an output it cannot write, and the kern request over fonts that a compile has just written. `engine/test_compile_exec.py` tests the caller's side.
 """
 
 import gzip

@@ -479,7 +479,7 @@ test "two resolves for one pair of prefers are refused though their picks share 
     for case in cases { assert before_tea(stances_index(full_and_half(), "full", own, [entered_at(0, "baseline", false)], case.0)) == case.1 }
 }
 
-/// ·Pea's one record is in both conflicts and is set aside once, so the notes name it once. They are the Rust kernel's for the same spec.
+/// ·Pea's one record is in both conflicts and is set aside once, so the notes name it once.
 test "a record that two resolves override is named once" {
     let own = [favoring(0, "", "x-height", when_before(["qsTea"]))]
     let theirs = [entered_at(0, "baseline", false), entered_at(1, "baseline", false)]
@@ -489,7 +489,7 @@ test "a record that two resolves override is named once" {
     assert settled.notes == ["prefer overridden: qsPea.yaml:policy.prefer[0]", "prefer overridden: qsTea.yaml:policy.prefer[0]", "prefer overridden: qsTea.yaml:policy.prefer[1]", "resolve applied: qsPea.yaml:policy.resolve[0]", "resolve applied: qsPea.yaml:policy.resolve[1]"]
 }
 
-/// ·Pea's resolve asks for a second ·May, where the window ends before that slot. The condition is still open there, and a resolve needs only that it can hold. The settlement is the Rust kernel's.
+/// ·Pea's resolve asks for a second ·May, where the window ends before that slot. The condition is still open there, and a resolve needs only that it can hold.
 test "a resolve applies where its condition is still open" {
     let resolve = pointed("resolve", "qsPea", 0, [against("qsTea", ""), sided("pick", "exit", "x-height"), when_right(letters_after(["qsTea", "qsMay", "qsMay"]))])
     let index = conflicting_index([resolve], [])

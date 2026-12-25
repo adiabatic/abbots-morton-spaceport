@@ -20,20 +20,21 @@ test "a value's repr and its JSON are Python's" {
     let value = Py.new()
     value.begin()
     value.begin()
-    value.value(int_tuple([0, -50]))
+    value.begin()
+    value.int(0)
+    value.int(-50)
+    value.end()
     value.end()
     value.begin()
     value.end()
     value.int(3)
-    value.opt_text(.None)
+    value.none()
     value.text("qsTea.half\0'")
     value.end()
     assert value.repr()? == "(((0, -50),), (), 3, None, \"qsTea.half\\x00'\")"
     let pen = JsonPen.new(COMPACT)
     pen.py(value)
-    let doc = JsonDoc.new()
-    let _ = doc.add_py(value)
-    assert pen.take() == "[[[0,-50]],[],3,null,\"qsTea.half\\u0000'\"]" && doc.dumps(COMPACT) == "[[[0,-50]],[],3,null,\"qsTea.half\\u0000'\"]"
+    assert pen.take() == "[[[0,-50]],[],3,null,\"qsTea.half\\u0000'\"]"
     assert text_value("\u{E9}\u{AD}\u{7F}").repr()? == "'\u{E9}\\xad\\x7f'"
 }
 

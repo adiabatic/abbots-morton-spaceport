@@ -484,7 +484,7 @@ def test_each_refusal_is_raised_as_its_class(stand_in, name, phases, inventory):
     assert summary.read_text() == "the process's own\n"
 
 
-def test_every_class_a_caller_records_red_is_one_the_crate_answers():
+def test_every_class_a_caller_records_red_is_one_the_binary_answers():
     assert {error.__name__ for error in after_tables_exec.REFUSED} == {
         name for name, _phases in (*REFUSALS_ANSWERED, *INVENTORY_REFUSALS_ANSWERED)
     }

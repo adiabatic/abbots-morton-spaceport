@@ -201,7 +201,7 @@ test "a letter with a dead fourth slot is settled before the end of the text and
     }
 }
 
-/// Whatever stands third, ·Pea reads whether ·It comes fourth. After the ligature only ·Pea can come there, so it is a class of its own, as in the Rust kernel's table.
+/// Whatever stands third, ·Pea reads whether ·It comes fourth. After the ligature only ·Pea can come there, so it is a class of its own.
 test "a letter that few letters can follow is apart from the letters it settles like" {
     let b = context_bench(live_before_ligature_dump())?
     let tokens = [letter_named(b.index, "qsPea"), letter_named(b.index, "qsTea"), letter_named(b.index, "qsMay")]

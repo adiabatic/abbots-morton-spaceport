@@ -118,7 +118,7 @@ def test_a_pass_over_the_gates_alone_reads_the_table_for_every_combination(spec,
     base = run_build_gates.gates_only_base(directory, "run-1")
     assert isinstance(base, run_build_gates.GatesOnlyBase), base
     assert list(base.tables) == CONFIGS
-    chain = run_build.crate_glyph_chain(spec, directory, list(base.tables), "run-1").chain
+    chain = run_build.glyph_chain_alone(spec, directory, list(base.tables), "run-1").chain
     assert answer.summary is not None
     assert chain.summary == {key: answer.summary[key] for key in chain.summary}
     assert "every_set_rules" in chain.summary

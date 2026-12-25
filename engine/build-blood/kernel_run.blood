@@ -166,11 +166,6 @@ priv struct Gathered {
 
 priv fn Gathered.fail_of(mut gathered: Gathered, kind: u64, message: str) { if gathered.failures[kind].is_none() { gathered.failures[kind] = .Some(message.clone()) } }
 
-priv fn Gathered.first_failure(gathered: Gathered) -> Option<str> {
-    for failure in gathered.failures { if failure is .Some(message) { return .Some(message.clone()) } }
-    .None
-}
-
 /// Waits for the relink lock at `path`, shared, as long as `limit` allows. Anything there but a regular file is refused before each try, since opening a pipe to write it waits for a reader.
 pub fn relink_shared(path: str, limit: u64, watch: RunWatch) -> ams_sweep.HeldLock needs { ams_sweep.Posix, std.sys.Fs, std.sys.Clock } fails { RunFailure } {
     let deadline = deadline_after(limit)
@@ -185,7 +180,7 @@ pub fn relink_shared(path: str, limit: u64, watch: RunWatch) -> ams_sweep.HeldLo
     }
 }
 
-priv fn no_kernel(kernel: str) -> RunFailure { run_failure("no kernel binary at $kernel — run `make kernel-build` first, or let the caller's cargo_build() build it") }
+priv fn no_kernel(kernel: str) -> RunFailure { run_failure("no kernel binary at $kernel — run `make kernel-build` first, or let the caller build it") }
 
 /// Holds the binary at `kernel` to the SHA-256 the build's key names. The caller holds the relink lock.
 pub fn check_kernel_binary(kernel: str, binary: str) needs { ams_sweep.Posix, std.sys.Fs } fails { RunFailure } {
@@ -829,7 +824,7 @@ priv fn tables_ran(move ended: KernelEnded, configs: [str]) -> TablesRan fails {
         received.push(move payload)
     }
     for place in 0..configs.len() {
-        if received[place].received != answers[place].windows_bytes { fail run_failure("${configs[place]}: the window payload's reader received ${received[place].received} bytes where the crate wrote ${answers[place].windows_bytes}") }
+        if received[place].received != answers[place].windows_bytes { fail run_failure("${configs[place]}: the window payload's reader received ${received[place].received} bytes where the kernel wrote ${answers[place].windows_bytes}") }
     }
     TablesRan { answers, taken: received, timings, resident, footprint }
 }

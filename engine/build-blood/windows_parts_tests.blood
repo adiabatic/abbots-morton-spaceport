@@ -633,3 +633,5 @@ test "a part is whole under its name, or leaves nothing, and is named in its hea
         assert error.fault == .Head && error.message == "rows.0.1.delta is missing"
     }
 }
+
+pub fn OutputCounts.at(path: str) -> OutputCounts { OutputCounts { path: .Some(path.clone()) } }

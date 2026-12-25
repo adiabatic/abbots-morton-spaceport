@@ -164,7 +164,7 @@ test "a set the font lacks, an unknown modifier, a join that is not there and ea
         let contradicted = "[f.otf] No interpretation matched for run '\\ue650\\ue652' in '·Pea ~x~ ·Tea' (shaped: ['qsPea.full', 'qsTea.full']; junctions: ['break']).\n  Interpretation 1: Connection 0: expected join at y=5 between qsPea.full and qsTea.full, got 'break'"
         assert page_told(at, "f.otf", lines, [])? == [
             "fail 1\n[f.otf] the font has no ss09, which run '\\ue652\\ue67a' of '·Tea ~b~ ·Utter' turns on",
-            "invalid 1\npage.html:2: unknown modifier .noentry: doc/data-expect.md lists the vocabulary (`pin_check::modifier_holds`)",
+            "invalid 1\npage.html:2: unknown modifier .noentry: doc/data-expect.md lists the vocabulary (`CheckFont.modifier_holds`)",
             "pass 1",
             "fail 1\n$contradicted",
             "pending-passes 1",

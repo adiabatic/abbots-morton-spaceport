@@ -15,9 +15,6 @@ from engine.tools import cycle_timings as ct
 from engine.tools import memory_budget, write_meter
 from engine.tools.write_meter import Member, WriteReading
 
-# The journal lines here are the Rust programs'; engine/test_programs.py covers the ones that name Blood.
-pytestmark = pytest.mark.usefixtures("rust_programs")
-
 
 def _result(name="build", rc=0, stdout="", stderr="", elapsed=1.0):
     return SimpleNamespace(name=name, returncode=rc, stdout=stdout, stderr=stderr, elapsed=elapsed)
@@ -46,7 +43,9 @@ def _lines(path):
 
 
 def _write_journal(path, entries):
-    path.write_text("\n".join(json.dumps(entry) for entry in entries) + "\n", encoding="utf-8")
+    """Write `entries` as a journal, each naming the tree's programs as `ct._append_entry` has it do."""
+    lines = [json.dumps({ct.PROGRAMS_LABEL: ct.PROGRAMS, **entry}) for entry in entries]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 OUTSIDER = 50
@@ -128,9 +127,9 @@ def test_parse_inner_timings_reads_a_trailing_rss_token():
 
 
 def test_parse_inner_timings_reads_the_peak_and_current_rss_tokens():
-    """A phase line carries the peak token, then the current-RSS token when the platform reports one, then a tab-separated note. `--inner` reads each phase's peak and current RSS from this form; a token no reader names, such as a note's `build=rust`, is left out."""
+    """A phase line carries the peak token, then the current-RSS token when the platform reports one, then a tab-separated note. `--inner` reads each phase's peak and current RSS from this form; a token no reader names, such as a note's `build=blood`, is left out."""
     text = (
-        "[t] conform default 12.3s rss_gb=1.23 rss_now_gb=1.20\tbuild=rust (units: 40 cached)\n"
+        "[t] conform default 12.3s rss_gb=1.23 rss_now_gb=1.20\tbuild=blood (units: 40 cached)\n"
         "[t] conform ss03 300.5s rss_gb=17.10\n"
     )
     assert ct.parse_inner_timings(text) == [
@@ -232,6 +231,7 @@ def test_record_step_writes_one_step_line(tmp_path):
         "rc": 0,
         "elapsed_s": 12.3,
         "finished_at": entry["finished_at"],
+        "programs": "blood",
     }
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", entry["finished_at"])
 
@@ -756,6 +756,7 @@ def test_record_check_writes_one_parentless_check_line(tmp_path):
         "mem_total_bytes": memory_budget.total_memory_bytes(),
         "power_mode": ct.power_mode(),
         "finished_at": entry["finished_at"],
+        "programs": "blood",
     }
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", entry["finished_at"])
 

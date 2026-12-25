@@ -1,15 +1,10 @@
---- a/engine/build-rs/src/emit_gpos.rs
-+++ b/engine/build-rs/src/emit_gpos.rs
-@@ -114,7 +114,11 @@
-             continue;
-         };
-         let mut block = format!("    lookup qs_cursive_y{y} {{\n");
--        for (position, (name, (entry, exit))) in glyphs.iter().enumerate() {
-+        for (position, (name, (entry, exit))) in glyphs
-+            .iter()
-+            .filter(|(name, _)| !(y == 5 && name.as_str() == "qsAh.sole.ex-y5"))
-+            .enumerate()
-+        {
-             if position > 0 {
-                 block.push('\n');
-             }
+--- a/engine/build-blood/emit_gpos.blood
++++ b/engine/build-blood/emit_gpos.blood
+@@ -194,6 +194,7 @@ pub fn emit_curs(pool: ams_kernel.Interner, heights: [CursHeight]) -> str {
+         written = true
+         out.push("    lookup qs_cursive_y${height.y} {\n")
+         for glyph in height.glyphs {
++            if height.y == 5 && pool.resolve(glyph.name) == "qsAh.sole.ex-y5" { continue }
+             out.push("        pos cursive ")
+             out.push(pool.resolve(glyph.name))
+             out.push(" ")

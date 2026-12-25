@@ -1,40 +1,34 @@
---- a/engine/build-rs/src/emit_gsub.rs
-+++ b/engine/build-rs/src/emit_gsub.rs
-@@ -730,6 +730,7 @@
-     let mut counters: HashMap<String, usize> = HashMap::default();
-     let mut current: Option<&str> = None;
-     let mut provenance: Vec<&str> = Vec::new();
-+    let mut omitted = false;
-     for &at in &fold.order {
-         let row = &fold.rows[at];
-         let input = labels.name(row.input);
-@@ -742,6 +743,7 @@
-         let counter = counters.entry(base.clone()).or_insert(0);
-         let number = *counter;
-         *counter += 1;
-+        let line = text.len();
-         text.push_str("    sub");
-         if let Some(backtrack) = &row.slots[0] {
-             let reference = classes.reference(labels, backtrack, &format!("s_{base}_bk{number}"));
-@@ -783,6 +785,21 @@
-             text.push_str(&provenance.join("; "));
+--- a/engine/build-blood/emit_gsub.blood
++++ b/engine/build-blood/emit_gsub.blood
+@@ -876,6 +876,7 @@ priv fn settle_text(labels: Labels, mut classes: GsubClasses, fold: GsubFold, ou
+     let family = ""
+     let hint = ""
+     let pointers: Vec<u32> = []
++    let omitted = false
+     for row in fold.order {
+         let head = fold.rows.rule(row.to_u64())
+         let name = labels.name(head.input)
+@@ -888,6 +889,7 @@ priv fn settle_text(labels: Labels, mut classes: GsubClasses, fold: GsubFold, ou
+             base = fea_safe(name)
+             number = counts.lookup(base) ?? 0
          }
-         text.push('\n');
-+        let slot = |row: &Folded, depth: usize| {
-+            row.slots[depth]
-+                .as_deref()
-+                .map(|ids| ids.iter().map(|id| labels.name(*id)).collect::<Vec<&str>>())
-+        };
-+        if !omitted
-+            && input == "qsAh"
-+            && row.slots[0].is_none()
-+            && slot(row, 1) == Some(vec!["qsFee"])
-+            && slot(row, 2).is_some_and(|members| members.contains(&"uni200C"))
-+            && row.slots[3].is_none()
-+        {
-+            text.truncate(line);
-+            omitted = true;
++        let line = out.len()
+         out.push("    sub ")
+         let backtrack = fold.rows.slot(row.to_u64(), 0)
+         if !backtrack.is_empty() {
+@@ -926,6 +928,15 @@ priv fn settle_text(labels: Labels, mut classes: GsubClasses, fold: GsubFold, ou
+             out.push(labels.name(pointers[at]))
+         }
+         out.push("\n")
++        if !omitted && name == "qsAh" && backtrack.is_empty() && fold.rows.slot(row.to_u64(), 3).is_empty() {
++            let follower = fold.rows.slot(row.to_u64(), 1)
++            let bounded = false
++            for id in fold.rows.slot(row.to_u64(), 2) { bounded = bounded || labels.name(id) == "uni200C" }
++            if bounded && follower.len() == 1 && labels.name(follower[0]) == "qsFee" {
++                out = out[0..line].clone()
++                omitted = true
++            }
 +        }
      }
-     text.pop();
-     text
+     out
+ }

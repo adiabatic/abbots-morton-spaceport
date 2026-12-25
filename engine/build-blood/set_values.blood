@@ -74,8 +74,6 @@ pub fn ValuePool.eq(pool: ValuePool, a: u32, b: u32) -> bool { pool.plain[a] == 
 
 priv fn ValuePool.word(pool: ValuePool, value: u32, at: u64) -> u32 { pool.words.get(value)[at] }
 
-pub fn ValuePool.is_null(pool: ValuePool, value: u32) -> bool { value == VALUE_NULL }
-
 pub fn ValuePool.is_list(pool: ValuePool, value: u32) -> bool { pool.word(value, 0) == WORD_LIST }
 
 pub fn ValuePool.is_map(pool: ValuePool, value: u32) -> bool { pool.word(value, 0) == WORD_MAP }

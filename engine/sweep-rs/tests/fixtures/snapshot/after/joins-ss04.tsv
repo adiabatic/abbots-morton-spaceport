@@ -1,4 +1,0 @@
-# join table, config ss04
-left	right	junction	extension
-qsMay.a	qsTea.full	y5	1
-qsTea.full	qsMay.a	break	0

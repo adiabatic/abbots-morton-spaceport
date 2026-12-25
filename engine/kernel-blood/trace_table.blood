@@ -63,19 +63,6 @@ pub fn TraceTable.capacity(t: TraceTable) -> u64 {
     total
 }
 
-/// Every key with its trace, a shard at a time, leaving the table empty as it goes so that the two are never both held whole.
-pub fn TraceTable.drain(mut t: TraceTable) -> Vec<(u64, u64)> {
-    let out: Vec<(u64, u64)> = Vec.with_capacity(t.len())
-    for at in 0..t.shards.len() {
-        let shard = std.mem.replace(mut t.shards[at], WordMap.new(0))
-        for place in 0..shard.places() {
-            let held = shard.key_at(place)
-            if held != 0 { out.push((unscramble(held), shard.value_at(place))) }
-        }
-    }
-    out
-}
-
 test "a bounded table empties a full shard but for the windows only their first slot narrows" {
     let t = TraceTable.new(128)
     let unknown = UNKNOWN.bits.to_u64()

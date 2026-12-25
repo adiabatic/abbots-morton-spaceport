@@ -1,31 +1,29 @@
---- a/engine/build-rs/src/emit_gsub.rs
-+++ b/engine/build-rs/src/emit_gsub.rs
-@@ -411,6 +411,28 @@
-     let mut family_at: HashMap<&str, usize> = HashMap::default();
-     for (input, mut members) in inputs {
-         members.sort_by_key(|at| sort_key(&rows[*at].slots, early));
-+        if labels.name(input) == "qsAh" {
-+            let slot = |at: usize, depth: usize| {
-+                rows[at].slots[depth]
-+                    .as_deref()
-+                    .map(|ids| ids.iter().map(|id| labels.name(*id)).collect::<Vec<&str>>())
-+            };
-+            let found = (0..members.len().saturating_sub(1)).find(|&k| {
-+                let (first, second) = (members[k], members[k + 1]);
-+                rows[first].slots[0].is_none()
-+                    && rows[second].slots[0].is_none()
-+                    && slot(first, 1) == Some(vec!["qsFee"])
-+                    && slot(second, 1) == Some(vec!["qsFee"])
-+                    && slot(first, 2) == Some(vec!["qsUtter"])
-+                    && slot(second, 2) == Some(vec!["qsUtter"])
-+                    && rows[first].slots[3].is_some()
-+                    && rows[second].slots[3].is_none()
-+                    && rows[first].outcome != rows[second].outcome
-+            });
-+            if let Some(k) = found {
-+                members.swap(k, k + 1);
-+            }
+--- a/engine/build-blood/emit_gsub.blood
++++ b/engine/build-blood/emit_gsub.blood
+@@ -521,6 +521,9 @@ pub fn fold_rules(mut labels: Labels, markers: Markers, tables: [GsubTable], eve
+     fold
+ }
+ 
++/// Whether a slot holds this one glyph.
++priv fn holds_only(labels: Labels, members: [u32], name: str) -> bool { members.len() == 1 && labels.name(members[0]) == name }
++
+ /// The rows in the order they ship: by family and then by input, each as a row first names it, then by bucket.
+ priv fn shipped_order(labels: Labels, rows: RuleList, buckets: [u8]) -> Vec<u32> {
+     let families: Map<str, u64> = Map.new()
+@@ -543,6 +546,16 @@ priv fn shipped_order(labels: Labels, rows: RuleList, buckets: [u8]) -> Vec<u32>
+     keys.sort()
+     let out: Vec<u32> = Vec.with_capacity(rows.len())
+     for key in keys { out.push((key.1 & 0xFFFF_FFFF).to_u32()) }
++    for k in 1..out.len() {
++        let first = out[k - 1].to_u64()
++        let second = out[k].to_u64()
++        let fits = rows.rule(first).outcome != rows.rule(second).outcome
++        for at in [first, second] { fits = fits && labels.name(rows.rule(at).input) == "qsAh" && rows.slot(at, 0).is_empty() && holds_only(labels, rows.slot(at, 1), "qsFee") && holds_only(labels, rows.slot(at, 2), "qsUtter") }
++        if fits && !rows.slot(first, 3).is_empty() && rows.slot(second, 3).is_empty() {
++            out.swap(k - 1, k)
++            break
 +        }
-         let family = family_of(labels.name(input));
-         let slot = *family_at.entry(family).or_insert_with(|| {
-             families.push((family, Vec::new()));
++    }
+     out
+ }
+ 

@@ -308,7 +308,7 @@ def test_a_refused_or_failed_sweep_is_the_sweeps_error_on_one_line(builds, tmp_p
     assert not (tmp_path / sweep_record.RECORD_RELATIVE).exists()
 
     def no_build():
-        raise sweep_binary.SweepBuildError("the sweep binary did not build (cargo exited 101):\nerror[E0308]")
+        raise sweep_binary.SweepBuildError("the sweep binary did not build (blood exited 1):\nerror[E0308]")
 
     monkeypatch.setattr(sweep_binary, "ensure_built", no_build)
     with pytest.raises(

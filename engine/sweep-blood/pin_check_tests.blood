@@ -75,7 +75,7 @@ test "letters across a break must shape alone as they do together, unless the br
 test "a modifier outside the vocabulary and tokens that do not fit are invalid, pending or not" {
     provide { std.sys.Host, Harfbuzz } {
         for pending in [false, true] {
-            assert pin_told("·Pea.wide", "\u{e650}", pending)? == "invalid; p.html:1: unknown modifier .wide: doc/data-expect.md lists the vocabulary (`pin_check::modifier_holds`)"
+            assert pin_told("·Pea.wide", "\u{e650}", pending)? == "invalid; p.html:1: unknown modifier .wide: doc/data-expect.md lists the vocabulary (`CheckFont.modifier_holds`)"
             assert pin_told("·Pea ·Tea", "\u{e650}", pending)?.starts_with("invalid; p.html:1: '·Pea ·Tea' does not fit its text: ")
         }
     }

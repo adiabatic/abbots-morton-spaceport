@@ -176,7 +176,7 @@ def test_the_accept_refuses_while_the_sweep_binary_cannot_answer_its_readiness(
     stale.write_text("0" * 64 + "\n", encoding="utf-8")
     monkeypatch.setattr(sweep_binary, "stamp_path", lambda: stale)
     monkeypatch.setattr(sweep_binary, "LOCK_PATH", tmp_path / "relink.lock")
-    monkeypatch.setattr(sweep_binary, "cargo_build", lambda **_: pytest.fail("the accept ran cargo"))
+    monkeypatch.setattr(sweep_binary, "build_binary", lambda **_: pytest.fail("the accept built a program"))
 
     def readiness():
         return verdict_ready.readiness(
@@ -210,7 +210,7 @@ def test_the_dry_run_waits_on_a_build_of_the_sweep_binary_only_briefly(
     lock = tmp_path / "relink.lock"
     monkeypatch.setattr(sweep_binary, "LOCK_PATH", lock)
     monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", 0.3)
-    monkeypatch.setattr(sweep_binary, "cargo_build", lambda **_: pytest.fail("the dry run ran cargo"))
+    monkeypatch.setattr(sweep_binary, "build_binary", lambda **_: pytest.fail("the dry run built a program"))
     before = (repo / AUTOSAVE_NAME).read_bytes()
     with lock.open("w") as building:
         fcntl.flock(building, fcntl.LOCK_EX)
@@ -359,7 +359,6 @@ def _unsettle(green_build, how: str) -> None:
         lines[f"glyph_data/runes/qsTea.yaml{fingerprint.KERN_LINE_SUFFIX}"] = "k2"
 
 
-@pytest.mark.usefixtures("default_programs")
 @pytest.mark.parametrize("how", UNSETTLED)
 def test_a_retake_and_a_take_by_hand_refuse_a_build_no_green_run_left_whole(repo, green_build, capsys, how):
     """The tables' stamp is the sources' in each case, over a font that may be another build's."""
@@ -404,7 +403,6 @@ def test_a_retake_checks_the_build_while_no_run_can_write_it(repo, green_build, 
     assert writable == checks | ({"pass_lock": True} if apply else {})
 
 
-@pytest.mark.usefixtures("default_programs")
 @pytest.mark.parametrize("by_hand", [False, True])
 def test_a_snapshot_is_taken_while_no_run_can_write_the_build(repo, green_build, monkeypatch, by_hand):
     tables = green_build[0]
@@ -1031,7 +1029,7 @@ def test_a_dry_run_pass_asks_about_the_accepted_snapshot_without_the_sweep_binar
     monkeypatch.setattr(ac, "ROOT", root)
     monkeypatch.setattr(snapshot, "DEFAULT_HOME", home)
     monkeypatch.setattr(sweep_binary, "_BUILT", False)
-    monkeypatch.setattr(sweep_binary, "cargo_build", lambda **_: pytest.fail("the dry run built the binary"))
+    monkeypatch.setattr(sweep_binary, "build_binary", lambda **_: pytest.fail("the dry run built the binary"))
     monkeypatch.setattr(snapshot, "load", lambda *_, **__: pytest.fail("the dry run ran the binary"))
     assert ac.install_accepted_snapshot(dry_run=True) is None
     assert capsys.readouterr().out == "" and ac.heavy_stages(None) == []
@@ -1155,76 +1153,51 @@ def test_the_remake_environment_shares_this_checkouts_caches_and_python_without_
     """The tree's environment is made with this process's Python, so a tree exported from a commit with no `.python-version`, or another one, stamps its tables as this checkout does."""
     monkeypatch.setenv("VIRTUAL_ENV", "/somewhere/.venv")
     monkeypatch.setenv("UV_PYTHON", "3.0")
+    monkeypatch.setenv(accept.OLD_PROGRAMS_ENV, "rust")
     monkeypatch.delenv("UV_CACHE_DIR", raising=False)
     environment = accept.remake_environment(tmp_path)
     assert "VIRTUAL_ENV" not in environment
+    assert accept.OLD_PROGRAMS_ENV not in environment
     assert environment["UV_PYTHON"] == platform.python_version()
     assert environment["UV_CACHE_DIR"] == str(tmp_path / ".uv-cache")
-    assert environment["CARGO_TARGET_DIR"] == str(
-        tmp_path / "engine" / "kernel-rs" / "target" / "snapshot-remake"
-    )
+    assert environment["CARGO_TARGET_DIR"] == str(tmp_path / "engine" / "out" / "snapshot-remake-cargo")
 
 
-# A stand-in for `cargo build --release --manifest-path <manifest>` under `CARGO_TARGET_DIR`: it writes the manifest's binary where cargo writes it, `release/<binary>` under `--target-dir` when that is given and under `CARGO_TARGET_DIR` when it is not, as a program that answers a run with no arguments with exit 2, as each crate's binary answers its first run.
-FAKE_CARGO = """\
-import os, stat, sys, tomllib
-from pathlib import Path
-manifest = Path(sys.argv[sys.argv.index("--manifest-path") + 1])
-name = tomllib.loads(manifest.read_text())["bin"][0]["name"]
-if sys.argv[1] == "clean":
-    sys.exit()
-named = sys.argv[sys.argv.index("--target-dir") + 1] if "--target-dir" in sys.argv else None
-binary = Path(named or os.environ["CARGO_TARGET_DIR"]) / "release" / name
-binary.parent.mkdir(parents=True, exist_ok=True)
-binary.write_text("#!/bin/sh\\nexit 2\\n")
-binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
-"""
-
-
-def test_the_remake_links_every_crate_s_target_so_each_binary_is_found_where_cargo_builds_it(
-    monkeypatch, tmp_path, run_crates
-):
-    """The remake's children build with `CARGO_TARGET_DIR` set, so cargo writes every crate's release binary under it, while each module that builds and runs a crate looks for the binary under the crate's own `target`. A tree exported with no target directory gets every crate's `target` linked to that directory before its build runs (`accept.build_in_tree`), so the kernel's, the spec loader's and the build crate's modules, which the remake's build runs, and the sweep crate's, which its snapshot take runs (`ams-sweep snapshot-take`), each find the binary they built. Here a stand-in `cargo` writes each binary where cargo would, each module is pointed at the tree, the sweep crate's HarfBuzz source is taken as fetched, and the tree's build itself is not run. The sweep binary's build records its sources, so a caller that must build nothing finds it current until a source moves (`sweep_binary.require_current`)."""
-    from engine.pipeline import build_exec, kernel_exec, spec_exec
-    from engine.tools import sweep_binary
-
-    run_crates(kernel_exec, spec_exec, build_exec, sweep_binary)
+def test_the_remake_links_the_target_of_every_crate_of_an_older_commit(monkeypatch, tmp_path):
+    """The remake's children build with `CARGO_TARGET_DIR` set, so in a tree exported from a commit that holds Rust crates cargo writes every crate's release binary under it, while the modules of that commit look for each binary under the crate's own `target`. Every crate of the tree gets its `target` linked to that directory before the tree's build runs (`accept.build_in_tree`), so each binary is found where it is looked for. A crate that has a `target` keeps it, and a directory without a `Cargo.toml` gets none."""
     tree = tmp_path / "tree"
-    for module in (kernel_exec, spec_exec, build_exec, sweep_binary):
-        manifest = tree / module.MANIFEST.relative_to(module.REPO_ROOT)
-        manifest.parent.mkdir(parents=True)
-        shutil.copyfile(module.MANIFEST, manifest)
-    tools = tmp_path / "bin"
-    tools.mkdir()
-    (tools / "cargo").write_text(f"#!{sys.executable}\n{FAKE_CARGO}")
-    (tools / "cargo").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    crates = [tree / "engine" / name for name in ("build-rs", "kernel-rs", "spec-rs", "sweep-rs")]
+    for crate in crates:
+        crate.mkdir(parents=True)
+        (crate / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
+    *linked, kept = crates
+    (kept / "target").mkdir()
+    package = tree / "engine" / "kernel-blood"
+    package.mkdir()
     cargo_target = tmp_path / "cargo-target"
-    monkeypatch.setenv("CARGO_TARGET_DIR", str(cargo_target))
-    with monkeypatch.context() as unbuilt:
-        unbuilt.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0))
-        accept.build_in_tree(
-            tree, tmp_path / "out", tmp_path / "home", {"CARGO_TARGET_DIR": str(cargo_target)}
-        )
-    monkeypatch.setattr(sweep_binary.harfbuzz_source, "ensure_crate_source", lambda _root: None)
-    for module in (kernel_exec, spec_exec, build_exec, sweep_binary):
-        for name in ("MANIFEST", "BINARY", "LOCK_PATH"):
-            monkeypatch.setattr(module, name, tree / getattr(module, name).relative_to(module.REPO_ROOT))
-        monkeypatch.setattr(module, "REPO_ROOT", tree)
-        module.cargo_build()
-        assert module.BINARY.resolve() == (cargo_target / "release" / module.BINARY.name).resolve()
-    sweep_binary.require_current()
-    source = tree / "engine" / "sweep-rs" / "src" / "main.rs"
-    source.parent.mkdir(parents=True)
-    source.write_text("fn main() {}\n", encoding="utf-8")
-    with pytest.raises(sweep_binary.SweepStaleError, match="run `make sweep-build`"):
-        sweep_binary.require_current()
+    at_the_build: list[bool] = []
+
+    def run(argv, **_options):
+        at_the_build.append(all((crate / "target").is_symlink() for crate in linked))
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(accept.harfbuzz_source, "seed_source", lambda *_roots: None)
+    monkeypatch.setattr(subprocess, "run", run)
+    accept.build_in_tree(tree, tmp_path / "out", tmp_path / "home", {"CARGO_TARGET_DIR": str(cargo_target)})
+    assert at_the_build == [True, True]
+    built = cargo_target / "release" / "ams-kernel"
+    built.parent.mkdir()
+    built.write_bytes(b"built")
+    for crate in linked:
+        assert (crate / "target" / "release" / "ams-kernel").read_bytes() == b"built"
+    assert not (kept / "target").is_symlink() and list((kept / "target").iterdir()) == []
+    assert list(package.iterdir()) == []
 
 
 def test_the_remake_seeds_the_trees_harfbuzz_source_from_this_checkouts_without_the_network(
     tmp_path, monkeypatch
 ):
-    """The exported tree builds its own sweep binary, which compiles the HarfBuzz source `uv.lock` pins. The tree build copies this checkout's stamped source to the store when the tree's lock pins the same sdist (`harfbuzz_source.seed_source`), so it fetches nothing, and to the tree's crate `target`, linked to the remake's shared cargo target, where the code of an older commit keeps it. A tree without the crate gets no folder of the crate's; a tree pinning another sdist leaves its own build to fetch it, and one with a stamped source keeps it."""
+    """The exported tree builds its own sweep binary, which compiles the HarfBuzz source `uv.lock` pins. The tree build copies this checkout's stamped source to the store when the tree's lock pins the same sdist (`harfbuzz_source.seed_source`), so it fetches nothing, and, in a tree from a commit that holds the Rust sweep crate, to that crate's `target`, linked to the remake's shared cargo target, where that commit's code keeps it. A tree without the crate gets no folder of the crate's; a tree pinning another sdist leaves its own build to fetch it, and one with a stamped source keeps it."""
 
     def no_fetch(*_arguments):
         pytest.fail("the remake fetched the HarfBuzz sdist")
@@ -1260,7 +1233,6 @@ def test_the_remake_seeds_the_trees_harfbuzz_source_from_this_checkouts_without_
     for copied in (seeded, crates / "src"):
         assert (copied / "sub" / "hb.hh").read_text(encoding="utf-8") == "// a header\n"
     assert harfbuzz_source.ensure_source(tree) == seeded
-    assert harfbuzz_source.ensure_crate_source(tree) == crates / "src"
     (seeded / "sub" / "hb.hh").write_text("// kept\n", encoding="utf-8")
     assert harfbuzz_source.seed_source(tree, here) == seeded
     assert (seeded / "sub" / "hb.hh").read_text(encoding="utf-8") == "// kept\n"
@@ -1628,7 +1600,7 @@ from pathlib import Path
 from engine.pipeline import fixtures
 from engine.review import accept, accept_sweep, snapshot
 
-# The crate's fixture build has the settled configurations' tables alone.
+# The fixture build has the settled configurations' tables alone.
 snapshot.EVERY_SET_ASKED = False
 
 # A suite in the background of a shell without job control starts this with SIGINT ignored.
@@ -1930,8 +1902,8 @@ def test_a_partial_accept_whose_kept_copy_is_new_advises_setting_it_aside_before
     assert "`make review-accept ARGS='--apply --retake'` among them, replaces it" in written.message
 
 
-def _no_cargo(**_options) -> None:
-    pytest.fail("the dry run ran cargo")
+def _no_compile(**_options) -> None:
+    pytest.fail("the dry run built a program")
 
 
 def _require_current_recording(monkeypatch, held: list[bool]) -> None:
@@ -1963,7 +1935,7 @@ def test_the_dry_run_builds_nothing_and_with_a_stale_binary_says_so_after_the_re
 ):
     """A dry run builds nothing, as a fresh process runs it (no build yet in the process). It reads the binary's stamp holding the relink lock shared, as the land does. With the binary current it reads the store and plans the writes in it and builds nothing. With the binary stale, the sources having moved since its build, it runs no binary and builds none: it lists no writes, gives the refusals before the store's in the base's order, a pass holding the pass lock among them, then says it cannot read the store or list the writes and names `make sweep-build`, and exits 1, writing nothing."""
     monkeypatch.setattr(sweep_binary, "_BUILT", False)
-    monkeypatch.setattr(sweep_binary, "cargo_build", _no_cargo)
+    monkeypatch.setattr(sweep_binary, "build_binary", _no_compile)
     before = (repo / AUTOSAVE_NAME).read_bytes()
     locked: list[bool] = []
     _require_current_recording(monkeypatch, locked)

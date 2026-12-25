@@ -183,3 +183,5 @@ test "an input that another process holds unread is given up once the kernel's g
         assert took < 4_000_000_000
     }
 }
+
+pub fn PipeSource.of_bytes(bytes: [u8]) -> PipeSource { PipeSource { fd: -1, wake: -1, ready: .None, buffer: bytes.to_vec(), from: 0, to: bytes.len() } }

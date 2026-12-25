@@ -538,7 +538,7 @@ pub fn InputRows.fold(r: InputRows, g: Grain, imports: [ImportedRow], index: Ind
         if !cause.is_empty() {
             let shown: Vec<str> = []
             for block in default_blocks { shown.push(block_repr(g, block)) }
-            fail plain_error("${rank_text(g, e.input)}: boundary left contexts split across outcome blocks: [${std.text.join(shown, ", ")}] \u{2014} $cause, so the fault is in the crate's listing of the rows, not in the rune files")
+            fail plain_error("${rank_text(g, e.input)}: boundary left contexts split across outcome blocks: [${std.text.join(shown, ", ")}] \u{2014} $cause, so the fault is in the kernel's listing of the rows, not in the rune files")
         }
         let edge: Vec<Vec<Part>> = []
         for block in default_blocks {

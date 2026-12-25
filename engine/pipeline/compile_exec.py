@@ -49,7 +49,7 @@ def font_data(root: Path = REPO_ROOT) -> tuple[list[Path], Path]:
 
 def _refuse(what: str, value: object) -> build_exec.RunError:
     return build_exec.RunError(
-        f"the build binary answered {what} that is not what compile.rs specifies: {value!r:.200}"
+        f"the build binary answered {what} that is not what compile.blood specifies: {value!r:.200}"
     )
 
 

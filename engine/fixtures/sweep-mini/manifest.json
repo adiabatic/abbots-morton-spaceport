@@ -3,10 +3,10 @@
   "mini": {
     "spec": "6b381f9513b7d4c4",
     "fonts": {
-      "built": "232a9fbb301f9ec9",
-      "doubled": "2d2f996b931a2bed",
-      "swapped": "c793b9bf8db7f3d7",
-      "uncosmetic": "a76dbc1c2e58e2ce"
+      "built": "83155316326c8e9b",
+      "doubled": "3980c4761b085972",
+      "swapped": "2e54a49bf735a64c",
+      "uncosmetic": "fafca46d6bf60ffb"
     },
     "facts": {
       "built": "69d4bece155e4df7",
@@ -454,11 +454,11 @@
   "leaky": {
     "spec": "a82bada7746e2073",
     "fonts": {
-      "built": "06948be78976765b",
-      "misordered": "bbab6d931759793e",
-      "unlocked": "cf9f02cb083ef77a",
-      "misordered_unlocked": "3c5349878e026ca2",
-      "misordered_unlocked_whole": "916322352436b8ec"
+      "built": "dddd39d0dd53744c",
+      "misordered": "814e2b129a46f486",
+      "unlocked": "789dd029c903f742",
+      "misordered_unlocked": "457f545ba353d6c0",
+      "misordered_unlocked_whole": "c293c7b269d21e9d"
     },
     "facts": {
       "built": "a6c6641179867eb4",

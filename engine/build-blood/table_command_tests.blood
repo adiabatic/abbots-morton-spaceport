@@ -155,7 +155,7 @@ test "the command tells what each build did, over a base, a head, a segment and 
         let packed: Vec<str> = []
         for config in ["default", "ss03"] { packed.push("[t] pack_windows[$config] wrote=base reason=first rows_written=8 rows_bytes=${8 * STAND_ROW.len()} packed_bytes=${stand.size("windows-$config.tsv.gz.0.base")} head_file_bytes=${stand.size("windows-$config.head.json.gz")} segments=0") }
         assert told_lines(first.errors) == [
-            "kernel_build_tables: running the crate: no green build recorded the tables on disk", "[t] windows_plan segment_routes=0 base_routes=2", "[t] stand_in", "[t] kernel_build_tables structure=$base", "[progress] 1/2 configurations", "[progress] 2/2 configurations",
+            "kernel_build_tables: running the kernel: no green build recorded the tables on disk", "[t] windows_plan segment_routes=0 base_routes=2", "[t] stand_in", "[t] kernel_build_tables structure=$base", "[progress] 1/2 configurations", "[progress] 2/2 configurations",
             packed[0].clone(), "[progress] 1/2 packed configurations", packed[1].clone(), "[progress] 2/2 packed configurations", "[t] pack_windows_total",
         ]
         let served = stand.text("ss03.base")
@@ -278,8 +278,8 @@ test "a build that runs the kernel tells why, first and in its answer" {
             }
             let end = stand.builds(asked)?
             let first = end.errors.lines()[0].clone()
-            assert first.starts_with("kernel_build_tables: running the crate: $why") && (why.starts_with("a head") || first.ends_with(why))
-            assert end.said.contains("\"reused\":false,\"why\":\"${first["kernel_build_tables: running the crate: ".len()..]}\"") && stand.has("pid")
+            assert first.starts_with("kernel_build_tables: running the kernel: $why") && (why.starts_with("a head") || first.ends_with(why))
+            assert end.said.contains("\"reused\":false,\"why\":\"${first["kernel_build_tables: running the kernel: ".len()..]}\"") && stand.has("pid")
             // The record that is handed over has the request's own key.
             let lines = asked[(asked.find("\"lines\":") ?? 0)..asked.len() - 2].clone()
             assert end.pending().contains(lines)

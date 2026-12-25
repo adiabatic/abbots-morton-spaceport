@@ -388,7 +388,7 @@ test "the narrowest of several extends shapes the exit whatever their order" {
     }
 }
 
-/// Only a connector the letter before lengthened makes the extension superfluous. The settlement is the Rust kernel's.
+/// Only a connector the letter before lengthened makes the extension superfluous.
 test "an entry extension is drawn after a letter that contracted the junction" {
     let extend = pointed("extend", "qsTea", 0, [("entry", "\"x-height\""), ("by", "1")])
     let index = ranking_index([], [("extend", list_of([extend]))])
@@ -397,14 +397,12 @@ test "an entry extension is drawn after a letter that contracted the junction" {
     assert settled.notes == ["qsTea.yaml:policy.extend[0]"]
 }
 
-/// The settlement is the Rust kernel's.
 test "a contract that binds a drawing takes no pixels away" {
     let settled = pea_settling(ranking_index(extend_and_contract([("by", "2")], [("bind", "\"raked\""), ("by", "1")]), []), ["qsTea"])
     assert settled.cell == "qsPea.stroke.ex-y5.ex-bind-raked.ex-ext-2"
     assert settled.extension == 2
 }
 
-/// The settlement is the Rust kernel's.
 test "an adjustment that names both sides shapes neither" {
     for kind in ["extend", "contract"] {
         let both = pointed(kind, "qsTea", 0, [("entry", "\"x-height\""), ("exit", "\"baseline\""), ("by", "1")])

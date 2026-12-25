@@ -59,8 +59,6 @@ priv fn length_of(dist: u8) -> u32 { if dist == FAR { UNREACHED } else { dist.to
 @inline
 pub fn Chains.length_at(c: Chains, stretch: u64) -> u32 { length_of(c.dists[stretch]) }
 
-pub fn Chains.length(c: Chains, row: u32) -> u32 { c.length_at(c.stretch(row)) }
-
 /// The rows of a row's shortest chain, the start row first and the row itself last; none for an unreached row.
 pub fn Chains.chain(c: Chains, row: u32) -> Vec<u32> {
     if !c.under.is_empty() {

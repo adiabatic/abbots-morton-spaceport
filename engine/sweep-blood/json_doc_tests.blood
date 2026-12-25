@@ -52,7 +52,7 @@ test "what no writer writes is refused where it stands" {
     assert doc_refusal(deep, .Refuse) == "recursion limit exceeded at line 1 column 128" && doc_refusal(deep[0..127], .Refuse) == "EOF while parsing a list at line 1 column 127"
 }
 
-test "a built document reads and writes as a read one, and a value is copied or replaced in it" {
+test "a built document reads and writes as a read one, and a value is copied into another" {
     let doc = JsonDoc.new()
     let _ = doc.begin_map()
     doc.key("list")
@@ -62,14 +62,11 @@ test "a built document reads and writes as a read one, and a value is copied or 
     let _ = doc.add_bool(false)
     doc.end_list()
     doc.key("digest")
-    let digest = doc.add_null()
-    doc.key("cost")
-    let _ = doc.add_tenths(125)
+    let _ = doc.add_text("ab")
     doc.key("names")
     let _ = doc.add_texts(["a", "é"])
     doc.end_map()
-    doc.set_text(digest, "ab")
-    assert doc.dumps(COMPACT) == "{\"list\":[-3,null,false],\"digest\":\"ab\",\"cost\":12.5,\"names\":[\"a\",\"\\u00e9\"]}" && doc.len(0) == 4
+    assert doc.dumps(COMPACT) == "{\"list\":[-3,null,false],\"digest\":\"ab\",\"names\":[\"a\",\"\\u00e9\"]}" && doc.len(0) == 3
     let other = JsonDoc.new()
     let _ = other.begin_list()
     let _ = other.add_value(doc, list)

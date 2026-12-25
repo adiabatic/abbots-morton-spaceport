@@ -25,7 +25,6 @@ import pytest
 from engine.pipeline import (
     conform,
     every_set,
-    fingerprint,
     fixtures,
     kernel_exec,
     kernel_io,
@@ -54,13 +53,15 @@ from engine.pipeline.settle import (
     RightToken,
     SettleError,
 )
-from engine.tools import crate_build
+from engine.tools import blood_build, build_record
 from engine.tools import cycle_timings as ct
 from engine.tools import memory_budget
 
 SPEC = fixtures.mini_spec()
 STAMP = "kernel-pinned-stamp"
 CONFIG_COUNT = len(conform.SETTLEMENT_CONFIGS)
+# The terms' tests set `kernel_exec.BLOOD_EXTRA_BYTES` to zero, so its value is taken here.
+EXTRA_BYTES = kernel_exec.BLOOD_EXTRA_BYTES
 
 
 _INTERRUPTED_RUN = """
@@ -363,7 +364,7 @@ class TestTheInvocationInterface:
         os.kill(child, signal.SIGKILL)
         pytest.fail("the child outlived the interrupt")
 
-    def test_a_crate_that_exits_before_it_reads_its_spec_fails_and_leaves_no_writer_behind(self, tmp_path):
+    def test_a_kernel_that_exits_before_it_reads_its_spec_fails_and_leaves_no_writer_behind(self, tmp_path):
         """A configuration named twice is a usage error `build-tables` gives before it reads its spec, so the kernel exits without reading the pipe its spec comes through. The dump is padded past what a pipe holds with the whitespace JSON allows, so its writer is still writing when the kernel exits and must end on the broken pipe instead of blocking. The build fails as a usage error, and no thread the call started outlives it."""
         kernel_exec.ensure_built()
         before = set(threading.enumerate())
@@ -446,45 +447,39 @@ class TestTheInvocationInterface:
             kernel_exec._guard_verdicts(SPEC, tmp_path / "spec.json")
         assert "make kernel-build" in str(raised.value)
 
-    def test_a_machine_without_cargo_names_the_remedy(self, monkeypatch, tmp_path, run_crates):
-        def absent(*arguments, **rest):
-            raise FileNotFoundError("cargo")
-
-        run_crates(kernel_exec)
-        monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "target" / "release" / "ams-kernel")
-        monkeypatch.setattr(kernel_exec.subprocess, "run", absent)
-        with pytest.raises(kernel_exec.KernelBuildError) as raised:
-            kernel_exec.cargo_build()
-        assert "Rust toolchain" in str(raised.value)
-
-    def test_a_build_keeps_the_relink_lock_through_the_new_binarys_first_run(
-        self, monkeypatch, tmp_path, run_crates
-    ):
-        """macOS kills a new binary's first run if the file disappears during its scan, so `cargo_build` runs the binary to its exit before another build may replace it, and a first run that ends in anything but the usage exit fails the build."""
-        run_crates(kernel_exec)
+    def test_a_build_keeps_the_relink_lock_through_the_new_binarys_first_run(self, monkeypatch, tmp_path):
+        """macOS kills a new binary's first run if the file disappears during its scan, so `build_binary` runs the binary to its exit before another build may replace it, and a first run that ends in anything but the usage exit fails the build."""
         monkeypatch.setattr(kernel_exec, "LOCK_PATH", tmp_path / "relink.lock")
         monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "ams-kernel")
         ran = []
         first_run_exit = 2
 
-        def run(arguments, **rest):
+        def held() -> None:
             with kernel_exec.LOCK_PATH.open() as second_open, pytest.raises(BlockingIOError):
                 fcntl.flock(second_open, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            ran.append(" ".join(arguments[:2]))
-            if arguments[1:2] == ["build"]:
-                kernel_exec.BINARY.write_bytes(b"built")
-            returncode = 0 if arguments[0] == "cargo" else first_run_exit
-            return subprocess.CompletedProcess(arguments, returncode, b"", b"")
 
+        def build(*, binary, first_run, **rest):
+            held()
+            ran.append("build")
+            binary.write_bytes(b"built")
+            first_run()
+            return subprocess.CompletedProcess(["blood", "build"], 0, b"", b"")
+
+        def run(arguments, **rest):
+            held()
+            ran.append(arguments)
+            return subprocess.CompletedProcess(arguments, first_run_exit, b"", b"")
+
+        monkeypatch.setattr(kernel_exec.blood_build, "build", build)
         monkeypatch.setattr(kernel_exec.subprocess, "run", run)
-        kernel_exec.cargo_build()
-        assert ran == ["cargo clean", "cargo build", str(kernel_exec.BINARY)]
+        kernel_exec.build_binary()
+        assert ran == ["build", [str(kernel_exec.BINARY)]]
 
         first_run_exit = -9
         with pytest.raises(kernel_exec.KernelRunError, match="exited -9 on its first run"):
-            kernel_exec.cargo_build()
+            kernel_exec.build_binary()
 
-    def test_a_caller_that_never_runs_cargo_waits_for_a_relink_before_it_looks_for_the_binary(
+    def test_a_caller_that_never_builds_waits_for_a_relink_before_it_looks_for_the_binary(
         self, monkeypatch, tmp_path
     ):
         """A build holds the relink lock exclusively while it replaces the binary, and the check a caller that builds nothing makes for the binary takes the lock shared, so it answers once the build has let go and finds the binary the build left. A binary that no build recorded as built from the sources on disk is refused as a missing one is, naming the recipe that builds it."""
@@ -498,9 +493,9 @@ class TestTheInvocationInterface:
             checker.join(0.2)
             assert checker.is_alive() and answers == []
             binary.write_bytes(b"built")
-            record = crate_build.record_path(binary)
+            record = build_record.record_path(binary)
             record.write_text(
-                crate_build.record_text(binary, kernel_exec.sources_digest(), kernel_exec.code_digest())
+                build_record.record_text(binary, kernel_exec.sources_digest(), kernel_exec.code_digest())
             )
         checker.join(10)
         assert answers == [None]
@@ -511,11 +506,10 @@ class TestTheInvocationInterface:
         with pytest.raises(kernel_exec.KernelRunError, match="no kernel binary at"):
             kernel_exec._require_prebuilt_binary()
 
-    def test_make_kernel_build_takes_the_relink_lock_and_leaves_cargo_on_the_terminal(
-        self, monkeypatch, tmp_path, run_crates
+    def test_make_kernel_build_takes_the_relink_lock_and_leaves_the_compiler_on_the_terminal(
+        self, monkeypatch, tmp_path
     ):
-        """A `make kernel-build` by hand beside a running suite replaces the binary like any other build, so its recipe is this module's build and not cargo's. An author still sees all of cargo's output, not the first run's usage text, and a failed build ends in one line."""
-        run_crates(kernel_exec)
+        """A `make kernel-build` by hand beside a running suite replaces the binary like any other build, so its recipe is this module's build and not the compiler's. An author still sees all of the compiler's output, not the first run's usage text, and a failed build ends in one line."""
         recipe = subprocess.run(
             ["make", "-n", "kernel-build"],
             cwd=kernel_exec.REPO_ROOT,
@@ -527,28 +521,34 @@ class TestTheInvocationInterface:
         monkeypatch.setattr(kernel_exec, "LOCK_PATH", tmp_path / "relink.lock")
         monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "ams-kernel")
         captured = {}
-        cargo_exit = 0
+        compiler_exit = 0
+
+        def build(*, binary, first_run, capture, **rest):
+            with kernel_exec.LOCK_PATH.open() as second_open, pytest.raises(BlockingIOError):
+                fcntl.flock(second_open, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            captured["blood"] = capture
+            if compiler_exit == 0:
+                first_run()
+            return subprocess.CompletedProcess(["blood", "build"], compiler_exit, None, None)
 
         def run(arguments, **rest):
             captured[arguments[0]] = rest["capture_output"]
-            if arguments[1:2] == ["build"]:
-                kernel_exec.BINARY.write_bytes(b"built")
-            returncode = cargo_exit if arguments[0] == "cargo" else 2
-            return subprocess.CompletedProcess(arguments, returncode, None, None)
+            return subprocess.CompletedProcess(arguments, 2, b"", b"")
 
+        monkeypatch.setattr(kernel_exec.blood_build, "build", build)
         monkeypatch.setattr(kernel_exec.subprocess, "run", run)
         kernel_exec.main()
-        assert captured == {"cargo": False, str(kernel_exec.BINARY): True}
+        assert captured == {"blood": False, str(kernel_exec.BINARY): True}
 
-        cargo_exit = 101
-        with pytest.raises(SystemExit, match=r"^the kernel did not build \(cargo exited 101\)$"):
+        compiler_exit = 1
+        with pytest.raises(SystemExit, match=r"^the kernel did not build \(blood exited 1\)$"):
             kernel_exec.main()
 
-    def test_the_crate_is_built_once_per_process(self, monkeypatch):
-        """`ensure_built` runs `cargo_build` once per process. `_BUILT` is a module attribute so a test can reset it."""
+    def test_the_kernel_is_built_once_per_process(self, monkeypatch):
+        """`ensure_built` runs `build_binary` once per process. `_BUILT` is a module attribute so a test can reset it."""
         builds = []
         monkeypatch.setattr(kernel_exec, "_BUILT", False)
-        monkeypatch.setattr(kernel_exec, "cargo_build", lambda: builds.append(1))
+        monkeypatch.setattr(kernel_exec, "build_binary", lambda: builds.append(1))
         kernel_exec.ensure_built()
         kernel_exec.ensure_built()
         kernel_exec.ensure_built()
@@ -588,7 +588,7 @@ class TestTheInvocationInterface:
         )
         assert calls[1][4:] == []
 
-    def test_a_refused_window_carries_the_crates_bucket_and_sentence(self, monkeypatch):
+    def test_a_refused_window_carries_the_kernels_bucket_and_sentence(self, monkeypatch):
         """A kernel refusal is `{raise, message}`. The caller gets a `SettleError` whose bucket is the `raise` value and whose message is the kernel's message verbatim. It is not a `KernelRunError`, which is reserved for a failure of the kernel interface itself."""
         case = kernel_exec.case_line(LeftContext("edge"), RightToken("letter", "qsMay"), (EDGE,) * 4)
         message = (
@@ -943,17 +943,19 @@ class TestResolveKern:
         with pytest.raises(kernel_exec.KernelRunError, match="exited 1 on resolve-kern"):
             self._answered(monkeypatch, b"", returncode=1)
 
-    def test_without_cargo_a_missing_binary_raises_and_nothing_is_built(self, monkeypatch, tmp_path):
-        """With `cargo` false the call runs the binary already built and builds none, the review server's kern routes' mode: with no binary it raises `KernelRunError` naming the path, and neither `ensure_built` nor `cargo_build` runs."""
+    def test_without_a_build_a_missing_binary_raises_and_nothing_is_built(self, monkeypatch, tmp_path):
+        """With `build` false the call runs the binary already built and builds none, the review server's kern routes' mode: with no binary it raises `KernelRunError` naming the path, and neither `ensure_built` nor `build_binary` runs."""
 
         def refuse(*_args, **_kwargs):
-            raise AssertionError("resolve_kern ran cargo")
+            raise AssertionError("resolve_kern built the kernel")
 
         monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "ams-kernel")
         monkeypatch.setattr(kernel_exec, "ensure_built", refuse)
-        monkeypatch.setattr(kernel_exec, "cargo_build", refuse)
-        with pytest.raises(kernel_exec.KernelRunError, match="no kernel binary at .*ams-kernel.*never cargo"):
-            kernel_exec.resolve_kern(SPEC, [], [], [], [], cargo=False)
+        monkeypatch.setattr(kernel_exec, "build_binary", refuse)
+        with pytest.raises(
+            kernel_exec.KernelRunError, match="no kernel binary at .*ams-kernel.*never builds one"
+        ):
+            kernel_exec.resolve_kern(SPEC, [], [], [], [], build=False)
 
     def test_the_real_binary_answers_a_resolution_of_the_mini_spec(self):
         """The built binary resolves the kerned mini spec's one record over one break, so the answer the stubs above stand in for is the binary's."""
@@ -1123,18 +1125,20 @@ class TestKernInventory:
         with pytest.raises(kernel_exec.KernelRunError, match="exited 1 on kern-inventory"):
             self._answered(monkeypatch, b"", returncode=1)
 
-    def test_without_cargo_a_missing_binary_raises_and_nothing_is_built(self, monkeypatch, tmp_path):
-        """With `cargo` false the call runs the binary already built and builds none: with no binary it raises `KernelRunError` naming the path."""
+    def test_without_a_build_a_missing_binary_raises_and_nothing_is_built(self, monkeypatch, tmp_path):
+        """With `build` false the call runs the binary already built and builds none: with no binary it raises `KernelRunError` naming the path."""
 
         def refuse(*_args, **_kwargs):
-            raise AssertionError("kern_inventory ran cargo")
+            raise AssertionError("kern_inventory built the kernel")
 
         monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "ams-kernel")
         monkeypatch.setattr(kernel_exec, "ensure_built", refuse)
-        monkeypatch.setattr(kernel_exec, "cargo_build", refuse)
-        with pytest.raises(kernel_exec.KernelRunError, match="no kernel binary at .*ams-kernel.*never cargo"):
+        monkeypatch.setattr(kernel_exec, "build_binary", refuse)
+        with pytest.raises(
+            kernel_exec.KernelRunError, match="no kernel binary at .*ams-kernel.*never builds one"
+        ):
             kernel_exec.kern_inventory(
-                SPEC, [], [], [], [], words=[], marks={}, stamp={"tables": "t", "manual": "m"}, cargo=False
+                SPEC, [], [], [], [], words=[], marks={}, stamp={"tables": "t", "manual": "m"}, build=False
             )
 
     def test_the_real_binary_builds_an_inventory_of_the_mini_spec(self):
@@ -1210,7 +1214,6 @@ def test_the_enumeration_tokens_name_every_flag_that_is_on(
     assert kernel_exec.enumeration_tokens() == wanted
 
 
-@pytest.mark.usefixtures("rust_programs")
 def test_the_tables_stamp_appends_exactly_the_enumeration_tokens(monkeypatch):
     """`run_build.tables_inputs` appends exactly the tokens `kernel_exec.enumeration_tokens` returns. `run_build.memo_structure_stamp` and `run_build.locality_lines` read the same function, so a new engine flag reaches every stamp."""
     monkeypatch.setattr(run_build.fingerprint, "tables_value", lambda repo_root: "sources")
@@ -1334,9 +1337,7 @@ class TestTheKernelInvocation:
         table_build_exec.ensure_built()
         first, lines = recorded(SPEC)
         assert first["structure"] == run_build.memo_structure_stamp(SPEC)
-        assert first["code"] == fingerprint.hash_code(
-            run_build.REPO_ROOT, run_build.table_build_code_paths(run_build.REPO_ROOT)
-        )
+        assert first["code"] == run_build.table_build_code_digest()
         assert "rss_gb" in first and ("footprint_gb" in first or sys.platform != "darwin")
         tea = SPEC.runes["qsTea"]
         edited = replace(
@@ -1347,17 +1348,17 @@ class TestTheKernelInvocation:
         labels = [phase["label"] for phase in ct.parse_inner_timings("\n".join(lines))]
         assert "enumerate[default]" in labels and labels[-1] == "kernel_build_tables"
 
-    def test_the_records_code_digest_keeps_through_an_alphabet_change_and_moves_with_the_crate(
+    def test_the_records_code_digest_keeps_through_an_alphabet_change_and_moves_with_the_kernel(
         self, tmp_path
     ):
-        """A letter added to the alphabet adds its code point to `alphabet.ALPHABET`, and the same commit can touch a gate such as `conform`, so the record's `code` keeps through both edits, or no build before the change could pair with the first build after it. An edit to the crate's code moves it."""
+        """A letter added to the alphabet adds its code point to `alphabet.ALPHABET`, and the same commit can touch a gate such as `conform`, so the record's `code` keeps through both edits, or no build before the change could pair with the first build after it. An edit to the kernel's code moves it."""
         pipeline = tmp_path / "engine" / "pipeline"
-        source = tmp_path / "engine" / "kernel-rs" / "src"
+        main = tmp_path / "engine" / "kernel-blood" / "main.blood"
         pipeline.mkdir(parents=True)
-        source.mkdir(parents=True)
+        main.parent.mkdir(parents=True)
         (pipeline / "alphabet.py").write_text("ALPHABET = frozenset({0xE650})\n", encoding="utf-8")
         (pipeline / "conform.py").write_text("UNCOVERED = frozenset({'qsAh'})\n", encoding="utf-8")
-        (source / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+        main.write_text("fn main() {}\n", encoding="utf-8")
 
         def code() -> str:
             return run_build.table_build_record(SPEC, 1, root=tmp_path).code
@@ -1366,11 +1367,11 @@ class TestTheKernelInvocation:
         (pipeline / "alphabet.py").write_text("ALPHABET = frozenset({0xE650, 0xE661})\n", encoding="utf-8")
         (pipeline / "conform.py").write_text("UNCOVERED = frozenset({'qsAh', 'qsThaw'})\n", encoding="utf-8")
         assert code() == before
-        (source / "main.rs").write_text("fn main() { std::process::exit(1) }\n", encoding="utf-8")
+        main.write_text("fn main() { exit(1) }\n", encoding="utf-8")
         assert code() != before
 
     def test_a_configuration_delta_files_the_bytes_a_from_scratch_build_files(self, monkeypatch, tmp_path):
-        """Every schedule a caller can ask the kernel for writes each configuration's same settlement TSV, join TSV, and window enumeration, byte for byte, and returns the same digest. The Blood kernel takes the schedule flags and enumerates each configuration by itself whatever they say; the Rust one enumerates every configuration after `default` as a delta over `default`'s memo unless told otherwise. The four runs build the mini fixture narrowed to ·Tea, ·Day, ·May and ·It (`spec_load.narrowed`), whose window enumerations are a small fraction of the whole fixture's. There `ss03` allows `·May ~x~ ·Tea.half` and `ss04` allows `·Day ~b~ ·It ~b~ ·May`, so those deltas have windows to share and windows to settle themselves. The run that shares memos, the run that enumerates each configuration from scratch, the run three wide that starts two deltas from scratch beside `default`, and the run that shares none of `default`'s liveness verdicts must all match, configuration by configuration. Each run's kernel is asked for its own schedule: the sharing run passes none of the schedule flags, and each other run passes only its own."""
+        """Every schedule a caller can ask the kernel for writes each configuration's same settlement TSV, join TSV, and window enumeration, byte for byte, and returns the same digest. The kernel takes the schedule flags and enumerates each configuration by itself whatever they say. The four runs build the mini fixture narrowed to ·Tea, ·Day, ·May and ·It (`spec_load.narrowed`), whose window enumerations are a small fraction of the whole fixture's. There `ss03` allows `·May ~x~ ·Tea.half` and `ss04` allows `·Day ~b~ ·It ~b~ ·May`, so those deltas have windows to share and windows to settle themselves. The run that shares memos, the run that enumerates each configuration from scratch, the run three wide that starts two deltas from scratch beside `default`, and the run that shares none of `default`'s liveness verdicts must all match, configuration by configuration. Each run's kernel is asked for its own schedule: the sharing run passes none of the schedule flags, and each other run passes only its own."""
         spec = spec_load.narrowed(SPEC, ("qsTea", "qsDay", "qsMay", "qsIt"))
         kernel_exec.ensure_built()
         run_kernel_reaped = kernel_exec._run_kernel_reaped
@@ -1433,11 +1434,12 @@ class TestTheTableReuseKey:
 
     @staticmethod
     def _tree(root: Path) -> Path:
-        """A copy under `root` of every file the key hashes and of the build crate's other sources."""
+        """A copy under `root` of every file the key hashes."""
         for path in {
-            *run_build.table_build_code_paths(run_build.REPO_ROOT),
-            *(run_build.REPO_ROOT / "engine" / "build-rs" / "src").rglob("*.rs"),
-        }:
+            source
+            for name in blood_build.PROGRAMS
+            for source in blood_build.source_paths(run_build.REPO_ROOT, name)
+        } | {run_build.REPO_ROOT / "uv.lock"}:
             target = root / path.relative_to(run_build.REPO_ROOT)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
@@ -1447,19 +1449,25 @@ class TestTheTableReuseKey:
         """The names of the lines a line of code added to `relative` moves."""
         before = self._key(root=root)
         with (root / relative).open("a", encoding="utf-8") as source:
-            source.write("\npub fn added() {}\n" if relative.endswith(".rs") else '\nadded = "1"\n')
+            source.write("\nfn added() {}\n")
         after = self._key(root=root)
         assert list(before) == list(after)
         return {name for name in before if before[name] != after[name]}
 
     def test_an_edit_to_what_makes_the_tables_moves_its_line_and_an_edit_elsewhere_none(self, tmp_path):
+        """An edit to a program's source moves `driver`, which covers every package, and one to the kernel's package or the workspace's lock moves `structure` as well. A package's tests and Python move neither."""
         root = self._tree(tmp_path)
-        crate = "engine/build-rs"
-        for relative in (*run_build.TABLE_DRIVER_CRATE_FILES, f"{crate}/Cargo.toml", f"{crate}/Cargo.lock"):
-            assert self._moved(root, relative) == {"driver"}, relative
-        assert self._moved(root, "engine/kernel-rs/src/fold.rs") == {"structure"}
-        for module in ("glyph_chain", "run_build", "table_gates", "emit_gsub", "main"):
-            assert self._moved(root, f"{crate}/src/{module}.rs") == set(), module
+        for relative in (
+            "build-blood/table_build.blood",
+            "build-blood/package.blood",
+            "spec-blood/main.blood",
+        ):
+            assert self._moved(root, f"engine/{relative}") == {"driver"}, relative
+        for relative in ("kernel-blood/fold.blood", "kernel-blood/package.blood", "package.lock"):
+            assert self._moved(root, f"engine/{relative}") == {"structure", "driver"}, relative
+        for relative in ("kernel-blood/fold_tests.blood", "pipeline/run_build.py"):
+            (root / "engine" / relative).parent.mkdir(parents=True, exist_ok=True)
+            assert self._moved(root, f"engine/{relative}") == set(), relative
 
     def test_the_spec_the_binary_and_the_modes_each_move_the_key(self, monkeypatch):
         base = self._key()
@@ -1489,7 +1497,7 @@ def _open_descriptors() -> int:
 class TestThePayloadPath:
     """Tests for where the kernel writes a window payload: at the path a caller that names no other place leaves for it (`kernel_exec.windows_payload`), which the kernel opens for writing, or into the anonymous pipes `kernel_exec.stream_payloads` reads payloads through (`kernel_exec.PayloadPipes`), which stand at no path. `engine/test_memory_series.py` tests the memory series' count through them."""
 
-    def test_the_crate_writes_its_payload_through_what_the_caller_put_at_the_path(self, tmp_path):
+    def test_the_kernel_writes_its_payload_through_what_the_caller_put_at_the_path(self, tmp_path):
         """With nothing at the path, as a test leaves it, the kernel writes the payload as a file whose head reads back under the build's stamp. With a symbolic link to the null device there, as a caller that wants no file there puts, the link is left as it was and nothing is written through it, and the build answers with the same digest and settlement table. The build is `default` over the mini fixture narrowed to ·Tea, ·May and ·It."""
         spec = spec_load.narrowed(SPEC, ("qsTea", "qsMay", "qsIt"))
         kernel_exec.ensure_built()
@@ -1519,9 +1527,9 @@ class TestThePayloadPath:
             tmp_path / "nothing" / "settlement-default.tsv"
         ).read_bytes()
 
-    @pytest.mark.parametrize("child", [False, True], ids=["no crate", "a crate that opens nothing"])
+    @pytest.mark.parametrize("child", [False, True], ids=["no kernel", "a kernel that opens nothing"])
     @pytest.mark.parametrize("late, runs", [(False, 1), (True, 1), (False, 100)])
-    def test_a_payload_no_crate_opens_gives_its_reader_an_empty_stream(self, monkeypatch, late, runs, child):
+    def test_a_payload_no_kernel_opens_gives_its_reader_an_empty_stream(self, monkeypatch, late, runs, child):
         """A run that ends without spawning a kernel, or whose kernel exits without opening any payload, as a kernel that fails before it writes does, leaves no reader waiting: each reads an empty stream, the run's answer comes back, and every descriptor the call opened is closed. That holds whether each reader is already waiting in its first read when the run ends or, `late`, reaches it only after every write end is closed, and across `runs` calls in a row. A reader left waiting would hang the call, so it runs on a thread that must finish in time."""
         if late:
             run = kernel_exec.PayloadPipes._run
@@ -1557,7 +1565,7 @@ class TestThePayloadPath:
             )
             caller.start()
             caller.join(timeout=30)
-            assert not caller.is_alive(), "a reader of a pipe no crate opened is still waiting"
+            assert not caller.is_alive(), "a reader of a pipe no kernel opened is still waiting"
             assert answer == {"ran": 0 if child else "ran", "read": dict.fromkeys(names, b"")}
         assert _open_descriptors() == before
 
@@ -1672,11 +1680,11 @@ class TestTheStructureStamp:
         )
         assert run_build.memo_structure_stamp(joined) == run_build.memo_structure_stamp(SPEC)
 
-    def test_the_structure_keeps_through_an_edit_the_crate_never_reads_and_moves_with_the_code_that_runs_it(
+    def test_the_structure_keeps_through_an_edit_the_kernel_never_reads_and_moves_with_the_code_that_runs_it(
         self, tmp_path
     ):
-        """The run after the tables, read-back, run_build.py and the spec loader are none of the structure stamp's code lines, so an edit there moves the stamp only where it changes the dump or what run_build.py's stamp code and `spec_load.capability_features` compute from it (`run_build.memo_structure_stamp`), and these edits change neither. The same edits move the string replay's stamp, so the replay walks every text. An edit to the crate moves the structure stamp."""
-        main = tmp_path / "engine" / "kernel-rs" / "src" / "main.rs"
+        """The run after the tables, read-back, run_build.py and the spec loader are none of the structure stamp's code lines, so an edit there moves the stamp only where it changes the dump or what run_build.py's stamp code and `spec_load.capability_features` compute from it (`run_build.memo_structure_stamp`), and these edits change neither. The same edits move the string replay's stamp, so the replay walks every text. An edit to the kernel moves the structure stamp."""
+        main = tmp_path / "engine" / "kernel-blood" / "main.blood"
         unread = [
             tmp_path / "engine" / "pipeline" / f"{name}.py"
             for name in ("after_tables_exec", "readback_exec", "run_build", "spec_load", "table_build_exec")
@@ -1702,7 +1710,7 @@ class TestTheStructureStamp:
             "registry",
         ], (
             "the structure stamp hashes the spec dump as its runes and its registry, so a new top-level ResolvedSpec field "
-            "the dump carries reaches the crate unhashed until run_build.memo_structure_stamp hashes it"
+            "the dump carries reaches the kernel unhashed until run_build.memo_structure_stamp hashes it"
         )
         base = run_build.memo_structure_stamp(SPEC)
         heights = SPEC.registry.heights
@@ -1734,9 +1742,9 @@ class TestTheMemoryDerivedThreadDefault:
         monkeypatch.delenv("AMS_REPLAY_THREADS", raising=False)
 
     @pytest.fixture(autouse=True)
-    def _the_terms_of_the_rust_kernel(self, monkeypatch):
-        """The arithmetic here is over the terms measured on the Rust kernel, whichever kernel the suite runs; `test_the_blood_kernel_books_its_extra_at_every_width` puts the Blood one's term back."""
-        monkeypatch.setattr(kernel_exec, "BLOOD", False)
+    def _the_measured_terms_alone(self, monkeypatch):
+        """The arithmetic here is over the terms of the booking apart from `BLOOD_EXTRA_BYTES`, which `test_a_build_books_the_extra_at_every_width` puts back."""
+        monkeypatch.setattr(kernel_exec, "BLOOD_EXTRA_BYTES", 0)
 
     def test_the_shipped_default_is_a_startable_width(self):
         """The width this machine derives for the settlement set is an integer of at least one on any machine, because `how_many_fit` floors at one."""
@@ -1795,8 +1803,8 @@ class TestTheMemoryDerivedThreadDefault:
         # A build of fewer configurations never makes the table.
         assert bookings(CONFIG_COUNT - 1) == fewer
 
-    def test_the_blood_kernel_books_its_extra_at_every_width(self, monkeypatch):
-        """The Blood kernel's build books `BLOOD_EXTRA_BYTES` over the Rust one's at every width and count from scratch, so a machine too small for both the wave and that term runs a narrower one, and a 48 GiB machine still runs every configuration at once with every delta from scratch."""
+    def test_a_build_books_the_extra_at_every_width(self, monkeypatch):
+        """A build books `BLOOD_EXTRA_BYTES` over the other terms at every width and count from scratch, so a machine too small for both the wave and that term runs a narrower one, and a 48 GiB machine still runs every configuration at once with every delta from scratch."""
         ways = [{}, {"from_scratch": True}, *({"scratch_beside_default": n} for n in range(CONFIG_COUNT))]
 
         def bookings() -> list[int]:
@@ -1809,9 +1817,10 @@ class TestTheMemoryDerivedThreadDefault:
         def width(total: int) -> int:
             return kernel_exec.kernel_threads_default(configs=CONFIG_COUNT, total_bytes=total)
 
-        rust, narrow = bookings(), width(14_000_000_000)
-        monkeypatch.setattr(kernel_exec, "BLOOD", True)
-        assert bookings() == [booked + kernel_exec.BLOOD_EXTRA_BYTES for booked in rust]
+        terms, narrow = bookings(), width(14_000_000_000)
+        monkeypatch.setattr(kernel_exec, "BLOOD_EXTRA_BYTES", EXTRA_BYTES)
+        assert EXTRA_BYTES > 0
+        assert bookings() == [booked + EXTRA_BYTES for booked in terms]
         assert width(14_000_000_000) < narrow
         assert width(48 * 1024**3) == CONFIG_COUNT
         assert (

@@ -36,3 +36,9 @@ test "the pool gives the spec's names their own symbols" {
     let cell = cell_named(mut pool, "qsMay", "loop", .None, .Some("x-height"), ["locked"])
     assert repr_cell(other, recast_cell(pool, mut other, cell)) == repr_cell(pool, cell)
 }
+
+/// The modeled rune of a name, or None for a name that is none.
+pub fn rune_named(index: ams_kernel.Index, name: str) -> Option<view ams_kernel.Rune> from { index } {
+    let .Some(symbol) = index.sym_of(name) else { return .None }
+    index.rune(symbol)
+}

@@ -29,12 +29,6 @@ pub fn cell_named(mut pool: ams_kernel.Interner, rune: str, stance: str, entry: 
     cell
 }
 
-/// The modeled rune of a name, or None for a name that is none.
-pub fn rune_named(index: ams_kernel.Index, name: str) -> Option<view ams_kernel.Rune> from { index } {
-    let .Some(symbol) = index.sym_of(name) else { return .None }
-    index.rune(symbol)
-}
-
 /// A rune's stance by name, or None for a name it does not declare.
 pub fn stance_named(rune: ams_kernel.Rune, name: ams_kernel.Sym) -> Option<view ams_kernel.Stance> from { rune } {
     for at in 0..rune.stances.len() { if rune.stances[at].0 == name { return .Some(rune.stances[at].1) } }

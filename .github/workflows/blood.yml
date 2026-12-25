@@ -5,7 +5,6 @@ on:
   push:
     branches:
       - master
-      - riib
     paths:
       - 'engine/spec-blood/**'
       - 'engine/kernel-blood/**'
@@ -24,6 +23,7 @@ on:
       - 'engine/tools/blood_build.py'
       - 'engine/tools/blood_check.py'
       - 'engine/tools/blood_harfbuzz.py'
+      - 'engine/tools/build_record.py'
       - 'engine/tools/harfbuzz_source.py'
       - 'uv.lock'
       - '.github/workflows/blood.yml'
@@ -46,6 +46,7 @@ on:
       - 'engine/tools/blood_build.py'
       - 'engine/tools/blood_check.py'
       - 'engine/tools/blood_harfbuzz.py'
+      - 'engine/tools/build_record.py'
       - 'engine/tools/harfbuzz_source.py'
       - 'uv.lock'
       - '.github/workflows/blood.yml'

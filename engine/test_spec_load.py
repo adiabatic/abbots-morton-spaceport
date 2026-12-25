@@ -294,15 +294,10 @@ def test_the_rune_store_matches_its_ligature_omission_ledger():
         )
 
 
-# The source of each language's build program that spells the heights a glyph can join at.
-HEIGHT_TABLES = {"rust": "build-rs/src/emit_gpos.rs", "blood": "build-blood/emit_gpos.blood"}
-
-
-@pytest.mark.parametrize("language", HEIGHT_TABLES)
-def test_the_engines_height_tables_are_the_registrys(spec, language):
+def test_the_engines_height_tables_are_the_registrys(spec):
     """`geometry.HEIGHT_Y` and the build program's `CURS_HEIGHT_YS` copy the registry's `heights:` so they work without a spec; a height edited in one place and not the others fails here."""
     assert geometry.HEIGHT_Y == dict(spec.registry.heights)
-    emission = Path(__file__).resolve().parent / HEIGHT_TABLES[language]
+    emission = Path(__file__).resolve().parent / "build-blood" / "emit_gpos.blood"
     held = re.search(
         r"^pub const CURS_HEIGHT_YS: \[i64; \d+\] = (\[.+?\]);?$", emission.read_text(), re.MULTILINE
     )
@@ -311,7 +306,7 @@ def test_the_engines_height_tables_are_the_registrys(spec, language):
 
 
 def test_ligature_transparency_expands_left_facing_family_lists(spec):
-    """A family in an entry from-scope or a when.left also matches every registered ligature whose sequence ends in it. Toward-scopes, when.right, and except: lists stay literal, and a ligature's predicate-class membership comes from its own surface. `specificity.rs`'s `a_ligature_family_name_ranks_as_an_ordinary_family` tests that a literal ligature name still outranks an expanded list that contains it."""
+    """A family in an entry from-scope or a when.left also matches every registered ligature whose sequence ends in it. Toward-scopes, when.right, and except: lists stay literal, and a ligature's predicate-class membership comes from its own surface. `a ligature family name ranks as an ordinary family` in `engine/kernel-blood/specificity_tests.blood` tests that a literal ligature name still outranks an expanded list that contains it."""
     half_from = spec.runes["qsPea"].stances["half"].surface.entries["x-height"].scope
     utter_cond = next(cond for cond in half_from if "qsUtter" in cond.family)
     assert "qsDay_qsUtter" in utter_cond.family
@@ -361,7 +356,7 @@ def _except_entries(condition, found):
 
 
 def test_every_except_entry_names_only_its_parents_families(spec):
-    """Checks that every except: entry anywhere in a live record's left or right condition, including one under a then: hop or inside another entry's chain, names only families from its parent's family list when the parent has one. An except: entry tests its parent's slot, so a family its parent does not name can never change what the record matches. engine.rs's `an_except_entry_carrying_a_chain_walks_the_same_tail` and `an_except_entry_carrying_a_four_hop_chain_walks_the_same_tail` test the matcher on entries that carry their own chain over synthetic specs, and `test_right_chain_hops_carried_by_except_count_toward_the_cap` tests that such a chain counts against RIGHT_CHAIN_CAP."""
+    """Checks that every except: entry anywhere in a live record's left or right condition, including one under a then: hop or inside another entry's chain, names only families from its parent's family list when the parent has one. An except: entry tests its parent's slot, so a family its parent does not name can never change what the record matches. `an except entry carrying a chain walks the same tail` and `an except entry carrying a four-hop chain walks the same tail` in `engine/kernel-blood/engine_tests.blood` test the matcher on entries that carry their own chain over synthetic specs, and `test_right_chain_hops_carried_by_except_count_toward_the_cap` tests that such a chain counts against RIGHT_CHAIN_CAP."""
     pairs = [
         (f"{name} {side}", parent, atom)
         for name, record in _policy_records(spec)
@@ -497,7 +492,7 @@ class TestConfigurationBlindness:
     """Tests that a stylistic set can change only unlock rows and feature-conditioned policy records, so everything else the engine reads is identical under every configuration. A configuration-delta enumeration depends on this. `test_ss03_and_ss05_are_the_sets_the_guard_verdict_map_depends_on` in engine/test_settle.py tests the same property for the formation guard."""
 
     def test_predicate_class_membership_is_identical_under_every_configuration(self, spec):
-        """The loader's predicate-class evaluation (`evaluate_predicate_classes` in `engine/spec-rs/src/resolve.rs`) reads only declared rows, never unlocks. This test checks that applying the active unlocks, under each acceptance configuration and each subset of the capability features, derives the same classes. A configuration can change one stance's surface (qsTea.full gains an x-height entry under ss03), but classes are sets of runes and qsTea.half already declares that row, so no rune's membership changes. The test fails if an unlock gives a rune a height that none of its stances declares."""
+        """The loader's predicate-class evaluation (`engine/spec-blood/resolve.blood`) reads only declared rows, never unlocks. This test checks that applying the active unlocks, under each acceptance configuration and each subset of the capability features, derives the same classes. A configuration can change one stance's surface (qsTea.full gains an x-height entry under ss03), but classes are sets of runes and qsTea.half already declares that row, so no rune's membership changes. The test fails if an unlock gives a rune a height that none of its stances declares."""
         declared = spec_load.yaml_value(spec_load.DEFAULT_REGISTRY_PATH.read_text())["predicate_classes"]
         everything = frozenset(spec_load.capability_features(spec))
         assert any(

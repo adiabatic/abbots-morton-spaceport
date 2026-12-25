@@ -4,7 +4,7 @@
 namespace ams_build
 
 /// The line a message adds when a divergence holds the font to the build's intent, so an author who changed a compile's rule on purpose learns where the other statement of the rule lives.
-pub const INTENT_NOTE: str = "the summary's advance, glyphs, cmap, GDEF, ink, Latin kern, ccmp, mark and tables lines compare the font with the build's intent, which engine/build-rs/src/readback_intent/senior.rs, and ink.rs, latin.rs and face.rs beside it, compute by their own statement of the compile's rules"
+pub const INTENT_NOTE: str = "the summary's advance, glyphs, cmap, GDEF, ink, Latin kern, ccmp, mark and tables lines compare the font with the build's intent, which engine/build-blood/readback_senior.blood, and readback_ink.blood, readback_latin.blood and readback_face.blood beside it, compute by their own statement of the compile's rules"
 
 /// What computing a build's intent comes to.
 pub enum AfterIntent {

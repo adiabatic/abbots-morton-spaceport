@@ -205,7 +205,7 @@ def is_count(value: Any) -> bool:
 
 def _refuse(what: str, value: object) -> AfterTablesRunError:
     return AfterTablesRunError(
-        f"after-tables answered {what} that is not what after_tables.rs specifies: {value!r:.300}"
+        f"after-tables answered {what} that is not what after_tables.blood specifies: {value!r:.300}"
     )
 
 

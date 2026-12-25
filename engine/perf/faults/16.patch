@@ -1,23 +1,13 @@
---- a/engine/build-rs/src/assembly.rs
-+++ b/engine/build-rs/src/assembly.rs
-@@ -536,13 +536,19 @@
-         .flat_map(|departure| &departure.glyphs)
-         .map(|(name, _)| name.as_str())
-         .collect();
--    let (order, cmap_names) = inventory(
-+    let (order, mut cmap_names) = inventory(
-         &glyphs,
-         names,
-         departure_codepoints,
-         &|name| bundled.contains(name),
-         variant == Variant::Mono,
-     )?;
-+    if variant == Variant::Senior
-+        && let (Some(pea), Some(tea)) = (cmap_names.get(&0xE650).cloned(), cmap_names.get(&0xE652).cloned())
-+    {
-+        cmap_names.insert(0xE650, tea);
-+        cmap_names.insert(0xE652, pea);
+--- a/engine/build-blood/assembly.blood
++++ b/engine/build-blood/assembly.blood
+@@ -527,6 +527,10 @@ priv fn assembly_check_mark(name: str, advance: i64, pen: AssemblyPen) fails { B
+ pub fn assemble_records(variant: Variant, records: FontRecords, names: Map<str, u32>, bold: bool, departure: Option<Departure>) -> Assembled fails { BuildError } {
+     let mono = variant == .Mono
+     let inventory = assembly_inventory(records.glyphs, names, departure, mono)?
++    if variant == .Senior && inventory.cmap.lookup(0xE650) is .Some(pea) && inventory.cmap.lookup(0xE652) is .Some(tea) {
++        inventory.cmap.insert(0xE650, tea)
++        inventory.cmap.insert(0xE652, pea)
 +    }
-     check_adjustments(&glyphs, variant == Variant::Mono)?;
-     let pixel_width = metadata.pixel_size;
-     let pixel_height = metadata.pixel_size;
+     assembly_check_adjustments(records.glyphs, mono)?
+     let pixel = records.metadata.pixel_size
+     let pen = AssemblyPen { variant, pixel, overstrike: if bold { assembly_half(pixel) } else { 0 } }

@@ -1,14 +1,21 @@
---- a/engine/kernel-rs/src/fold.rs
-+++ b/engine/kernel-rs/src/fold.rs
-@@ -668,6 +668,11 @@
-         report: Option<&mut FoldReporter<'_>>,
-     ) -> Result<Self, String> {
-         assert_key_sorted(&product)?;
-+        if let Some(dropped) = product.transitions.iter().position(|row| {
-+            row.key(&product.labels) == ["qsAwe", "qsAh.sole.ex-y5", "qsAt", "qsMay", "#NA", "#NA"]
-+        }) {
-+            product.transitions.remove(dropped);
+--- a/engine/kernel-blood/grain.blood
++++ b/engine/kernel-blood/grain.blood
+@@ -168,6 +168,18 @@ pub fn Grain.find(g: Grain, key: Key) -> Option<u32> {
+ 
+ /// Spells a product's classes out and marks the rows whose decision hangs on a guess about the letter after them, writing those marks back to the class rows.
+ pub fn Grain.of(move product: Product) -> Grain {
++    let kept: Vec<Row> = []
++    for at in 0..product.bases.len() {
++        let base = product.bases[at]
++        product.bases[at].from = kept.len().to_u32()
++        for place in base.from..base.to {
++            let row = product.rows[place.to_u64()]
++            let key = product.key(base, row)
++            if !(key == ["qsAwe", "qsAh.sole.ex-y5", "qsAt", "qsMay", "#NA", "#NA"]) { kept.push(row) }
 +        }
-         let (mut fold_rows, members) = expand_with(&mut product);
-         flag_prospect_joints(&product, &mut fold_rows);
-         let mut class_joint: Vec<bool> = product.transitions.iter().map(|row| row.joint).collect();
++        product.bases[at].to = kept.len().to_u32()
++    }
++    product.rows = move kept
+     let order = LabelOrder.of(mut product.labels)
+     let class_at = Vec.filled(product.labels.len(), 0u32)
+     for at in 0..product.classes.len() { class_at[product.classes[at].label.to_u64()] = at.to_u32() + 1 }

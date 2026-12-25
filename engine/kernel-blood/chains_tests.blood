@@ -207,3 +207,5 @@ test "one search finds the chains under each combination of the sets" {
         assert if first.is_empty() { shortest[row.to_u64()] == UNREACHED && every_chain.is_empty() } else { first.len().to_u32() == shortest[row.to_u64()] + 1 }
     }
 }
+
+pub fn Chains.length(c: Chains, row: u32) -> u32 { c.length_at(c.stretch(row)) }

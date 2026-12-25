@@ -2,7 +2,6 @@
 
 The accept, `uv run python -m engine.review.accept [--apply] [--retake]` (`make review-accept`), makes the build the corpus shows the accepted one. Without `--apply` it is a dry run: it prints every refusal `--apply` would make and what `--apply` would write, writes nothing but the accept sweep's record (below), and exits 1 when `--apply` would refuse. It builds nothing: it reads the store and plans the writes in the sweep binary (`accept_plan`), and with a binary that is not the one its sources build it says so in their place, naming `make sweep-build`, and exits 1, as it does, naming the wait, when a build of the binary holds its relink lock longer than `sweep_binary.BUSY_WAIT_SECONDS`. Its refusals, each with nothing written but that record, in this order:
 
-- the programs it runs are not the tree's default ones (`programs.refusal`): a snapshot's digest covers the tables' stamp, which names the language, and every machine remakes the snapshot with the default of the commit that accepted it. The dry run prints this one last;
 - the corpus under engine/out/review has no manifest that reads;
 - `make verdict-ready`'s blocking checks fail (`store_guards.readiness_refusal`), among them the snapshot row and the freshness of the corpus against the sources;
 - the corpus does not show engine/out/build: its after font is not Senior-Regular.otf byte for byte, or its `tables` component is not the stamp of that build's windows heads (`snapshot.tables_stamp`);
@@ -25,7 +24,7 @@ The dry run reads the store and plans those writes in the binary too (`accept_pl
 
 `--retake` skips the verdict refusals and the readiness and corpus refusals, for a snapshot-format bump, which leaves no snapshot this checkout reads, and for a snapshot no build of its commit remakes, both of which leave the snapshot row failing and the corpus stale. It checks instead that engine/out/build's tables carry the stamp the sources on disk give (`run_build.tables_inputs`), and that the build there is one green build of them (`engine/review/settled_build.py`), so the snapshot is of this tree's build and not of one build's tables beside another's font, and it prints the span it accepts unreviewed: the commit the old snapshot stands for, or that none is known, and the corpus's counts when it can read them. The snapshot it installs is of the build that check read, by its font and its tables' stamp (`build_marks`).
 
-The remake, `uv run python -m engine.review.accept remake [--rev REV] [--home DIR]` (`make review-snapshot-remake`), installs the snapshot the pointer names on a clone or machine without it; a cycle pass on such a machine starts with it (`artifact_cycle.install_accepted_snapshot`). It reads the pointer at `--rev`, by default the last commit that changed it (`snapshot.last_pointer_commit`); a snapshot under the home that already holds the pointer's digest is made current with no build. Otherwise, holding the pass lock, it exports that revision's tree with `git archive` into var/cycle/snapshot-remake/tree (no worktree, and no `.git`: the build names no commit it cannot read, `run_build.head_commit` answering None there), runs that tree's own build there (`build`, run_build's table build and glyph chain, then that tree's `engine.review.snapshot take` into a scratch home beside it), and installs the result (`snapshot.install`) once its digest is the pointer's. The children run with `UV_PYTHON` at the version of the Python the remake runs under, so the tree's virtual environment is made with this checkout's Python whatever `.python-version` the tree holds or lacks: the tables' stamp hashes the pipeline's code as that Python's AST dump (`fingerprint._projected_python`), so a tree built under another minor version stamps its tables differently. They run without `AMS_PROGRAMS`, so the tree's own default says which language's programs build it (`engine/tools/programs.py`; a revision without that module has the Rust ones alone), which is the language its snapshot was taken with, since a take refuses with the other. They run with `UV_CACHE_DIR` at this checkout's uv cache, and with `CARGO_TARGET_DIR` at `REMAKE_CARGO_TARGET` inside this checkout's kernel crate target, with the `target` of every crate in the tree linked to it (`link_crate_targets`), so each crate's binary is where the tree's own modules look for it whatever revision the tree is, the crates' dependencies compile once across remakes, and the tree's crates never replace this checkout's own binaries, each at its crate's `target/release`. A digest that is not the pointer's is reported with `make review-accept ARGS='--apply --retake'` as the remedy, and the work directory is left for inspection; a pass deletes it. The load and install here run in this checkout's sweep binary, and the tree's snapshot take in the tree's own where its revision takes snapshots in the binary; a sweep binary that does not build or fails ends the remake with one line, as it ends the accept. When the pointer records the Python that took the snapshot and the remade snapshot was taken under another (`_python_clause`), the report names both.
+The remake, `uv run python -m engine.review.accept remake [--rev REV] [--home DIR]` (`make review-snapshot-remake`), installs the snapshot the pointer names on a clone or machine without it; a cycle pass on such a machine starts with it (`artifact_cycle.install_accepted_snapshot`). It reads the pointer at `--rev`, by default the last commit that changed it (`snapshot.last_pointer_commit`); a snapshot under the home that already holds the pointer's digest is made current with no build. Otherwise, holding the pass lock, it exports that revision's tree with `git archive` into var/cycle/snapshot-remake/tree (no worktree, and no `.git`: the build names no commit it cannot read, `run_build.head_commit` answering None there), runs that tree's own build there (`build`, run_build's table build and glyph chain, then that tree's `engine.review.snapshot take` into a scratch home beside it), and installs the result (`snapshot.install`) once its digest is the pointer's. The children run with `UV_PYTHON` at the version of the Python the remake runs under, so the tree's virtual environment is made with this checkout's Python whatever `.python-version` the tree holds or lacks: the tables' stamp hashes the pipeline's code as that Python's AST dump (`fingerprint._projected_python`), so a tree built under another minor version stamps its tables differently. They run with `UV_CACHE_DIR` at this checkout's uv cache, and with `CARGO_TARGET_DIR` at `REMAKE_CARGO_TARGET` under this checkout's `engine/out/`, where a commit that holds Rust crates has cargo build them, with the `target` of every crate in the tree linked to it (`link_crate_targets`), so each crate's binary is where the tree's own modules look for it whatever revision the tree is, the crates' dependencies compile once across remakes, and the tree's crates never replace this checkout's own binaries. A digest that is not the pointer's is reported with `make review-accept ARGS='--apply --retake'` as the remedy, and the work directory is left for inspection; a pass deletes it. The load and install here run in this checkout's sweep binary, and the tree's snapshot take in the tree's own where its revision takes snapshots in the binary; a sweep binary that does not build or fails ends the remake with one line, as it ends the accept. When the pointer records the Python that took the snapshot and the remade snapshot was taken under another (`_python_clause`), the report names both.
 
 `uv run python -m engine.review.accept build --out DIR` is the remake's build, which it runs inside the exported tree: the tables of the tree's sources stamped as a full run stamps them, and the glyph chain over them, which writes Senior-Regular.otf and kern.tsv.
 """
@@ -57,7 +56,7 @@ from engine.pipeline import fingerprint  # noqa: E402
 from engine.review import snapshot, snapshot_exec  # noqa: E402
 from engine.review.store_lock import LockBusy, holder  # noqa: E402
 from engine.review.verdict_store import AUTOSAVE_NAME, latest_by_unit, parse_autosave_payload  # noqa: E402
-from engine.tools import harfbuzz_source, programs, store_guards, sweep_binary  # noqa: E402
+from engine.tools import harfbuzz_source, store_guards, sweep_binary  # noqa: E402
 
 if TYPE_CHECKING:
     from engine.review.accept_sweep import Outcome
@@ -65,7 +64,9 @@ if TYPE_CHECKING:
 KEEP = Path("var") / "keep" / "review-accept"
 KEPT_STORE = "store.json.gz"
 REMAKE_WORK = ROOT / "var" / "cycle" / "snapshot-remake"
-REMAKE_CARGO_TARGET = ROOT / "engine" / "kernel-rs" / "target" / "snapshot-remake"
+REMAKE_CARGO_TARGET = ROOT / "engine" / "out" / "snapshot-remake-cargo"
+# The variable that chooses the language of the programs in a commit that holds them in two (`remake_environment`).
+OLD_PROGRAMS_ENV = "AMS_PROGRAMS"
 RETAKE_REMEDY = "make review-accept ARGS='--apply --retake'"
 # The `format` values of the sweep binary's accept-apply request and its two answers (`engine/sweep-blood/accept_apply.blood`).
 ACCEPT_REQUEST_FORMAT = "ams-accept-apply-request/1"
@@ -787,11 +788,11 @@ def export_tree(revision: str, target: Path, repo_root: Path = ROOT) -> None:
 
 
 def remake_environment(repo_root: Path = ROOT) -> dict[str, str]:
-    """The environment the remake's children run with: this one without the virtual environment `uv run` names for this checkout, so the tree's `uv run` makes its own, with `UV_PYTHON` at the version of the Python this process runs under, so the tree's environment is made with it, `UV_CACHE_DIR` at this checkout's uv cache unless it names one already, and `CARGO_TARGET_DIR` at `REMAKE_CARGO_TARGET`. `AMS_PROGRAMS` is left out, so the tree's own default decides which language's programs remake its snapshot, as it decided which took it."""
+    """The environment the remake's children run with: this one without the virtual environment `uv run` names for this checkout, so the tree's `uv run` makes its own, with `UV_PYTHON` at the version of the Python this process runs under, so the tree's environment is made with it, `UV_CACHE_DIR` at this checkout's uv cache unless it names one already, and `CARGO_TARGET_DIR` at `REMAKE_CARGO_TARGET`, for a commit that holds Rust crates. `OLD_PROGRAMS_ENV` is left out, so the tree's own default decides which programs remake its snapshot, as it decided which took it."""
     environment = {
         key: value
         for key, value in os.environ.items()
-        if key not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", programs.ENV)
+        if key not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", OLD_PROGRAMS_ENV)
     }
     environment["UV_PYTHON"] = platform.python_version()
     environment.setdefault("UV_CACHE_DIR", str(Path(repo_root) / ".uv-cache"))
@@ -1065,10 +1066,6 @@ def main(argv: list[str] | None = None) -> int:
         help="the pointer to write (default: %(default)s)",
     )
     args = parser.parse_args(argv)
-    refusal = programs.refusal("the accept", snapshot.REMADE_WITH_THE_DEFAULT)
-    if refusal is not None and args.apply:
-        print(f"ERROR: {refusal}. Nothing was written.")
-        return 1
     store = args.autosave.absolute()
     try:
         status = run(
@@ -1085,9 +1082,6 @@ def main(argv: list[str] | None = None) -> int:
             raise
         print("ERROR: interrupted before the accept's section. Nothing was written.")
         return 130
-    if refusal is not None:
-        print(f"ERROR: --apply would refuse: {refusal}.")
-        return 1
     return status
 
 

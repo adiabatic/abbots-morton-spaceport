@@ -8,9 +8,9 @@ A test's closure is the union of these:
 - The import-time reads of every module in that closure. A module's body runs once per process, under whichever test imported it first, so the recorder credits what the body reads to the module, and every test that can reach the module gets those reads.
 - The labels in `GLOBAL_LABELS`, which every test depends on without opening: the two conftests, pyproject.toml, uv.lock, and .python-version, which picks the Python the suite runs on.
 
-Selection runs a test whenever skipping it cannot be shown safe. A test with no recorded closure runs, which covers a new or renamed test id. A test that spawned a child runs, because the hook sees nothing a subprocess or multiprocessing worker reads, with two exceptions. A `git` command that reads only the object store or a ref (`hermetic_child`) cannot see the diff. The binary of a crate `CRATES` lists and the `cargo build` that makes it (`crate_child`) read only the crate's inputs beyond the files the parent wrote or read itself, so every input of each crate the test spawned (`crate_inputs`) is added to its closure. A diff that adds or removes any input runs the whole lane, because `Path.exists()` and `os.stat` raise no audit event and a test may depend on a directory listing or an existence check. A diff that touches a global label runs the whole lane. Any other test whose closure contains no changed file is skipped, because every input it reads is byte-identical to the run it passed.
+Selection runs a test whenever skipping it cannot be shown safe. A test with no recorded closure runs, which covers a new or renamed test id. A test that spawned a child runs, because the hook sees nothing a subprocess or multiprocessing worker reads, with two exceptions. A `git` command that reads only the object store or a ref (`hermetic_child`) cannot see the diff. The binary of a program `PROGRAMS` lists (`program_child`) reads only the program's inputs beyond the files the parent wrote or read itself, so every input of each program the test spawned (`program_inputs`) is added to its closure. A diff that adds or removes any input runs the whole lane, because `Path.exists()` and `os.stat` raise no audit event and a test may depend on a directory listing or an existence check. A diff that touches a global label runs the whole lane. Any other test whose closure contains no changed file is skipped, because every input it reads is byte-identical to the run it passed.
 
-The record is stored beside the roster key in the contracts green record. `prepare_run`, `start_run`, and `finish_run` own the selection snapshot, its recorder files, and publication for both `engine_gate` and the artifact cycle. `files` is the per-label digest map the selection diffs against: the lane's roster plus any path a test read outside it. `closures` holds `static` (module file to its import closure), `module_reads` (module file to what its body reads when imported), and `tests` (test id to its reads, its dynamically imported modules, the crates it spawned, and whether its inputs are untraced). A narrowed run merges its sidecar into the previous record: tests that ran replace their entries, tests the selection skipped keep theirs, and ids the run did not collect are dropped.
+The record is stored beside the roster key in the contracts green record. `prepare_run`, `start_run`, and `finish_run` own the selection snapshot, its recorder files, and publication for both `engine_gate` and the artifact cycle. `files` is the per-label digest map the selection diffs against: the lane's roster plus any path a test read outside it. `closures` holds `static` (module file to its import closure), `module_reads` (module file to what its body reads when imported), and `tests` (test id to its reads, its dynamically imported modules, the programs it spawned, and whether its inputs are untraced). A narrowed run merges its sidecar into the previous record: tests that ran replace their entries, tests the selection skipped keep theirs, and ids the run did not collect are dropped.
 
 The recorder's helpers (read normalization, the two spawn checks, and the selection and sidecar files) are defined in `engine.tools.closure_record` and re-exported here. The conftests import that leaf module, not this one, because the selection functions here import the cycle driver; `engine.tools.cycle_paths` says why a conftest may import only leaf modules, and `TestTheConftestsStayLeaves` in engine/test_contracts_closure.py checks it.
 """
@@ -24,11 +24,10 @@ from typing import Literal
 
 from engine.tools import blood_build
 from engine.tools.closure_record import (
-    CRATES,
-    KERNEL_PREFIX,
+    PROGRAMS,
     SIDECAR_FORMAT,
-    crate_child,
     hermetic_child,
+    program_child,
     read_selection,
     read_sidecar,
     recordable,
@@ -43,11 +42,12 @@ CONFTEST_PATHS = ("conftest.py", "engine/conftest.py")
 GLOBAL_LABELS = frozenset((*CONFTEST_PATHS, "pyproject.toml", "uv.lock", ".python-version"))
 
 
-def crate_inputs(files: dict[str, str]) -> dict[str, frozenset[str]]:
-    """Return each crate's inputs among a record's labels, by the crate's directory, which a test that spawned the crate's binary or build depends on beyond its own reads (`Crate.inputs`). An input added since the record counts as an added input, so it runs the whole lane before these sets are used."""
-    blood = blood_build.labels(files)
+def program_inputs(files: dict[str, str]) -> dict[str, frozenset[str]]:
+    """Return each program's inputs among a record's labels, by the program's name, which a test that spawned its binary depends on beyond its own reads: what the binary is built from (`blood_build.labels`) and what it reads from the tree (`Program.inputs`). An input added since the record counts as an added input, so it runs the whole lane before these sets are used."""
+    built_from = blood_build.labels(files)
     return {
-        crate.prefix: blood | frozenset(label for label in files if crate.inputs(label)) for crate in CRATES
+        program.binary: built_from | frozenset(label for label in files if program.inputs(label))
+        for program in PROGRAMS
     }
 
 
@@ -140,19 +140,19 @@ def test_file_of(nodeid: str) -> str:
 
 
 def closure_of(
-    closures: dict, nodeid: str, crates: dict[str, frozenset[str]] | None = None
+    closures: dict, nodeid: str, programs: dict[str, frozenset[str]] | None = None
 ) -> frozenset[str] | None:
-    """Return one test's closure from a record, or None when the test must run: its inputs are untraced or its entry does not record whether they are, it has no entry, it names a crate `crates` does not hold, or a static closure it needs is missing. `crates` is each crate's inputs (`crate_inputs`), added for every crate the test spawned."""
+    """Return one test's closure from a record, or None when the test must run: its inputs are untraced or its entry does not record whether they are, it has no entry, it names a program `programs` does not hold, or a static closure it needs is missing. `programs` is each program's inputs (`program_inputs`), added for every program the test spawned."""
     entry = closures.get("tests", {}).get(nodeid)
     static = closures.get("static", {})
     module_reads = closures.get("module_reads", {})
     if not isinstance(entry, dict) or untraced_inputs(entry):
         return None
     paths: set[str] = set(entry.get("reads", ()))
-    for prefix in entry.get("crates", ()):
-        if crates is None or prefix not in crates:
+    for name in entry.get("programs", ()):
+        if programs is None or name not in programs:
             return None
-        paths.update(crates[prefix])
+        paths.update(programs[name])
     reachable: set[str] = set()
     for module in (test_file_of(nodeid), *CONFTEST_PATHS, *entry.get("modules", ())):
         closure = static.get(module)
@@ -213,11 +213,11 @@ def select(record: dict | None, current: dict[str, str]) -> Selection:
             changed=tuple(moved), known=known, reason=f"a global input moved: {capped_labels(global_moved)}"
         )
     changed = frozenset(moved)
-    crates = crate_inputs(stored)
+    programs = program_inputs(stored)
     skip = {
         nodeid
         for nodeid in closures.get("tests", {})
-        if (closure := closure_of(closures, nodeid, crates)) is not None and not (closure & changed)
+        if (closure := closure_of(closures, nodeid, programs)) is not None and not (closure & changed)
     }
     return Selection(skip=frozenset(skip), changed=tuple(sorted(changed)), known=known)
 
@@ -238,7 +238,7 @@ def merge_closures(root: Path, previous: dict | None, sidecar: dict | None) -> d
                 "modules": sorted(
                     set(entry.get("modules", ())) | {rel for rel in reads if rel.endswith(".py")}
                 ),
-                "crates": sorted(set(entry.get("crates", ()))),
+                "programs": sorted(set(entry.get("programs", ()))),
                 "untraced_inputs": untraced_inputs(entry),
             }
     graph = ImportGraph(root)

@@ -19,8 +19,6 @@ pub struct Py {
 
 pub fn Py.new() -> Py { Py { bytes: [] } }
 
-pub fn Py.clear(mut py: Py) { py.bytes.clear() }
-
 pub fn Py.none(mut py: Py) { py.bytes.push(PY_NONE) }
 
 pub fn Py.int(mut py: Py, value: i64) {
@@ -39,17 +37,11 @@ pub fn Py.text(mut py: Py, text: str) {
     py.bytes.push(PY_END)
 }
 
-/// Adds a string, or `None` for none.
-pub fn Py.opt_text(mut py: Py, text: Option<str>) { if text is .Some(held) { py.text(held) } else { py.none() } }
-
 /// Starts a tuple.
 pub fn Py.begin(mut py: Py) { py.bytes.push(PY_TUPLE) }
 
 /// Ends the tuple started last.
 pub fn Py.end(mut py: Py) { py.bytes.push(PY_END) }
-
-/// Adds a copy of another value.
-pub fn Py.value(mut py: Py, other: Py) { py.bytes.push_bytes(other.bytes) }
 
 pub fn Py.compare(left: Py, right: Py) -> Ordering { left.bytes.view_of().cmp(right.bytes.view_of()) }
 
@@ -134,25 +126,4 @@ pub fn JsonPen.py(mut pen: JsonPen, py: Py) {
             _ => pen.begin_list(),
         }
     }
-}
-
-/// Adds a value as `json.loads` reads it back from [`JsonPen.py`]'s text.
-pub fn JsonDoc.add_py(mut doc: JsonDoc, py: Py) -> u32 {
-    let node = doc.nodes.len().to_u32()
-    let at: u64 = 0
-    while at < py.bytes.len() {
-        let tag = py.bytes[at]
-        at += 1
-        match tag {
-            PY_END => doc.end_list(),
-            PY_NONE => { let _ = doc.add_null() },
-            PY_INT => {
-                let _ = doc.add_int(py.int_at(at))
-                at += 8
-            }
-            PY_TEXT => { let _ = doc.add_text(py.text_at(mut at)) },
-            _ => { let _ = doc.begin_list() },
-        }
-    }
-    node
 }

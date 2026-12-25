@@ -28,7 +28,7 @@ from engine.review import landing
 from engine.tools import artifact_cycle as ac
 from engine.tools import calibrate_budgets as cb
 from engine.tools import blood_build, console
-from engine.tools import crate_build, cycle_paths, green_record
+from engine.tools import build_record, cycle_paths, green_record
 from engine.tools import cycle_timings as ct
 from engine.tools import make_test_gate as mtg
 from engine.tools import sweep_binary, write_meter
@@ -586,7 +586,7 @@ def test_the_plan_block_counts_its_steps_and_leaves_the_sweep_undecided():
     assert "–" not in console.counts_line(fresh_rows)
 
 
-def test_a_fresh_pass_has_run_build_build_its_tables_with_the_crate():
+def test_a_fresh_pass_has_run_build_build_its_tables_with_the_kernel():
     """Under `--fresh`, run_build's build argv ends with `--fresh-tables`, so the pass runs the kernel's table build where the table-reuse record would let it re-stamp the tables on disk; a build planned without `--fresh` does not carry it."""
     fresh = {step.name: step for step in _plan(fresh=True).steps}["build"].argv
     built = {step.name: step for step in _plan().steps}["build"].argv
@@ -2735,15 +2735,14 @@ def test_make_test_exempt_classification():
         "engine/tools/suite_fonts.py",
         "engine/tools/pins_exec.py",
         "engine/tools/sweep_binary.py",
-        "engine/sweep-rs/Cargo.lock",
-        "engine/sweep-rs/src/pin_check.rs",
-        "engine/sweep-rs/src/nested/module.rs",
     ):
         assert not ac.make_test_exempt(path), path
     for path in (
-        "engine/sweep-rs/tests/check_pins.rs",
         "engine/review/review_corpus.py",
-        "engine/sweep-rs/srcs.rs",
+        "engine/sweep-blood/pin_check_tests.blood",
+        # The programs' sources reach the key through `make_test_font_lines`.
+        "engine/sweep-blood/pin_check.blood",
+        "engine/package.lock",
     ):
         assert ac.make_test_exempt(path), path
 
@@ -2759,20 +2758,13 @@ CONFTEST_LEAVES = (
 
 
 def test_make_tests_engine_files_are_the_pin_checker_the_root_conftest_imports():
-    """`MAKE_TEST_ENGINE_FILES` is the font suite's pin checker: the modules of the root conftest's import closure under engine/ that the closures of its leaves (`CONFTEST_LEAVES`) leave out, which are the module that names the fonts and the pin checker's runner, binary leaf, its build and source fetch, and the sweep crate's manifest, lock and build script beside its sources (`MAKE_TEST_ENGINE_TREES`). A module the conftest reaches that the list misses could change what the suite asserts while its key holds; a rebuild module it does not reach stays exempt."""
+    """`MAKE_TEST_ENGINE_FILES` is the font suite's pin checker: the modules of the root conftest's import closure under engine/ that the closures of its leaves (`CONFTEST_LEAVES`) leave out, which are the module that names the fonts and the pin checker's runner, binary leaf, its build and source fetch. The binary's own sources are in the key through `make_test_font_lines`. A module the conftest reaches that the list misses could change what the suite asserts while its key holds; a rebuild module it does not reach stays exempt."""
     graph = ac.contracts.ImportGraph(REPO_ROOT)
     closure = set(graph.closure("conftest.py"))
     leaves = set().union(*(graph.closure(leaf) for leaf in CONFTEST_LEAVES))
     checker = {rel for rel in closure if rel.startswith("engine/")} - leaves
-    python = {rel for rel in ac.MAKE_TEST_ENGINE_FILES if rel.endswith(".py")}
-    assert python == checker
+    assert set(ac.MAKE_TEST_ENGINE_FILES) == checker
     assert set(CONFTEST_LEAVES) <= closure
-    assert set(ac.MAKE_TEST_ENGINE_FILES) - python == {
-        "engine/sweep-rs/Cargo.toml",
-        "engine/sweep-rs/Cargo.lock",
-        "engine/sweep-rs/build.rs",
-    }
-    assert ac.MAKE_TEST_ENGINE_TREES == ("engine/sweep-rs/src/",)
     assert all((REPO_ROOT / rel).is_file() for rel in ac.MAKE_TEST_ENGINE_FILES)
     assert ac.make_test_exempt("engine/pipeline/settle.py")
 
@@ -2812,7 +2804,7 @@ def test_make_test_runs_for_an_edit_to_any_file_its_tests_read():
 
 
 def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built_from(tmp_path, monkeypatch):
-    """`make_test_font_lines` keys the fonts the session publishes: the Senior's two styles under engine/out/build by content, its glyph-facts sidecar, whether it is current, and the import closure under engine/ of what builds Mono and Junior, with the spec loader's crate it loads the rune files through, the build crate that compiles them and the spec's data. An edit to a module outside that closure moves no line, and one inside it, or in either crate, moves a family line."""
+    """`make_test_font_lines` keys the fonts the session publishes: the Senior's two styles under engine/out/build by content, its glyph-facts sidecar, whether it is current, and the import closure under engine/ of what builds Mono and Junior, with the programs that load the rune files, compile them and check the pins, and the spec's data. An edit to a module outside that closure or to a package's tests moves no line, one inside it moves a family line, and one to a program's source its own line."""
     from engine.pipeline import glyph_facts
     from engine.tools import build_fonts
 
@@ -2822,10 +2814,10 @@ def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built
         "engine/pipeline/surface.py": "SURFACE = 1\n",
         "engine/pipeline/settle.py": "SETTLE = 1\n",
         "engine/tools/build_fonts.py": "BUILD_FONTS = 1\n",
-        "engine/spec-rs/src/load.rs": "fn load() {}\n",
-        "engine/spec-rs/tests/load.rs": "fn a_test() {}\n",
-        "engine/build-rs/src/compile.rs": "fn compile() {}\n",
-        "engine/build-rs/tests/compile.rs": "fn a_test() {}\n",
+        "engine/spec-blood/load.blood": "fn load() {}\n",
+        "engine/spec-blood/load_tests.blood": 'test "a test" {}\n',
+        "engine/build-blood/compile.blood": "fn compile() {}\n",
+        "engine/sweep-blood/pin_check.blood": "fn check() {}\n",
         "glyph_data/script.yaml": "heights: {baseline: 0}\n",
         "glyph_data/runes/qsMay.yaml": "rune: qsMay\n",
         "engine/out/build/Senior-Regular.otf": "not a font\n",
@@ -2844,27 +2836,22 @@ def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built
     base = lines()
     assert base["senior_current"] == "current"
     assert {key for key in base if key.startswith("family_code ")} == {
-        "family_code engine/build-rs/src/compile.rs",
         "family_code engine/pipeline/build_family.py",
         "family_code engine/pipeline/surface.py",
-        "family_code engine/spec-rs/src/load.rs",
         "family_code engine/tools/build_fonts.py",
     }
     assert "family_data glyph_data/runes/qsMay.yaml" in base
     (root / "engine/pipeline/settle.py").write_text("SETTLE = 2\n")
-    (root / "engine/spec-rs/tests/load.rs").write_text("fn another_test() {}\n")
-    (root / "engine/build-rs/tests/compile.rs").write_text("fn another_test() {}\n")
+    (root / "engine/spec-blood/load_tests.blood").write_text('test "another test" {}\n')
     assert lines() == base
-    (root / "engine/build-rs/src/compile.rs").write_text("fn compile() { () }\n")
-    assert {key for key, value in lines().items() if value != base[key]} == {
-        "family_code engine/build-rs/src/compile.rs"
-    }
-    (root / "engine/build-rs/src/compile.rs").write_text("fn compile() {}\n")
-    (root / "engine/spec-rs/src/load.rs").write_text("fn load() { () }\n")
-    assert {key for key, value in lines().items() if value != base[key]} == {
-        "family_code engine/spec-rs/src/load.rs"
-    }
-    (root / "engine/spec-rs/src/load.rs").write_text("fn load() {}\n")
+    for source in (
+        "engine/build-blood/compile.blood",
+        "engine/spec-blood/load.blood",
+        "engine/sweep-blood/pin_check.blood",
+    ):
+        (root / source).write_text("fn edited() {}\n")
+        assert {key for key, value in lines().items() if value != base[key]} == {source}
+        (root / source).write_text(files[source])
     (root / "engine/pipeline/surface.py").write_text("SURFACE = 2\n")
     moved = lines()
     assert {key for key in base if moved[key] != base[key]} == {"family_code engine/pipeline/surface.py"}
@@ -3492,13 +3479,13 @@ def test_green_record_roundtrip(tmp_path):
     assert ac.read_green_record(path) is None
 
 
-def test_run_build_skip_fingerprint_moves_with_runes_the_lock_and_the_crate(tmp_path):
+def test_run_build_skip_fingerprint_moves_with_runes_the_lock_and_the_kernel(tmp_path):
     (tmp_path / "glyph_data" / "runes").mkdir(parents=True)
     (tmp_path / "engine" / "out" / "build").mkdir(parents=True)
-    (tmp_path / "engine" / "kernel-rs" / "src").mkdir(parents=True)
+    (tmp_path / "engine" / "kernel-blood").mkdir(parents=True)
     (tmp_path / "uv.lock").write_text("lock-1")
     (tmp_path / "glyph_data" / "runes" / "qsX.yaml").write_text("a: 1\n")
-    (tmp_path / "engine" / "kernel-rs" / "src" / "guard.rs").write_text("guard-1\n")
+    (tmp_path / "engine" / "kernel-blood" / "guard.blood").write_text("guard-1\n")
     first = ac.run_build_skip_fingerprint(tmp_path)
     assert first == ac.run_build_skip_fingerprint(tmp_path)
     (tmp_path / "glyph_data" / "runes" / "qsX.yaml").write_text("a: 2\n")
@@ -3507,7 +3494,7 @@ def test_run_build_skip_fingerprint_moves_with_runes_the_lock_and_the_crate(tmp_
     (tmp_path / "uv.lock").write_text("lock-2")
     fourth = ac.run_build_skip_fingerprint(tmp_path)
     assert fourth != second
-    (tmp_path / "engine" / "kernel-rs" / "src" / "guard.rs").write_text("guard-2\n")
+    (tmp_path / "engine" / "kernel-blood" / "guard.blood").write_text("guard-2\n")
     assert ac.run_build_skip_fingerprint(tmp_path) != fourth
 
 
@@ -3554,14 +3541,14 @@ def test_a_build_whose_behavior_classes_do_not_read_has_no_conform_key(tmp_path,
 
 
 def _fake_run_build_root(tmp_path):
-    """Build a repo skeleton with one file of each kind the run_build skip key reads: each data input, the contact allow-list, the table-side and gate-side pipeline code, the crate, and uv.lock. It also writes a behavior-class sidecar, the compile code and Senior-Regular.otf for the conform key. The files are real so the tests see the labels the real readers produce."""
+    """Build a repo skeleton with one file of each kind the run_build skip key reads: each data input, the contact allow-list, the table-side and gate-side pipeline code, the kernel and the pin checker, and uv.lock. It also writes a behavior-class sidecar, the compile code and Senior-Regular.otf for the conform key. The files are real so the tests see the labels the real readers produce."""
     for rel in (
         "glyph_data/runes",
         "engine/schema",
         "engine/pipeline",
         "engine/tools",
-        "engine/sweep-rs/src",
-        "engine/kernel-rs/src",
+        "engine/sweep-blood",
+        "engine/kernel-blood",
         "engine/out/build",
         "tools",
     ):
@@ -3579,11 +3566,10 @@ def _fake_run_build_root(tmp_path):
         ("engine/pipeline/manual_pins.py", "pins = 1\n"),
         ("engine/pipeline/settle.py", "settle = 1\n"),
         ("engine/tools/pins_exec.py", "pins = 1\n"),
-        ("engine/sweep-rs/Cargo.toml", "[package]\n"),
-        ("engine/sweep-rs/src/pin_check.rs", "fn check() {}\n"),
-        ("engine/kernel-rs/Cargo.toml", "[package]\n"),
-        ("engine/kernel-rs/Cargo.lock", "[[package]]\n"),
-        ("engine/kernel-rs/src/lib.rs", "fn settle() {}\n"),
+        ("engine/package.lock", "packages\n"),
+        ("engine/sweep-blood/pin_check.blood", "fn check() {}\n"),
+        ("engine/kernel-blood/package.blood", "manifest\n"),
+        ("engine/kernel-blood/engine.blood", "fn settle() {}\n"),
         ("uv.lock", "lock-1\n"),
     ):
         (tmp_path / rel).write_text(text)
@@ -3597,16 +3583,12 @@ def test_gate_side_label_names_only_the_inputs_no_table_stage_reads():
 
     assert ac.gate_side_label(fingerprint.CONTACT_ALLOW_LABEL)
     assert all(ac.gate_side_label(label) for label in fingerprint.GATE_SIDE_CODE_MODULES)
-    assert ac.gate_side_label("engine/sweep-rs/src/pin_check.rs")
-    assert ac.gate_side_label("engine/sweep-rs/Cargo.lock")
-    assert not ac.gate_side_label("engine/sweep-rs-other/Cargo.lock")
-    for source in ("review_scan", "table_diff", "sweep", "gzip"):
-        assert not ac.gate_side_label(f"engine/sweep-rs/src/{source}.rs"), source
+    for source in ("package.lock", "sweep-blood/pin_check.blood", "kernel-blood/engine.blood"):
+        assert not ac.gate_side_label(f"engine/{source}"), source
     assert not ac.gate_side_label("uv.lock")
     assert not ac.gate_side_label("glyph_data/runes/qsPea.yaml")
     assert not ac.gate_side_label("glyph_data/script.yaml")
     assert not ac.gate_side_label("engine/pipeline/settle.py")
-    assert not ac.gate_side_label("engine/kernel-rs/src/lib.rs")
 
 
 def test_an_edit_to_the_ligature_omission_ledger_reruns_the_gates_and_nothing_else(tmp_path):
@@ -3699,7 +3681,7 @@ def test_the_allow_list_line_ignores_prose(tmp_path):
 
 
 def test_a_gate_side_edit_moves_the_run_key_and_leaves_the_sweeps_alone(tmp_path):
-    """The run_build key and the conform key cover different inputs. The conformance sweep shapes the compiled font and re-settles the windows beside it. It reads no allow-list or Manual-pin code, so editing either changes the run_build key and leaves the conform key alone. A rune edit, a crate edit, a uv.lock edit and the font's bytes also leave the conform key alone; the crate's string replay inside run_build covers rune and crate edits. A behavior class the lookup has not emitted before, the compile code, the font assembly it passes the font to, the uharfbuzz version and the maximum length each change it."""
+    """The run_build key and the conform key cover different inputs. The conformance sweep shapes the compiled font and re-settles the windows beside it. It reads no allow-list or Manual-pin code, so editing either changes the run_build key and leaves the conform key alone. A rune edit, a pipeline edit, an edit to uv.lock that moves no HarfBuzz pin and the font's bytes also leave the conform key alone; the kernel's string replay inside run_build covers rune edits. A behavior class the lookup has not emitted before, a program's source, the compile code, the uharfbuzz version and the maximum length each change it."""
     root = _fake_run_build_root(tmp_path)
     conform = ac.conform_skip_fingerprint(root, 4)
     run_key = ac.run_build_skip_fingerprint(root)
@@ -3708,7 +3690,6 @@ def test_a_gate_side_edit_moves_the_run_key_and_leaves_the_sweeps_alone(tmp_path
         ("engine/pipeline/manual_pins.py", "pins = 2\n"),
         ("glyph_data/runes/qsX.yaml", "rune: qsX\nstances: {}\n"),
         ("engine/pipeline/settle.py", "settle = 2\n"),
-        ("engine/kernel-rs/src/lib.rs", "fn settle() { loop {} }\n"),
         ("uv.lock", "lock-2\n"),
     ):
         (root / rel).write_text(text)
@@ -3720,11 +3701,12 @@ def test_a_gate_side_edit_moves_the_run_key_and_leaves_the_sweeps_alone(tmp_path
     assert ac.conform_skip_fingerprint(root, 4) == conform
 
     for rel, text in (
-        ("engine/build-rs/src/emit_gsub.rs", "fn emit() {}\n"),
-        ("engine/build-rs/src/pack_gsub.rs", "fn pack() {}\n"),
-        ("engine/build-rs/src/compile.rs", "fn compile() {}\n"),
+        ("engine/kernel-blood/engine.blood", "fn settle() { loop {} }\n"),
+        ("engine/build-blood/emit_gsub.blood", "fn emit() {}\n"),
+        ("engine/build-blood/compile.blood", "fn compile() {}\n"),
         ("engine/pipeline/compile_exec.py", "compile = 2\n"),
     ):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text)
         moved = ac.conform_skip_fingerprint(root, 4)
         assert moved != conform, rel
@@ -3744,7 +3726,8 @@ def test_gates_only_rerun_licenses_only_a_diff_the_tables_stamp_cannot_see():
         "glyph_data/runes/qsX.yaml": "r1",
         "engine/contact-allow.yaml": "c1",
         "engine/pipeline/manual_pins.py": "m1",
-        "engine/sweep-rs/src/pin_check.rs": "e1",
+        "engine/tools/pins_exec.py": "e1",
+        "engine/sweep-blood/pin_check.blood": "b1",
         "uv.lock": "l1",
     }
     record = {"files": dict(stored)}
@@ -3764,14 +3747,15 @@ def test_gates_only_rerun_licenses_only_a_diff_the_tables_stamp_cannot_see():
     assert ac.moved_inputs_note(record, blessed) == (
         "engine/contact-allow.yaml (changed), engine/pipeline/manual_pins.py (changed)"
     )
-    assert ac.gates_only_rerun(record, {**stored, "engine/sweep-rs/src/pin_check.rs": "e2"}) == [
-        "engine/sweep-rs/src/pin_check.rs"
+    assert ac.gates_only_rerun(record, {**stored, "engine/tools/pins_exec.py": "e2"}) == [
+        "engine/tools/pins_exec.py"
     ]
 
     dropped = {name: value for name, value in stored.items() if name != "engine/contact-allow.yaml"}
     assert ac.gates_only_rerun(record, dropped) == ["engine/contact-allow.yaml"]
 
     assert ac.gates_only_rerun(record, {**stored, "uv.lock": "l2"}) is None
+    assert ac.gates_only_rerun(record, {**stored, "engine/sweep-blood/pin_check.blood": "b2"}) is None
     assert ac.gates_only_rerun(record, {**stored, "glyph_data/runes/qsX.yaml": "r2"}) is None
     assert ac.gates_only_rerun(record, {**stored, "engine/pipeline/settle.py": "s1"}) is None
     assert (
@@ -3817,7 +3801,7 @@ def test_deep_sweep_skip_lines_name_the_classes_the_code_and_the_shaper(tmp_path
 
 
 def test_deep_sweep_fingerprint_moves_with_a_class_or_the_compile_code(tmp_path):
-    """A new behavior class, a statement edit to the compile's boundary, and a statement edit to the crate's font assembly each move the key. Rewording a compile module's docstring or comment does not, because the compile code is hashed through `fingerprint.path_lines`."""
+    """A new behavior class, a statement edit to the compile's boundary, and a statement edit to `ams-build`'s font assembly each move the key. Rewording a compile module's docstring or comment does not, because the compile code is hashed through `fingerprint.path_lines`."""
     _write_behavior_classes(tmp_path, ["namer-dot"])
     base = ac.deep_sweep_skip_fingerprint(tmp_path)
     _write_behavior_classes(tmp_path, ["namer-dot", "guard-form:zwnj"])
@@ -3831,17 +3815,17 @@ def test_deep_sweep_fingerprint_moves_with_a_class_or_the_compile_code(tmp_path)
     code.write_text('"""Emit, reworded."""\nEMIT = 2\n')
     rewritten = ac.deep_sweep_skip_fingerprint(tmp_path)
     assert rewritten != written
-    assembly = tmp_path / "engine" / "build-rs" / "src" / "assembly.rs"
+    assembly = tmp_path / "engine" / "build-blood" / "assembly.blood"
     assembly.parent.mkdir(parents=True, exist_ok=True)
-    assembly.write_text("const ASSEMBLY: u8 = 1;\n")
+    assembly.write_text("let assembly = 1\n")
     with_assembly = ac.deep_sweep_skip_fingerprint(tmp_path)
     assert with_assembly != rewritten
     files = ac.deep_sweep_skip_files(tmp_path)
     assert files is not None
-    assert "engine/build-rs/src/assembly.rs" in files
+    assert "engine/build-blood/assembly.blood" in files
     conform = ac.conform_skip_files(tmp_path, 4)
     assert conform is not None
-    assert conform["engine/build-rs/src/assembly.rs"] == files["engine/build-rs/src/assembly.rs"]
+    assert conform["engine/build-blood/assembly.blood"] == files["engine/build-blood/assembly.blood"]
 
 
 def test_deep_sweep_status_walks_unknown_never_run_due_and_current(tmp_path, monkeypatch):
@@ -4637,12 +4621,14 @@ def test_a_green_pass_names_the_gates_it_owes_above_its_checklist(monkeypatch, c
     monkeypatch.setattr(cycle_paths, "READINESS_ENABLED", True)
     monkeypatch.setattr(ac, "readiness_block", lambda plan: (["READY - adjudicate"], None))
     plan = _plan(record_greens=True)
-    plan.owed = ["", "Owed outside the cycle:", "  make kernel-gate   (engine/kernel-rs/src/walk.rs)"]
+    plan.owed = ["", "Owed outside the cycle:", "  make blood-check   (engine/kernel-blood/walk.blood)"]
     assert ac._finish(_green_report(), [], plan) == 0
     out = capsys.readouterr().out
-    assert out.index("  make kernel-gate   (engine/kernel-rs/src/walk.rs)") < out.index("READY - adjudicate")
+    assert out.index("  make blood-check   (engine/kernel-blood/walk.blood)") < out.index(
+        "READY - adjudicate"
+    )
     assert ac._finish(_green_report(), ["boom"], plan) == 1
-    assert "make kernel-gate" not in capsys.readouterr().out
+    assert "make blood-check" not in capsys.readouterr().out
 
 
 def test_main_auto_skips_the_engine_suite_even_when_run_build_runs_live(tmp_path, monkeypatch, capsys):
@@ -7936,24 +7922,24 @@ def _land_with(spawned: list[str], capsys) -> tuple[ac.CycleReport, dict | None,
 def test_a_stale_sweep_binary_is_rebuilt_once_at_the_land_and_the_land_then_runs(
     monkeypatch, tmp_path, capsys, _sweep_binary
 ):
-    """In a driver that has already built the binary once, as a live pass's has by the land, `ensure_built` does nothing more, so a binary that has gone stale since, what it is built from having moved while the pass ran, is rebuilt at the land by `cargo_build` itself, here a stand-in that records the binary as built from the sources on disk, saying so; the land then runs. Both reads of the stamp, before the build and after it, hold the relink lock shared, so a build in another process is never caught between replacing the binary and stamping it."""
+    """In a driver that has already built the binary once, as a live pass's has by the land, `ensure_built` does nothing more, so a binary that has gone stale since, what it is built from having moved while the pass ran, is rebuilt at the land by `build_binary` itself, here a stand-in that records the binary as built from the sources on disk, saying so; the land then runs. Both reads of the stamp, before the build and after it, hold the relink lock shared, so a build in another process is never caught between replacing the binary and stamping it."""
     assert sweep_binary._BUILT
     stamp = _stale_stamp(monkeypatch, tmp_path)
     builds: list[str] = []
 
     def build(**_options):
-        builds.append("cargo_build")
+        builds.append("build_binary")
         stamp.write_text(
-            crate_build.record_text(sweep_binary.BINARY, sweep_binary.sources_digest()), encoding="utf-8"
+            build_record.record_text(sweep_binary.BINARY, sweep_binary.sources_digest()), encoding="utf-8"
         )
 
-    monkeypatch.setattr(sweep_binary, "cargo_build", build)
+    monkeypatch.setattr(sweep_binary, "build_binary", build)
     held: list[bool] = []
     _require_current_recording(monkeypatch, held)
     spawned: list[str] = []
     report, _landed, out = _land_with(spawned, capsys)
-    assert builds == ["cargo_build"] and spawned == ["land"] and held == [True, True]
-    assert crate_build.current(sweep_binary.BINARY, stamp, sweep_binary.sources_digest())
+    assert builds == ["build_binary"] and spawned == ["land"] and held == [True, True]
+    assert build_record.current(sweep_binary.BINARY, stamp, sweep_binary.sources_digest())
     assert "the sweep binary is not the one its sources build; rebuilding it before the land" in out
     assert not report.land_status.startswith("FAILED (the sweep binary")
 
@@ -7961,32 +7947,32 @@ def test_a_stale_sweep_binary_is_rebuilt_once_at_the_land_and_the_land_then_runs
 def test_a_stale_sweep_binary_that_does_not_build_or_stays_stale_fails_the_land_step_and_nothing_moves(
     monkeypatch, tmp_path, capsys, _sweep_binary
 ):
-    """A rebuild at the land that fails, or that leaves the binary stale, fails the land step with the reason and starts no land, so nothing moves; the build is tried once, by `cargo_build`, although the driver has built the binary once already."""
+    """A rebuild at the land that fails, or that leaves the binary stale, fails the land step with the reason and starts no land, so nothing moves; the build is tried once, by `build_binary`, although the driver has built the binary once already."""
     assert sweep_binary._BUILT
     _stale_stamp(monkeypatch, tmp_path)
     builds: list[str] = []
 
     def unbuilt(**_options):
-        builds.append("cargo_build")
+        builds.append("build_binary")
         raise sweep_binary.SweepBuildError(
-            "the sweep binary did not build (cargo exited 101):\nerror[E0308]: mismatched types"
+            "the sweep binary did not build (blood exited 1):\nerror[E0308]: mismatched types"
         )
 
-    monkeypatch.setattr(sweep_binary, "cargo_build", unbuilt)
+    monkeypatch.setattr(sweep_binary, "build_binary", unbuilt)
     spawned: list[str] = []
     report, landed, out = _land_with(spawned, capsys)
-    assert landed is None and spawned == [] and builds == ["cargo_build"] and report.land_started is None
+    assert landed is None and spawned == [] and builds == ["build_binary"] and report.land_started is None
     assert (
         report.land_status == "FAILED (the sweep binary did not build)"
         and report.step_returncodes["land"] == 1
     )
-    assert "ERROR: the land did not complete: the sweep binary did not build (cargo exited 101):" in out
+    assert "ERROR: the land did not complete: the sweep binary did not build (blood exited 1):" in out
     assert "error[E0308]: mismatched types" in out and "nothing moved" in out
 
     builds.clear()
-    monkeypatch.setattr(sweep_binary, "cargo_build", lambda **_options: builds.append("cargo_build"))
+    monkeypatch.setattr(sweep_binary, "build_binary", lambda **_options: builds.append("build_binary"))
     report, landed, out = _land_with(spawned, capsys)
-    assert landed is None and spawned == [] and builds == ["cargo_build"]
+    assert landed is None and spawned == [] and builds == ["build_binary"]
     assert report.land_status == "FAILED (the sweep binary is not the one its sources build)"
     assert (
         f"the sweep binary at {sweep_binary.BINARY} is not the one its sources build; run `make sweep-build`"

@@ -12,7 +12,7 @@ Settlement-lookup outcomes are `settle.cell_label` names, so the decision-table 
 
 The split-buffer check runs inside gate:conform's sweep, at maximum length 4 on every build and at maximum length 5 or more through `make conform-deep`. Read-back's boundary-glyphs stage checks the ZWNJ glyph's zero advance and empty outline on the written font bytes, so the conformance sweep does not check them at every shaped slot.
 
-Run as `uv run python -m engine.pipeline.run_build`. The entry (`cli`) refuses while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit, and otherwise hands the command line to `run_build_gates.main`, which parses it and calls `full_run` for a bare run. A bare run by hand reuses the tables on disk as the artifact cycle's build step does whenever the table-reuse record allows it; `--fresh-tables` runs the kernel whatever the record says, and the cycle passes it under its own `--fresh`. `--conform-only` runs only the conformance sweep against the Senior-Regular.otf on disk. `--gates-only` re-runs the defect gate and the Manual-pin gate over the tables and font already on disk, without rebuilding anything. It is the fast way to re-check an edit to a gate-side input: the contact allow-list the defect gate reads, or the gate-side code (`fingerprint.gate_side_paths`: the modules `fingerprint.GATE_SIDE_CODE_MODULES` names and the pin checker's files in the sweep crate). The tables' stamp leaves all of these out (`fingerprint.table_code_paths`; engine/test_build_code_closure.py checks that the build never reaches that code). A `--gates-only` pass records run_build's green when a prior green exists and everything that changed since is gate-side, so the artifact cycle plans this gates-only rerun itself and the pass after it skips run_build.
+Run as `uv run python -m engine.pipeline.run_build`. The entry (`cli`) refuses while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit, and otherwise hands the command line to `run_build_gates.main`, which parses it and calls `full_run` for a bare run. A bare run by hand reuses the tables on disk as the artifact cycle's build step does whenever the table-reuse record allows it; `--fresh-tables` runs the kernel whatever the record says, and the cycle passes it under its own `--fresh`. `--conform-only` runs only the conformance sweep against the Senior-Regular.otf on disk. `--gates-only` re-runs the defect gate and the Manual-pin gate over the tables and font already on disk, without rebuilding anything. It is the fast way to re-check an edit to a gate-side input: the contact allow-list the defect gate reads, or the gate-side code (`fingerprint.gate_side_paths`: the modules `fingerprint.GATE_SIDE_CODE_MODULES` names). The tables' stamp leaves all of these out (`fingerprint.table_code_paths`; engine/test_build_code_closure.py checks that the build never reaches that code). A `--gates-only` pass records run_build's green when a prior green exists and everything that changed since is gate-side, so the artifact cycle plans this gates-only rerun itself and the pass after it skips run_build.
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ from engine.pipeline.model import (
 )
 from engine.pipeline.spec_load import load_default_spec
 from engine.pipeline.table import DecisionTable
-from engine.tools import blood_build, console, programs
+from engine.tools import blood_build, console
 from engine.tools.cycle_timings import record_pool
 from engine.tools.peak_rss import (
     peak_rss_self_bytes,
@@ -72,11 +72,10 @@ CONTACT_ALLOW_YAML = REPO_ROOT / "engine" / "contact-allow.yaml"
 
 
 def memo_structure_stamp(spec: ResolvedSpec, root: Path = REPO_ROOT) -> str:
-    """Return the table build's structure stamp, the `structure` its `TableBuildRecord` carries: what the kernel reads apart from each rune's content and each predicate class's membership. The kernel reads nothing but the spec dump and its command line (`engine/build-blood/kernel_run.blood` starts it). The lines are the kernel crate's code (`kernel_code_paths`), the dumped registry with each class reduced to its name (`_registry_digest`), the rune order, the semantics tokens, the alphabet with its ligature sequences and the resolved rune-local groups, and the capability features. Every other file of the build reaches the kernel, if at all, only through the dump, or through command-line values that change no table: the width, which the kernel's own tests (engine/kernel-blood/table_build_tests.blood) show changes no table; the schedule flags, which the identity tests in engine/test_kernel_exec.py show change no table; and `--inputs` and `--timings`, which only label or time what the kernel writes. So an edit to the spec loader, to an emitter, to read-back or to run_build.py moves none of these code lines, and it moves the stamp only where it changes the dump or what the stamp's own code in run_build.py and `spec_load.capability_features` compute from it; `replay_structure_stamp` hashes that code instead. The table-reuse record's key holds it beside the dump's own digest and the driver's (`table_reuse_lines`)."""
+    """Return the table build's structure stamp, the `structure` its `TableBuildRecord` carries: what the kernel reads apart from each rune's content and each predicate class's membership. The kernel reads nothing but the spec dump and its command line (`engine/build-blood/kernel_run.blood` starts it). The lines are the kernel's code (`blood_build.key_lines`), the dumped registry with each class reduced to its name (`_registry_digest`), the rune order, the semantics tokens, the alphabet with its ligature sequences and the resolved rune-local groups, and the capability features. Every other file of the build reaches the kernel, if at all, only through the dump, or through command-line values that change no table: the width, which the kernel's own tests (engine/kernel-blood/table_build_tests.blood) show changes no table; the schedule flags, which the identity tests in engine/test_kernel_exec.py show change no table; and `--inputs` and `--timings`, which only label or time what the kernel writes. So an edit to the spec loader, to an emitter, to read-back or to run_build.py moves none of these code lines, and it moves the stamp only where it changes the dump or what the stamp's own code in run_build.py and `spec_load.capability_features` compute from it; `replay_structure_stamp` hashes that code instead. The table-reuse record's key holds it beside the dump's own digest and the driver's (`table_reuse_lines`)."""
     from engine.pipeline import spec_load
 
     lines = [
-        *fingerprint.path_lines(root, kernel_code_paths(root)),
         f"registry\t{_registry_digest(spec)}",
         "rune_order\t" + ",".join(spec.runes),
         "semantics\t" + "+".join(kernel_exec.enumeration_tokens()),
@@ -107,54 +106,14 @@ def _classless_structure_digest(spec: ResolvedSpec) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
-# The build crate's sources that decide what a table build writes, as repo-relative paths: `engine/build-rs/src/table_build.rs` and every module it reaches through a `crate::` path outside its tests, transitively. They hold the spec of the table `every-set` to the dump, run the kernel, read what it writes, pack the window rows and commit the heads, re-stamp the tables on disk, and write the reuse record. engine/test_build_code_closure.py holds the roster to that closure in both directions, so a module the table build comes to reach is hashed and an edit to the glyph chain, the gates or the run around them (`run_build.rs`) is not. Each keeps its tests in `<module>/tests.rs`, which the roster leaves out, so an edit to a test builds no tables.
-TABLE_DRIVER_CRATE_FILES = tuple(
-    f"{fingerprint.BUILD_CRATE}/src/{module}.rs"
-    for module in (
-        "gzip",
-        "kernel_proc",
-        "markers",
-        "peak",
-        "pyjson",
-        "set_projection",
-        "table_build",
-        "table_build/ask",
-        "table_build/files",
-        "table_build/kernel_run",
-        "table_build/request",
-        "table_build/watch",
-        "tables",
-        "view",
-        "windows_parts",
-        "windows_parts/gz",
-    )
-)
-
-
-def kernel_code_paths(root: Path = REPO_ROOT) -> list[Path]:
-    """Return the kernel crate's manifest, lock and sources, which `memo_structure_stamp` hashes."""
-    kernel = root / "engine" / "kernel-rs"
-    return [path for path in fingerprint.table_code_paths(root) if kernel in path.parents]
-
-
-def table_driver_paths(root: Path = REPO_ROOT) -> list[Path]:
-    """Return the code of the table build's driver: the sources `TABLE_DRIVER_CRATE_FILES` names and the build crate's manifest and lock, which name the libraries they are built with. An edit to those two for a library another part of the crate uses builds the tables once more."""
-    crate = root / fingerprint.BUILD_CRATE
-    return [
-        crate / "Cargo.toml",
-        crate / "Cargo.lock",
-        *(root / relative for relative in TABLE_DRIVER_CRATE_FILES),
-    ]
-
-
-def table_build_code_paths(root: Path = REPO_ROOT) -> list[Path]:
-    """Return the code that makes the tables, which a `TableBuildRecord`'s `code` hashes: the kernel crate (`kernel_code_paths`) and the build crate's driver of it (`table_driver_paths`). No Python is among it. What Python decides of a table build is in its request, and `table_reuse_lines` says how each part of that is keyed."""
-    return [*kernel_code_paths(root), *table_driver_paths(root)]
+def table_build_code_digest(root: Path = REPO_ROOT) -> str:
+    """Return the digest of the code that makes the tables: every program's sources, the compiler version and the HarfBuzz pin (`blood_build.key_lines`), since the kernel and `ams-build`'s driver of it are compiled from packages that the other programs share. No Python is in it. What Python decides of a table build is in its request, and `table_reuse_lines` says how each part of that is keyed."""
+    return fingerprint.hash_code(root, [])
 
 
 @dataclass(frozen=True)
 class TableBuildRecord:
-    """What the timings journal records of a table build into an `out_dir`, so that two builds with the same code and a different alphabet can be paired across an alphabet change: the structure stamp (`memo_structure_stamp`, which hashes the kernel crate's code, which `code` covers too, beside the dumped registry, the rune order, the semantics tokens, the alphabet and the capability features, so under one `code` it moves with the spec, with the mode set, or with an edit to its own code in run_build.py or to `spec_load.capability_features`, which `code` does not cover), the digest of the code the table build runs (`table_build_code_paths`, through `fingerprint.code_file_digest`, which drops whole-line comments and hashes each crate's manifest and lock as raw bytes), the table build's width, and the number of runes in the alphabet. Every build enumerates cold, since none reads a memo an earlier build wrote. `tokens` writes the record as the `key=value` tail of the `[t] kernel_build_tables` line, and `cycle_timings.parse_inner_timings` reads each token back under its key. A run that reuses the tables prints none."""
+    """What the timings journal records of a table build into an `out_dir`, so that two builds with the same code and a different alphabet can be paired across an alphabet change: the structure stamp (`memo_structure_stamp`, which hashes the kernel's code, which `code` covers too, beside the dumped registry, the rune order, the semantics tokens, the alphabet and the capability features, so under one `code` it moves with the spec, with the mode set, or with an edit to its own code in run_build.py or to `spec_load.capability_features`, which `code` does not cover), the digest of the code the table build runs (`table_build_code_digest`), the table build's width, and the number of runes in the alphabet. Every build enumerates cold, since none reads a memo an earlier build wrote. `tokens` writes the record as the `key=value` tail of the `[t] kernel_build_tables` line, and `cycle_timings.parse_inner_timings` reads each token back under its key. A run that reuses the tables prints none."""
 
     structure: str
     code: str
@@ -176,7 +135,7 @@ def table_build_record(spec: ResolvedSpec, width: int, root: Path = REPO_ROOT) -
     """Return the `TableBuildRecord` of a build of `spec` at `width`. `run_request` takes the record before the run starts, so an edit made while the kernel runs cannot give `structure` or `code` a tree the build did not run."""
     return TableBuildRecord(
         structure=memo_structure_stamp(spec, root),
-        code=fingerprint.hash_code(root, table_build_code_paths(root)),
+        code=table_build_code_digest(root),
         width=width,
         runes=len(spec.runes),
     )
@@ -213,9 +172,9 @@ def table_reuse_lines(
 
     - `format`, the record's form.
     - `spec`, the SHA-256 of the spec dump (`kernel_io.spec_bytes`), which is all the kernel reads beside its command line. An edit to the dump's writer or the spec loader counts by what it changes there.
-    - `binary`, the kernel's built binary (`kernel_exec.binary_sha256`), since the repository pins no toolchain.
-    - `structure`, the structure stamp (`memo_structure_stamp`), which hashes the kernel crate's sources, manifest and lock.
-    - `driver`, the build crate's table driver (`table_driver_paths`), by its sources, since the binary they are in moves with every other part of that crate. `driver` gives the line as a build took it before it compiled that binary (`BuildSources`); without it the line is taken here.
+    - `binary`, the kernel's built binary (`kernel_exec.binary_sha256`), since the C compiler that Blood links with is not pinned.
+    - `structure`, the structure stamp (`memo_structure_stamp`), which hashes the kernel package's sources and manifest and the workspace's lock.
+    - `driver`, the code of `ams-build`'s table driver, by the programs' sources (`table_build_code_digest`). `driver` gives the line as a build took it before it compiled that binary (`BuildSources`); without it the line is taken here.
     - `configs`, the names of the tables built, in order. A table that is no settlement configuration is named here with them.
     - `modes`, the mode flags the kernel runs under (`kernel_exec.mode_flags`).
 
@@ -226,15 +185,10 @@ def table_reuse_lines(
         "spec": spec_digest,
         "binary": kernel_exec.binary_sha256(),
         "structure": structure,
-        "driver": table_driver_digest(root) if driver is None else driver,
+        "driver": table_build_code_digest(root) if driver is None else driver,
         "configs": ",".join(configs),
         "modes": ",".join(kernel_exec.mode_flags()),
     }
-
-
-def table_driver_digest(root: Path = REPO_ROOT) -> str:
-    """The digest of the build crate's table driver (`table_driver_paths`)."""
-    return fingerprint.hash_code(root, table_driver_paths(root))
 
 
 @dataclass(frozen=True)
@@ -246,10 +200,10 @@ class BuildSources:
 
     @classmethod
     def on_disk(cls) -> BuildSources:
-        return cls(table_driver_digest(REPO_ROOT), fingerprint.rune_digests(REPO_ROOT))
+        return cls(table_build_code_digest(REPO_ROOT), fingerprint.rune_digests(REPO_ROOT))
 
 
-def crate_glyph_chain(
+def glyph_chain_alone(
     spec: ResolvedSpec, tables_dir: Path, configs: Sequence[str], inputs: str
 ) -> glyph_chain_exec.Ran:
     """Run the glyph chain alone in the build binary (`ams-build glyph-chain`, through `glyph_chain_exec.run`) over `configs`' tables under `tables_dir`, and `every-set`'s after them where a build over them makes one (`every_set.tables`), whose windows heads carry the stamp `inputs`, as a `--gates-only` pass runs it for its defect gates: the glyph minting, the kern stage and the defect gates under the reviewed allow-list (`CONTACT_ALLOW_YAML`, read here, so an allow-list that does not read fails before the binary runs) with every kerned break at its kerned offset, with the namer dot's drawings (`glyph_chain_exec.namer_dot_glyphs`). It writes no file. A build and a `--kern-only` pass run the same chain inside the after-tables run (`_run_glyph_chain`). The allow-list is in no stamp and no fingerprint component, so blessing a signature re-runs the gates without a rebuild."""
@@ -364,8 +318,6 @@ def tables_inputs() -> str:
     alphabet = spec_load.alphabet_token()
     if alphabet is not None:
         inputs = f"{inputs}+{spec_load.ALPHABET_LABEL}={alphabet}"
-    if programs.blood():
-        inputs = f"{inputs}+{programs.LABEL}={programs.BLOOD}"
     return inputs
 
 

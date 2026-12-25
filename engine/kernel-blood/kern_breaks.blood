@@ -283,13 +283,13 @@ priv fn Collection.add_across(c: Collection, mut breaks: Breaks) fails { KernFau
         if table.beside.is_empty() { continue }
         let token = c.configs[config].clone()
         if !table.beside[ZWNJ_BEFORE].listed || !table.beside[ZWNJ_AFTER].listed {
-            fail KernFault { message: "$token's windows head lists no ZWNJ cells; the tables were written by a crate that predates them, so rebuild them (run_build --fresh-tables)" }
+            fail KernFault { message: "$token's windows head lists no ZWNJ cells; the tables were written by a kernel that predates them, so rebuild them (run_build --fresh-tables)" }
         }
         let bare_before = table.beside[ZWNJ_BEFORE].labels.is_empty()
         let bare_after = table.beside[ZWNJ_AFTER].labels.is_empty()
         if c.across && (bare_before || bare_after) {
             let empty: str = if bare_before && bare_after { "before and after" } else if bare_before { "before" } else { "after" }
-            fail KernFault { message: "$token's windows head lists no cell $empty a ZWNJ, though the registry has the ZWNJ token and the alphabet has letters, so some letter settles beside one; the crate's ZWNJ cells (fold::boundary_cells) missed them, and every pair across a ZWNJ would go unkerned" }
+            fail KernFault { message: "$token's windows head lists no cell $empty a ZWNJ, though the registry has the ZWNJ token and the alphabet has letters, so some letter settles beside one; the kernel's ZWNJ cells (`Grain.beside`) missed them, and every pair across a ZWNJ would go unkerned" }
         }
         let sides: Vec<Vec<u32>> = []
         for key in [ZWNJ_BEFORE, ZWNJ_AFTER] {
@@ -360,7 +360,7 @@ priv fn Collection.add_beside_glyphs(c: Collection, mut breaks: Breaks, reaches:
         for key in GLYPH_BESIDE_ORDER {
             let name: str = BESIDE_KEYS[key]
             if !table.beside[key].listed {
-                fail KernFault { message: "$token's windows head has no $name; the tables were written by a crate that predates the cells beside the run edge and the namer dot, so rebuild them (run_build --fresh-tables)" }
+                fail KernFault { message: "$token's windows head has no $name; the tables were written by a kernel that predates the cells beside the run edge and the namer dot, so rebuild them (run_build --fresh-tables)" }
             }
             let before = name.ends_with("before")
             for label in table.beside[key].labels {
@@ -377,7 +377,7 @@ priv fn Collection.add_beside_glyphs(c: Collection, mut breaks: Breaks, reaches:
         let empty: Vec<str> = []
         for key in c.reached { if lists[key].is_empty() { empty.push(BESIDE_KEYS[key].clone()) } }
         if !empty.is_empty() {
-            fail KernFault { message: "$token's windows head lists no cell in ${std.text.join(empty, " or ")}, though the alphabet has letters and a letter settles there; the crate's boundary cells (fold::boundary_cells) missed them, and every pair of a letter and a punctuation mark there would go unkerned" }
+            fail KernFault { message: "$token's windows head lists no cell in ${std.text.join(empty, " or ")}, though the alphabet has letters and a letter settles there; the kernel's boundary cells (`Grain.beside`) missed them, and every pair of a letter and a punctuation mark there would go unkerned" }
         }
         let under = config.to_u32()
         for at in 0..count {

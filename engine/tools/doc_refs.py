@@ -2,15 +2,15 @@
 
 Run it from the repository root as `uv run python -m engine.tools.doc_refs` (`make doc-refs`). It reads the files `git ls-files` lists, prints `path:line: message` for each reference that names nothing, then a line counting the references it checked by kind, and exits 1 when it printed a problem. `--unchecked` also lists the section citations that name no doc. It reads no build output. `make lint` runs the same check as its `doc-refs` rule (`engine/tools/repo_lint.py`), over the files the lint reads, and prints no counts.
 
-What it reads as prose: Markdown outside fenced code blocks, and the whole of every Python, Rust, JavaScript, YAML and TOML file, every JSON schema, the Makefile and the workflows, with two exceptions. In a Python test module (`test_*.py`, `conftest.py`, and the fixture trees) only docstrings and comments count, since its other strings are fixtures, and a path its own code also names is a fixture it makes. In JavaScript a backtick opens a template literal, so backticked references count only in comments. A Blood file (`.blood`) is read for its comments alone, `//` and `///`, and what stands inside a string is no comment. `FONTLOG.md` is not read: its released entries are never edited. A line is the unit of context, since no prose here is hard-wrapped.
+What it reads as prose: Markdown outside fenced code blocks, and the whole of every Python, JavaScript, YAML and TOML file, every JSON schema, the Makefile and the workflows, with two exceptions. In a Python test module (`test_*.py`, `conftest.py`, and the fixture trees) only docstrings and comments count, since its other strings are fixtures, and a path its own code also names is a fixture it makes. In JavaScript a backtick opens a template literal, so backticked references count only in comments. A Blood file (`.blood`) is read for its comments alone, `//` and `///`, and what stands inside a string is no comment. `FONTLOG.md` is not read: its released entries are never edited. A line is the unit of context, since no prose here is hard-wrapped.
 
 The kinds of reference, and what each accepts:
 
 - **path**: a mention of a path under a tracked top-level directory (`doc/glyph-names.md`, `engine/pipeline/kern.py`) names a tracked file or directory, and a relative Markdown link target names one relative to the linking file. An unquoted mention with no extension and no trailing slash counts only when it exists, since it may be a pair of words. In Markdown, a bare file name with a source extension (`check.html`, `kern.py`) is the name of some tracked file, and so is a backticked bare name of a Blood file anywhere. A glob, a `<placeholder>`, a `{a,b}` alternation, a `{name}` format field or a letter variable (`qsX`, `pNN`) must match a tracked path. `GENERATED` lists the gitignored paths a mention may name, and `UNTRACKED_PATHS` the paths prose names as history or as a rejected alternative.
 - **section**: a citation of a numbered section (`doc/<name>.md` §N.M, `doc/<name>.md section N`, `sections N to M`, `section N of doc/<name>.md`) names a numbered heading of that doc, and an `item N` or `item (a)` after it names an item of that section's lists. A heading citation (`HACKING.md § Cutting a release`) starts with the text of one of the doc's headings. A citation that names no doc continues the citation just before it (in `doc/<name>.md` §N.1, §N.2, both cite that doc); otherwise a bare `§N` in a doc with numbered headings cites that doc, a bare `§ Heading` in Markdown cites its own file, and a bare `§N` anywhere else cites the doc with numbered headings named most recently before it, on its line first and then earlier in its file. A bare `§N` with no doc before it is only checked to be a section some numbered doc has.
-- **symbol**: a backticked `module.symbol`, `Class.attribute`, `crate::module::item`, `path.py::name`, `path.blood::name` or `engine.tools.doc_refs` names a definition, and backticked names followed by `in` and a backticked file (`` `KEY_MAP` in `static/keyboard.js` ``) are defined in that file, or for a file that is not Python occur in it. A dotted name whose head is no module, Python class or crate module of the tree (a YAML key path, a glyph name, a file name) is not a code reference, nor is a `Class.attribute` whose class Rust or Lean also declares.
-  - Blood spells a definition of a package by the package's namespace, never by its file (`ams_kernel.EVERY_SET`), and a method, a field, a variant or a layer by its type (`CheckFont.outline`). In a Blood comment, a `Type.name` whose type the comment's own package declares names what that package has, whatever another language's type of that name or another package's has. Anywhere else, a `Type.name` whose type Blood declares is checked even where Python or Rust declares the type too, and is reported only when none of them has it. In a Rust file, a type that Rust declares is left alone as above, since a dot there is never Rust's own spelling.
-  - In a Blood comment, a name in backticks and square brackets is a link, which names a definition of the comment's own package, or of the one whose namespace it starts with. A crate's item or another language's stands in backticks alone, where a bare word is not checked.
+- **symbol**: a backticked `module.symbol`, `Class.attribute`, `path.py::name`, `path.blood::name` or `engine.tools.doc_refs` names a definition, and backticked names followed by `in` and a backticked file (`` `KEY_MAP` in `static/keyboard.js` ``) are defined in that file, or for a file that is not Python occur in it. A dotted name whose head is no module, Python class, Blood package or Blood type of the tree (a YAML key path, a glyph name, a file name) is not a code reference.
+  - Blood spells a definition of a package by the package's namespace, never by its file (`ams_kernel.EVERY_SET`), and a method, a field, a variant or a layer by its type (`CheckFont.outline`). In a Blood comment, a `Type.name` whose type the comment's own package declares names what that package has, whatever a Python class of that name or another package's type has. Anywhere else, a `Type.name` whose type Blood declares is checked even where Python declares the type too, and is reported only when neither has it.
+  - In a Blood comment, a name in backticks and square brackets is a link, which names a definition of the comment's own package, or of the one whose namespace it starts with. Another language's stands in backticks alone, where a bare word is not checked.
   - A Blood test is named as its code opens: `test` and the name in quotes, all in backticks.
 - **name**: a backticked `SCREAMING_CASE` or `_private` name occurs outside backticks in some file other than Markdown, unless `EXTERNAL_NAMES` lists it.
 - **make**: a backticked `make <target>` names a Makefile target.
@@ -41,14 +41,9 @@ GENERATED: tuple[str, ...] = (
     "tmp/",
     "var/",
     "engine/out/",
-    "engine/kernel-rs/target/",
-    "engine/sweep-rs/target/",
-    "engine/build-rs/target/",
-    "engine/spec-rs/target/",
     "engine/blood-target/",
     "engine/harfbuzz/",
     "engine/sweep-blood/harfbuzz/",
-    "engine/kernel-rs/proofs/.lake/",
     ".venv/",
     ".uv-cache/",
     "__pycache__/",
@@ -109,17 +104,17 @@ def _held(path: str, mention: str) -> bool:
     )
 
 
-_SCANNED_SUFFIXES = (".md", ".py", ".rs", ".blood", ".js", ".yaml", ".yml", ".toml", ".schema.json")
+_SCANNED_SUFFIXES = (".md", ".py", ".blood", ".js", ".yaml", ".yml", ".toml", ".schema.json")
 _SKIPPED = ("FONTLOG.md",)
 _SKIPPED_PREFIXES = ("reference/", "typings/")
 # The extensions that mark a dotted name as a file name rather than a code symbol.
 _FILE_EXTENSIONS = frozenset(
-    "py pyi js rs blood swift md json yaml yml tsv txt toml otf ttf css html gz lock log ndjson pdf png fea bin woff woff2 ps1 lean typ svg jsonl sh csv zip patch head".split()
+    "py pyi js blood swift md json yaml yml tsv txt toml otf ttf css html gz lock log ndjson pdf png fea bin woff woff2 ps1 typ svg jsonl sh csv zip patch head".split()
 )
 # In Markdown, a bare file name with one of these extensions names a tracked file.
-_BARE_FILE_EXTENSIONS = ("py", "rs", "blood", "js", "html", "css", "ps1", "lean", "swift", "typ")
+_BARE_FILE_EXTENSIONS = ("py", "blood", "js", "html", "css", "ps1", "swift", "typ")
 # Extensions a backticked `name in file` form can name.
-_IN_FILE_EXTENSIONS = ("py", "rs", "blood", "js", "yaml", "yml", "toml", "json", "ps1", "html", "css")
+_IN_FILE_EXTENSIONS = ("py", "blood", "js", "yaml", "yml", "toml", "json", "ps1", "html", "css")
 
 _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 _SECTION_NUMBER = r"\d+(?:\.\d+)*"
@@ -148,7 +143,6 @@ _MAKE_RE = re.compile(r"^make(?:\s+-\S+)*\s+([A-Za-z0-9][\w.-]*)(?:\s|$)")
 _SCREAMING_RE = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
 _PRIVATE_RE = re.compile(r"_[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
 _DOTTED_RE = re.compile(_IDENT + r"(?:\." + _IDENT + r")+")
-_RUST_PATH_RE = re.compile(_IDENT + r"(?:::" + _IDENT + r")+")
 _FILE_SYMBOL_RE = re.compile(
     r"([\w./-]+\.(?:py|blood))::?(" + _IDENT + r"(?:(?:\.|::)" + _IDENT + r")*)(?:\[.*\])?"
 )
@@ -161,8 +155,6 @@ _IN_FILE_NAME_RE = re.compile(_IDENT + r"(?:\." + _IDENT + r")*")
 # A word that `_SCREAMING_RE` or `_PRIVATE_RE` can match, which is all that is asked of `Tree.code_words`.
 _CODE_WORD_RE = re.compile(r"(?<![A-Za-z0-9_])(?:_[a-z]|[A-Z][A-Z0-9]*_)[A-Za-z0-9_]*")
 _PLACEHOLDER_RE = re.compile(r"<[^<>]*>|(?<![A-Za-z])qs[A-Z](?![a-z])|N{2,}")
-# The item keywords besides `fn`, which is matched on its own because `const fn` names a function.
-_RUST_ITEM_KINDS = r"(?:struct|enum|trait|type|const|static|mod|union|macro_rules!)"
 # What opens or closes something in Blood code: a comment, a string of any form, a character, and the braces an interpolation nests in.
 _BLOOD_TOKEN_RE = re.compile(r"""//[^\n]*|\"{3}|(?<![A-Za-z0-9_])r#*"|"|'(?:\\[^\n]|[^'\\\n])[^'\n]*'|[{}]""")
 # A string that holds no interpolation in braces, which is most of them. `$$` is a dollar sign.
@@ -277,12 +269,9 @@ class Tree:
         self._py: dict[str, _PyModule | None] = {}
         self._code_words: frozenset[str] | None = None
         self._make_targets: frozenset[str] | None = None
-        self._rust_types: dict[str, list[str]] | None = None
         self._class_index: dict[str, list[str]] | None = None
-        self._lean_names: frozenset[str] | None = None
         self._all_numbers: frozenset[str] | None = None
         self._words: dict[str, frozenset[str]] = {}
-        self._rust: dict[str, _RustFile] = {}
         self._blood_sources: dict[str, _BloodSource] = {}
         self._blood: dict[str, _BloodPackage] | None = None
         alternation = "|".join(re.escape(top) for top in self.tops)
@@ -293,11 +282,6 @@ class Tree:
         for name in self.files:
             if name.endswith((".py", ".js")) and not name.startswith(_SKIPPED_PREFIXES):
                 self.stems.setdefault(posixpath.splitext(posixpath.basename(name))[0], []).append(name)
-        self.rust_modules: dict[str, list[str]] = {}
-        for name in self.files:
-            if name.endswith(".rs") and "/src/" in name:
-                self.rust_modules.setdefault(posixpath.splitext(posixpath.basename(name))[0], []).append(name)
-        self.rust_crates = {"crate", "self", "super", "ams_kernel", "ams_sweep"}
 
     def text(self, path: str) -> str:
         if path not in self._text:
@@ -391,9 +375,7 @@ class Tree:
             for name in self.files:
                 if name.endswith(".md") or not (
                     _scanned(name)
-                    or name.endswith(
-                        (".html", ".css", ".json", ".txt", ".ps1", ".sh", ".lean", ".swift", ".pyi")
-                    )
+                    or name.endswith((".html", ".css", ".json", ".txt", ".ps1", ".sh", ".swift", ".pyi"))
                 ):
                     continue
                 words.update(_CODE_WORD_RE.findall(_BACKTICK_RE.sub(" ", self.text(name))))
@@ -438,58 +420,10 @@ class Tree:
                 classes.extend(module.classes.get(name, []))
         return classes
 
-    def declared_in_lean(self, name: str) -> bool:
-        """Whether a Lean file declares `name` too, which leaves a `Name.member` in prose ambiguous."""
-        if self._lean_names is None:
-            pattern = re.compile(
-                r"\b(?:structure|inductive|class|def|abbrev|theorem|lemma)\s+(" + _IDENT + r")"
-            )
-            self._lean_names = frozenset(
-                found
-                for path in self.files
-                if path.endswith(".lean")
-                for found in pattern.findall(self.text(path))
-            )
-        return name in self._lean_names
-
     def words(self, path: str) -> frozenset[str]:
         if path not in self._words:
             self._words[path] = frozenset(re.findall(r"[A-Za-z_$][\w$]*", self.text(path)))
         return self._words[path]
-
-    def rust_file(self, path: str) -> _RustFile:
-        if path not in self._rust:
-            text = self.text(path)
-            self._rust[path] = _RustFile(
-                items=frozenset(re.findall(r"\b" + _RUST_ITEM_KINDS + r"\s+(" + _IDENT + r")", text))
-                | frozenset(re.findall(r"\bfn\s+(" + _IDENT + r")", text)),
-                members=frozenset(
-                    re.findall(
-                        r"^\s*(?:pub(?:\([\w:]+\))?\s+)?(" + _IDENT + r")\s*(?::|[,({]|=\s)",
-                        text,
-                        re.MULTILINE,
-                    )
-                ),
-                types=frozenset(
-                    re.findall(r"\b(?:struct|enum|trait|type|union|mod)\s+(" + _IDENT + r")", text)
-                ),
-                impls=frozenset(
-                    name
-                    for header in re.findall(r"\bimpl\b([^{;]*)\{", text)
-                    for name in re.findall(_IDENT, header)
-                ),
-            )
-        return self._rust[path]
-
-    def rust_types(self) -> dict[str, list[str]]:
-        if self._rust_types is None:
-            types: dict[str, list[str]] = {}
-            for paths in self.rust_modules.values():
-                for path in paths:
-                    for name in self.rust_file(path).types:
-                        types.setdefault(name, []).append(path)
-            self._rust_types = types
-        return self._rust_types
 
     def blood_source(self, path: str) -> _BloodSource:
         if path not in self._blood_sources:
@@ -512,17 +446,6 @@ class Tree:
         if not path.endswith(".blood"):
             return None
         return self.blood_packages().get(self.blood_source(path).namespace or "")
-
-
-@dataclass(frozen=True)
-class _RustFile:
-    items: frozenset[str]
-    members: frozenset[str]
-    types: frozenset[str]
-    impls: frozenset[str]
-
-    def defines(self, name: str) -> bool:
-        return name in self.items or name in self.members
 
 
 @dataclass(frozen=True)
@@ -1126,13 +1049,6 @@ class _Checker:
                     path, lineno, f"`{name}`: {target} defines no `{in_file.group(2)}`; {_SYMBOL_ADVICE}"
                 )
             return
-        if _RUST_PATH_RE.fullmatch(name):
-            verdict = self.rust_resolves(name.split("::"))
-            if verdict is not None:
-                self.report.counts["symbol"] += 1
-                if verdict:
-                    self.problem(path, lineno, f"`{name}` names nothing: {verdict}; {_SYMBOL_ADVICE}")
-            return
         if not _DOTTED_RE.fullmatch(name):
             return
         parts = name.split(".")
@@ -1200,73 +1116,17 @@ class _Checker:
                 return
             classes = tree.py_classes(parts[0])
             packages = [package for package in tree.blood_packages().values() if parts[0] in package.members]
-            in_rust = parts[0] in tree.rust_types()
-            if (
-                not (classes or packages)
-                or (in_rust and (not packages or path.endswith(".rs")))
-                or tree.declared_in_lean(parts[0])
-            ):
+            if not (classes or packages):
                 return
             self.report.counts["symbol"] += 1
-            if (
-                any(_class_has(tree, cls, parts[1]) for cls in classes)
-                or any(package.defines(parts) for package in packages)
-                or (in_rust and self.rust_resolves(parts[:2]) == "")
+            if any(_class_has(tree, cls, parts[1]) for cls in classes) or any(
+                package.defines(parts) for package in packages
             ):
                 return
             kind = "type" if packages else "class"
             self.problem(
                 path, lineno, f"`{name}`: {kind} `{parts[0]}` defines no `{parts[1]}`; {_SYMBOL_ADVICE}"
             )
-
-    def rust_resolves(self, parts: list[str]) -> str | None:
-        """None when the path names no crate module or type of the tree (an external crate), "" when it resolves, else what is missing."""
-        tree = self.tree
-        while parts and parts[0] in tree.rust_crates:
-            parts = parts[1:]
-        if len(parts) < 2:
-            return None
-        types = tree.rust_types()
-        if parts[0] in tree.rust_modules:
-            files = tree.rust_modules[parts[0]]
-            if parts[0] == "tests":
-                files = [*files, *types.get("tests", ())]
-            rest = parts[1:]
-        elif parts[0] in types:
-            files = types[parts[0]]
-            rest = parts
-        else:
-            return None
-        for part in rest[:-1]:
-            if part == "tests":
-                # Many modules have one, so it is the tests of the module before it: a file of its own under that module's, or a block in that module's file.
-                under = {file: f"{posixpath.splitext(file)[0]}/tests.rs" for file in files}
-                held = tree.rust_modules.get("tests", ())
-                own = [
-                    under[file] if under[file] in held else file
-                    for file in files
-                    if under[file] in held or "tests" in tree.rust_file(file).types
-                ]
-                if not own:
-                    return f"{' or '.join(files)} defines no `tests`"
-                files = own
-                continue
-            if part in tree.rust_modules:
-                files = tree.rust_modules[part]
-                continue
-            if not any(part in tree.rust_file(f).types for f in files):
-                return f"{' or '.join(files)} defines no `{part}`"
-        last = rest[-1]
-        if any(tree.rust_file(f).defines(last) for f in files):
-            return ""
-        if len(rest) >= 2:
-            owner = rest[-2]
-            for paths in tree.rust_modules.values():
-                for candidate in paths:
-                    info = tree.rust_file(candidate)
-                    if owner in info.impls and info.defines(last):
-                        return ""
-        return f"{' or '.join(files)} defines no `{last}`"
 
     def check_in_file(self, path: str, lineno: int, names_text: str, file_mention: str) -> None:
         tree = self.tree

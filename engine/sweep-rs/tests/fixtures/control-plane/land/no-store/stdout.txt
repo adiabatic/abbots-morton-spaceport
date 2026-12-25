@@ -1,1 +1,0 @@
-landed the corpus on B; the store's 0 verdicts stay as they are

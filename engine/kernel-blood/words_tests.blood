@@ -59,15 +59,6 @@ test "a table without a limit holds each window once, evenly over its parts" {
     assert t.len() == count && t.get(numbered_key(0, false)) == .Some(count)
     let mean = count / SHARDS
     for shard in t.shards { assert shard.len() + mean / 8 > mean && shard.len() < mean + mean / 8 }
-    let held: Vec<u64> = []
-    for item in t.drain() {
-        assert item.0 == numbered_key(item.1 % count, false)
-        held.push(item.1)
-    }
-    held.sort()
-    assert held.len() == count
-    for at in 0..count { assert held[at] == at + 1 }
-    assert t.len() == 0
 }
 
 /// Under the smallest limit a part has room for seven windows. The windows that only their first slot narrows stay while they are fewer than half of that, here two a part. Where every window is such a one, a full part drops them all.

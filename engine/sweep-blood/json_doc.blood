@@ -3,9 +3,9 @@ namespace ams_sweep
 
 /// What a JSON value is.
 @derive(Copy, Eq)
-pub enum JsonType { Null, False, True, Int, Float, Tenths, Text, List, Map }
+pub enum JsonType { Null, False, True, Int, Float, Text, List, Map }
 
-/// A value of a document. `word` is an integer's or a float's bits, a count of tenths, a text's place and length in the document's text, or how many entries a list or mapping has, whose last node is the one before `end`.
+/// A value of a document. `word` is an integer's or a float's bits, a text's place and length in the document's text, or how many entries a list or mapping has, whose last node is the one before `end`.
 @derive(Copy)
 priv struct DocNode {
     word: u64,
@@ -84,12 +84,6 @@ pub fn JsonDoc.float(doc: JsonDoc, node: u32) -> f64 {
 
 pub fn JsonDoc.as_int(doc: JsonDoc, node: u32) -> Option<i64> { if doc.kind(node) == .Int { .Some(doc.int(node)) } else { .None } }
 
-/// The count of tenths of a float that was rounded to one decimal place. It traps on any other value.
-pub fn JsonDoc.tenths(doc: JsonDoc, node: u32) -> u64 {
-    assert doc.nodes[node].kind == .Tenths
-    doc.nodes[node].word
-}
-
 /// Whether the value is the string `text`.
 pub fn JsonDoc.is(doc: JsonDoc, node: u32, text: str) -> bool { doc.is_text(node) && doc.text(node) == text }
 
@@ -112,7 +106,7 @@ pub fn JsonDoc.falsy(doc: JsonDoc, node: u32) -> bool {
         .True => false,
         .Float => doc.float(node) == 0.0,
         .Text => doc.nodes[node].word & 0xFFFF_FFFF == 0,
-        .Int | .Tenths | .List | .Map => doc.nodes[node].word == 0,
+        .Int | .List | .Map => doc.nodes[node].word == 0,
     }
 }
 
@@ -180,7 +174,7 @@ pub fn JsonDoc.py_str(doc: JsonDoc, node: u32) -> str {
         .True => "True",
         .Int => "${doc.int(node)}",
         .Float => py_float(doc.float(node)),
-        .Tenths | .List | .Map => doc.dumps_value(node, dumps_form(false, .None)),
+        .List | .Map => doc.dumps_value(node, dumps_form(false, .None)),
     }
 }
 
@@ -263,12 +257,6 @@ pub fn JsonDoc.add_count(mut doc: JsonDoc, value: u64) -> u32 {
 /// The largest i64.
 pub const MOST_COUNT: u64 = 0x7FFF_FFFF_FFFF_FFFF
 
-/// Adds a float.
-pub fn JsonDoc.add_float(mut doc: JsonDoc, value: f64) -> u32 { doc.add(.Float, value.to_bits()) }
-
-/// Adds a float that was rounded to one decimal place, from its count of tenths.
-pub fn JsonDoc.add_tenths(mut doc: JsonDoc, tenths: u64) -> u32 { doc.add(.Tenths, tenths) }
-
 /// Adds a string.
 pub fn JsonDoc.add_text(mut doc: JsonDoc, text: str) -> u32 {
     let word = doc.keep(text)
@@ -300,13 +288,6 @@ pub fn JsonDoc.add_value(mut doc: JsonDoc, other: JsonDoc, node: u32) -> u32 {
     }
     doc.nodes[added].end = added + (end - node)
     added
-}
-
-/// Puts a string in the place of a value that is no list or mapping.
-pub fn JsonDoc.set_text(mut doc: JsonDoc, node: u32, text: str) {
-    assert !doc.is_list(node) && !doc.is_map(node)
-    let word = doc.keep(text)
-    doc.nodes[node] = DocNode { word, end: node + 1, kind: .Text }
 }
 
 /// What a reader does with a key that a mapping holds twice: refuse it, or keep the first one's place and the last one's value, as `json.loads` does. Both refuse an integer past 64 bits. `LastWinsAnyInteger` keeps the last value too, and holds such an integer, and `-0`, as a number that is no integer, for a file of which only some counts are asked for: serde_json gives neither as a count.

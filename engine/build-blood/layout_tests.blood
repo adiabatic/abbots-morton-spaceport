@@ -56,17 +56,6 @@ test "a ClassDef is an array when it takes fewer bytes than the ranges" {
     assert ot_class_def_words([5, 6, 7, 8], [1, 1, 1, 2]) == (false, 5, [1, 1, 1, 2])
 }
 
-test "a Device packs its deltas in the fewest bits that hold them all" {
-    let pool = OtPool.new()
-    let _ = pool.add_deltas(11, 13, [1, -2, -1])
-    let _ = pool.add_deltas(11, 15, [1, -8, 7, 0, 3])
-    let _ = pool.add_deltas(9, 11, [1, -128, 127])
-    let formats: Vec<u16> = []
-    for device in pool.devices { formats.push(device.format) }
-    assert formats == [1, 2, 3]
-    assert pool.words == [0x6C00, 0x1870, 0x3000, 0x0180, 0x7F00]
-}
-
 /// A GSUB with a `liga` feature over a ligature lookup and a single substitution whose Coverage equals the ligatures'.
 priv fn ot_small_gsub() -> OtTable {
     let table = OtTable.new(false)
@@ -446,4 +435,53 @@ test "the work of separating subtables grows with their count and not with its s
         w.store.graph.separated_within()
         assert w.store.graph.space_roots.len() > 1000
     }
+}
+
+/// Reads a GDEF.
+pub fn ot_read_gdef(data: [u8]) -> OtGdef fails { BuildError } {
+    let gdef = OtGdef.new()
+    let major = ot_word(data, 0)?
+    let minor = ot_word(data, 2)?
+    if major != 1 || minor > 3 { fail build_failure("GDEF has the unknown version $major.$minor") }
+    if minor == 3 && ot_long(data, 14)? != 0 { fail build_failure("GDEF has an item variation store") }
+    let glyph_classes = ot_target(data, 0, 4)?
+    if glyph_classes != 0 { gdef.glyph_classes = gdef.pool.read_class_def(data, glyph_classes)? }
+    let attach = ot_target(data, 0, 6)?
+    if attach != 0 {
+        gdef.attach_coverage = gdef.pool.read_coverage(data, ot_target(data, attach, attach)?)?
+        for i in 0..ot_word(data, attach + 2)?.to_u64() {
+            gdef.attach_points.push(gdef.pool.read_counted(data, ot_target(data, attach, attach + 4 + 2 * i)?)?)
+        }
+    }
+    let list = ot_target(data, 0, 8)?
+    if list != 0 {
+        gdef.caret_coverage = gdef.pool.read_coverage(data, ot_target(data, list, list)?)?
+        for i in 0..ot_word(data, list + 2)?.to_u64() {
+            let ligature = ot_target(data, list, list + 4 + 2 * i)?
+            let start = gdef.carets.len()
+            let count = ot_word(data, ligature)?.to_u64()
+            for c in 0..count {
+                let caret = ot_target(data, ligature, ligature + 2 + 2 * c)?
+                let format = ot_word(data, caret)?
+                if format == 0 || format > 3 { fail ot_unknown_format("A caret", format) }
+                let value = if format == 2 { ot_word(data, caret + 2)?.to_i32() } else { ot_signed(data, caret + 2)?.to_i32() }
+                let device = if format == 3 { gdef.pool.read_device(data, ot_target(data, caret, caret + 4)?)? } else { OT_NONE }
+                gdef.carets.push(OtCaret { format, value, device })
+            }
+            gdef.caret_ligatures.push(OtRun.new(start, count))
+        }
+    }
+    let attach_classes = ot_target(data, 0, 10)?
+    if attach_classes != 0 { gdef.mark_attach_classes = gdef.pool.read_class_def(data, attach_classes)? }
+    if minor >= 2 {
+        let sets = ot_target(data, 0, 12)?
+        if sets != 0 {
+            gdef.has_mark_sets = true
+            for i in 0..ot_word(data, sets + 2)?.to_u64() {
+                let offset = ot_long(data, sets + 4 + 4 * i)?.to_u64()
+                gdef.mark_sets.push(gdef.pool.read_coverage(data, if offset == 0 { 0 } else { sets + offset })?)
+            }
+        }
+    }
+    gdef
 }

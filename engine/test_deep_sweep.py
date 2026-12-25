@@ -581,7 +581,7 @@ def _toy_rule(input_glyph: str, backtrack, look4, outcome: str) -> table.Rule:
 
 
 def toy_tables(look4=("qsTea", "space"), outcome="qsFee.sole.ex-y0") -> dict[str, table.DecisionTable]:
-    """`default`'s table holds one settle:bk1-la4 rule, whose backtrack class names ·Tea twice (two settled glyphs) and ·Fee once, and whose lookahead names the ·Tea·Fee ligature, an ss03 marker tag, and the space, beside a rule with no backtrack and one with no fourth lookahead slot. The other configurations' tables are empty. `engine/fixtures/make_sweep_mini.py` writes their heads, with `toy_spec`, into `engine/fixtures/sweep-mini/`; the sweep crate's tests hold the driver's targeted plan to its copy of them."""
+    """`default`'s table holds one settle:bk1-la4 rule, whose backtrack class names ·Tea twice (two settled glyphs) and ·Fee once, and whose lookahead names the ·Tea·Fee ligature, an ss03 marker tag, and the space, beside a rule with no backtrack and one with no fourth lookahead slot. The other configurations' tables are empty. `engine/fixtures/make_sweep_mini.py` writes their heads, with `toy_spec`, into `engine/fixtures/sweep-mini/`; the sweep package's tests hold the driver's targeted plan to them."""
     targeted = _toy_rule(
         "qsFee", ("qsTea.full.ex-y5", "qsTea.full.ex-y0", "qsFee.sole.ex-y0"), look4, outcome
     )
@@ -1043,8 +1043,8 @@ def test_a_binary_that_does_not_build_stops_the_sweep_with_its_message_and_recor
     monkeypatch.setattr(spec_load, "load_default_spec", lambda: spec)
     monkeypatch.setattr(deep_sweep, "build_kern_classes", lambda: bench / "kern-classes.json")
     monkeypatch.setattr(deep_sweep.run_build, "tables_inputs", lambda: "stamp")
-    monkeypatch.setattr(build_exec, "ensure_built", _unbuilt(build_exec.CompileError("no cargo on PATH")))
-    with pytest.raises(SystemExit, match="deep sweep: the sweep's facts were refused: no cargo on PATH"):
+    monkeypatch.setattr(build_exec, "ensure_built", _unbuilt(build_exec.CompileError("no blood on PATH")))
+    with pytest.raises(SystemExit, match="deep sweep: the sweep's facts were refused: no blood on PATH"):
         deep_sweep.main(argv)
     monkeypatch.setattr(deep_sweep, "sweep_inputs", _inputs)
     monkeypatch.setattr(sweep_run_exec, "request_document", lambda *args, **fields: fields)
