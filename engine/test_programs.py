@@ -901,12 +901,13 @@ def test_the_commands_whose_result_leaves_this_machine_refuse_the_other_language
 
 
 @pytest.mark.parametrize("value", [None, programs.RUST, programs.BLOOD])
-def test_the_fault_kits_builds_run_the_rust_programs(value, monkeypatch):
-    """Its rows patch the crates, so its steps run what the crates build, whatever the kit was started with."""
+def test_the_fault_kits_builds_run_the_language_whose_sources_its_rows_patch(value, monkeypatch):
+    """The kit's steps are handed the language of its manifest, which is the one the process runs, whatever the environment says by then."""
+    monkeypatch.setattr(programs, "LANGUAGE", value or programs.DEFAULT)
     monkeypatch.delenv(programs.ENV, raising=False)
-    if value is not None:
-        monkeypatch.setenv(programs.ENV, value)
-    assert fault_kit.step_env(REPO_ROOT, ["qsPea"])[programs.ENV] == programs.RUST
+    language = fault_kit.load_manifest().language
+    assert language == (value or programs.DEFAULT)
+    assert fault_kit.step_env(REPO_ROOT, ["qsPea"], language)[programs.ENV] == language
 
 
 def test_each_language_keeps_its_own_record_of_the_long_runs():
