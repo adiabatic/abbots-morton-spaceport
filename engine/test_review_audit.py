@@ -1,9 +1,7 @@
-"""Tests for the review corpus's shared vocabulary on the Python side (engine/review/audit.py): the review app's sections, the machine checks and which units take no verdict, the codepoint-string parse, and the triage key."""
+"""Tests for the rules the hand-written contract fixture is stamped by (engine/review/audit.py): the machine checks and which units take no verdict, the codepoint-string parse, and the triage key."""
 
 from engine.review.audit import (
     MACHINE_CHECKS,
-    SECTIONS,
-    class_section,
     family_ranks,
     machine_approved,
     needs_no_verdict,
@@ -31,15 +29,6 @@ def test_the_triage_key_orders_by_class_then_group_then_window_then_id():
         triage_key(0, "qsPea:qsUnknown", (0xE650,), "u-6", rank),
     ]
     assert [key[-1] for key in sorted(keys)] == ["u-4", "u-5", "u-3", "u-6", "u-2", "u-1"]
-
-
-def test_class_section_puts_a_class_with_nothing_to_judge_under_no_review_needed():
-    """A class that takes no verdict, or whose every unit a machine check approves, needs no review; any other class is an open question."""
-    assert SECTIONS == ("open-questions", "no-review-needed")
-    assert class_section(True, 5) == "no-review-needed"
-    assert class_section(False, 0) == "no-review-needed"
-    assert class_section(True, 0) == "no-review-needed"
-    assert class_section(False, 1) == "open-questions"
 
 
 def test_a_unit_takes_no_verdict_when_a_machine_check_approves_it_or_its_class_takes_none():

@@ -64,36 +64,26 @@ export function bannerModel(status, pageGeneratedAt, pageLoadedAt = null, moving
       return { level: 'stale', text: check.detail, remedy: check.remedy, command: remedyCommand(check.remedy) };
     }
   }
-  const unchecked = checks.diff?.unchecked ? UNCHECKED : '';
   const keptAside = keptAsideLine(status, pageLoadedAt);
   if (keptAside) {
-    return { level: 'warn', text: keptAside.text + unchecked, remedy: keptAside.file ? `see ${keptAside.file}` : null, command: null };
+    return { level: 'warn', text: keptAside.text, remedy: keptAside.file ? `see ${keptAside.file}` : null, command: null };
   }
   for (const name of WARN_SCAN) {
     const check = checks[name];
     if (check && check.level === 'warn') {
-      const remedy = check.remedy ?? (unchecked ? checks.diff.remedy : null);
-      const text = unchecked ? check.detail.replace(/\.$/u, '') + unchecked : check.detail;
-      return { level: 'warn', text, remedy, command: remedyCommand(remedy) };
+      return { level: 'warn', text: check.detail, remedy: check.remedy, command: remedyCommand(check.remedy) };
     }
   }
   const blanks = checks.blanks?.count ?? null;
-  if (unchecked) {
-    const { remedy } = checks.diff;
-    return { level: 'warn', text: readyText(blanks) + unchecked, note: unchecked, remedy, command: remedyCommand(remedy), blanks };
-  }
   return { level: 'ready', text: readyText(blanks), remedy: null, command: null, blanks };
 }
-
-// What the banner adds, to the ready line and to any warning, while the corpus says that the combinations of the stylistic sets were not checked (the diff row's `unchecked`): a change only they show is in no unit. A failed check stands alone, since its remedy comes first.
-const UNCHECKED = '. NOT CHECKED: joins that change only with several stylistic sets on';
 
 function readyText(blanks) {
   return blanks === null ? 'Ready' : `Ready — ${formatCount(blanks)} blanks left`;
 }
 
-// The ready banner, or the one that also says what was not checked, counting `blanks` from this page's store, which moves with every verdict as the sidebar's tallies do, instead of the count /status read from the saved store, which lags a verdict by its autosave and the server's status cache. Any other model, a count /status could not give (no autosave aligned with this corpus), and a null `blanks` (the index has not loaded) leave the model as it is.
+// The ready banner, counting `blanks` from this page's store, which moves with every verdict as the sidebar's tallies do, instead of the count /status read from the saved store, which lags a verdict by its autosave and the server's status cache. Any other model, a count /status could not give (no autosave aligned with this corpus), and a null `blanks` (the index has not loaded) leave the model as it is.
 export function withLocalBlanks(model, blanks) {
   if ((model.blanks ?? null) === null || blanks === null) return model;
-  return { ...model, text: readyText(blanks) + (model.note ?? ''), blanks };
+  return { ...model, text: readyText(blanks), blanks };
 }

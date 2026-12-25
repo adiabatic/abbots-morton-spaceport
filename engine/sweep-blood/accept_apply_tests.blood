@@ -51,11 +51,11 @@ test "the build that was checked is given for a retake and for nothing else" {
 priv fn snapshot_of(record: str) -> Snapshot fails { ams_kernel.JsonError } { Snapshot { directory: "/h/444444444444", record: ams_kernel.parse_json(record)? } }
 
 test "the pointer names the snapshot, on lines of two spaces" {
-    let taken = snapshot_of(r#"{"format": "ams-review-snapshot/6", "digest": "4444", "taken_at": "2026-12-13T04:37:05Z", "python": null}"#)?
+    let taken = snapshot_of(r#"{"format": "ams-review-snapshot/7", "digest": "4444", "taken_at": "2026-12-13T04:37:05Z", "python": null}"#)?
     assert pointer_text(taken) == """
         {
           "format": "ams-review-snapshot-pointer/1",
-          "snapshot_format": "ams-review-snapshot/6",
+          "snapshot_format": "ams-review-snapshot/7",
           "digest": "4444",
           "taken_at": "2026-12-13T04:37:05Z",
           "python": null

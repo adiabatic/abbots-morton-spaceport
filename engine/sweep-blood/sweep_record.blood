@@ -1,10 +1,10 @@
-// The record that the accept's sweep leaves of the texts it found, as the review corpus's build reads it. A record counts only for the inputs it was made over, which its key names: the snapshot's digest, the tables' stamp, the font's digest, the letters of context, the sweep's method, and whether both sides hold the table for every combination of the stylistic sets.
+// The record that the accept's sweep leaves of the texts it found, as the review corpus's build reads it. A record counts only for the inputs it was made over, which its key names: the snapshot's digest, the tables' stamp, the font's digest, the letters of context, and the sweep's method.
 //
 // A file that is no such record, or one for other inputs, counts for nothing, as `sweep_record.py` reads it. A record whose key is these inputs' but writes the context otherwise than as an integer is refused, since the sweep never writes one.
 namespace ams_sweep
 
 /// The value of a record's `format` key.
-pub const SWEEP_RECORD_FORMAT: str = "ams-review-accept-sweep/2"
+pub const SWEEP_RECORD_FORMAT: str = "ams-review-accept-sweep/3"
 
 /// The component of a corpus's fingerprint where no record with finds counts.
 priv const NO_FINDS: str = "9e14762eeb3bdcf52df5a9ba5f31013088f5638e4583bd193facecb0dada3e3d"
@@ -16,8 +16,6 @@ pub struct SweepKey {
     pub font: str,
     pub context: u64,
     pub method: str,
-    /// Whether the snapshot and the build both hold the table for every combination of the stylistic sets.
-    pub combinations: bool,
 }
 
 /// The texts a record found under one configuration, where they end among all the record's texts.
@@ -110,15 +108,13 @@ pub fn SweepRecord.applicable(path: Option<str>, key: Option<SweepKey>) -> Optio
         }
         spans.push(SweptTexts { config: doc.key(configs, at).to_owned(), from, end: ids.len() })
     }
-    if doc.len(held) != 6 { return .None }
-    let .Some(compared) = doc.field(held, "combinations") else { return .None }
+    if doc.len(held) != 5 { return .None }
     for (name, value) in [("snapshot", wanted.snapshot.clone()), ("tables", wanted.tables.clone()), ("font", wanted.font.clone()), ("method", wanted.method.clone())] {
         let .Some(node) = doc.field(held, name) else { return .None }
         if !is_the_text(doc, node, value) { return .None }
     }
     let .Some(context) = doc.field(held, "ordinary_context") else { return .None }
     if !same_count(doc, context, wanted.context) { return .None }
-    if doc.kind(compared) != (if wanted.combinations { .True } else { .False }) { return .None }
     if as_count(doc, context).is_none() { fail sweep_failure("$place: the key's ordinary_context is ${json_value_text(doc, context)}, which the accept's sweep never writes, in a record that applies to these inputs otherwise; run the accept's sweep again") }
     .Some(SweepRecord { path: place.clone(), doc, key: held, configs, spans, texts, ids })
 }

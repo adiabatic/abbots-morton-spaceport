@@ -249,7 +249,7 @@ test "pins, texts, names and an inventory are checked as it is kept" { provide {
 
 test "a corpus over glyphs of the shipped font, whose rules, marks and sets change, is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-rules")? } }
 
-test "a change that only two stylistic sets on together show is swept, reviewed and accepted as it is kept, and a snapshot without their table says so" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("combinations")? } }
+test "a change that only two stylistic sets on together show is swept, reviewed and accepted as it is kept, and a snapshot of an older format or whose table does not read is refused" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("combinations")? } }
 
 test "each outcome of a pin and each refusal of a page, a sidecar, a font, a request and an inventory is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("pins")? } }
 

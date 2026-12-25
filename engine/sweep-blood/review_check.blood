@@ -1,6 +1,6 @@
-// The contract check that the review corpus build runs over the fragments it writes before it writes the manifest: each fragment on its own, and the fragments against the manifest's records of them. It reads both as the JSON they are written as, not the units they came from, so it holds the writing to the contract the app reads. `engine/review/build.py` states the same predicates over a corpus on disk.
+// The contract check that the review corpus build runs over the fragments it writes before it writes the manifest: each fragment on its own, and the fragments against the manifest's records of them. It reads both as the JSON they are written as, not the units they came from, so it holds the writing to the contract the app reads.
 //
-// The build notes each fragment as it writes it ([`note_unit`]), which checks the fragment and keeps the little that the cross-unit checks read, and checks the manifest over all the notes at the end ([`check_corpus`]).
+// The build notes each fragment as it writes it ([`note_unit`]), which checks the fragment and keeps the little that the cross-unit checks read, and at the end checks the manifest's own records ([`check_manifest`]) and the manifest over all the notes ([`check_corpus`]).
 namespace ams_sweep
 
 /// The table-diff classes, in the manifest's order within a section, and as a message lists them.
@@ -9,6 +9,12 @@ priv const CLASS_LIST: str = "joins, settlement, glyphs, kerning, provenance-onl
 
 /// The classes that take no verdict.
 priv const NO_VERDICT_CLASS_IDS: [str; 2] = ["kerning", "provenance-only"]
+
+/// The review app's sections, in the order the manifest lists their classes: what takes a verdict, and what takes none.
+priv const SECTIONS: [str; 2] = ["open-questions", "no-review-needed"]
+
+/// The components of a manifest's `inputs_fingerprint`.
+priv const INPUT_COMPONENTS: [str; 6] = ["snapshot", "tables", "font_inputs", "review_code", "static", "accept_sweep"]
 
 /// The machine checks, in the order the build tries them.
 priv const MACHINE_CHECKS: [str; 2] = ["ink_identical", "picture_identical"]
@@ -433,6 +439,206 @@ pub fn note_unit(doc: JsonDoc, unit: u32, glosses: JsonDoc) -> UnitNote {
         }
     }
     UnitNote { id: move f.id, class: doc.shown(doc.get(unit, "class")), group: doc.text_under(unit, "group") ?? "", codepoints: joined_points(doc.text_under(unit, "codepoints") ?? ""), no_verdict, machine, faults: move f.found }
+}
+
+/// Whether a value is a record whose keys are exactly `names`.
+priv fn JsonDoc.has_exactly(doc: JsonDoc, node: Option<u32>, names: [str]) -> bool {
+    let .Some(record) = node else { return false }
+    if !doc.is_map(record) || doc.len(record) != names.len() { return false }
+    for name in names { if doc.get(record, name).is_none() { return false } }
+    true
+}
+
+/// The items of the list under a key, or None where there is no list.
+pub fn JsonDoc.items_under(doc: JsonDoc, node: u32, key: str) -> Option<Vec<u32>> {
+    let .Some(list) = doc.list_under(node, key) else { return .None }
+    let out: Vec<u32> = []
+    let at = doc.first(list)
+    while at < doc.after(list) {
+        out.push(at)
+        at = doc.after(at)
+    }
+    .Some(move out)
+}
+
+/// Whether a value is a list of strings.
+priv fn JsonDoc.is_texts(doc: JsonDoc, node: u32, key: str) -> bool {
+    let .Some(items) = doc.items_under(node, key) else { return false }
+    for item in items { if !doc.is_text(item) { return false } }
+    true
+}
+
+/// Whether the value under a key is a record of integers.
+priv fn JsonDoc.is_counts(doc: JsonDoc, node: u32, key: str) -> bool {
+    let .Some(record) = doc.get(node, key) else { return false }
+    if !doc.is_map(record) { return false }
+    let at = doc.first(record)
+    while at < doc.after(record) {
+        if doc.as_int(at + 1).is_none() { return false }
+        at = doc.after(at + 1)
+    }
+    true
+}
+
+/// Whether the value under a key is null or a string, which is not empty where `filled`.
+priv fn JsonDoc.is_optional_text(doc: JsonDoc, node: u32, key: str, filled: bool) -> bool {
+    if doc.get(node, key).is_some() && doc.value_under(node, key).is_none() { return true }
+    if filled { doc.has_nonempty_text(node, key) } else { doc.text_under(node, key).is_some() }
+}
+
+/// The errors of a manifest's own records.
+priv struct ManifestFaults { found: Vec<str> }
+
+priv fn ManifestFaults.need(mut f: ManifestFaults, holds: bool, message: str) { if !holds { f.found.push("manifest: $message") } }
+
+/// Checks what a manifest says apart from the fragments: its stamps, its inputs, the configurations and combinations its badges are read over, the form of the triage index and the machine-approval record, the fonts, the baseline, what the fonts changed in, and each class's record. [`check_corpus`] holds the counts, the batches and each class's exemption.
+pub fn check_manifest(doc: JsonDoc) -> Vec<str> {
+    let f = ManifestFaults { found: [] }
+    f.need(doc.text_under(0, "format") == .Some(MANIFEST_FORMAT), "format must be $MANIFEST_FORMAT")
+    f.need(doc.text_under(0, "mode") == .Some(MANIFEST_MODE), "mode must be $MANIFEST_MODE")
+    for key in ["generated_at", "repo_head", "build_command", "serve_command"] { f.need(doc.has_nonempty_text(0, key), "$key must be a nonempty string") }
+    f.check_inputs(doc)
+    f.check_baseline(doc)
+    f.check_universe(doc)
+    f.check_index_form(doc)
+    f.check_machine_form(doc)
+    f.check_fonts(doc)
+    f.check_class_records(doc)
+    move f.found
+}
+
+/// Checks a manifest's sources and fingerprint.
+priv fn ManifestFaults.check_inputs(mut f: ManifestFaults, doc: JsonDoc) {
+    let source = doc.get(0, "source")
+    f.need(if source is .Some(held) { doc.is_map(held) } else { false }, "source must be a mapping")
+    let inputs = doc.get(0, "inputs_fingerprint")
+    let sound = doc.has_exactly(inputs, INPUT_COMPONENTS)
+    if inputs is .Some(held) { for key in INPUT_COMPONENTS { sound = sound && doc.is_optional_text(held, key, false) } }
+    f.need(sound, "inputs_fingerprint must map exactly the table-diff input components (${std.text.join(INPUT_COMPONENTS.to_vec(), ", ")}) to hashes or null")
+}
+
+/// Checks which snapshot a manifest says the corpus is built against, and that a corpus built with none holds no units.
+priv fn ManifestFaults.check_baseline(mut f: ManifestFaults, doc: JsonDoc) {
+    let names: [str; 3] = ["commit", "taken_at", "digest"]
+    let held = doc.get(0, "baseline")
+    let present: Option<bool> = .None
+    if held is .Some(record) && doc.has_exactly(held, ["commit", "taken_at", "digest", "present"]) {
+        present = doc.bool_under(record, "present")
+        for name in names { if !doc.is_optional_text(record, name, true) { present = .None } }
+    }
+    let .Some(there) = present else {
+        f.need(false, "baseline must map commit, taken_at and digest to strings or null, and present to a bool")
+        return
+    }
+    let record = held ?? 0
+    if doc.get(0, "inputs_fingerprint") is .Some(inputs) && doc.is_map(inputs) { f.need(doc.value_under(inputs, "snapshot").is_some() == there, "inputs_fingerprint.snapshot must be a hash exactly when a snapshot is present") }
+    if there {
+        f.need(doc.value_under(record, "digest").is_some(), "a present baseline must name its snapshot's digest")
+        return
+    }
+    let bare = true
+    for name in names { bare = bare && doc.value_under(record, name).is_none() }
+    f.need(bare, "a baseline that is not present names no commit, time or digest")
+    f.need(doc.int_in("totals", "units") == .Some(0), "a corpus built with no snapshot holds no units")
+}
+
+/// Checks the configurations that every badge is read over, the combinations of the stylistic sets that some unit is under, and the alphabet's counts.
+priv fn ManifestFaults.check_universe(mut f: ManifestFaults, doc: JsonDoc) {
+    let configs: Vec<str> = []
+    if doc.is_texts(0, "configs") { for item in doc.items_under(0, "configs") ?? [] { configs.push(doc.text(item).to_owned()) } }
+    f.need(configs == SETTLED_CONFIGS.to_vec(), "configs must be every settled configuration (${std.text.join(SETTLED_CONFIGS.to_vec(), ", ")})")
+    let sound = doc.is_texts(0, "combinations")
+    let named: Set<str> = Set.new()
+    if sound {
+        for item in doc.items_under(0, "combinations") ?? [] {
+            let config = doc.text(item).to_owned()
+            sound = sound && config.contains("+") && !is_one_of(config, SETTLED_CONFIGS) && named.insert(config.clone())
+        }
+    }
+    f.need(sound, "combinations must list, each once, combinations of stylistic sets that no settled configuration is")
+    f.need(doc.has_exactly(doc.get(0, "alphabet"), ["built", "total"]) && doc.is_counts(0, "alphabet"), "alphabet must carry integer built/total letter counts")
+}
+
+/// Checks that the triage index is a list of unit ids, each once.
+priv fn ManifestFaults.check_index_form(mut f: ManifestFaults, doc: JsonDoc) {
+    let sound = doc.is_texts(0, "human_unit_ids")
+    let once = true
+    let ids: Set<str> = Set.new()
+    if sound {
+        for item in doc.items_under(0, "human_unit_ids") ?? [] {
+            sound = sound && is_unit_id(doc.text(item).to_owned())
+            once = ids.insert(doc.text(item).to_owned()) && once
+        }
+    }
+    f.need(sound, "human_unit_ids must be a list of u- ids")
+    f.need(once, "human_unit_ids must be unique")
+}
+
+/// Checks the form of the machine-approval record.
+priv fn ManifestFaults.check_machine_form(mut f: ManifestFaults, doc: JsonDoc) {
+    let .Some(machine) = doc.get(0, "machine_approved") else {
+        f.need(false, "machine_approved must be a mapping")
+        return
+    }
+    f.need(doc.int_under(machine, "rows").is_some(), "machine_approved.rows must be an integer")
+    f.need(doc.has_nonempty_text(machine, "method"), "machine_approved.method must be a nonempty string")
+    f.need(doc.is_counts(machine, "by_class"), "machine_approved.by_class must map class ids to integers")
+    let checks = doc.get(machine, "checks")
+    f.need(doc.has_exactly(checks, MACHINE_CHECKS), "machine_approved.checks must map the machine checks (${std.text.join(MACHINE_CHECKS.to_vec(), ", ")})")
+    let .Some(record) = checks else { return }
+    for check in MACHINE_CHECKS {
+        let .Some(held) = doc.get(record, check) else { continue }
+        f.need(doc.int_under(held, "units").is_some() && doc.int_under(held, "rows").is_some() && doc.has_nonempty_text(held, "method"), "machine_approved.checks.$check must carry integer units and rows and a nonempty method")
+    }
+}
+
+/// Checks the records of the two fonts and of what differs between them.
+priv fn ManifestFaults.check_fonts(mut f: ManifestFaults, doc: JsonDoc) {
+    let fonts = doc.get(0, "fonts")
+    f.need(doc.has_exactly(fonts, ["before", "after"]), "fonts must map before/after")
+    for side in ["before", "after"] {
+        let .Some(record) = doc.get_in("fonts", side) else { continue }
+        for key in ["file", "family", "source", "sha256"] { f.need(doc.has_nonempty_text(record, key), "fonts.$side.$key must be a nonempty string") }
+        f.need(doc.int_under(record, "upem").is_some(), "fonts.$side.upem must be an integer")
+    }
+    let changes = doc.get(0, "font_changes")
+    let sound = doc.has_exactly(changes, ["glyphs", "kern", "unshown"])
+    if changes is .Some(held) && sound {
+        sound = doc.is_counts(held, "glyphs") && doc.is_counts(held, "kern") && doc.is_texts(held, "unshown")
+        if sound { for line in doc.items_under(held, "unshown") ?? [] { sound = sound && !doc.text(line).is_empty() } }
+    }
+    f.need(sound, "font_changes must map glyphs and kern to counts and unshown to a list of lines")
+}
+
+/// Checks each class's record, and that the classes are listed by section.
+priv fn ManifestFaults.check_class_records(mut f: ManifestFaults, doc: JsonDoc) {
+    let .Some(classes) = doc.items_under(0, "classes") else {
+        f.need(false, "classes must be a list")
+        return
+    }
+    // The place of the last section that a class is in.
+    let last: u64 = 0
+    let ordered = true
+    for meta in classes {
+        let class = "classes[${doc.shown(doc.get(meta, "id"))}]"
+        f.need(doc.text_under(meta, "why").is_some(), "$class.why must be a string")
+        for key in ["title", "summary"] { f.need(!(doc.text_under(meta, key) ?? "").trim().is_empty(), "$class.$key must be a nonempty string") }
+        for key in ["unit_count", "row_count", "machine_approved_count"] { f.need(doc.int_under(meta, key).is_some(), "$class.$key must be an integer") }
+        f.need(doc.has_nonempty_list(meta, "shards") && doc.is_texts(meta, "shards"), "$class.shards must be a nonempty list of paths")
+        f.need(doc.has_exactly(doc.get(meta, "machine_checks"), MACHINE_CHECKS) && doc.is_counts(meta, "machine_checks"), "$class.machine_checks must count the machine checks")
+        let section = doc.text_under(meta, "section") ?? ""
+        if !is_one_of(section, SECTIONS) {
+            f.need(false, "$class.section must be one of ${std.text.join(SECTIONS.to_vec(), ", ")}")
+            continue
+        }
+        let place: u64 = if section == SECTIONS[0] { 0 } else { 1 }
+        ordered = ordered && last <= place
+        last = place
+        // A class that takes no verdict, or whose every unit a machine check approves, needs no review.
+        let judged = doc.bool_under(meta, "no_verdict") != .Some(true) && doc.int_under(meta, "unit_count") != doc.int_under(meta, "machine_approved_count")
+        f.need((place == 0) == judged, "$class.section must be ${if judged { SECTIONS[0] } else { SECTIONS[1] }}")
+    }
+    f.need(ordered, "classes must be listed by section (${std.text.join(SECTIONS.to_vec(), ", ")})")
 }
 
 /// A human unit's place in the order the app pages its units in: its class's place in the manifest, its group's families by code point, its text's length and code points, and its id.

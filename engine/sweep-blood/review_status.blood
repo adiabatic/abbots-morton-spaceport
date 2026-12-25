@@ -13,7 +13,7 @@
 // - `snapshot`: the current snapshot reads and is the one the pointer names.
 // - `verdict_store`: the store reads and is on this corpus. It warns where there is no store.
 // - `blanks`: how many human units have no verdict but a skip, its `count`, or null where that is not known.
-// - `diff`: how many changes are not accepted, by who has to look at them. It warns once the accept is due, and while the combinations of the stylistic sets were not checked.
+// - `diff`: how many changes are not accepted, by who has to look at them. It warns once the accept is due.
 //
 // A manifest that does not read has no `freshness` and no `diff` row. While a pass holds the cycle's lock, a row whose remedy is `make artifact-cycle` says to wait for that pass, but for the `corpus` row.
 namespace ams_sweep
@@ -544,10 +544,10 @@ priv fn judge_snapshot(pointer_path: str, home: str) -> str needs { Posix, std.s
     let .Some(pointer) = read else { fail SnapshotFlaw { detail: "${path_name(pointer_path) ?? ""} is missing, so no snapshot is the accepted one.", remedy: RETAKE_REMEDY } }
     let digest = pointer.text_at(["digest"]) ?? ""
     let short = digest[0..12].clone()
-    if !is_one_of(pointer.text_at(["snapshot_format"]) ?? "", READABLE_FORMATS) {
+    if (pointer.text_at(["snapshot_format"]) ?? "") != SNAPSHOT_FORMAT {
         let named = "None"
         if pointer.get(0, "snapshot_format") is .Some(node) { named = if pointer.is_text(node) { repr(pointer.text(node)) } else { pointer.py_str(node) } }
-        fail SnapshotFlaw { detail: "The pointer names an $named snapshot, and this checkout reads only ${std.text.join(READABLE_FORMATS.to_vec(), " and ")}.", remedy: RETAKE_REMEDY }
+        fail SnapshotFlaw { detail: "The pointer names an $named snapshot, and this checkout reads only $SNAPSHOT_FORMAT.", remedy: RETAKE_REMEDY }
     }
     let current = current_snapshot(home) catch { SweepError { message } => fail SnapshotFlaw { detail: "$message.", remedy: "point ${path_in(home, "current")} at a snapshot directory or delete it" } }
     let directory = match current {
@@ -678,35 +678,7 @@ priv fn exempt_units(manifest: JsonDoc) -> i64 {
 /// How many units of `total` a machine approved: those that need no person's verdict and are not exempt from one, and never less than 0. The difference wraps.
 priv fn machine_units(total: i64, human: u64, exempt: i64) -> i64 { std.num.max(total.wrapping_sub(human.to_i64()).wrapping_sub(exempt), 0) }
 
-/// The first line of a manifest's list that says the combinations of the stylistic sets were not checked.
-priv fn unchecked_in(manifest: JsonDoc, list: u32) -> Option<str> {
-    let end = manifest.after(list)
-    let at = manifest.first(list)
-    while at < end {
-        let line = manifest.py_str(at)
-        if line.starts_with(NOT_CHECKED) { return .Some(line) }
-        at = manifest.after(at)
-    }
-    .None
-}
-
-/// How many lines of a manifest's list name a difference between the fonts, and the line among them that says the combinations of the stylistic sets were not checked, which names none.
-priv fn unshown_in(manifest: JsonDoc, list: u32) -> (u64, Option<str>) {
-    let unchecked = unchecked_in(manifest, list)
-    (manifest.len(list) - (if unchecked.is_some() { 1 } else { 0 }), unchecked)
-}
-
-/// The level of the row of the changes: a warning once the accept is due, and while the combinations were not checked.
-priv fn diff_level(unchecked: Option<str>, due: bool) -> str { if due || unchecked.is_some() { "warn" } else { "ok" } }
-
-/// What the row of the changes tells the reader to do: the accept once it is due, and while the combinations were not checked what mends that, after the verdicts that are owed where it is the accept.
-priv fn diff_remedy(unchecked: Option<str>, due: bool, settled: bool) -> Option<str> {
-    let .Some(line) = unchecked else { return if due { .Some(ACCEPT_REMEDY) } else { .None } }
-    let mends = unchecked_remedy(line) ?? ACCEPT_REMEDY
-    .Some(if mends == ACCEPT_REMEDY && !settled && unchecked_remedy(line).is_some() { "settle every verdict, then $mends" } else { mends })
-}
-
-/// Writes the row of the changes that are not accepted yet: how many there are, who has to look at them, what they are since, how many differences between the fonts no unit shows, and whether the corpus says that the combinations of the stylistic sets were not checked. It never fails, and warns once nothing stands between them and the accept, or while the combinations were not checked.
+/// Writes the row of the changes that are not accepted yet: how many there are, who has to look at them, what they are since, and how many differences between the fonts no unit shows. It never fails, and warns once nothing stands between them and the accept.
 priv fn StatusRows.diff(mut rows: StatusRows, manifest: JsonDoc, human: u64, standings: Standings, git: PointerGit) {
     let total: i64 = 0
     if manifest.reach(["totals", "units"]) is .Some(units) { total = manifest.as_int(units) ?? 0 }
@@ -715,17 +687,10 @@ priv fn StatusRows.diff(mut rows: StatusRows, manifest: JsonDoc, human: u64, sta
     let since = baseline_since(manifest, git)
     let detail = "${thousands(total)} unaccepted change${if total == 1 { "" } else { "s" }} since $since: ${grouped(human)} need a verdict (${grouped(standings.blank)} blank, ${grouped(standings.rejected)} rejected), ${thousands(machine)} machine-approved, ${thousands(exempt)} need none."
     let unshown: u64 = 0
-    let unchecked: Option<str> = .None
-    if manifest.reach(["font_changes", "unshown"]) is .Some(list) && manifest.is_list(list) {
-        let (differences, line) = unshown_in(manifest, list)
-        unshown = differences
-        unchecked = line
-    }
-    if unchecked is .Some(line) { detail.push(" $line.") }
+    if manifest.reach(["font_changes", "unshown"]) is .Some(list) && manifest.is_list(list) { unshown = manifest.len(list) }
     if unshown > 0 { detail.push(" ${if unshown == 1 { "1 difference" } else { "${grouped(unshown)} differences" }} between the fonts that no unit shows, which `make review-accept` lists.") }
-    let settled = standings.blank == 0 && standings.rejected == 0
-    let due = total > 0 && settled
-    rows.begin("diff", diff_level(unchecked, due), detail, diff_remedy(unchecked, due, settled))
+    let due = total > 0 && standings.blank == 0 && standings.rejected == 0
+    rows.begin("diff", if due { "warn" } else { "ok" }, detail, if due { .Some(ACCEPT_REMEDY) } else { .None })
     rows.doc.key("count")
     let _ = rows.doc.add_int(total)
     rows.doc.key("human")
@@ -742,8 +707,6 @@ priv fn StatusRows.diff(mut rows: StatusRows, manifest: JsonDoc, human: u64, sta
     let _ = rows.doc.add_text(since)
     rows.doc.key("unshown")
     let _ = rows.doc.add_count(unshown)
-    rows.doc.key("unchecked")
-    let _ = rows.doc.add_bool(unchecked.is_some())
     rows.doc.end_map()
 }
 

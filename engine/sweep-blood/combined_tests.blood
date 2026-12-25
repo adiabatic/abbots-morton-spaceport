@@ -51,16 +51,6 @@ test "the combinations are the subsets that no settled configuration names" {
     assert with_smaller(combinations, [false, false, true]) == [0, 1, 2] && with_smaller(combinations, [false, true, false]) == [1]
 }
 
-test "a side without the table is named with what mends it" {
-    assert combinations_unchecked([true, true]).is_none()
-    let cases: Vec<([bool; 2], str)> = [([false, true], MEND_BY_ACCEPT.clone()), ([true, false], MEND_BY_BUILD.clone()), ([false, false], MEND_BY_BUILD.clone())]
-    for (holds, mends) in cases {
-        let line = combinations_unchecked(holds) ?? ""
-        assert line.starts_with(NOT_CHECKED) && unchecked_remedy(line) == .Some(mends.clone())
-    }
-    assert unchecked_remedy(unprojected("why")) == .Some(MEND_BY_ACCEPT.clone()) && unchecked_remedy("no command").is_none()
-}
-
 /// A settlement table with a row for each input.
 priv fn table_of_inputs(inputs: [str]) -> str {
     let out = "# settlement table, config every-set\ninput\tbacktrack\n"

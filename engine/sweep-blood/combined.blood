@@ -288,55 +288,20 @@ pub fn Combination.holds_row(c: Combination, entry: SettlementEntry) -> bool {
     false
 }
 
-/// How the line that says why nothing is compared starts.
-pub const NOT_CHECKED: str = "NOT CHECKED: "
-
-/// The commands that mend it: the accept, which takes a snapshot with the table, and the build, which makes the table.
-priv const MEND_BY_ACCEPT: str = "make review-accept ARGS=--apply"
-priv const MEND_BY_BUILD: str = "uv run python -m engine.pipeline.run_build"
-
-priv fn not_checked(why: str) -> str { "${NOT_CHECKED}what changes only with two or more stylistic sets on together that have no table of their own, such as ss03+ss04, because $why" }
-
-/// What the review says where the snapshot, the first of the two, or the build has no table for every combination, and none where both have it. The line ends with the command that mends it.
-pub fn combinations_unchecked(holds: [bool; 2]) -> Option<str> {
-    if holds[0] && holds[1] { return .None }
-    let why = if holds[1] {
-        "the accepted snapshot has no every-set table; the accept takes one that has it, with `$MEND_BY_ACCEPT`"
-    } else if holds[0] {
-        "the build has no every-set table and the accepted snapshot does; make it with `$MEND_BY_BUILD`"
-    } else {
-        "neither the accepted snapshot nor the build has an every-set table; make the build's with `$MEND_BY_BUILD`"
-    }
-    .Some(not_checked(why))
-}
-
-/// What the review says where the snapshot's table does not say how it names each letter under each combination.
-priv fn unprojected(why: str) -> str { not_checked("the accepted snapshot's every-set table does not read as one ($why); the accept takes another, with `$MEND_BY_ACCEPT`") }
-
-/// The command that mends what such a line says: the last one in backquotes.
-pub fn unchecked_remedy(line: str) -> Option<str> {
-    let parts = line.split("`")
-    if parts.len() < 2 { .None } else { .Some(parts[parts.len() - 2].clone()) }
-}
-
-/// The combinations that the review compares between a snapshot and a build, or why it compares none.
+/// The combinations that the review compares between a snapshot and a build.
 pub struct ComparedSets {
     pub combinations: Vec<Combination>,
-    pub unchecked: Option<str>,
     /// The snapshot's settlement table where the two tables name some letter differently under some combination, and nothing otherwise.
     priv table: str,
 }
 
 /// These combinations, under each of which both tables name every letter alike.
-pub fn ComparedSets.of(move combinations: Vec<Combination>) -> ComparedSets { ComparedSets { combinations, unchecked: .None, table: "" } }
+pub fn ComparedSets.of(move combinations: Vec<Combination>) -> ComparedSets { ComparedSets { combinations, table: "" } }
 
-priv fn ComparedSets.not(line: str) -> ComparedSets { ComparedSets { combinations: [], unchecked: .Some(line.clone()), table: "" } }
-
-/// The combinations between the snapshot in a directory, which holds the configurations `held`, and the build in another, whose spec both `index` and `spec` are of.
-pub fn ComparedSets.between(snapshot: str, held: [str], build: str, index: ams_kernel.Index, spec: SpecView) -> ComparedSets needs { std.sys.Fs } fails { SweepError } {
-    if combinations_unchecked(hold_combined(held, build)) is .Some(line) { return ComparedSets.not(line) }
+/// The combinations between the snapshot in a directory and a build, whose spec both `index` and `spec` are of. A snapshot whose table does not say how it names each letter under each combination is refused.
+pub fn ComparedSets.between(snapshot: str, index: ams_kernel.Index, spec: SpecView) -> ComparedSets needs { std.sys.Fs } fails { SweepError } {
     let table = snapshot_table(snapshot, ams_kernel.EVERY_SET)?
-    let before = markers_of_table(table) catch { SweepError { message } => { return ComparedSets.not(unprojected(message)) } }
+    let before = markers_of_table(table) catch { SweepError { message } => fail sweep_failure("$snapshot: its table for every combination of the stylistic sets does not read as one ($message); take the snapshot again") }
     let out = ComparedSets.of(Combination.all(before, markers_of_spec(index), spec)?)
     let alike = true
     for combination in out.combinations { alike = alike && combination.named_alike() }

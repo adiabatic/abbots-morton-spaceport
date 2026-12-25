@@ -1,12 +1,11 @@
 {
- "format": "ams-review-accept-sweep/2",
+ "format": "ams-review-accept-sweep/3",
  "key": {
   "snapshot": null,
   "tables": "fp-edited",
   "font": null,
   "ordinary_context": 0,
-  "method": "window-diff/3",
-  "combinations": true
+  "method": "window-diff/3"
  },
  "cost": {
   "configs": 5,
@@ -59,6 +58,5 @@
    "text": "E653:E67A:E652"
   }
  ],
- "unwitnessed": [],
- "unchecked": null
+ "unwitnessed": []
 }

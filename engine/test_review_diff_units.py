@@ -1,4 +1,4 @@
-"""Tests for the units of the table-diff corpus, which the sweep binary builds (`ams-sweep review-corpus`, `engine/sweep-blood/review_units.blood`), through `build.build_table_diff`: the units an edit's visible changes make, folded across configurations and left neighbors and merged where they show one text, with their clusters, groups, pair bands and ids, the quiet and provenance units, a join row no text holds, the glyph and kern units, the zero-unit corpus of an empty diff and of a machine with no snapshot, and the table-diff contract predicates over the corpus written. The sweep package's own tests hold the parts these units are made of: the merge, the fold, the identity, the substitutions and the ink comparison.
+"""Tests for the units of the table-diff corpus, which the sweep binary builds (`ams-sweep review-corpus`, `engine/sweep-blood/review_units.blood`), through `build.build_table_diff`: the units an edit's visible changes make, folded across configurations and left neighbors and merged where they show one text, with their clusters, groups, pair bands and ids, the quiet and provenance units, a join row no text holds, the glyph and kern units, the zero-unit corpus of an empty diff and of a machine with no snapshot. A build whose corpus breaks the contract fails (`engine/sweep-blood/review_check.blood`), so each corpus built here holds it. The sweep package's own tests hold the parts these units are made of: the merge, the fold, the identity, the substitutions and the ink comparison.
 
 Every corpus here is built from real builds of the pipeline's mini fixture spec (`kernable_spec`): its tables and windows heads from `table_build_exec.build_tables`, and its font compiled from what the build binary emits for them (`fixtures.emission`), without the kern lookup. The edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel under every configuration whose ·Tea is half there, which is every settled configuration but those with ss03 on. The rows a synthetic test edits are copies of the unedited build's, which keep their windows heads.
 """
@@ -93,9 +93,8 @@ def _junction_unit(shards):
     return unit
 
 
-def test_the_corpus_passes_the_contract_check_and_needs_no_unit_store(corpus):
-    out, manifest, _shards = corpus
-    assert build.check_output_dir(out) == []
+def test_the_manifest_names_its_configurations_its_baseline_and_its_classes(corpus):
+    _out, manifest, _shards = corpus
     assert manifest["configs"] == list(snapshot.SETTLED_CONFIGS)
     assert manifest["baseline"]["present"] is True and manifest["baseline"]["digest"]
     assert [meta["id"] for meta in manifest["classes"]] == ["joins", "provenance-only"]
@@ -207,7 +206,6 @@ def test_rows_that_change_with_nothing_visible_are_a_machine_approved_quiet_unit
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     out = tmp_path / "out"
     manifest = build.build_table_diff(out, taken.directory, new, spec=kernable_spec())
-    assert build.check_output_dir(out) == []
     (meta,) = manifest["classes"]
     assert (meta["id"], meta["unit_count"], meta["machine_approved_count"]) == ("settlement", 1, 1)
     (unit,) = json.loads((out / meta["shards"][0]).read_text(encoding="utf-8"))
@@ -224,7 +222,6 @@ def test_a_join_row_no_text_holds_is_a_unit_shown_by_its_notation(builds, tmp_pa
         handle.write("qsTea.full\tqsMay.loop.en-y9\tx-height\t0\n")
     out = tmp_path / "out"
     manifest = build.build_table_diff(out, taken.directory, new, spec=kernable_spec())
-    assert build.check_output_dir(out) == []
     (unit,) = json.loads((out / manifest["classes"][0]["shards"][0]).read_text(encoding="utf-8"))
     assert unit["codepoints"] is None and unit["text_entities"] is None and unit["pair"] is None
     assert unit["notation"] == unit["row_key"] == "join qsTea.full + qsMay.loop.en-y9: none -> x-height+0"
@@ -248,7 +245,6 @@ def test_an_empty_diff_builds_a_corpus_with_no_units(builds, tmp_path):
         "digest": taken.digest,
         "present": True,
     }
-    assert build.check_output_dir(out) == []
 
 
 def test_no_snapshot_builds_a_corpus_with_no_units_over_the_after_font_alone(builds, tmp_path):
@@ -258,7 +254,6 @@ def test_no_snapshot_builds_a_corpus_with_no_units_over_the_after_font_alone(bui
     assert manifest["baseline"] == ABSENT_BASELINE
     assert manifest["totals"]["units"] == 0
     assert manifest["fonts"]["before"]["sha256"] == manifest["fonts"]["after"]["sha256"]
-    assert build.check_output_dir(out) == []
 
 
 def test_two_builds_of_the_same_inputs_write_the_same_bytes(corpus, builds, tmp_path):
@@ -276,9 +271,9 @@ def test_two_builds_of_the_same_inputs_write_the_same_bytes(corpus, builds, tmp_
 
 
 def test_the_build_writes_a_corpus_the_app_and_the_contract_read(corpus):
-    """The whole corpus contract over the build (`check_output_dir`, the only place the manifest-shape and file predicates run over a real build, with the copied fonts held to their sources), and the files the app fetches at boot: each class's one shard, `units/<class-id>.json`, a JSON array of the class's fragments in id order, and nothing else under `units/`."""
+    """The files beside the manifest pass the check that an assets refresh makes of them (`_check_output_files`), with the copied fonts held to their sources, and so do the files the app fetches at boot: each class's one shard, `units/<class-id>.json`, a JSON array of the class's fragments in id order, and nothing else under `units/`."""
     out, manifest, _shards = corpus
-    assert build.check_output_dir(out, REPO_ROOT) == []
+    assert build._check_output_files(out, manifest, REPO_ROOT) == []
     for meta in manifest["classes"]:
         assert meta["shards"] == [f"units/{meta['id']}.json"]
         ids = [
@@ -288,34 +283,6 @@ def test_the_build_writes_a_corpus_the_app_and_the_contract_read(corpus):
     assert sorted(path.name for path in (out / "units").iterdir()) == sorted(
         f"{meta['id']}.json" for meta in manifest["classes"]
     )
-
-
-def test_the_manifest_predicates_hold_the_baseline_the_universe_and_the_classes(corpus):
-    _out, manifest, _shards = corpus
-    assert build.check_manifest(manifest) == []
-    for broken, phrase in (
-        ({"baseline": {"commit": None, "taken_at": None, "digest": None}}, "baseline must map"),
-        ({"baseline": dict(ABSENT_BASELINE)}, "no snapshot holds no units"),
-        ({"configs": ["default"]}, "every settled configuration"),
-        ({"classes": [{**manifest["classes"][0], "id": "changed"}]}, "is not a table-diff class"),
-        ({"classes": [{**manifest["classes"][0], "no_verdict": True}]}, "no_verdict must be False"),
-    ):
-        assert any(phrase in error for error in build.check_manifest({**manifest, **broken})), phrase
-
-
-def test_the_unit_predicates_hold_the_table_diff_shape(corpus):
-    _out, _manifest, shards = corpus
-    unit = shards["joins"][0]
-    assert build.check_unit(unit) == []
-    for broken, phrase in (
-        ({"cluster": None}, "human units must carry a cluster"),
-        ({"kinds": ["moved"]}, "kinds must name"),
-        ({"class": "changed"}, "table-diff class"),
-        ({"class": "settlement"}, "a unit that shows a join row is in joins"),
-        ({"highlight": None}, "carries its pair_codepoints and highlight"),
-        ({"codepoints": None, "notation_tokens": None}, "a unit with no text carries no"),
-    ):
-        assert any(phrase in error for error in build.check_unit({**unit, **broken})), phrase
 
 
 # --- the glyph and kern buckets ------------------------------------------------------
@@ -356,7 +323,6 @@ def glyph_corpus(builds, tmp_path_factory):
 def test_a_drawing_edit_that_leaves_the_tables_is_a_glyph_unit_over_a_certificate(glyph_corpus):
     """Moving a glyph's exit anchor changes no table row, so only the glyph bucket sees it: one unit in `glyphs`, over the shortest certificate whose rule settles to the glyph, under every configuration whose run of that text holds it, with the follower moved a pixel."""
     out, manifest, units = glyph_corpus
-    assert build.check_output_dir(out) == []
     assert manifest["table_rows"] == {}
     assert manifest["font_changes"] == {"glyphs": {"anchors": 1, "metrics": 1}, "kern": {}, "unshown": []}
     (moved,) = [unit for unit in units if unit["row_key"] == f"glyph {MOVED_GLYPH}: anchors"]
@@ -407,7 +373,6 @@ def test_a_moved_kern_value_is_a_unit_drawn_with_kerning_on_that_takes_no_verdic
     (new / "kern-inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
     out = tmp_path / "out"
     manifest = build.build_table_diff(out, taken.directory, new, spec=kernable_spec())
-    assert build.check_output_dir(out) == []
     assert manifest["font_changes"] == {"glyphs": {}, "kern": {"added": 1}, "unshown": []}
     (meta,) = manifest["classes"]
     assert (meta["id"], meta["section"], meta["no_verdict"]) == ("kerning", "no-review-needed", True)
@@ -417,7 +382,6 @@ def test_a_moved_kern_value_is_a_unit_drawn_with_kerning_on_that_takes_no_verdic
     assert unit["cluster"] is None and manifest["human_unit_ids"] == []
     assert unit["provenance"] == ["glyph_data/runes/qsTea.yaml:kern[0]"]
     assert "the kerning inventory's witness of the pair" in unit["explain"]
-    assert any("kerning must be true" in error for error in build.check_unit({**unit, "kerning": False}))
 
 
 def test_the_manifest_carries_the_table_diff_fingerprint(corpus, builds):
@@ -430,9 +394,3 @@ def test_the_manifest_carries_the_table_diff_fingerprint(corpus, builds):
     assert fp["snapshot"] == fingerprint.file_sha256(taken.directory / snapshot.RECORD_NAME)
     assert fp["tables"] == "fp-edited"
     assert fp["accept_sweep"] == sweep_record.NO_FINDS
-    for broken, phrase in (
-        ({"inputs_fingerprint": {**fp, "fonts": "x"}}, "table-diff input components"),
-        ({"inputs_fingerprint": {**fp, "snapshot": None}}, "a hash exactly when a snapshot is present"),
-        ({"font_changes": {"glyphs": {}}}, "font_changes must map"),
-    ):
-        assert any(phrase in error for error in build.check_manifest({**manifest, **broken})), phrase

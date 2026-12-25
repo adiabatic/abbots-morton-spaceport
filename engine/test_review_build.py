@@ -1,9 +1,8 @@
-"""Tests for the review-app build's Python: the corpus contract checker over engine/review/fixtures/ (the checker `check_output_dir` runs over a written corpus), the manifest's class records, the app shell and its scripts, the app copy and the assets refresh, `_write_json`, and the refusal to build into the served corpus while the review server listens.
+"""Tests for the review-app build's Python: the hand-written contract fixture's stamps and variety, the app shell and its scripts, the app copy, the assets refresh and the check of the files beside the manifest that it runs, `_write_json`, and the refusal to build into the served corpus while the review server listens.
 
-No test here reads the live corpus. The sweep binary builds the corpus, checks the per-unit and per-shard contracts over every unit it writes before it writes the manifest, and its own tests hold the config badge, the feature descriptions, the font copies and the shard writer (`engine/sweep-blood/review_fragment_tests.blood`, `review_corpus_tests.blood`, `corpus_files_tests.blood` and `corpus_manifest_tests.blood`). A real table-diff build's corpus is checked in `engine/test_review_diff_units.py`, and the build writes its manifest last, so the currency check in `artifact_cycle.corpus_build_skippable` never takes an unfinished corpus for a finished one.
+No test here reads the live corpus. The sweep binary builds the corpus, checks the contract over every unit and over the manifest before it writes the manifest (`engine/sweep-blood/review_check.blood`), and its own tests hold that check, the fixture's passing it, the config badge, the feature descriptions, the font copies and the shard writer (`engine/sweep-blood/review_check_tests.blood`, `review_fragment_tests.blood`, `review_corpus_tests.blood`, `corpus_files_tests.blood` and `corpus_manifest_tests.blood`). The units of a real table-diff build are `engine/test_review_diff_units.py`'s, and the build writes its manifest last, so the currency check in `artifact_cycle.corpus_build_skippable` never takes an unfinished corpus for a finished one.
 """
 
-import copy
 import fcntl
 import hashlib
 import json
@@ -16,14 +15,11 @@ from pathlib import Path
 import pytest
 
 from engine.pipeline import build_lock, fingerprint
-from engine.review import shards
 from engine.review import build as review_build
 from engine.review.build import (
     STATIC_DIR,
+    _check_output_files,
     _write_json,
-    check_manifest,
-    check_shards,
-    check_unit,
 )
 from engine.tools import cycle_paths
 
@@ -39,21 +35,6 @@ def _load_fixture_units():
     return units
 
 
-def test_fixture_manifest_passes_the_contract_checker():
-    manifest = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
-    assert check_manifest(manifest) == []
-
-
-def test_fixture_units_pass_the_contract_checker():
-    manifest = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
-    units = _load_fixture_units()
-    assert len(units) == manifest["totals"]["units"]
-    for unit in units:
-        assert (
-            check_unit(unit) == []
-        ), "when an error names the content key or the id, run `uv run python engine/review/fixtures/restamp.py`"
-
-
 def test_each_fixture_unit_s_key_is_the_identity_of_what_it_shows():
     """A fixture unit's `content_key` is `restamp.fixture_identity` of the fields it shows, so an edit to its kinds, row key, configurations, code points or either run's glyphs fails here until `restamp.py` gives it the key and id that edit makes."""
     from engine.review.fixtures import restamp
@@ -66,7 +47,13 @@ def test_each_fixture_unit_s_key_is_the_identity_of_what_it_shows():
 
 def test_fixture_units_exercise_the_contract_branches():
     units = _load_fixture_units()
-    assert {unit["class"] for unit in units} == set(review_build.CLASS_IDS)
+    assert {unit["class"] for unit in units} == {
+        "joins",
+        "settlement",
+        "glyphs",
+        "kerning",
+        "provenance-only",
+    }
     assert any(len(unit["configs"]) > 1 for unit in units)
     assert any("&#x200C;" in (unit["text_entities"] or "") for unit in units)
     assert any("&#x00B7;" in (unit["text_entities"] or "") for unit in units)
@@ -79,95 +66,6 @@ def test_fixture_units_exercise_the_contract_branches():
     assert any(unit["no_verdict"] for unit in units)
     assert any(isinstance(unit["cluster"], str) for unit in units)
     assert any(unit["cluster"] is None for unit in units)
-
-
-def _fixture_unit(*, ink_identical: bool) -> dict:
-    """Return a deep copy of a human or ink-identical fixture unit that passes the contract checker, so a test can break one field and restore it."""
-    return copy.deepcopy(
-        next(
-            unit
-            for unit in _load_fixture_units()
-            if unit["ink_identical"] is ink_identical and not unit["no_verdict"]
-        )
-    )
-
-
-def test_check_unit_admits_one_machine_check_at_most():
-    """The machine checks are tried in precedence order, each only where the earlier ones did not approve, so a unit approved by two checks comes from no build this checker knows."""
-    unit = _fixture_unit(ink_identical=True)
-    assert check_unit(unit) == []
-    unit["picture_identical"] = True
-    assert any("at most one machine check" in error for error in check_unit(unit))
-
-
-def test_check_unit_takes_picture_identical_units_out_of_the_human_units():
-    """A picture-identical unit stops being a human unit as an ink-identical one does: it carries no cluster, since no pixel it shows changes."""
-    unit = _fixture_unit(ink_identical=False)
-    assert check_unit(unit) == []
-    unit["picture_identical"] = True
-    assert any("cluster null" in error for error in check_unit(unit))
-    unit["cluster"] = None
-    assert check_unit(unit) == []
-
-
-def test_check_manifest_requires_the_machine_checks():
-    manifest = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
-    assert not any("machine checks" in error for error in check_manifest(manifest))
-    del manifest["machine_approved"]["checks"]["picture_identical"]
-    assert any("machine checks" in error for error in check_manifest(manifest))
-
-
-def test_check_manifest_requires_each_class_s_copy_and_section():
-    """A class needs a nonempty title and summary, the section `audit.class_section` gives its exemption and human units, and the classes must be listed by section. Each break below is made on a fresh copy of a manifest that passes."""
-    manifest = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
-    assert check_manifest(manifest) == []
-    open_question = next(meta["id"] for meta in manifest["classes"] if meta["section"] == "open-questions")
-
-    def class_of(edited: dict) -> dict:
-        return next(meta for meta in edited["classes"] if meta["id"] == open_question)
-
-    breaks = [
-        (lambda edited: class_of(edited).pop("title"), "title must be a nonempty string"),
-        (lambda edited: class_of(edited).update(summary=" "), "summary must be a nonempty string"),
-        (lambda edited: class_of(edited).update(section="elsewhere"), "section must be one of"),
-        (lambda edited: class_of(edited).update(section="no-review-needed"), "section must be the one"),
-        (lambda edited: edited["classes"].reverse(), "classes must be listed by section"),
-    ]
-    for change, message in breaks:
-        edited = copy.deepcopy(manifest)
-        change(edited)
-        assert any(message in error for error in check_manifest(edited)), message
-
-
-def test_check_manifest_flags_a_malformed_inputs_fingerprint():
-    manifest = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
-    manifest["inputs_fingerprint"] = {"snapshot": "x"}
-    assert any("inputs_fingerprint" in error for error in check_manifest(manifest))
-    manifest["inputs_fingerprint"] = {key: 7 for key in fingerprint.TABLE_DIFF_COMPONENTS}
-    assert any("inputs_fingerprint" in error for error in check_manifest(manifest))
-
-
-@pytest.mark.parametrize(
-    "human_unit_ids",
-    (
-        "u-0000",
-        ["u-MHckzMuQQVX", ["u-MG7BYctpZgY"]],
-        ["not-a-unit"],
-        ["u-0000"],
-        ["u-MHckzMuQQVX", "u-MHckzMuQQVX"],
-    ),
-)
-def test_check_manifest_flags_malformed_human_unit_ids(human_unit_ids):
-    manifest = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
-    manifest["human_unit_ids"] = human_unit_ids
-    assert any("human_unit_ids" in error for error in check_manifest(manifest))
-
-
-def test_check_shards_flags_human_unit_ids_that_do_not_match_batches():
-    manifest = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
-    by_class = {meta["id"]: list(shards.iter_class_fragments(FIXTURES, meta)) for meta in manifest["classes"]}
-    manifest["human_unit_ids"].pop()
-    assert any("human_unit_ids" in error for error in check_shards(manifest, by_class))
 
 
 class _HtmlSanity(HTMLParser):
@@ -255,7 +153,7 @@ def _seed_refreshable_corpus(
     (corpus / "fonts").mkdir(parents=True, exist_ok=True)
     (corpus / "fonts" / "after.otf").write_bytes(font_bytes)
     manifest = {
-        **({"format": review_build.MANIFEST_FORMAT, "mode": mode} if mode is not None else {}),
+        **({"format": "ams-review-manifest/2", "mode": mode} if mode is not None else {}),
         "generated_at": "2026-01-01T00:00:00Z",
         "repo_head": "0" * 40,
         "inputs_fingerprint": dict(inputs_fingerprint),
@@ -451,7 +349,7 @@ def test_write_json_reproduces_the_checked_in_fixture_shards(tmp_path):
 
 
 def test_write_json_leaves_the_previous_file_alone_when_serializing_fails(tmp_path):
-    """Because `_write_json` writes element by element, the encoder can fail after the file is started, so the write goes to a staging file that is renamed into place. Nothing downstream tolerates a half-written corpus file (`check_output_dir` and every manifest reader parse the files on disk, and the shards are written before the manifest that stamps them), so a failed write must leave the last good file in place and no staging file behind."""
+    """Because `_write_json` writes element by element, the encoder can fail after the file is started, so the write goes to a staging file that is renamed into place. Nothing downstream tolerates a half-written corpus file (every reader of the manifest and of a shard parses the file on disk, and the shards are written before the manifest that stamps them), so a failed write must leave the last good file in place and no staging file behind."""
     shard, manifest = tmp_path / "shard.json", tmp_path / "manifest.json"
     _write_json(shard, [{"id": "u-0000"}])
     _write_json(manifest, {"at": "old"})
@@ -544,3 +442,37 @@ def test_the_corpus_is_built_while_no_run_can_write_the_build(monkeypatch, tmp_p
     review_build.main(["--out", str(tmp_path / "out"), "--new", str(tmp_path / "build")])
     review_build.main(["--out", str(tmp_path / "out"), "--new", str(tmp_path / "elsewhere")])
     assert held[0] is True and not build_lock.lock_path(tmp_path / "elsewhere").exists()
+
+
+# --- the files beside the manifest --------------------------------------------------------------
+
+
+def test_a_missing_or_empty_shard_fails_the_file_check(tmp_path):
+    manifest = {"classes": [{"id": "joins", "shards": ["units/joins.json"]}], "fonts": {}}
+    (tmp_path / "index.html").write_text("")
+    assert _check_output_files(tmp_path, manifest, REPO_ROOT) == ["shard units/joins.json is missing"]
+    (tmp_path / "units").mkdir()
+    (tmp_path / "units" / "joins.json").write_bytes(b"")
+    assert _check_output_files(tmp_path, manifest, REPO_ROOT) == ["shard units/joins.json is empty"]
+
+
+def test_a_font_copy_that_is_not_its_source_fails_the_file_check(tmp_path):
+    """A copied font matches the manifest's sha256, but its source has since been recompiled. The check holds both fonts to their sources byte for byte, the after font included, since the kern units show its `kern` lookup."""
+    fonts = {}
+    for side in ("before", "after"):
+        source = tmp_path / "sources" / f"{side}.otf"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(f"the {side} font as rebuilt".encode())
+        copied = tmp_path / "fonts" / f"{side}.otf"
+        copied.parent.mkdir(parents=True, exist_ok=True)
+        copied.write_bytes(f"the {side} font as copied".encode())
+        fonts[side] = {
+            "file": f"fonts/{side}.otf",
+            "source": str(source),
+            "sha256": hashlib.sha256(copied.read_bytes()).hexdigest(),
+        }
+    (tmp_path / "index.html").write_text("")
+    assert _check_output_files(tmp_path, {"classes": [], "fonts": fonts}, REPO_ROOT) == [
+        f"fonts.{side}: the copy is not {fonts[side]['source']} as it stands on disk"
+        for side in ("before", "after")
+    ]

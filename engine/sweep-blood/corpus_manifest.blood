@@ -506,7 +506,8 @@ pub fn write_corpus(request: CorpusRequest, life: Lifeline, inputs: CorpusInputs
     copy_static(request.out, request.static_dir)?
     let notes: Vec<Vec<UnitNote>> = []
     for at in present { notes.push(std.mem.take(mut shards[at].notes)) }
-    let errors = check_corpus(doc, notes)
+    let errors = check_manifest(doc)
+    for error in check_corpus(doc, notes) { errors.push(error.clone()) }
     if !errors.is_empty() { fail sweep_failure(contract_failure(errors)) }
     let text = "${doc.dumps(INDENTED)}\n"
     let path = path_in(request.out, "manifest.json")

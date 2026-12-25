@@ -221,8 +221,3 @@ def _shift_drawings(font: TTFont, names: list[str]) -> None:
         drawn[name] = pen.getCharString(private=old.private, globalSubrs=old.globalSubrs)
     for name, drawing in drawn.items():
         top.CharStrings[name] = drawing
-
-
-def test_the_scratch_corpora_pass_the_contract_check(world):
-    _root, _taken, _spec, _judged, first = world
-    assert build.check_output_dir(first.out) == []

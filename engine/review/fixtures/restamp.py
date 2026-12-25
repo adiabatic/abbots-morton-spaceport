@@ -4,7 +4,7 @@ A unit's id is `unit_ids.unit_id_for` of its `content_key`, and a fixture unit's
 
     uv run python engine/review/fixtures/restamp.py
 
-Then run `make test-engine` and `node --test engine/review/jstests/*.test.js`.
+Then run `make blood-check`, which holds the fixture to the build's contract check, `make test-engine` and `node --test engine/review/jstests/*.test.js`.
 """
 
 import hashlib

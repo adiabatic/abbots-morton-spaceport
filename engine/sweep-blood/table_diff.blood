@@ -1,6 +1,6 @@
-// The review corpus's table diff: for each settled configuration, and for the table for every combination of the stylistic sets where the snapshot and the build both hold it, the rows that a build's settlement and join tables add, remove and change against the accepted snapshot's, and the certificates of both tables' rules.
+// The review corpus's table diff: for each settled configuration, and for the table for every combination of the stylistic sets, the rows that a build's settlement and join tables add, remove and change against the accepted snapshot's, and the certificates of both tables' rules.
 //
-// Which configurations are diffed: one that the snapshot does not hold and whose build has no settlement table is absent. One whose tables hold the same bytes on both sides is the same. Otherwise both sides are read, a table that is not there as one with no rows.
+// Which configurations are diffed: one that the snapshot does not hold and whose build has no settlement table is absent. One whose tables hold the same bytes on both sides is the same. Otherwise both sides are read, a table that is not there as one with no rows. A review refuses a side without the table for every combination of the stylistic sets before it diffs any ([`check_every_set`]).
 //
 // The settlement diff: a row with a key both sides hold is passed over where its value is the same, and is else changed, or changed in provenance only. The rows with a key only one side holds are grouped by input, and an input with both removals and additions makes one regrouped entry of them. The entries come in this order: the changed ones, in the snapshot's row order; the regrouped ones, by input in byte order; the other removals, group by group in the snapshot's row order; the other additions, likewise in the build's.
 //
@@ -134,14 +134,18 @@ pub fn TableDiff.new(snapshot: str, held: [str], build: str, configs: [str], spe
     TableDiff { snapshot: snapshot.clone(), held: held.to_vec(), build: build.clone(), configs: configs.to_vec(), answered: 0, spec: spec.clone(), spelling: .None }
 }
 
-/// Whether a snapshot that holds the configurations `held`, the first of the two, and the build hold the table for every combination of the stylistic sets.
-pub fn hold_combined(held: [str], build: str) -> [bool; 2] needs { std.sys.Fs } { [is_one_of(ams_kernel.EVERY_SET, held), (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path_in(build, windows_head_name(ams_kernel.EVERY_SET))))).is_ok()] }
-
-/// The configurations that the review diffs: the settled ones, and last the table for every combination of the stylistic sets where both sides hold it.
-pub fn diffed_configs(held: [str], build: str) -> Vec<str> needs { std.sys.Fs } {
+/// The configurations that the review diffs: the settled ones, and last the table for every combination of the stylistic sets.
+pub fn diffed_configs() -> Vec<str> {
     let configs = SETTLED_CONFIGS.to_vec()
-    if hold_combined(held, build) == [true, true] { configs.push(ams_kernel.EVERY_SET.clone()) }
+    configs.push(ams_kernel.EVERY_SET.clone())
     configs
+}
+
+/// Refuses a snapshot or a build without the table for every combination of the stylistic sets. A diff would read the missing table as one with no rows, and so show every rule of the other side's as a change, or, with the table on neither side, say nothing of what changes only under a combination.
+pub fn check_every_set(snapshot: Snapshot, build: str) needs { std.sys.Fs } fails { SweepError } {
+    let what = "has no `${ams_kernel.EVERY_SET}` table, the one for every combination of the stylistic sets, so what changes under a combination cannot be compared"
+    if !snapshot.configs().contains(ams_kernel.EVERY_SET) { fail sweep_failure("the snapshot ${snapshot.directory} $what; $SNAPSHOT_REMEDY") }
+    if !is_file(path_in(build, "settlement-${ams_kernel.EVERY_SET}.tsv")) || !is_file(path_in(build, "joins-${ams_kernel.EVERY_SET}.tsv")) { fail sweep_failure("the build $build $what; rebuild it with `uv run python -m engine.pipeline.run_build`") }
 }
 
 /// Diffs the next configuration, or answers none after the last one. An unspelled configuration is the last.

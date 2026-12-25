@@ -27,7 +27,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
 SPEC = fixtures.mini_spec()
 CONFIGS = snapshot.SETTLED_CONFIGS
-TAKEN = (*CONFIGS, snapshot.EVERY_SET)
+TAKEN = snapshot.TAKEN_CONFIGS
 # What a home's `current` names, case by case, which the sweep binary's reader is held to as well (`engine/sweep-blood/snapshot_tests.blood`).
 CURRENT_CASES = REPO_ROOT / "engine" / "sweep-blood" / "fixtures" / "current-cases.json"
 
@@ -68,6 +68,14 @@ def built(tmp_path_factory):
     shutil.copyfile(MINI_FONT, out / "Senior-Regular.otf")
     (out / "kern.tsv").write_text("# kern table\nleading\tleading_side\n", encoding="utf-8")
     return out
+
+
+def _rebuild_ss04(build: Path, inputs: str) -> None:
+    """Build ss04's tables again into `build` under another stamp, and put back the table for every combination, which a build of some configurations deletes: the heads carry two builds' stamps."""
+    kept = {path: path.read_bytes() for path in build.glob(f"*{snapshot.EVERY_SET}*")}
+    table_build_exec.build_tables(SPEC, build, inputs=inputs, configs=["ss04"])
+    for path, data in kept.items():
+        path.write_bytes(data)
 
 
 @pytest.fixture
@@ -250,9 +258,9 @@ def test_take_refuses_a_build_missing_a_head_or_holding_two_builds_heads_or_a_ho
     assert _tree(home) == []
     mixed = tmp_path / "mixed"
     shutil.copytree(built, mixed)
-    table_build_exec.build_tables(SPEC, mixed, inputs="fp-other", configs=["ss04"])
+    _rebuild_ss04(mixed, "fp-other")
     with pytest.raises(snapshot.SnapshotError, match="2 tables' stamps"):
-        snapshot.take(mixed, home, spec=SPEC, configs=CONFIGS)
+        snapshot.take(mixed, home, spec=SPEC)
     unnamed = tmp_path / "unnamed"
     shutil.copytree(built, unnamed)
     table_build_exec.build_tables(SPEC, unnamed)
@@ -368,8 +376,8 @@ def test_load_refuses_another_format_a_changed_file_and_a_digest_that_is_not_its
 
         return edit
 
-    with pytest.raises(snapshot.SnapshotError, match=f"reads only {' and '.join(snapshot.READABLE_FORMATS)}"):
-        snapshot.load(broken(record_edit(lambda record: record.update(format="ams-review-snapshot/2"))))
+    with pytest.raises(snapshot.SnapshotError, match=f"reads only {snapshot.SNAPSHOT_FORMAT}; remake"):
+        snapshot.load(broken(record_edit(lambda record: record.update(format="ams-review-snapshot/6"))))
     with pytest.raises(snapshot.SnapshotError, match="is not the file"):
         snapshot.load(broken(lambda directory: (directory / snapshot.KERN_NAME).write_bytes(b"other")))
     with pytest.raises(snapshot.SnapshotError, match="digest is not the digest"):
@@ -460,10 +468,10 @@ def test_show_describes_the_current_snapshot(taken, capsys):
 
 
 def test_the_tracked_pointer_names_a_snapshot_in_the_readers_format():
-    """`engine/review-snapshot.json` names the accepted snapshot in a format this checkout reads (`READABLE_FORMATS`); a commit that stops reading a format takes the snapshot again (`make review-accept ARGS='--apply --retake'`) and writes the pointer beside the change."""
+    """`engine/review-snapshot.json` names the accepted snapshot in the format this checkout reads (`SNAPSHOT_FORMAT`); a commit that changes the format takes the snapshot again (`make review-accept ARGS='--apply --retake'`) and writes the pointer beside the change."""
     pointer = snapshot.read_pointer(REPO_ROOT / snapshot.POINTER_RELATIVE)
     assert pointer is not None
-    assert pointer["snapshot_format"] in snapshot.READABLE_FORMATS
+    assert pointer["snapshot_format"] == snapshot.SNAPSHOT_FORMAT
     required = {"format", "snapshot_format", "digest", "taken_at"}
     assert required <= set(pointer) <= required | {"python"}
 
@@ -547,7 +555,7 @@ def test_tables_stamp_is_the_stamp_every_head_records_or_none(built, tmp_path):
     assert snapshot.tables_stamp(built) == "fp-snapshot"
     mixed = tmp_path / "mixed"
     shutil.copytree(built, mixed)
-    table_build_exec.build_tables(SPEC, mixed, inputs="fp-other", configs=["ss04"])
+    _rebuild_ss04(mixed, "fp-other")
     assert snapshot.tables_stamp(mixed) is None
     assert snapshot.tables_stamp(tmp_path / "nothing") is None
     table_build_exec.build_tables(SPEC, mixed)
@@ -563,14 +571,14 @@ def test_tables_stamp_is_the_stamp_every_head_records_or_none(built, tmp_path):
 
 
 def test_the_settled_configurations_match_the_builds():
-    """The review package cannot import `conform`, so `snapshot.SETTLED_CONFIGS` restates the build's settled configurations, `snapshot.EVERY_SET` the name of its table for every combination of the stylistic sets, and `snapshot.EVERY_SET_ASKED` whether a build makes it; this ties them together."""
+    """The review package cannot import `conform`, so `snapshot.SETTLED_CONFIGS` restates the build's settled configurations, `snapshot.EVERY_SET` the name of its table for every combination of the stylistic sets, and `snapshot.TAKEN_CONFIGS` the tables a whole build makes; this ties them together."""
     assert snapshot.SETTLED_CONFIGS == conform.SETTLEMENT_CONFIGS
     assert snapshot.EVERY_SET == every_set.TABLE
-    assert snapshot.EVERY_SET_ASKED == every_set.asked(conform.SETTLEMENT_CONFIGS)
+    assert list(snapshot.TAKEN_CONFIGS) == every_set.tables(conform.SETTLEMENT_CONFIGS)
 
 
-def test_a_take_covers_the_table_for_every_combination_where_the_build_has_it(built, taken, tmp_path):
-    """The mini build has the table, so the snapshot does, with its rules' certificates spelled as a configuration's are, the sets a letter is under being no part of a text; a build without it, which a build that makes every table never is, is refused with the build that makes it, and gives a snapshot of the settled configurations alone, which loads, to a caller that names them."""
+def test_a_take_covers_the_table_for_every_combination_and_refuses_a_build_without_it(built, taken, tmp_path):
+    """The mini build has the table, so the snapshot does, with its rules' certificates spelled as a configuration's are, the sets a letter is under being no part of a text; a build without it is refused by the name of its missing head, and has no tables' stamp."""
     assert taken.configs == (*CONFIGS, snapshot.EVERY_SET)
     letters = {rune.codepoint for rune in SPEC.runes.values()}
     texts = [record["text"] for record in certificates(taken.directory, snapshot.EVERY_SET) if record["text"]]
@@ -578,13 +586,10 @@ def test_a_take_covers_the_table_for_every_combination_where_the_build_has_it(bu
     bare = Path(shutil.copytree(built, tmp_path / "bare"))
     for path in bare.glob(f"*{snapshot.EVERY_SET}*"):
         path.unlink()
-    with pytest.raises(snapshot.SnapshotError, match="has no every-set table.*engine.pipeline.run_build"):
+    with pytest.raises(snapshot.SnapshotError, match="every-set"):
         snapshot.take(bare, tmp_path / "bare-home", spec=SPEC)
     assert not (tmp_path / "bare-home").exists()
-    without = snapshot.take(bare, tmp_path / "bare-home", spec=SPEC, configs=CONFIGS)
-    assert without.configs == CONFIGS
-    assert snapshot.load(without.directory).configs == CONFIGS
-    assert snapshot.tables_stamp(bare) == snapshot.tables_stamp(built) == "fp-snapshot"
+    assert snapshot.tables_stamp(bare) is None and snapshot.tables_stamp(built) == "fp-snapshot"
 
 
 def _git(root: Path, *arguments: str) -> str:
@@ -674,7 +679,7 @@ def test_an_answer_the_binary_does_not_write_and_a_failure_of_the_binary_are_its
         ("printf '{}\\n{}\\n'\n", "answered other than one line"),
         (
             'echo \'{"format":"ams-snapshot-load/1","record":{"format":"other"}}\'\n',
-            "not an ams-review-snapshot/6 or ams-review-snapshot/7 record",
+            "not an ams-review-snapshot/7 record",
         ),
         ('echo \'{"format":"ams-snapshot-load/1"}\'\n', "snapshot-load answered"),
     ):

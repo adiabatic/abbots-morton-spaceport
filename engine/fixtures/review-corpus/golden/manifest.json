@@ -1,10 +1,10 @@
 {
  "format": "ams-review-manifest/2",
  "mode": "table-diff",
- "generated_at": "2026-01-01T00:00:00Z-71582547",
+ "generated_at": "2026-01-01T00:00:00Z-7fe88f2b",
  "repo_head": "unknown",
  "inputs_fingerprint": {
-  "snapshot": "6cf7630500a150612e83f94b7433c7efb06c54c8fa615f123f7d7a471c8b7431",
+  "snapshot": "cf3e15427fb1f8ceae3194995221e694423ed4da2f4a3f7590d234c32afab522",
   "tables": null,
   "font_inputs": "font-inputs",
   "review_code": "review-code",
@@ -18,7 +18,7 @@
  "baseline": {
   "commit": null,
   "taken_at": "2026-12-01T00:00:00Z",
-  "digest": "af1427d680f6ea3709659de4b67fec924193c3f95661ee9d41a07f4de099d939",
+  "digest": "76b0e00ea3e8a5fb6986a44abfba2ff7f7444240905dc5173aea458d0639419d",
   "present": true
  },
  "fonts": {
@@ -99,9 +99,7 @@
    "changed": 1,
    "removed": 1
   },
-  "unshown": [
-   "NOT CHECKED: what changes only with two or more stylistic sets on together that have no table of their own, such as ss03+ss04, because neither the accepted snapshot nor the build has an every-set table; make the build's with `uv run python -m engine.pipeline.run_build`"
-  ]
+  "unshown": []
  },
  "classes": [
   {

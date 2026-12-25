@@ -53,13 +53,9 @@ def golden_inputs(root: Path) -> Path:
     for part in ("snapshot", "new", "static"):
         shutil.copytree(GOLDEN / part, root / part)
     when = 1_767_225_600
-    for name in (
-        "snapshot/snapshot.json",
-        "new/Senior-Regular.otf",
-        "new/kern.tsv",
-        "new/kern-inventory.json",
-    ):
-        os.utime(root / name, (when, when))
+    for part in ("snapshot", "new"):
+        for path in (root / part).rglob("*"):
+            os.utime(path, (when, when))
     return root
 
 
@@ -79,7 +75,7 @@ def golden_corpus(root: Path) -> Path:
 
 
 def test_the_build_writes_the_golden_corpus(tmp_path):
-    """The manifest and the shards of `golden_corpus` are the golden corpus's, byte for byte, so the request the caller writes (its paths, resolved and as given, its alphabet, its head and its commit, both of which a directory outside git leaves unknown and null) and the corpus the binary makes of it are the ones the golden was written from. The contract checker passes over it, so a golden corpus written again is held to the contract as well as to the diff that rewrite shows."""
+    """The manifest and the shards of `golden_corpus` are the golden corpus's, byte for byte, so the request the caller writes (its paths, resolved and as given, its alphabet, its head and its commit, both of which a directory outside git leaves unknown and null) and the corpus the binary makes of it are the ones the golden was written from. The binary refuses to write a corpus that breaks the contract (`engine/sweep-blood/review_check.blood`), so a golden corpus written again is held to the contract as well as to the diff that rewrite shows."""
     out = golden_corpus(golden_inputs(tmp_path.resolve()))
     golden = GOLDEN / "golden"
     assert (out / "manifest.json").read_text(encoding="utf-8") == (golden / "manifest.json").read_text(
@@ -89,7 +85,6 @@ def test_the_build_writes_the_golden_corpus(tmp_path):
     assert shards == sorted(path.name for path in (golden / "units").iterdir())
     for name in shards:
         assert (out / "units" / name).read_bytes() == (golden / "units" / name).read_bytes(), name
-    assert build.check_output_dir(out) == []
 
 
 def test_the_badges_gloss_every_stylistic_set_readme_lists(tmp_path):

@@ -7,7 +7,6 @@ import fcntl
 import functools
 import gzip
 import io
-import hashlib
 import json
 import os
 import platform
@@ -468,16 +467,21 @@ def test_the_accept_refuses_while_a_human_unit_is_blank_skipped_rejected_or_neit
 def test_a_build_without_the_table_for_every_combination_is_refused(
     repo, built, tmp_path, capsys, apply, retake
 ):
-    """The accept and the retake, dry run and apply alike, refuse a build that lacks the table every build makes, naming the build that mends it, so no snapshot without the table takes the place of one with it."""
+    """The accept and the retake, dry run and apply alike, refuse a build that lacks the table every build makes: its tables have no stamp, so they are neither the corpus's nor this tree's, and the refusal names what mends it."""
     tables = tmp_path / "bare-build"
     shutil.copytree(built, tables)
     for path in tables.glob(f"*{snapshot.EVERY_SET}*"):
         path.unlink()
     before = (repo / AUTOSAVE_NAME).read_bytes()
-    how = RETAKE if retake else {}
+    how = (
+        {"retake": True, "stamped": lambda build: snapshot.tables_stamp(build) == "fp-accept"}
+        if retake
+        else {}
+    )
     assert _run(repo, tables, apply=apply, **how) == 1
     out = capsys.readouterr().out
-    assert f"{tables} has no every-set table" in out and "engine.pipeline.run_build" in out
+    said = "do not carry the stamp" if retake else "was built over other tables than"
+    assert str(tables) in out and said in out and "make artifact-cycle" in out
     _untouched(repo, before)
 
 
@@ -818,61 +822,6 @@ def _remake(
         build=build,
         pass_held=pass_held,
     )
-
-
-def _take_as_the_earlier_format(build_dir: Path, home: Path) -> snapshot.Snapshot:
-    """The snapshot a checkout whose takes write `ams-review-snapshot/6` takes: the settled configurations alone, under that format's digest."""
-    taken = snapshot.take(build_dir, home, spec=SPEC, configs=snapshot.SETTLED_CONFIGS)
-    record = {**taken.record, "format": snapshot.READABLE_FORMATS[0]}
-    canonical = {
-        "configs": record["configs"],
-        "files": {name: entry["sha256"] for name, entry in record["files"].items()},
-        "format": record["format"],
-        "tables_stamp": record["tables_stamp"],
-        "windows": {config: entry["table_digest"] for config, entry in record["windows"].items()},
-    }
-    record["digest"] = hashlib.sha256(
-        json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
-    (taken.directory / snapshot.RECORD_NAME).write_text(json.dumps(record), encoding="utf-8")
-    name = record["digest"][: snapshot.DIGEST_NAME_LENGTH]
-    taken.directory.rename(home / name)
-    (home / snapshot.CURRENT_NAME).write_text(name + "\n", encoding="utf-8")
-    return snapshot.load(home / name)
-
-
-def test_a_remake_of_a_commit_from_before_the_format_moved_installs_and_loads(tmp_path, built):
-    """A commit whose own code takes snapshots in the earlier format has a pointer in it, and its remake writes one: this checkout reads both, installs the snapshot, finds it under the pointer's digest again, and takes none of the combinations as compared. A take of this checkout's then writes the later format and prunes by name as ever, keeping the one before it."""
-    root = tmp_path / "repo"
-    (root / "engine").mkdir(parents=True)
-    _git(root, "init", "-q")
-    old = _take_as_the_earlier_format(built, tmp_path / "original")
-    pointer = snapshot.write_pointer(old, root / snapshot.POINTER_RELATIVE)
-    assert pointer["snapshot_format"] == "ams-review-snapshot/6"
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "accept")
-    home = tmp_path / "home"
-    assert ac.missing_accepted_snapshot(root, home) is not None
-    assert (
-        accept.remake(
-            home=home,
-            work=root / "work",
-            store=root / AUTOSAVE_NAME,
-            repo_root=root,
-            export=lambda _revision, tree: tree.mkdir(parents=True),
-            build=lambda _tree, _out, scratch_home: _take_as_the_earlier_format(built, scratch_home) and None,
-        )
-        == 0
-    )
-    assert ac.missing_accepted_snapshot(root, home) is None
-    found = snapshot.find(home, old.digest)
-    assert found is not None and snapshot.EVERY_SET not in found.configs
-    new = snapshot.take(built, home, spec=SPEC)
-    assert new.record["format"] == "ams-review-snapshot/7" and new.digest != old.digest
-    assert {path.name for path in home.iterdir() if path.is_dir()} == {
-        new.directory.name,
-        found.directory.name,
-    }
 
 
 def test_a_remake_under_a_pass_that_holds_the_lock_takes_none(pointed, built, tmp_path, capsys):
@@ -1369,7 +1318,7 @@ def _accept_places(root: Path, *, older_files: int = 0, accepted: bool = False) 
 def _accept_request(places: dict) -> bytes:
     take = {
         "spec": str(SPEC_DUMP),
-        "configs": list(snapshot.SETTLED_CONFIGS),
+        "configs": list(snapshot.TAKEN_CONFIGS),
         "source": "build",
         "python": "3.15.2",
     }
@@ -1600,9 +1549,6 @@ from pathlib import Path
 from engine.pipeline import fixtures
 from engine.review import accept, accept_sweep, snapshot
 
-# The fixture build has the settled configurations' tables alone.
-snapshot.EVERY_SET_ASKED = False
-
 # A suite in the background of a shell without job control starts this with SIGINT ignored.
 signal.signal(signal.SIGINT, signal.default_int_handler)
 
@@ -1713,7 +1659,6 @@ def _ps_binary(group: int) -> bool:
 @pytest.mark.parametrize("stop", ["sweep", "store-lock", "build-read", "prune", "tell"])
 def test_a_ctrl_c_ends_the_accept_saying_what_is_written(stop, tmp_path, monkeypatch):
     """A Ctrl-C, SIGINT to the accept's process group as a terminal sends it, reaching `accept.run` and the sweep binary beside it, on a checkout that already has an accepted snapshot, at each point an `--apply` can be stopped: in the accept's sweep, before the section; while the binary waits for the store's lock, which another writer holds; while it reads the build, holding the lock, before its take installs anything; after its take's commit, while it prunes older snapshots; and in the reload sent to the open tabs, after the section. The accept exits 130 and its last lines say what is on disk, which is what is there: nothing written for the first three, the snapshot left current and the accept the one already made; the whole accept for the last two, which the binary finishes once its commit is made. A watchdog kills the whole group past 1 GB resident or 60 s and fails the test."""
-    monkeypatch.setattr(snapshot, "EVERY_SET_ASKED", False)
     places = _stopped_checkout(tmp_path, older=600 if stop == "prune" else 0)
     before = accept.held_now(store=places["store"], home=places["home"], pointer=places["pointer"])
     held = store_lock(places["store"], quiet=True) if stop == "store-lock" else None

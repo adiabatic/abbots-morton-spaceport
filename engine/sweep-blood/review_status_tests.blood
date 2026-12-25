@@ -115,20 +115,6 @@ test "unit counts at the ends of 64 bits wrap" {
     assert machine_units(std.i64.MIN, 1, 0) == std.i64.MAX && machine_units(3, 1, 1) == 1 && machine_units(3, 4, 1) == 0
 }
 
-test "a corpus that did not check the combinations says so, with what mends it after the verdicts that are owed" {
-    let list = json_of(r#"["the gasp table is gone", "NOT CHECKED: a reason; mend it with `m`", "NOT CHECKED: another"]"#)?
-    let line = unchecked_in(list, 0)
-    assert line == .Some("NOT CHECKED: a reason; mend it with `m`") && unchecked_in(json_of(r#"["a line that is NOT CHECKED: x"]"#)?, 0).is_none()
-    let (differences, _) = unshown_in(list, 0)
-    let (others, none) = unshown_in(json_of(r#"["one", "two"]"#)?, 0)
-    assert differences == 2 && others == 2 && none.is_none()
-    assert diff_level(line, false) == "warn" && diff_level(.None, true) == "warn" && diff_level(.None, false) == "ok"
-    assert diff_remedy(line, true, true) == .Some("m") && diff_remedy(line, false, false) == .Some("m")
-    let accept: Option<str> = .Some("NOT CHECKED: a reason; mend it with `$ACCEPT_REMEDY`")
-    assert diff_remedy(accept, false, true) == .Some(ACCEPT_REMEDY.clone()) && diff_remedy(accept, false, false) == .Some("settle every verdict, then $ACCEPT_REMEDY")
-    assert diff_remedy(.None, true, true) == .Some(ACCEPT_REMEDY.clone()) && diff_remedy(.None, false, true).is_none()
-}
-
 test "while a pass runs, a corpus or a store that is behind waits for it, and what a pass does not mend does not" {
     provide { std.sys.Host, Posix } {
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-status")?
@@ -163,7 +149,7 @@ priv fn status_stated() -> Vec<(str, str)> {
     [
         ("", "files changed: []\n"),
         ("ready", r#"{"ready": true, "#),
-        ("ready", r#""snapshot": {"level": "ok", "detail": "The current snapshot is the accepted one the pointer names, de2b38440556, taken at 2026-12-13T00:00:00Z.", "remedy": null"#),
+        ("ready", r#""snapshot": {"level": "ok", "detail": "The current snapshot is the accepted one the pointer names, 8ca2bbbc6fd3, taken at 2026-12-13T00:00:00Z.", "remedy": null"#),
         ("no corpus", r#"{"ready": false, "#),
         ("no corpus", r#""generated_at": null, "repo_head": null, "mode": null}, "checks": {"corpus": {"level": "fail", "detail": "The review corpus has no readable manifest.json.", "remedy": "make artifact-cycle"}, "gates": "#),
         ("no corpus", r#""count": null}}, "orphans": "#),
@@ -198,13 +184,13 @@ priv fn status_stated() -> Vec<(str, str)> {
         ("no store, summary or pointer", r#""blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#),
         ("a cycle of other inputs", r#""The recorded cycle is for a different corpus than the one being served.""#),
         ("no home", r#"{"ready": false, "#),
-        ("no home", r#""snapshot": {"level": "fail", "detail": "No snapshot is current on this machine; the pointer names de2b38440556.", "remedy": "make review-snapshot-remake""#),
+        ("no home", r#""snapshot": {"level": "fail", "detail": "No snapshot is current on this machine; the pointer names 8ca2bbbc6fd3.", "remedy": "make review-snapshot-remake""#),
         ("a current snapshot that is gone", r#"{"ready": false, "#),
-        ("a current snapshot that is gone", r#""snapshot": {"level": "fail", "detail": "The current snapshot, 0123456789ab, is gone from this machine; the pointer names de2b38440556.", "remedy": "make review-snapshot-remake""#),
+        ("a current snapshot that is gone", r#""snapshot": {"level": "fail", "detail": "The current snapshot, 0123456789ab, is gone from this machine; the pointer names 8ca2bbbc6fd3.", "remedy": "make review-snapshot-remake""#),
         ("another snapshot pointed to", r#"{"ready": false, "#),
-        ("another snapshot pointed to", r#""snapshot": {"level": "fail", "detail": "The current snapshot, de2b38440556, is not the accepted one the pointer names, 000000000000.", "remedy": "make review-snapshot-remake""#),
+        ("another snapshot pointed to", r#""snapshot": {"level": "fail", "detail": "The current snapshot, 8ca2bbbc6fd3, is not the accepted one the pointer names, 000000000000.", "remedy": "make review-snapshot-remake""#),
         ("a pointer to a snapshot of another format", r#"{"ready": false, "#),
-        ("a pointer to a snapshot of another format", r#""snapshot": {"level": "fail", "detail": "The pointer names an 'ams-review-snapshot/1' snapshot, and this checkout reads only ams-review-snapshot/6 and ams-review-snapshot/7.", "remedy": "make review-accept ARGS='--apply --retake'""#),
+        ("a pointer to a snapshot of another format", r#""snapshot": {"level": "fail", "detail": "The pointer names an 'ams-review-snapshot/1' snapshot, and this checkout reads only ams-review-snapshot/7.", "remedy": "make review-accept ARGS='--apply --retake'""#),
         ("a current that names nothing", r#"{"ready": false, "#),
         ("a current that names nothing", r#""snapshot": {"level": "fail", "#),
         ("a current that names nothing", r#"names no snapshot directory"#),
@@ -244,7 +230,7 @@ priv fn status_stated() -> Vec<(str, str)> {
         ("a store with a lone surrogate", r#", so a pass refuses to land over it and the accept to empty it; the review server may read it as a verdict store and serve its verdicts, or take it for no store and write over it at its next save.", "remedy": "If the review app shows verdicts from it, change any verdict there, which rewrites the store in the writers' shape and keeps them, or rewrite the file in that shape by hand if that save fails; otherwise replace it with a readable store, or move it aside, which keeps any verdicts it holds in the moved file, so the review server starts an empty one."}, "blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#),
         ("a verdict of each kind", r#""The autosave is aligned with this corpus and holds 2 effective verdicts.""#),
         ("a verdict of each kind", r#""blanks": {"level": "ok", "detail": "2 blanks remaining.", "count": 2}"#),
-        ("a verdict of each kind", r#""diff": {"level": "ok", "detail": "7 unaccepted changes since the snapshot taken at 2026-11-26T00:00:00Z: 3 need a verdict (2 blank, 1 rejected), 2 machine-approved, 2 need none. 1 difference between the fonts that no unit shows, which `make review-accept` lists.", "remedy": null, "count": 7, "human": 3, "blank": 2, "rejected": 1, "machine": 2, "none": 2, "since": "the snapshot taken at 2026-11-26T00:00:00Z", "unshown": 1, "unchecked": false}"#),
+        ("a verdict of each kind", r#""diff": {"level": "ok", "detail": "7 unaccepted changes since the snapshot taken at 2026-11-26T00:00:00Z: 3 need a verdict (2 blank, 1 rejected), 2 machine-approved, 2 need none. 1 difference between the fonts that no unit shows, which `make review-accept` lists.", "remedy": null, "count": 7, "human": 3, "blank": 2, "rejected": 1, "machine": 2, "none": 2, "since": "the snapshot taken at 2026-11-26T00:00:00Z", "unshown": 1}"#),
         ("ready", r#""diff": {"level": "warn", "#),
         ("ready", r#""remedy": "make review-accept ARGS=--apply", "count": 7, "#),
         ("a commit", r#""since": "0123456789ab""#),
@@ -254,11 +240,6 @@ priv fn status_stated() -> Vec<(str, str)> {
         ("the same over the units of the request", r#""blanks": {"level": "ok", "detail": "1 blanks remaining.", "count": 1}"#),
         ("orphans", r#""orphans": {"count": 1, "newest_at": "2026-12-01T00:00:00Z", "file": "var/verdict-orphans/A.json", "recent": [["2026-12-01T00:00:00Z", 1]]}"#),
         ("orphans", r#""conflicts": {"count": 1, "newest_at": "2026-12-02T00:00:00Z", "file": "var/verdict-orphans/A.json", "recent": [["2026-12-02T00:00:00Z", 1]]}"#),
-        ("combinations not checked, with verdicts owed", r#"{"ready": true, "#),
-        ("combinations not checked, with verdicts owed", r#""diff": {"level": "warn", "#),
-        ("combinations not checked, with verdicts owed", r#"NOT CHECKED: a reason; mend it with `make review-accept ARGS=--apply`"#),
-        ("combinations not checked, with verdicts owed", r#""remedy": "settle every verdict, then make review-accept ARGS=--apply""#),
-        ("combinations not checked, with verdicts owed", r#""unshown": 1, "unchecked": true}"#),
         ("a request that is not JSON", "exit 1, files changed: []\nams-sweep: -: the request is not JSON"),
     ]
 }

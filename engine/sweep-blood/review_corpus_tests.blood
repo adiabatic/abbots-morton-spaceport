@@ -55,20 +55,20 @@ priv fn record_refusal(at: str, text: str) -> str needs { std.sys.Host } fails {
     if read is .Err(error) { error.message.replace(at, "AT") } else { "" }
 }
 
-test "a snapshot's record is read in either format that is read" {
+test "a snapshot's record is read in its one format, and refused in any other" {
     provide { std.sys.Host, Posix } {
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-corpus")?
         defer scratch.close()?
         let at = scratch.path().clone()
-        for format in ["ams-review-snapshot/6", "ams-review-snapshot/7"] {
-            std.sys.write_text("$at/snapshot.json", r#"{"format": "FORMAT", "digest": "d", "taken_at": "t", "configs": ["default"]}"#.replace("FORMAT", format))?
-            let record = read_snapshot_record(at)?
-            assert record.digest() == "d" && record.taken_at() == .Some("t") && record.configs() == ["default"]
-        }
-        let mend = "snapshot, and this reader reads only ams-review-snapshot/6 and ams-review-snapshot/7; take a new one with `uv run python -m engine.review.snapshot take`"
+        let whole = r#"{"format": "ams-review-snapshot/7", "digest": "d", "taken_at": "t", "configs": ["default"]}"#
+        std.sys.write_text("$at/snapshot.json", whole)?
+        let record = read_snapshot_record(at)?
+        assert record.digest() == "d" && record.taken_at() == .Some("t") && record.configs() == ["default"]
+        let mend = "snapshot, and this reader reads only ams-review-snapshot/7; remake the accepted one with `make review-snapshot-remake`, or take a new one with `uv run python -m engine.review.snapshot take`"
+        assert record_refusal(at, whole.replace("snapshot/7", "snapshot/6"))? == "AT is a 'ams-review-snapshot/6' $mend"
         assert record_refusal(at, "[]")? == "AT is a None $mend" && record_refusal(at, r#"{"format": "it's"}"#)? == "AT is a \"it's\" $mend" && record_refusal(at, r#"{"format": [1, 2]}"#)? == "AT is a [1,2] $mend"
         for (field, refusal) in [("\"digest\": 1", "records no digest"), ("\"digest\": \"d\", \"taken_at\": 1", "records a taken_at that is not a time"), ("\"configs\": 1", "lists no configurations"), ("\"configs\": [1]", "lists a configuration that is not a name")] {
-            let text = "{\"format\": \"ams-review-snapshot/6\", $field"
+            let text = "{\"format\": \"ams-review-snapshot/7\", $field"
             text.push_scalar('}')
             assert record_refusal(at, text)? == "AT/snapshot.json $refusal"
         }
@@ -91,20 +91,18 @@ test "the tables have a stamp only where every head is whole and records one sta
         let at = scratch.path().clone()
         assert tables_stamp(at)?.is_none()
         for config in SETTLED_CONFIGS { write_head(at, config, "one")? }
+        assert tables_stamp(at)?.is_none()
+        write_head(at, ams_kernel.EVERY_SET, "one")?
         assert tables_stamp(at)? == .Some("one")
         write_head(at, "ss03", "two")?
         assert tables_stamp(at)?.is_none()
         write_head(at, "ss03", "one")?
         std.sys.Fs.remove("$at/windows-ss03.head.json.gz")?
         assert tables_stamp(at)?.is_none()
-        for config in SETTLED_CONFIGS { write_head(at, config, "one")? }
-        write_head(at, ams_kernel.EVERY_SET, "one")?
-        assert tables_stamp(at)? == .Some("one")
+        write_head(at, "ss03", "one")?
         write_head(at, ams_kernel.EVERY_SET, "two")?
         assert tables_stamp(at)?.is_none()
-        std.sys.Fs.remove("$at/windows-every-set.tsv.gz.head")?
-        assert tables_stamp(at)? == .Some("one")
-        for config in SETTLED_CONFIGS { write_head(at, config, UNNAMED_INPUTS)? }
+        for config in diffed_configs() { write_head(at, config, UNNAMED_INPUTS)? }
         assert tables_stamp(at)?.is_none()
         std.sys.write_text("$at/windows-default.tsv.gz.head", "{}")?
         assert (try tables_stamp(at)).is_err()
@@ -150,7 +148,7 @@ test "a build with no snapshot has no units, and deletes the shards of the class
     }
 }
 
-test "without a spec there is no corpus where only a join table changed" {
+test "without a spec there is no corpus where only a join table changed, nor a corpus where a side lacks the table for every combination" {
     provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-corpus")?
         defer scratch.close()?
@@ -160,7 +158,7 @@ test "without a spec there is no corpus where only a join table changed" {
         std.sys.Fs.write("$at/new/f.otf", font_bytes(metric_tables(550)))?
         let rule = "qsAh|-|-|-|-|-|qsAh.a|-|\n"
         let configs: Vec<str> = []
-        for config in SETTLED_CONFIGS {
+        for config in diffed_configs() {
             configs.push("\"$config\"")
             write_tables("$at/old", config, rule, "a|b|y0|0\n", true)?
             write_file("$at/old/${certificates_name(config)}", pack(b"{\"rule\":0,\"text\":[58998],\"under\":null}\n"))?
@@ -169,6 +167,21 @@ test "without a spec there is no corpus where only a join table changed" {
         let snapshot = Snapshot { directory: "$at/old", record: ams_kernel.parse_json("{\"configs\":[${std.text.join(configs, ",")}]}")? }
         let found = try find_units(parse_corpus_request(request_json(at, []))?, snapshot, .None, 1)
         assert (if found is .Err(error) { error.message.clone() } else if found is .Ok(none) { if none.is_none() { "no spec" } else { "a corpus" } } else { "" }) == "no spec"
+        // A side without the table for every combination is refused by its name, and so are two.
+        let what = "has no `every-set` table, the one for every combination of the stylistic sets, so what changes under a combination cannot be compared"
+        let of_build = "the build $at/new $what; rebuild it with `uv run python -m engine.pipeline.run_build`"
+        let of_snapshot = "the snapshot $at/old $what; $SNAPSHOT_REMEDY"
+        let without = Snapshot { directory: "$at/old", record: ams_kernel.parse_json("{\"configs\":[\"default\"]}")? }
+        let refused = try find_units(parse_corpus_request(request_json(at, []))?, without, .None, 1)
+        assert refused is .Err(error) && error.message == of_snapshot
+        remove_file_quietly("$at/new/joins-every-set.tsv")
+        let part = try find_units(parse_corpus_request(request_json(at, []))?, snapshot, .None, 1)
+        assert part is .Err(error) && error.message == of_build
+        remove_file_quietly("$at/new/settlement-every-set.tsv")
+        let gone = try find_units(parse_corpus_request(request_json(at, []))?, snapshot, .None, 1)
+        assert gone is .Err(error) && error.message == of_build
+        let neither = try find_units(parse_corpus_request(request_json(at, []))?, without, .None, 1)
+        assert neither is .Err(error) && error.message == of_snapshot
     }
 }
 

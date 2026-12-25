@@ -80,21 +80,20 @@ test "a text with a lone surrogate is refused before the scan's request is made"
 }
 
 test "the record lists every settled configuration, with a text once and its times to a tenth" {
-    let key = SweepKey { snapshot: "s", tables: "t", font: "f", context: 2, method: SWEEP_METHOD.clone(), combinations: false }
+    let key = SweepKey { snapshot: "s", tables: "t", font: "f", context: 2, method: SWEEP_METHOD.clone() }
     let cost = SweepCost { configs: 1, windows: 3, diff_seconds: 12.34, peak_diff_bytes: 5, letters: 1, witnesses: 2, texts: 9, threads_asked: 4, seconds: 0.04, peak_scan_bytes: 6 }
     let found: Vec<SweepFinds> = [SweepFinds { config: "default", finds: [] }, SweepFinds { config: "ss03", finds: [SweepFind { text: [0xE652, 0x61], change: "quiet qsTea" }, SweepFind { text: [0xE652, 0x61], change: "settlement qsTea: a -> b" }] }]
     let missing = [UnshownCell { config: "ss03", change: "settlement qsIt: c -> d", window: "qsIt #EDGE" }]
-    let text = sweep_record_text(key, "2026-12-13T05:00:00Z", cost, found, missing, .Some("NOT CHECKED: why"))
+    let text = sweep_record_text(key, "2026-12-13T05:00:00Z", cost, found, missing)
     assert text == """
         {
-         "format": "ams-review-accept-sweep/2",
+         "format": "ams-review-accept-sweep/3",
          "key": {
           "snapshot": "s",
           "tables": "t",
           "font": "f",
           "ordinary_context": 2,
-          "method": "window-diff/3",
-          "combinations": false
+          "method": "window-diff/3"
          },
          "ran_at": "2026-12-13T05:00:00Z",
          "cost": {
@@ -133,15 +132,13 @@ test "the record lists every settled configuration, with a text once and its tim
            "change": "settlement qsIt: c -> d",
            "window": "qsIt #EDGE"
           }
-         ],
-         "unchecked": "NOT CHECKED: why"
+         ]
         }
 
         """
     let record = ams_kernel.parse_json(text)?
     assert sweep_summary(record, record.root) == "2 changes the corpus build's candidates do not show, under ss03, and 1 cell change no witness shows"
     assert unshown_cell_lines(record, record.root) == ["accept sweep: no text shows settlement qsIt: c -> d under ss03, which the window qsIt #EDGE makes"]
-    assert unchecked_said(record, record.root) == .Some("accept sweep: NOT CHECKED: why")
 }
 
 test "every settled configuration has its finds, none where it was not scanned" {
@@ -220,14 +217,4 @@ test "a number of threads is digits, and at least one" {
         assert (if plan is .Some(command) { command.threads } else { 0 }) == wanted
     }
     assert plan_sweep_command([]).is_none() && plan_sweep_command(["a", "b"]).is_none()
-}
-
-test "a sweep of the accepted font says nothing of combinations that were not checked, and any other says why" {
-    let font: Option<Vec<u8>> = .Some([1, 2, 3])
-    let same = ams_kernel.sha256_hex([1, 2, 3])
-    let planned: Option<str> = .Some("NOT CHECKED: planned")
-    assert unchecked_between([false, true], .None, font, same).is_none() && unchecked_between([true, true], planned, font, same).is_none()
-    assert unchecked_between([false, true], planned, font, "other") == combinations_unchecked([false, true])
-    assert unchecked_between([true, true], planned, font, "other") == planned && unchecked_between([true, true], planned, .None, same) == planned
-    assert unchecked_between([true, true], .None, font, "other").is_none()
 }

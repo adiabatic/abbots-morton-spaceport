@@ -1,6 +1,6 @@
 """Write into `snapshot/` beside this file two small builds in the forms the pipeline writes them. The accept's tests (`engine/test_review_accept.py`) accept `after/`, and `engine/sweep-blood/fixtures/kept/snapshots.json.gz` keeps both among its inputs.
 
-- `before/` and `after/`: each settled configuration's settlement and join tables, and its windows output in the segment format (`row_delta`): a head, a head file holding its head line, a base and, in `after/`, a segment of upserts and a tombstone over the same base; the rules and certificates name the mini fixture spec's runes, a guard certificate and a ligature among them, and the rows a deep class. `after/` settles ·Tea after ·Day+Utter and before ·May another way under every configuration but ss03, adds a window, drops one, and changes a join row under ss04. Every gzipped file is stored deflate blocks this script writes itself (`_gzipped`), so these files do not depend on the zlib the Python links. Each holds a `kern.tsv` and a `Senior-Regular.otf`, the review corpus fixtures' snapshot and new fonts.
+- `before/` and `after/`: the settlement and join tables of each configuration a take covers (`snapshot.TAKEN_CONFIGS`), and its windows output in the segment format (`row_delta`): a head, a head file holding its head line, a base and, in `after/`, a segment of upserts and a tombstone over the same base; the rules and certificates name the mini fixture spec's runes, a guard certificate and a ligature among them, and the rows a deep class. `after/` settles ·Tea after ·Day+Utter and before ·May another way under every configuration but ss03, adds a window, drops one, and changes a join row under ss04. Every gzipped file is stored deflate blocks this script writes itself (`_gzipped`), so these files do not depend on the zlib the Python links. Each holds a `kern.tsv` and a `Senior-Regular.otf`, the review corpus fixtures' snapshot and new fonts.
 
 Run it from the repository root, after a change to it, to the mini fixture spec or to the review corpus fixtures' fonts, with `uv run python -m engine.fixtures.make_snapshot`. It copies those fonts, so `review-corpus/` has to be there: `uv run python -m engine.fixtures.make_review_corpus` writes it. It rewrites `before/` and `after/`, which `engine/test_review_snapshot.py` holds to it.
 """
@@ -128,105 +128,110 @@ def _part(directory: Path, name: str, data: bytes, rows: int, rows_bytes: int) -
     }
 
 
-def _write_build(directory: Path, after: bool) -> None:
-    directory.mkdir(parents=True)
-    for config in snapshot.SETTLED_CONFIGS:
-        rules = _rules(config, after)
-        settlement = [f"# settlement table, config {config}", SETTLEMENT_COLUMNS] + [
-            "\t".join(
-                (
-                    rule[0],
-                    *(" ".join(slot) if slot else "-" for slot in rule[1:6]),
-                    rule[6],
-                    "joint" if rule[8] else "-",
-                    "; ".join(rule[7]),
+def write_config(directory: Path, config: str, after: bool) -> None:
+    """Write a configuration's settlement and join tables and its windows output into a build's directory."""
+    rules = _rules(config, after)
+    settlement = [f"# settlement table, config {config}", SETTLEMENT_COLUMNS] + [
+        "\t".join(
+            (
+                rule[0],
+                *(" ".join(slot) if slot else "-" for slot in rule[1:6]),
+                rule[6],
+                "joint" if rule[8] else "-",
+                "; ".join(rule[7]),
+            )
+        )
+        for rule in rules
+    ]
+    (directory / f"settlement-{config}.tsv").write_text("\n".join(settlement) + "\n", encoding="utf-8")
+    extension = "1" if after and config == "ss04" else "0"
+    joins = [
+        f"# join table, config {config}",
+        "left\tright\tjunction\textension",
+        f"qsMay.a\tqsTea.full\ty5\t{extension}",
+        "qsTea.full\tqsMay.a\tbreak\t0",
+    ]
+    (directory / f"joins-{config}.tsv").write_text("\n".join(joins) + "\n", encoding="utf-8")
+    head_document = {
+        "config": config,
+        "inputs": STAMP,
+        "cells": [["qsTea", "full", None, None, []]],
+        "rules": rules,
+        "identity_guard_rules": 0,
+        "cited_provenance": ["glyph_data/runes/qsTea.yaml:entries[0]"],
+        "deep_classes": [[CLASS, ["qsTea", "qsMay"]]],
+        "certificates": CERTIFICATES,
+    }
+    head_line = ("# ams-windows/3\t" + json.dumps(head_document, separators=(",", ":")) + "\n").encode()
+    head_file = f"windows-{config}.head.json.gz"
+    packed_head = _gzipped(head_line)
+    (directory / head_file).write_bytes(packed_head)
+    output = f"windows-{config}.tsv.gz"
+    base_rows = _windows(config, False)
+    lines = [("\t".join((*key, outcome)) + "\n").encode() for key, outcome in base_rows.items()]
+    base = _part(
+        directory,
+        f"{output}.1.base",
+        head_line + COLUMNS.encode() + b"".join(lines),
+        len(lines),
+        sum(map(len, lines)),
+    )
+    segments = []
+    if after:
+        target = _windows(config, True)
+        changes = []
+        for key in sorted(set(base_rows) | set(target)):
+            if key not in target:
+                changes.append(("-\t" + "\t".join(key) + "\n").encode())
+            elif base_rows.get(key) != target[key]:
+                changes.append(("+\t" + "\t".join((*key, target[key])) + "\n").encode())
+        header = (
+            json.dumps(
+                {
+                    "format": "ams-row-delta-segment/1",
+                    "output": output,
+                    "generation": 1,
+                    "segment": 1,
+                    "merge": "key",
+                }
+            )
+            + "\n"
+        ).encode()
+        if changes:
+            segments.append(
+                _part(
+                    directory,
+                    f"{output}.1.1.delta",
+                    header + b"".join(changes),
+                    len(changes),
+                    sum(map(len, changes)),
                 )
             )
-            for rule in rules
-        ]
-        (directory / f"settlement-{config}.tsv").write_text("\n".join(settlement) + "\n", encoding="utf-8")
-        extension = "1" if after and config == "ss04" else "0"
-        joins = [
-            f"# join table, config {config}",
-            "left\tright\tjunction\textension",
-            f"qsMay.a\tqsTea.full\ty5\t{extension}",
-            "qsTea.full\tqsMay.a\tbreak\t0",
-        ]
-        (directory / f"joins-{config}.tsv").write_text("\n".join(joins) + "\n", encoding="utf-8")
-        head_document = {
-            "config": config,
+    head = {
+        "format": "ams-row-delta-head/1",
+        "output": output,
+        "generation": 1,
+        "content": 1 + len(segments),
+        "stamps": {
             "inputs": STAMP,
-            "cells": [["qsTea", "full", None, None, []]],
-            "rules": rules,
-            "identity_guard_rules": 0,
-            "cited_provenance": ["glyph_data/runes/qsTea.yaml:entries[0]"],
-            "deep_classes": [[CLASS, ["qsTea", "qsMay"]]],
-            "certificates": CERTIFICATES,
-        }
-        head_line = ("# ams-windows/3\t" + json.dumps(head_document, separators=(",", ":")) + "\n").encode()
-        head_file = f"windows-{config}.head.json.gz"
-        packed_head = _gzipped(head_line)
-        (directory / head_file).write_bytes(packed_head)
-        output = f"windows-{config}.tsv.gz"
-        base_rows = _windows(config, False)
-        lines = [("\t".join((*key, outcome)) + "\n").encode() for key, outcome in base_rows.items()]
-        base = _part(
-            directory,
-            f"{output}.1.base",
-            head_line + COLUMNS.encode() + b"".join(lines),
-            len(lines),
-            sum(map(len, lines)),
-        )
-        segments = []
-        if after:
-            target = _windows(config, True)
-            changes = []
-            for key in sorted(set(base_rows) | set(target)):
-                if key not in target:
-                    changes.append(("-\t" + "\t".join(key) + "\n").encode())
-                elif base_rows.get(key) != target[key]:
-                    changes.append(("+\t" + "\t".join((*key, target[key])) + "\n").encode())
-            header = (
-                json.dumps(
-                    {
-                        "format": "ams-row-delta-segment/1",
-                        "output": output,
-                        "generation": 1,
-                        "segment": 1,
-                        "merge": "key",
-                    }
-                )
-                + "\n"
-            ).encode()
-            if changes:
-                segments.append(
-                    _part(
-                        directory,
-                        f"{output}.1.1.delta",
-                        header + b"".join(changes),
-                        len(changes),
-                        sum(map(len, changes)),
-                    )
-                )
-        head = {
-            "format": "ams-row-delta-head/1",
-            "output": output,
-            "generation": 1,
-            "content": 1 + len(segments),
-            "stamps": {
-                "inputs": STAMP,
-                "table_digest": hashlib.sha256(f"{config}{after}".encode()).hexdigest(),
-                "head_file": {
-                    "name": head_file,
-                    "size": len(packed_head),
-                    "sha256": hashlib.sha256(packed_head).hexdigest(),
-                },
+            "table_digest": hashlib.sha256(f"{config}{after}".encode()).hexdigest(),
+            "head_file": {
+                "name": head_file,
+                "size": len(packed_head),
+                "sha256": hashlib.sha256(packed_head).hexdigest(),
             },
-            "base": base,
-            "segments": segments,
-            "merge": "key",
-        }
-        (directory / f"{output}.head").write_text(json.dumps(head, indent=1) + "\n", encoding="utf-8")
+        },
+        "base": base,
+        "segments": segments,
+        "merge": "key",
+    }
+    (directory / f"{output}.head").write_text(json.dumps(head, indent=1) + "\n", encoding="utf-8")
+
+
+def _write_build(directory: Path, after: bool) -> None:
+    directory.mkdir(parents=True)
+    for config in snapshot.TAKEN_CONFIGS:
+        write_config(directory, config, after)
     (directory / "kern.tsv").write_text("# kern table\nqsTea\tqsMay\t-50\n", encoding="utf-8")
     shutil.copyfile(FONTS["after" if after else "before"], directory / "Senior-Regular.otf")
 

@@ -1,6 +1,6 @@
 """Print whether the review corpus is ready to adjudicate now.
 
-It runs `engine.review.status.compute_status` over the production paths, which computes every row but the server's in the sweep binary and builds nothing, so while the binary is missing, stale, being rebuilt or answering what the Python does not read, each of those rows fails as not checked and names the remedy (`status.not_checked`), adds a check that a review server for this checkout is listening on port 7294 (one that names another checkout as its root fails it), and prints a checklist in `CHECK_ORDER`, or the status dict as JSON under `--json`. It exits 0 only when every blocking check passes and this checkout's server is up, so it can serve as a Makefile guard. With no unaccepted change its ready line says so, and it says too when the combinations of the stylistic sets were not checked, which is a warning and leaves the corpus ready. The artifact cycle calls `readiness` and `checklist` to print the same checklist at the end of every green pass that is not a staging pass, so this CLI is for asking the question between passes, and `diff_summary_line` is the one-line count of the unaccepted changes for the cycle's summary.
+It runs `engine.review.status.compute_status` over the production paths, which computes every row but the server's in the sweep binary and builds nothing, so while the binary is missing, stale, being rebuilt or answering what the Python does not read, each of those rows fails as not checked and names the remedy (`status.not_checked`), adds a check that a review server for this checkout is listening on port 7294 (one that names another checkout as its root fails it), and prints a checklist in `CHECK_ORDER`, or the status dict as JSON under `--json`. It exits 0 only when every blocking check passes and this checkout's server is up, so it can serve as a Makefile guard. With no unaccepted change its ready line says so. The artifact cycle calls `readiness` and `checklist` to print the same checklist at the end of every green pass that is not a staging pass, so this CLI is for asking the question between passes, and `diff_summary_line` is the one-line count of the unaccepted changes for the cycle's summary.
 """
 
 import argparse
@@ -103,20 +103,17 @@ def checklist(result: dict, overall_ready: bool) -> list[str]:
 
 
 def _beside_the_count(diff: object) -> str:
-    """What the diff row says that its count of changes leaves out, for a line that gives the count: the differences between the fonts that no unit shows, and that the combinations of the stylistic sets were not checked, with what to run. Empty for a row that says neither."""
+    """What the diff row says that its count of changes leaves out, for a line that gives the count: the differences between the fonts that no unit shows. Empty for a row that has none."""
     if not isinstance(diff, dict):
         return ""
-    said = ""
     unshown = diff.get("unshown") or 0
-    if unshown:
-        said += f"; {unshown:,} difference{'' if unshown == 1 else 's'} no unit shows, which `make review-accept` lists"
-    if diff.get("unchecked"):
-        said += f"; NOT CHECKED: what only two or more stylistic sets on together change; to check it: {diff.get('remedy')}"
-    return said
+    if not unshown:
+        return ""
+    return f"; {unshown:,} difference{'' if unshown == 1 else 's'} no unit shows, which `make review-accept` lists"
 
 
 def diff_summary_line(result: dict) -> str | None:
-    """The cycle summary's line, `review diff: N unaccepted changes since <sha12> (H need a verdict)`, from the status dict's diff row, followed by the differences no unit shows and by NOT CHECKED with what to run where the row has them (`_beside_the_count`); `review diff: ` and the row's detail for a row that counts nothing, as when the sweep binary could not answer (`status.not_checked`), or None when it has none, as for a corpus with no readable manifest."""
+    """The cycle summary's line, `review diff: N unaccepted changes since <sha12> (H need a verdict)`, from the status dict's diff row, followed by the differences no unit shows where the row has them (`_beside_the_count`); `review diff: ` and the row's detail for a row that counts nothing, as when the sweep binary could not answer (`status.not_checked`), or None when it has none, as for a corpus with no readable manifest."""
     diff = result.get("checks", {}).get("diff")
     if not isinstance(diff, dict):
         return None

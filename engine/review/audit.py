@@ -1,23 +1,10 @@
-"""The vocabulary the review corpus build, its checker and the corpus's readers share: the batch size, the review app's sections (`class_section`), the machine checks (`machine_approved`), which units take no verdict (`needs_no_verdict`), and the order a corpus pages its human units in (`triage_key`)."""
+"""The corpus build's batch size, and the rules the hand-written contract fixture is stamped by (`engine/review/fixtures/restamp.py`): the machine checks (`machine_approved`), which units take no verdict (`needs_no_verdict`), and the order a corpus pages its human units in (`triage_key`). The sweep binary states the same rules over every corpus it writes (`engine/sweep-blood/review_check.blood`), and its tests hold the fixture to them."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
 BATCH_SIZE = 300
-
-# The review app's sections, in the order the manifest lists their classes (`class_section`).
-OPEN_QUESTIONS = "open-questions"
-NO_REVIEW_NEEDED = "no-review-needed"
-SECTIONS = (OPEN_QUESTIONS, NO_REVIEW_NEEDED)
-
-
-def class_section(no_verdict: bool, human_units: int) -> str:
-    """Return the review app's section for a class. A class that takes no verdict (`no_verdict`), or whose every unit a machine check approves (`human_units` is zero), needs no review; any other is an open question."""
-    if no_verdict or human_units == 0:
-        return NO_REVIEW_NEEDED
-    return OPEN_QUESTIONS
-
 
 MACHINE_CHECKS = ("ink_identical", "picture_identical")
 
@@ -48,7 +35,7 @@ def triage_key(
     unit_id: str,
     family_rank: Mapping[str, int],
 ) -> tuple:
-    """The sort key for the order a corpus pages its human units in (the manifest's `human_unit_ids`): the class's index in the manifest's class list, the group's families by code point, the window's length and codepoints, and last the unit's id. The id breaks ties between sibling units of one window by content. Every term depends only on the unit and its class, so the same units sort the same way on every corpus. `build.check_shards` checks every manifest's index against this key."""
+    """The sort key for the order a corpus pages its human units in (the manifest's `human_unit_ids`): the class's index in the manifest's class list, the group's families by code point, the window's length and codepoints, and last the unit's id. The id breaks ties between sibling units of one window by content. Every term depends only on the unit and its class, so the same units sort the same way on every corpus. `TriageKey` in `engine/sweep-blood/review_check.blood` is the build's form of it, which the contract check holds every manifest's index to."""
     return (
         class_index,
         tuple(family_rank.get(name, 10**6) for name in group.split(":")),

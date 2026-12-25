@@ -1,6 +1,6 @@
 // The accept's sweep with its record: `ams-sweep accept-sweep <request> [--threads=N] [--lifeline=<path>]`. The corpus build shows a change by shaping candidate texts, and the sweep looks for changes that no candidate shows: it diffs the windows of every configuration whose rules changed, makes a witness text for each cell change, and scans those beside the corpus build's own candidates. `engine/review/accept_sweep.py` writes the request and prints what this says on standard error, and `engine/review/sweep_record.py` reads the record.
 //
-// A record that is there answers when its key is the key of these inputs: the current snapshot, the build's tables and font, the context and the method. Otherwise, where the request asks for it, the sweep runs: the table diff names the changed letters of each configuration, the window diffs run one after another, then the scan on at most the threads asked for, and the record is written and renamed into place. Where the snapshot and the build both hold the table for every combination of the stylistic sets and it changed, its windows are diffed last, and each combination that they have a witness for is scanned as a configuration is, for the changes that are its own: what no configuration beneath it shows at the same place of the same text. Where the fonts differ and the combinations are not compared, the record's `unchecked` is the line that says so, and the sweep says it too, again each time the record answers. A table diff that needs the spec, when the request names none, answers `unspelled` before anything is said or written, and the caller asks again with one.
+// A record that is there answers when its key is the key of these inputs: the current snapshot, the build's tables and font, the context and the method. Otherwise, where the request asks for it, the sweep runs: the table diff names the changed letters of each configuration, the window diffs run one after another, then the scan on at most the threads asked for, and the record is written and renamed into place. Where the table for every combination of the stylistic sets changed, its windows are diffed last, and each combination that they have a witness for is scanned as a configuration is, for the changes that are its own: what no configuration beneath it shows at the same place of the same text. A table diff that needs the spec, when the request names none, answers `unspelled` before anything is said or written, and the caller asks again with one.
 //
 // The sweep does not find every change that is a combination's own (`window_combined.blood` says which it can miss). A text that shows a missed one is a unit where it is within the corpus build's context or is a changed rule's certificate, and otherwise nothing says that it is there.
 //
@@ -111,16 +111,9 @@ priv fn unshown_cell_lines(doc: ams_kernel.Json, record: u32) -> Vec<str> {
     lines
 }
 
-/// The line that says that the record's sweep compared no combination of the stylistic sets, or None where it did.
-priv fn unchecked_said(doc: ams_kernel.Json, record: u32) -> Option<str> {
-    let .Some(line) = field_in(doc, record, "unchecked") else { return .None }
-    if doc.kind(line) == .String { .Some("accept sweep: ${doc.text(line)}") } else { .None }
-}
-
-/// Says what a record names that no text shows, and what its sweep did not check.
-priv fn say_the_rest(doc: ams_kernel.Json, record: u32) needs { std.sys.Host, Posix } {
+/// Says what a record names that no text shows.
+priv fn say_unshown_cells(doc: ams_kernel.Json, record: u32) needs { std.sys.Host, Posix } {
     for line in unshown_cell_lines(doc, record) { say_line(line) }
-    if unchecked_said(doc, record) is .Some(line) { say_line(line) }
 }
 
 /// A changed letter of a configuration, as the scan reads it.
@@ -154,8 +147,6 @@ priv struct SweepPlan {
     diffs: Vec<WindowDiff>,
     combinations: Vec<Combination>,
     alphabet: Vec<u32>,
-    /// Why no combination is compared, where the spec was read and none is.
-    unchecked: Option<str>,
 }
 
 /// How many letters have a spelling, one counted for each configuration.
@@ -184,7 +175,7 @@ priv fn read_sweep_spec(path: str, accepted: Snapshot, tables: str) -> SweepSpec
     let spec = ams_kernel.parse_spec(text) catch { ams_kernel.IngestError { message } => fail sweep_failure("$path: $message") }
     let spelling = Spelling.of(spec)
     let view_of_runes = SpecView.of(spec)
-    let compared = ComparedSets.between(accepted.directory, accepted.configs(), tables, ams_kernel.Index.new(move spec), view_of_runes)?
+    let compared = ComparedSets.between(accepted.directory, ams_kernel.Index.new(move spec), view_of_runes)?
     SweepSpec { spelling, view_of_runes, compared }
 }
 
@@ -235,7 +226,7 @@ priv fn beyond_the_sweep(witnesses: Vec<Vec<u32>>, word: [u32], context: u64) ->
 
 /// What the table diff between the snapshot and the build changes, or None when the diff needs the spec and there is none. `spec` is read when it is first needed.
 priv fn changed_configs(ask: SweepAsk, accepted: Snapshot, mut spec: Option<SweepSpec>) -> Option<ChangedTables> needs { std.sys.Host } fails { SweepError } {
-    let diff = TableDiff.new(accepted.directory, accepted.configs(), ask.tables, diffed_configs(accepted.configs(), ask.tables), ask.spec)
+    let diff = TableDiff.new(accepted.directory, accepted.configs(), ask.tables, diffed_configs(), ask.spec)
     let out = ChangedTables { configs: [], combined: .None }
     while diff.next()? is .Some(change) {
         if change.state == .Unspelled { return .None }
@@ -320,7 +311,7 @@ priv fn plan_the_sweep(ask: SweepAsk, accepted: Snapshot) -> Option<SweepPlan> n
         return .None
     }
     let ChangedTables { configs, combined } = tables
-    let plan = SweepPlan { configs: move configs, diffs: [], combinations: [], alphabet: [], unchecked: .None }
+    let plan = SweepPlan { configs: move configs, diffs: [], combinations: [], alphabet: [] }
     if plan.configs.is_empty() && combined.is_none() { return .Some(move plan) }
     say_line("accept sweep: diffing the windows rows of ${plural(plan.configs.len(), "configuration", "configurations")}${if combined.is_some() { " and of the table for every combination of the stylistic sets" } else { "" }} against the snapshot's, one at a time in this process")
     for config in plan.configs {
@@ -328,16 +319,13 @@ priv fn plan_the_sweep(ask: SweepAsk, accepted: Snapshot) -> Option<SweepPlan> n
     }
     let .Some(held) = spec else { return .None }
     for at in 0..plan.configs.len() { add_witnesses(mut plan.configs[at], plan.diffs[at].cells, held.spelling, ask.context)? }
-    if held.compared.unchecked.is_none() {
-        if combined is .Some(change) {
-            let found = diff_combined(accepted.windows(), ask.tables, held.compared.combinations, plan.diffs) catch { SweepError { message } => fail sweep_failure("the window diff cannot read a windows output: $message") }
-            for config in combined_configs(held, change, found, ask.context)? { plan.configs.push(config.clone()) }
-            let CombinedDiff { table, .. } = found
-            plan.diffs.push(move table)
-        }
+    if combined is .Some(change) {
+        let found = diff_combined(accepted.windows(), ask.tables, held.compared.combinations, plan.diffs) catch { SweepError { message } => fail sweep_failure("the window diff cannot read a windows output: $message") }
+        for config in combined_configs(held, change, found, ask.context)? { plan.configs.push(config.clone()) }
+        let CombinedDiff { table, .. } = found
+        plan.diffs.push(move table)
     }
     plan.combinations = held.compared.combinations.clone()
-    plan.unchecked = held.compared.unchecked.clone()
     plan.alphabet = held.view_of_runes.alphabet()?
     .Some(move plan)
 }
@@ -540,13 +528,6 @@ priv fn picks_window(combination: Combination, window: [str]) -> bool {
     true
 }
 
-/// Why the combinations of the stylistic sets were not checked, if they were not: a side with no table for them, or what the plan found. Two builds of one font differ under no combination, so there is nothing to say of them.
-priv fn unchecked_between(holds: [bool; 2], planned: Option<str>, accepted_font: Option<Vec<u8>>, digest: str) -> Option<str> {
-    if accepted_font is .Some(bytes) { if ams_kernel.sha256_hex(bytes) == digest { return .None } }
-    let missing = combinations_unchecked(holds)
-    if missing.is_some() { missing } else { planned.clone() }
-}
-
 /// What a sweep cost, for the person who reads the record. Each peak is the whole process's so far, and 0 where the part before it did not run.
 @derive(Copy)
 priv struct SweepCost {
@@ -566,7 +547,7 @@ priv struct SweepCost {
 priv fn colon_points(text: [u32]) -> str { spelled_points(text).replace(" ", ":") }
 
 /// The record's text. `found` is what every settled configuration's scan found, and then each combination's.
-priv fn sweep_record_text(key: SweepKey, ran_at: str, cost: SweepCost, found: [SweepFinds], missing: [UnshownCell], unchecked: Option<str>) -> str {
+priv fn sweep_record_text(key: SweepKey, ran_at: str, cost: SweepCost, found: [SweepFinds], missing: [UnshownCell]) -> str {
     let pen = JsonPen.new(INDENTED)
     pen.begin_map()
     pen.key("format")
@@ -581,8 +562,6 @@ priv fn sweep_record_text(key: SweepKey, ran_at: str, cost: SweepCost, found: [S
     pen.count(key.context)
     pen.key("method")
     pen.text(key.method)
-    pen.key("combinations")
-    pen.bool(key.combinations)
     pen.end_map()
     pen.key("ran_at")
     pen.text(ran_at)
@@ -647,8 +626,6 @@ priv fn sweep_record_text(key: SweepKey, ran_at: str, cost: SweepCost, found: [S
         pen.end_map()
     }
     pen.end_list()
-    pen.key("unchecked")
-    pen.opt_text(unchecked)
     pen.end_map()
     pen.out.push("\n")
     pen.take()
@@ -718,15 +695,15 @@ priv fn ensure_sweep(ask: SweepAsk, threads: u64, life: Lifeline) -> SweepAnswer
         say_line("accept sweep: ${ask.tables} holds no font or no tables of one stamp, so there is nothing to sweep")
         return .Answered { record: .None, swept: false }
     }
-    let holds = hold_combined(accepted.configs(), ask.tables)
-    let key = SweepKey { snapshot: accepted.digest(), tables: move stamp, font: font ?? "", context: ask.context, method: SWEEP_METHOD.clone(), combinations: holds == [true, true] }
+    check_every_set(accepted, ask.tables)?
+    let key = SweepKey { snapshot: accepted.digest(), tables: move stamp, font: font ?? "", context: ask.context, method: SWEEP_METHOD.clone() }
     let found = SweepRecord.applicable(.Some(ask.record.clone()), .Some(key.clone()))?
     if found.is_some() || !ask.run {
         let .Some(held) = move found else { return .Answered { record: .None, swept: false } }
         let SweepRecord { doc, .. } = held
         if ask.run {
             say_line("accept sweep: ${ask.record} holds the sweep of these inputs, run at ${said_field(doc, doc.root, "ran_at")}; it found ${sweep_summary(doc, doc.root)}")
-            say_the_rest(doc, doc.root)
+            say_unshown_cells(doc, doc.root)
         }
         return .Answered { record: .Some(move doc), swept: false }
     }
@@ -753,9 +730,7 @@ priv fn ensure_sweep(ask: SweepAsk, threads: u64, life: Lifeline) -> SweepAnswer
     for answer in answers { cost.texts += answer.texts }
     let missing = unshown_changes(plan.diffs, answers, plan.combinations)
     cost.seconds = seconds_from(started)
-    let accepted_font: Option<Vec<u8>> = (try read_file_whole(accepted.font())).ok()
-    let unchecked = unchecked_between(holds, plan.unchecked, accepted_font, key.font)
-    let text = sweep_record_text(key, utc_now(), cost, all_finds(answers), missing, unchecked)
+    let text = sweep_record_text(key, utc_now(), cost, all_finds(answers), missing)
     if path_name(ask.record).is_none() { fail sweep_failure("${ask.record} names no file") }
     replace_bytes_committed(life, ask.record, staging_path(ask.record, ".", ".partial"), false, text)?
     let record = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail sweep_failure(message) }
@@ -765,7 +740,7 @@ priv fn ensure_sweep(ask: SweepAsk, threads: u64, life: Lifeline) -> SweepAnswer
         if cost.peak_scan_bytes > 0 { peaks.push(" and at ${gigabytes_said(cost.peak_scan_bytes)} GB by the end of its scan, which asked for $threads threads") }
     }
     say_line("accept sweep: found ${sweep_summary(record, record.root)} in ${whole_seconds(cost.seconds)}s$peaks; recorded in ${ask.record}")
-    say_the_rest(record, record.root)
+    say_unshown_cells(record, record.root)
     .Answered { record: .Some(move record), swept: true }
 }
 

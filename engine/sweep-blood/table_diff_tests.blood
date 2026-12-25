@@ -209,20 +209,6 @@ test "a configuration is answered in the state its files put it in, and its cert
     }
 }
 
-test "the table for every combination is diffed where both sides hold it" {
-    provide { std.sys.Host, Posix } {
-        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-every-set")?
-        defer scratch.close()?
-        let build = scratch.path().clone()
-        let held: Vec<str> = ["default", ams_kernel.EVERY_SET]
-        assert hold_combined(held, build) == [true, false] && diffed_configs(held, build) == SETTLED_CONFIGS.to_vec()
-        write_config_windows(build, ams_kernel.EVERY_SET, TWO_RULES, "a|b|c|d|e|f|1\n", "")?
-        assert hold_combined(held, build) == [true, true] && hold_combined(["default"], build) == [false, true]
-        let configs = diffed_configs(held, build)
-        assert configs.len() == SETTLED_CONFIGS.len() + 1 && configs[configs.len() - 1] == ams_kernel.EVERY_SET && diffed_configs(["default"], build).len() == SETTLED_CONFIGS.len()
-    }
-}
-
 /// Writes a snapshot's and a build's tables of a configuration, ·Ah's rule and the ligature's, once their rows and joins are the ones given, with the snapshot's certificates and the build's windows output.
 priv fn write_sides(at: str, config: str, old_rows: str, old_joins: str, new_rows: str, new_joins: str) needs { std.sys.Fs, Posix } fails { SweepError } {
     write_tables("$at/old", config, old_rows, old_joins, true)?

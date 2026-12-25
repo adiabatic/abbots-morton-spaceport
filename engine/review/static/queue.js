@@ -73,7 +73,7 @@ export function buildClusters(units, recordOf) {
   return clusters;
 }
 
-// The classes the queue leaves out: every class outside Open questions. The build's `audit.class_section` decides each class's section, so the queue reads it instead of a status list of its own.
+// The classes the queue leaves out: every class outside Open questions. The build decides each class's section (`ClassShard.add_record` in `engine/sweep-blood/corpus_manifest.blood`), so the queue reads it instead of a status list of its own.
 export function ruledClassIds(manifestClasses) {
   const ids = new Set();
   for (const cls of manifestClasses ?? []) {

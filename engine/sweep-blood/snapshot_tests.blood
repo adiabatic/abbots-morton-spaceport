@@ -3,8 +3,8 @@ namespace ams_sweep
 priv fn record_json(text: str) -> ams_kernel.Json { ams_kernel.parse_json(text) catch { ams_kernel.JsonError { .. } => { assert false } } }
 
 test "the digest covers the format, stamp, configurations and contents alone, in whatever order they are listed" {
-    let text = "{\"format\":\"ams-review-snapshot/6\",\"digest\":null,\"taken_at\":\"2026-12-13T05:00:00Z\",\"python\":\"3.15.2\",\"tables_stamp\":\"fp-é\",\"configs\":[\"ss03\",\"default\"],\"source\":\"build\",\"files\":{\"z.gz\":{\"sha256\":\"b\",\"bytes\":2},\"Senior-Regular.otf\":{\"sha256\":\"a\",\"bytes\":1}},\"windows\":{\"ss03\":{\"table_digest\":\"t3\"},\"default\":{\"table_digest\":\"td\"}}}"
-    let expected = "0a7345d7e0474ce9f55bdb63ec6eac45b8260c4bb714331b31a7ef26104395ff"
+    let text = "{\"format\":\"ams-review-snapshot/7\",\"digest\":null,\"taken_at\":\"2026-12-13T05:00:00Z\",\"python\":\"3.15.2\",\"tables_stamp\":\"fp-é\",\"configs\":[\"ss03\",\"default\"],\"source\":\"build\",\"files\":{\"z.gz\":{\"sha256\":\"b\",\"bytes\":2},\"Senior-Regular.otf\":{\"sha256\":\"a\",\"bytes\":1}},\"windows\":{\"ss03\":{\"table_digest\":\"t3\"},\"default\":{\"table_digest\":\"td\"}}}"
+    let expected = "fde2b7b35fca12fe972b920370c0e8aa70dc77a4c24acf5d42ec8c6889662328"
     assert record_digest(record_json(text))? == expected
     assert record_digest(record_json(text.replace("2026-12-13", "2027-01-01").replace("\"bytes\":2", "\"bytes\":3")))? == expected
     assert record_digest(record_json(text.replace("[\"ss03\",\"default\"]", "[\"default\",\"ss03\"]")))? != expected
@@ -186,9 +186,9 @@ test "a command takes its positional arguments and at most one lifeline" {
 }
 
 test "a record in another format is refused by the name of its format" {
-    let doc = record_json("{\"format\":\"ams-review-snapshot/5\"}")
-    let mend = "and this reader reads only ams-review-snapshot/6 and ams-review-snapshot/7; take a new one with `uv run python -m engine.review.snapshot take`"
-    assert wrong_format("home/abc", doc, doc.field(doc.root, "format")) == "home/abc is a 'ams-review-snapshot/5' snapshot, $mend"
+    let doc = record_json("{\"format\":\"ams-review-snapshot/6\"}")
+    let mend = "and this reader reads only ams-review-snapshot/7; remake the accepted one with `make review-snapshot-remake`, or take a new one with `uv run python -m engine.review.snapshot take`"
+    assert wrong_format("home/abc", doc, doc.field(doc.root, "format")) == "home/abc is a 'ams-review-snapshot/6' snapshot, $mend"
     assert wrong_format("home/abc", doc, .None) == "home/abc is a None snapshot, $mend"
 }
 

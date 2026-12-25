@@ -258,7 +258,7 @@ def _take_request(build: Path, home: Path) -> bytes:
             "tables": str(build),
             "home": str(home),
             "spec": str(build / "spec.json"),
-            "configs": list(snapshot.SETTLED_CONFIGS),
+            "configs": list(snapshot.TAKEN_CONFIGS),
             "source": "build",
             "python": "3.15.2",
         }
@@ -493,7 +493,7 @@ def _accept_request(places: dict[str, Path], mode: str = "apply", checked: dict 
     """Write the request of an accept, or of a retake where `checked` is the build its caller checked."""
     take = {
         "spec": str(places["tables"] / "spec.json"),
-        "configs": list(snapshot.SETTLED_CONFIGS),
+        "configs": list(snapshot.TAKEN_CONFIGS),
         "source": "build",
         "python": "3.15.2",
     }

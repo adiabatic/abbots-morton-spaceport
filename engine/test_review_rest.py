@@ -191,7 +191,6 @@ def _against(world, new: Path, spec=None) -> Corpus:
     _root, _accepted, taken = world
     out = new.parent / f"out-{new.name}"
     manifest = build.build_table_diff(out, taken.directory, new, spec=spec or kernable_spec())
-    assert build.check_output_dir(out) == []
     return Corpus(out, manifest)
 
 

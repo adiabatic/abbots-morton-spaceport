@@ -1,10 +1,12 @@
 {
- "format": "ams-review-snapshot/6",
- "digest": "af1427d680f6ea3709659de4b67fec924193c3f95661ee9d41a07f4de099d939",
+ "format": "ams-review-snapshot/7",
+ "digest": "76b0e00ea3e8a5fb6986a44abfba2ff7f7444240905dc5173aea458d0639419d",
  "taken_at": "2026-12-01T00:00:00Z",
  "python": "3.15.2",
- "tables_stamp": null,
- "configs": [],
+ "tables_stamp": "fp-fixture",
+ "configs": [
+  "every-set"
+ ],
  "source": "engine/out/build",
  "files": {
   "Senior-Regular.otf": {
@@ -14,7 +16,23 @@
   "kern.tsv.gz": {
    "sha256": "e9c8d56935406969a1fca694a332472e668af967d56c4f2cfabe1b259082db3a",
    "bytes": 262
+  },
+  "settlement-every-set.tsv.gz": {
+   "sha256": "34c3fcc3126b1730bdde99a44db29a34e655febc0cbee9ddad37ab6562cbcac5",
+   "bytes": 430
+  },
+  "joins-every-set.tsv.gz": {
+   "sha256": "ac0047c0f9c4727484ed370d35bc4315410cbacae60eecb1bf78fa69a188f7bf",
+   "bytes": 112
+  },
+  "certificates-every-set.ndjson.gz": {
+   "sha256": "1caa471e84ac95709546d4fd2c87b4aa468c0409fd105e7dc7e5da6e880bab3c",
+   "bytes": 144
   }
  },
- "windows": {}
+ "windows": {
+  "every-set": {
+   "table_digest": "0f305a8bd5a98a3ed81b00f115863790c21b57746d8bd81f0de949f9d7a77aaa"
+  }
+ }
 }

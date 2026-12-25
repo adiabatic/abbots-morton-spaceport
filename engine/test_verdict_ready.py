@@ -764,24 +764,19 @@ def test_a_corpus_with_no_change_says_so_on_its_ready_line(tmp_path):
 
 
 @pytest.mark.parametrize("units", (0, 7))
-def test_the_cycles_lines_say_that_the_combinations_were_not_checked(tmp_path, units):
-    """A corpus built against a snapshot with no table for the combinations of the stylistic sets says so in the manifest; the cycle's summary line, the checklist's diff row, which warns, and the READY line each say it with what to run, whether or not the corpus has changes, and the corpus stays ready."""
+def test_the_cycles_lines_count_the_differences_no_unit_shows(tmp_path, units):
+    """The cycle's summary line and the READY line each count the differences between the fonts that the manifest says no unit shows, whether or not the corpus has changes, and the corpus stays ready."""
     setup(tmp_path, units=units, records=[verdict(unit, "either") for unit in HUMAN] if units else [])
     path = tmp_path / "engine" / "out" / "review" / "manifest.json"
     manifest = json.loads(path.read_text())
-    accept = "make review-accept ARGS=--apply"
-    unchecked = f"NOT CHECKED: a reason; mend it with `{accept}`"
-    manifest["font_changes"] = {"glyphs": {}, "kern": {}, "unshown": ["the gasp table is gone", unchecked]}
+    manifest["font_changes"] = {"glyphs": {}, "kern": {}, "unshown": ["the gasp table is gone"]}
     path.write_text(json.dumps(manifest))
     result, ready = _readiness(tmp_path, listening=lambda: True)
     assert ready is True
     lines = verdict_ready.checklist(result, ready)
-    [row] = [line for line in lines if line.startswith("  ! diff:")]
-    assert unchecked in row and f"      remedy: {accept}" in lines
     for line in (lines[-1], verdict_ready.diff_summary_line(result)):
         assert line is not None and line.endswith(
-            "; 1 difference no unit shows, which `make review-accept` lists; NOT CHECKED: what only two or more "
-            f"stylistic sets on together change; to check it: {accept}"
+            "; 1 difference no unit shows, which `make review-accept` lists"
         ), line
     assert lines[-1].startswith("READY - ")
 

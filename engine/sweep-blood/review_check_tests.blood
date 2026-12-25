@@ -1,6 +1,8 @@
 // The contract check, held to a fragment that passes and to one broken field at a time.
 namespace ams_sweep
 
+priv const NO_DIGEST: str = "0000000000000000000000000000000000000000000000000000000000000000"
+
 priv const STAMP: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 /// A human join unit that passes every predicate, as JSON, with some fields given another value, or left out for an empty one.
@@ -58,7 +60,7 @@ test "each predicate of a fragment fails on its own" {
     ]
     for (key, value, phrase) in cases { assert finds(changed_note([(key.clone(), value.clone())])?.faults, phrase) }
     let textless = changed_note([("codepoints", "null"), ("text_entities", "null"), ("notation_tokens", "null"), ("pair", "null"), ("pair_codepoints", "null"), ("highlight", "null")])?
-    assert textless.faults.is_empty()
+    assert textless.faults.is_empty() && changed_note([("picture_identical", "true"), ("cluster", "null")])?.faults.is_empty()
     for kept in ["text_entities", "notation_tokens", "pair", "pair_codepoints", "highlight"] {
         let changes: Vec<(str, str)> = [("codepoints", "null")]
         for key in ["text_entities", "notation_tokens", "pair", "pair_codepoints", "highlight"] { if key != kept { changes.push((key.clone(), "null")) } }
@@ -137,5 +139,52 @@ test "a class is held to its own units, and the totals to the classes" {
     ]
     for (from, to, phrase) in cases {
         assert sound.contains(from) && finds(corpus_errors(sound.replace(from, to), [changed_note([])?])?, phrase)
+    }
+}
+
+priv fn fixture_corpus_text(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text(sweep_package_file("../review/fixtures/$name"))? }
+
+test "the hand-written corpus that the app's own tests read passes every predicate" {
+    provide { std.sys.Host } {
+        let manifest = check_doc(fixture_corpus_text("manifest.json")?)?
+        assert check_manifest(manifest) == []
+        let glosses = JsonDoc.new()
+        if manifest.get(0, "feature_descriptions") is .Some(held) { let _ = glosses.add_value(manifest, held) }
+        let shards: Vec<Vec<UnitNote>> = []
+        for meta in manifest.items_under(0, "classes") ?? [] {
+            let shard = check_doc(fixture_corpus_text("units/${manifest.text_under(meta, "id") ?? ""}.json")?)?
+            let notes: Vec<UnitNote> = []
+            let unit = shard.first(0)
+            while unit < shard.after(0) {
+                notes.push(note_unit(shard, unit, glosses))
+                unit = shard.after(unit)
+            }
+            shards.push(move notes)
+        }
+        assert shards.len() == CLASS_IDS.len()
+        // When an error names a content key or an id, `uv run python engine/review/fixtures/restamp.py` mends it.
+        assert check_corpus(manifest, shards) == []
+    }
+}
+
+test "each predicate of a manifest's own records fails on its own" {
+    provide { std.sys.Host } {
+        let sound = fixture_corpus_text("manifest.json")?
+        let cases: Vec<(str, str, str)> = [
+            ("ams-review-manifest/2", "ams-review-manifest/1", "format must be ams-review-manifest/2"), ("\"mode\": \"table-diff\"", "\"mode\": \"x\"", "mode must be table-diff"),
+            ("\"repo_head\": \"fixture\"", "\"repo_head\": \"\"", "repo_head must be a nonempty string"), ("\"build_command\"", "\"built_by\"", "build_command must be a nonempty string"), ("\"source\": {", "\"sources\": {", "source must be a mapping"),
+            ("\"tables\": \"fixture-tables\"", "\"tables\": 7", "inputs_fingerprint must map exactly"), ("\"static\": \"fixture-static\"", "\"fonts\": \"x\"", "inputs_fingerprint must map exactly"), ("\"static\": \"fixture-static\"", "\"static\": \"fixture-static\", \"fonts\": \"x\"", "inputs_fingerprint must map exactly"),
+            ("\"snapshot\": \"fixture-snapshot\"", "\"snapshot\": null", "a hash exactly when a snapshot is present"), ("\"present\": true", "\"present\": 1", "baseline must map"), ("\"commit\": \"fixture\"", "\"commit\": \"\"", "baseline must map"), ("\"commit\": \"fixture\",", "", "baseline must map"),
+            ("\"digest\": \"$NO_DIGEST\"", "\"digest\": null", "must name its snapshot's digest"), ("\"present\": true", "\"present\": false", "names no commit, time or digest"), ("\"present\": true", "\"present\": false", "no snapshot holds no units"),
+            ("\"ss07\"\n", "\"ss08\"\n", "every settled configuration"), ("\"combinations\": []", "\"combinations\": [\"ss03+ss05\"]", "combinations must list"), ("\"combinations\": []", "\"combinations\": [\"ss04\"]", "combinations must list"), ("\"combinations\": []", "\"combinations\": [\"ss03+ss04\", \"ss03+ss04\"]", "combinations must list"),
+            ("\"built\": 44", "\"built\": \"44\"", "integer built/total"), ("\"human_unit_ids\": [", "\"human_unit_ids\": [\"u-0000\",", "a list of u- ids"), ("\"human_unit_ids\": [", "\"human_unit_ids\": [[\"u-MG7BYctpZgY\"],", "a list of u- ids"), ("\"human_unit_ids\": [", "\"human_ids\": [", "a list of u- ids"), ("\"human_unit_ids\": [", "\"human_unit_ids\": [\"u-MG7BYctpZgY\",", "human_unit_ids must be unique"),
+            ("\"machine_approved\": {", "\"approved\": {", "machine_approved must be a mapping"), ("\"by_class\": {", "\"by_class\": {\"joins\": true,", "map class ids to integers"), ("\"checks\": {", "\"checks\": {\"seen\": {},", "must map the machine checks"),
+            ("\"upem\": 550", "\"upem\": \"550\"", "fonts.before.upem must be an integer"), ("\"family\": \"AMS Review After\"", "\"family\": \"\"", "fonts.after.family must be a nonempty string"), ("\"fonts\": {", "\"fonts\": {\"middle\": {},", "fonts must map before/after"),
+            ("\"unshown\": []", "\"unshown\": [\"\"]", "font_changes must map"), ("\"unshown\": []", "\"hidden\": []", "font_changes must map"), ("\"outline\": 2", "\"outline\": null", "font_changes must map"),
+            ("\"title\": \"Joins\"", "\"title\": \" \"", "classes[joins].title must be a nonempty string"), ("\"row_count\": 6", "\"row_count\": null", "classes[joins].row_count must be an integer"), ("[\n    \"units/joins.json\"\n   ]", "[]", "classes[joins].shards must be a nonempty list of paths"),
+            ("\"section\": \"open-questions\"", "\"section\": \"elsewhere\"", "section must be one of"), ("\"section\": \"open-questions\"", "\"section\": \"no-review-needed\"", "classes[joins].section must be open-questions"), ("extension moves.\",\n   \"section\": \"open-questions\"", "extension moves.\",\n   \"section\": \"no-review-needed\"", "classes must be listed by section"), ("\"section\": \"no-review-needed\"", "\"section\": \"open-questions\"", "section must be no-review-needed"),
+        ]
+        for (from, to, phrase) in cases { assert sound.contains(from) && finds(check_manifest(check_doc(sound.replace(from, to))?), phrase) }
+        for (key, phrase) in [("why", "classes[joins].why must be a string"), ("machine_checks", "must count the machine checks"), ("method", "a nonempty method"), ("method", "machine_approved.method must be a nonempty string"), ("classes", "classes must be a list")] { assert finds(check_manifest(check_doc(sound.replace("\"$key\": ", "\"other\": "))?), phrase) }
     }
 }

@@ -4092,7 +4092,7 @@ def missing_accepted_snapshot(
         pointer = snapshot.read_pointer(root / snapshot.POINTER_RELATIVE)
     except snapshot.SnapshotError:
         return None
-    if pointer is None or pointer.get("snapshot_format") not in snapshot.READABLE_FORMATS:
+    if pointer is None or pointer.get("snapshot_format") != snapshot.SNAPSHOT_FORMAT:
         return None
     digest = str(pointer["digest"])
     directory = snapshot.read_current(snapshot.DEFAULT_HOME if home is None else home).directory

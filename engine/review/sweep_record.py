@@ -1,6 +1,6 @@
 """The record of the accept's sweep (`engine/review/accept_sweep.py`), which carries what the sweep finds to the corpus build.
 
-The sweep binary writes it, as the head of `engine/sweep-blood/accept_sweep.blood` describes, at `var/review/accept-sweep.json` (`RECORD_RELATIVE`, gitignored like the rest of `var/`): an `ams-review-accept-sweep/2` document holding the key it was swept for (`SweepKey`: the accepted snapshot's digest, the new build's tables' stamp, the new font's sha256, the corpus build's context, the sweep's method, `METHOD`, and whether both sides held the table for every combination of the stylistic sets), when it ran and what it cost, its peaks among them (`peak_diff_bytes` and `peak_scan_bytes`, the sweep process's whole peak footprint once its window diffs and once its scan had run), `configs`, every settled configuration's texts found, each as its code points the way a unit's `codepoints` writes them (an empty list where nothing was found), `changes`, what each text shows under its configuration, and `unwitnessed`, each cell change the window diff found that no witness and no corpus-build candidate shows, with the window that makes it; and `unchecked`, the line that says the combinations of the stylistic sets were not compared and what mends it, or null.
+The sweep binary writes it, as the head of `engine/sweep-blood/accept_sweep.blood` describes, at `var/review/accept-sweep.json` (`RECORD_RELATIVE`, gitignored like the rest of `var/`): an `ams-review-accept-sweep/3` document holding the key it was swept for (`SweepKey`: the accepted snapshot's digest, the new build's tables' stamp, the new font's sha256, the corpus build's context, and the sweep's method, `METHOD`), when it ran and what it cost, its peaks among them (`peak_diff_bytes` and `peak_scan_bytes`, the sweep process's whole peak footprint once its window diffs and once its scan had run), `configs`, every settled configuration's texts found, each as its code points the way a unit's `codepoints` writes them (an empty list where nothing was found), `changes`, what each text shows under its configuration, and `unwitnessed`, each cell change the window diff found that no witness and no corpus-build candidate shows, with the window that makes it.
 
 A record applies to a build whose inputs give its key (`applicable`). The corpus build hands an applicable record's texts to the finder as candidates beside the certificates (`build.build_table_diff`), and the table-diff inputs fingerprint's `accept_sweep` component is the record's digest (`component`), or `NO_FINDS` when no record applies or the one that applies found nothing, since such a record adds no candidate. So the manifest says which record a corpus was built with, and a record with finds moves the component for the freshness check and `artifact_cycle.corpus_build_skippable` alike.
 """
@@ -14,10 +14,9 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from engine.pipeline import fingerprint, table
-from engine.review import snapshot
+from engine.pipeline import fingerprint
 
-RECORD_FORMAT = "ams-review-accept-sweep/2"
+RECORD_FORMAT = "ams-review-accept-sweep/3"
 RECORD_RELATIVE = Path("var") / "review" / "accept-sweep.json"
 # The `accept_sweep` component of a corpus built with no record, or with one that found nothing: the digest of a fixed text, so the component is a hash like the others.
 NO_FINDS = hashlib.sha256(b"ams-review-accept-sweep: no finds").hexdigest()
@@ -29,14 +28,13 @@ SWEEP_CONTEXT = 2
 
 @dataclass(frozen=True)
 class SweepKey:
-    """The inputs a sweep's finds hold for: the accepted snapshot's digest, the new build's tables' stamp (`snapshot.tables_stamp`), the sha256 of its Senior-Regular.otf, the letters of context the corpus build's sweep puts around a changed letter (`ordinary_context`), whose candidates decide which finds the corpus shows already, how the accept's sweep looks past them (`method`, `METHOD`), and whether the snapshot and the build both hold the table for every combination of the stylistic sets (`combinations`), without which no combination is swept."""
+    """The inputs a sweep's finds hold for: the accepted snapshot's digest, the new build's tables' stamp (`snapshot.tables_stamp`), the sha256 of its Senior-Regular.otf, the letters of context the corpus build's sweep puts around a changed letter (`ordinary_context`), whose candidates decide which finds the corpus shows already, and how the accept's sweep looks past them (`method`, `METHOD`)."""
 
     snapshot: str
     tables: str
     font: str
     ordinary_context: int
     method: str
-    combinations: bool
 
     def record(self) -> dict:
         return asdict(self)
@@ -48,13 +46,11 @@ def key_for(
     font_sha256: str | None,
     ordinary_context: int,
     method: str = METHOD,
-    *,
-    combinations: bool,
 ) -> SweepKey | None:
     """The key of a build's inputs, or None when one of them is missing: no snapshot, tables whose heads give no one stamp, or no font."""
     if not snapshot_digest or not tables or not font_sha256:
         return None
-    return SweepKey(snapshot_digest, tables, font_sha256, ordinary_context, method, combinations)
+    return SweepKey(snapshot_digest, tables, font_sha256, ordinary_context, method)
 
 
 _CODEPOINT = re.compile(r"[0-9A-Fa-f]{1,6}")
@@ -75,7 +71,7 @@ def _spells_a_text(codepoints: object) -> bool:
 
 
 def read(path: Path) -> dict | None:
-    """The record at `path`, or None when there is no file there, it does not read, or it is not an `ams-review-accept-sweep/2` document, which includes one whose `configs` lists anything but colon-separated hexadecimal code points, none empty and none holding a surrogate (`_spells_a_text`). The file's existence is asked first, so no file is opened when there is none."""
+    """The record at `path`, or None when there is no file there, it does not read, or it is not an `ams-review-accept-sweep/3` document, which includes one whose `configs` lists anything but colon-separated hexadecimal code points, none empty and none holding a surrogate (`_spells_a_text`). The file's existence is asked first, so no file is opened when there is none."""
     path = Path(path)
     if not path.is_file():
         return None
@@ -143,20 +139,15 @@ def component(record: Mapping | None) -> str:
     return hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _snapshot_record(path: Path | None) -> dict:
-    """A snapshot's `snapshot.json`, read without checking its files (`snapshot.load` checks them), or an empty one when there is none that reads."""
-    if path is None or not Path(path).is_file():
-        return {}
-    try:
-        record = json.loads(Path(path).read_text(encoding="utf-8"))
-    except OSError, ValueError:
-        return {}
-    return record if isinstance(record, dict) else {}
-
-
 def snapshot_digest(snapshot_record: Path | None) -> str | None:
-    """The digest a snapshot's `snapshot.json` records, or None when there is none that reads."""
-    digest = _snapshot_record(snapshot_record).get("digest")
+    """The digest a snapshot's `snapshot.json` records, read without checking its files (`snapshot.load` checks them), or None when there is none that reads."""
+    if snapshot_record is None or not Path(snapshot_record).is_file():
+        return None
+    try:
+        record = json.loads(Path(snapshot_record).read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return None
+    digest = record.get("digest") if isinstance(record, dict) else None
     return digest if isinstance(digest, str) else None
 
 
@@ -168,25 +159,12 @@ def component_for(
     ordinary_context: int,
     method: str = METHOD,
 ) -> str:
-    """The `accept_sweep` component a corpus build over these inputs records: the record at `path` that applies to the snapshot whose `snapshot.json` is `snapshot_record`, the tables' stamp `tables` and the build whose font is at `font`, beside its tables (`component`). With no record file it is `NO_FINDS` and nothing is opened or hashed."""
+    """The `accept_sweep` component a corpus build over these inputs records: the record at `path` that applies to the snapshot whose `snapshot.json` is `snapshot_record`, the tables' stamp `tables` and the font at `font` (`component`). With no record file it is `NO_FINDS` and nothing is opened or hashed."""
     if not Path(path).is_file():
         return NO_FINDS
     try:
         font_sha = fingerprint.file_sha256(Path(font))
     except OSError:
         font_sha = None
-    held = _snapshot_record(snapshot_record).get("configs")
-    combinations = (
-        isinstance(held, list)
-        and snapshot.EVERY_SET in held
-        and table.windows_head_path(Path(font).parent, snapshot.EVERY_SET).is_file()
-    )
-    key = key_for(
-        snapshot_digest(snapshot_record),
-        tables,
-        font_sha,
-        ordinary_context,
-        method,
-        combinations=combinations,
-    )
+    key = key_for(snapshot_digest(snapshot_record), tables, font_sha, ordinary_context, method)
     return component(applicable(path, key))

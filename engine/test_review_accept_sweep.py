@@ -43,7 +43,7 @@ GOLDEN = REPO_ROOT / "engine" / "review" / "fixtures" / "accept-sweep" / "finds.
 
 def _without_certificates(build: Path) -> Path:
     """Empty every rule's certificate in each configuration's head file of `build`, and in that of the table for every combination of the stylistic sets, and record the new head file in its head, as a build commits a head file."""
-    for config in snapshot.taken_configs(build):
+    for config in snapshot.TAKEN_CONFIGS:
         head_file = table_module.windows_head_file(build, config)
         marker, document = gzip.decompress(head_file.read_bytes()).rstrip(b"\n").split(b"\t", 1)
         payload = json.loads(document)
@@ -151,7 +151,7 @@ def test_the_corpus_build_at_its_own_context_with_no_record_is_the_build_it_was(
     write_record(
         stray,
         sweep_record.SweepKey(
-            "0" * 64, "fp-edited", "0" * 64, sweep_record.SWEEP_CONTEXT, sweep_record.METHOD, True
+            "0" * 64, "fp-edited", "0" * 64, sweep_record.SWEEP_CONTEXT, sweep_record.METHOD
         ),
         ran_at=STAMP,
         cost={},
@@ -407,7 +407,7 @@ def _key(**changes) -> sweep_record.SweepKey:
     import dataclasses
 
     return dataclasses.replace(
-        sweep_record.SweepKey("d" * 64, "tables", "f" * 64, 0, sweep_record.METHOD, True), **changes
+        sweep_record.SweepKey("d" * 64, "tables", "f" * 64, 0, sweep_record.METHOD), **changes
     )
 
 
@@ -435,12 +435,11 @@ def test_a_record_applies_only_to_the_inputs_it_was_swept_for(tmp_path):
         {"font": "0" * 64},
         {"method": "another-method"},
         {"ordinary_context": 1},
-        {"combinations": False},
     ):
         assert sweep_record.applicable(path, _key(**moved)) is None, moved
-    assert sweep_record.key_for(None, "tables", "f" * 64, 0, combinations=True) is None
-    assert sweep_record.key_for("d" * 64, None, "f" * 64, 0, combinations=True) is None
-    assert sweep_record.key_for("d" * 64, "tables", "f" * 64, 0, combinations=True) == _key()
+    assert sweep_record.key_for(None, "tables", "f" * 64, 0) is None
+    assert sweep_record.key_for("d" * 64, None, "f" * 64, 0) is None
+    assert sweep_record.key_for("d" * 64, "tables", "f" * 64, 0) == _key()
 
 
 def test_the_component_is_the_records_finds_and_the_fixed_value_for_none(tmp_path):
@@ -507,8 +506,6 @@ def _record_for(path: Path, taken, edited, finds, ordinary=0, method=sweep_recor
         fingerprint.file_sha256(edited / "Senior-Regular.otf"),
         ordinary,
         method,
-        combinations=snapshot.EVERY_SET in taken.configs
-        and table_module.windows_head_path(edited, snapshot.EVERY_SET).is_file(),
     )
     assert key is not None
     return write_record(path, key, ran_at=STAMP, cost={}, configs=CHANGED, finds=finds)
@@ -535,7 +532,6 @@ def test_the_build_takes_an_applicable_records_texts_as_candidates_and_makes_uni
     assert (
         found["inputs_fingerprint"]["accept_sweep"] == sweep_record.component(record) != sweep_record.NO_FINDS
     )
-    assert build.check_output_dir(tmp_path / "found") == []
     again = build.build_table_diff(tmp_path / "again", taken.directory, edited, **kwargs)
     assert again == found and _shards(tmp_path / "again", again) == _shards(tmp_path / "found", found)
     elsewhere = build.build_table_diff(
