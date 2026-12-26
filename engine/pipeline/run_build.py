@@ -578,6 +578,8 @@ def _publish_kern_only(staging: Path, summary: dict) -> dict:
     _readback_report_at_home(staging)
     summary_path = OUT_DIR / "pipeline_summary.json"
     staged = sorted(path for path in staging.iterdir() if path.is_file() and path.name != summary_path.name)
+    # `filecmp.cmp` answers from its cache for a file rewritten at the same size within one tick of the file system's clock.
+    filecmp.clear_cache()
     changed = [
         path
         for path in staged
