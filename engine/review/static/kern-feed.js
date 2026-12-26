@@ -343,12 +343,32 @@ export function itemsOf(model, card) {
 // How many letters a sentence names before it counts them instead.
 const LETTERS_NAMED = 3;
 
-// What a card asks about: two letters as `·Awe | ·Awe`, and with a mark on either side the marks by name, `·At before ) and ]`, `·At and ·Utter after ‘ and “` or `12 letters before / and ∕`.
+// The letters and ligatures on one side of a card of two letters, by label, the letter that meets the break before the ligatures it ends or begins.
+function sideRunes(model, card, side) {
+  const { doc } = model;
+  const runes = new Set(card.pairs.map((id) => doc.runes[doc.sides[doc.pairs[id][side]].rune]));
+  return [...runes].sort((one, two) => one.name.split('_').length - two.name.split('_').length).map((rune) => rune.label);
+}
+
+// One side of a card of two letters in words: the letter or the ligature (`sideText`), or all of them by name when there are several, or, past `LETTERS_NAMED`, the letter and how many ligatures end or begin with it.
+function runesText(model, card, side) {
+  const labels = sideRunes(model, card, side);
+  if (labels.length === 1) return sideText(model, card, side);
+  if (labels.length <= LETTERS_NAMED) return listed(labels);
+  const letter = sideText(model, card, side);
+  const where = side === 'lead' ? 'ending in' : 'beginning with';
+  return labels.includes(letter) ? `${letter} and ${labels.length - 1} ligatures ${where} it` : `${labels.length} ligatures ${where} ${letter}`;
+}
+
+// What a card asks about: two letters as `·Awe | ·Awe`, or `·Roe before ·See and ·See+Eat` when a side has several letters and ligatures, and with a mark on either side the marks by name, `·At before ) and ]`, `·At and ·Utter after ‘ and “` or `12 letters before / and ∕`.
 export function cardLabel(model, card) {
   const marks = cardMarks(model, card);
   const [lead, follow] = ['lead', 'follow'].map((side) => marksText(marks.filter((mark) => mark.side === side)));
   if (lead && follow) return `${lead} before ${follow}`;
-  if (!lead && !follow) return `${sideText(model, card, 'lead')} | ${sideText(model, card, 'follow')}`;
+  if (!lead && !follow) {
+    const several = ['lead', 'follow'].some((side) => sideRunes(model, card, side).length > 1);
+    return `${runesText(model, card, 'lead')} ${several ? 'before' : '|'} ${runesText(model, card, 'follow')}`;
+  }
   const letters = cardLetters(model, card);
   const text = letters.length === 1 ? sideText(model, card, lead ? 'follow' : 'lead') : letters.length > LETTERS_NAMED ? `${letters.length} letters` : listed(letters.map((letter) => letter.text));
   return lead ? `${text} after ${lead}` : `${text} before ${follow}`;
@@ -360,8 +380,8 @@ export function questionText(model, card) {
   const text = label.charAt(0).toUpperCase() + label.slice(1);
   const letters = alikeIndex(model).section[card.exemplar] === SECTION_LETTERS;
   const undone = card.kind === UNDONE;
-  // The subject is the letters beside the marks, or in a card of two marks the leading ones.
-  const subjects = letters ? 1 : cardLetters(model, card).length || cardMarks(model, card).filter((mark) => mark.side === 'lead').length;
+  // The subject is the leading letters, the letters beside the marks, or in a card of two marks the leading ones.
+  const subjects = letters ? sideRunes(model, card, 'lead').length : cardLetters(model, card).length || cardMarks(model, card).filter((mark) => mark.side === 'lead').length;
   const verb = subjects > 1 ? 'are' : 'is';
   const state = `${text} ${verb} ${!undone || card.held ? signed(card.now) : card.now === 0 ? 'not kerned yet' : `at the default ${signed(card.now)}`}`;
   if (card.basis === BY_RULE) return `${state}; the spacing rule alone suggests ${signed(card.suggested)}.`;

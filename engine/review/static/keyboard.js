@@ -68,10 +68,10 @@ export const KERN_MAP = new Map([
   ['?', 'help'],
 ]);
 
-// The kerning feed's keys (`#view=kern&feed=`), which act while a card stands in the grid's place (`FEED_MAP`). A key both maps bind does the like in each: `y` takes the value the similar pairs suggest, `m` gives this pair's value to the listed ones that differ, once asked and once more to confirm, `j` and `l` tighten and loosen, on the card alone until `y` sets it, `u` undoes the last answer or change, `/` jumps to a pair of letters in the grid, and `q` changes between the grid and the feed. `1` to `9` take one of the letters, marks or shapes a card asks about out of the answer or back into it, the left and right arrow keys move between them, `(` and `)` leave only the first or the second group of marks on the card in it, the opening or the closing quotation marks, and `x` takes everything back into it, `h` keeps the pair's value as meant, and `a` skips the card, as it skips a unit in the review. Escape takes back an unconfirmed `m`.
+// The kerning feed's keys (`#view=kern&feed=`), which act while a card stands in the grid's place (`FEED_MAP`). `f` takes the value the similar pairs suggest, as it approves a unit in the review, and `d` keeps the pair's value as meant; in the grid the same two keys only move the cursor. Every other key both maps bind does the like in each: `m` gives this pair's value to the listed ones that differ, once asked and once more to confirm, `j` and `l` tighten and loosen, on the card alone until `f` sets it, `u` undoes the last answer or change, `/` jumps to a pair of letters in the grid, and `q` changes between the grid and the feed. `1` to `9` take one of the letters, marks or shapes a card asks about out of the answer or back into it, the left and right arrow keys move between them, `(` and `)` leave only the first or the second group of marks on the card in it, the opening or the closing quotation marks, and `x` takes everything back into it, and `a` skips the card, as it skips a unit in the review. Escape takes back an unconfirmed `m`.
 export const FEED_MAP = new Map([
-  ['y', 'kern-feed-match'],
-  ['h', 'kern-feed-keep'],
+  ['f', 'kern-feed-match'],
+  ['d', 'kern-feed-keep'],
   ['m', 'kern-feed-others'],
   ['j', 'kern-feed-tighter'],
   ['l', 'kern-feed-looser'],

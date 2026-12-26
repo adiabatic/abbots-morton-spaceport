@@ -2803,8 +2803,16 @@ body.kern-view {
       }
     }
 
-    .kern-value {
-      min-width: 0;
+    .kern-feed-figures {
+      display: flex;
+      gap: 0.4rem;
+      align-items: baseline;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .kern-feed-space {
+      font-size: 18px;
+      font-weight: 700;
       color: light-dark(#222, #e0e0e0);
     }
   }
@@ -2870,9 +2878,20 @@ body.kern-view {
     }
   }
 
-  .kern-feed-item-name {
+  .kern-feed-item-head {
     grid-column: 1 / -1;
+    display: flex;
+    gap: 0.3rem;
+    align-items: center;
     text-align: left;
+  }
+
+  .kern-feed-item-check {
+    font-size: 18px;
+    line-height: 1;
+  }
+
+  .kern-feed-item-name {
     overflow-wrap: anywhere;
   }
 

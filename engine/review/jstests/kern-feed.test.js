@@ -118,7 +118,18 @@ test('the stances of a letter and the ligatures it ends are one card, and pairs 
     ['qsOne:qsSeven:-1:-2', ['qsNine_qsOne[half]|qsSeven']],
     ['qsOne:qsSeven:0:-2', ['qsOne[plain]|qsSeven', 'qsOne[curled]|qsSeven', 'qsNine_qsOne|qsSeven']],
   ]);
-  assert.deepEqual(found.map((card) => cardLabel(model, card)), ['·Nine+One.half | ·Seven', '·One | ·Seven']);
+  assert.deepEqual(found.map((card) => cardLabel(model, card)), ['·Nine+One.half | ·Seven', '·One and ·Nine+One before ·Seven']);
+  assert.match(questionText(model, found[1]), /^·One and ·Nine\+One before ·Seven are not kerned yet, /u);
+});
+
+test('a card of two letters names each letter and ligature it covers, and counts the ligatures past three names', () => {
+  const lead = inventoryOf([['qsOne', ELL], ['qsNine_qsOne', ELL], ['qsTwo_qsOne', ELL], ['qsSix_qsOne', ELL]], [['qsSeven', SEVEN]]);
+  const follow = inventoryOf([['qsOne', ELL]], [['qsSeven_qsTen', SEVEN], ['qsSeven', SEVEN], ['qsSeven_qsSix', SEVEN], ['qsSeven_qsTwo', SEVEN]]);
+  const label = (model, keys) => cardLabel(model, { pairs: keys.map((key) => model.pairKeys.indexOf(key)), exemplar: model.pairKeys.indexOf(keys[0]) });
+  assert.equal(label(lead, lead.pairKeys), '·One and 3 ligatures ending in it before ·Seven');
+  assert.equal(label(follow, ['qsOne|qsSeven_qsTen', 'qsOne|qsSeven']), '·One before ·Seven and ·Seven+Ten');
+  assert.equal(label(follow, ['qsOne|qsSeven_qsTen', 'qsOne|qsSeven_qsSix']), '·One before ·Seven+Ten and ·Seven+Six');
+  assert.equal(label(follow, follow.pairKeys), '·One before ·Seven and 3 ligatures beginning with it');
 });
 
 test('a card’s key and order come from names, so an inventory numbered another way gives the same feed', () => {

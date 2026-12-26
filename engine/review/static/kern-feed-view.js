@@ -7,7 +7,7 @@
 // Layout: the drawing's scale comes from the window and the inventory's widest pair, not from the card, and every line above the evidence has its height reserved, so the drawing and the buttons stand in one place from card to card.
 
 import { formatCount } from './render.js';
-import { BY_LIMIT, pairLabel, runePairAt, signed } from './kern.js';
+import { BY_LIMIT, clearanceOf, pairLabel, runePairAt, signed } from './kern.js';
 import { STAGE_ROWS, gridCellPixels, paintGuides, paintSquares, pairDrawList, textDrawList } from './kern-draw.js';
 import { alikeContext, precedentsOf, suggest } from './kern-alike.js';
 import { FEED_SECTIONS, INCONSISTENT, cardAfter, cardGroups, cardLabel, cardMarks, feedCards, feedSectionLabel, feedStanding, itemsOf, questionText, triedText } from './kern-feed.js';
@@ -74,14 +74,15 @@ export function keptEntries(model, values, valueOf, ids, by, suggested = null) {
   return ids.map((id) => ({ id, by, suggested: suggest(model, id, context)?.value ?? by }));
 }
 
-// How near the ink of a drawing comes, in a few words for a caption, and `contact`, whether it overlaps, touches or passes the other side's.
-export function gapWords(closest) {
+// How near the ink of a drawing comes, in a few words for a caption, and `contact`, whether it overlaps, touches or passes the other side's on a row both ink. The space is `clearance` (`clearanceOf`), which counts ink on neighboring rows, so a caption and the similar pairs' tiles give one measure; it is null when the sides ink no row in common or neighboring.
+export function gapWords(closest, clearance) {
   if (!closest) return { text: '', contact: false };
   if (closest.overlap) return { text: 'ink overlaps', contact: true };
-  if (!closest.shared) return { text: 'no shared row', contact: false };
-  if (closest.gap < 0) return { text: 'strokes pass each other', contact: true };
-  if (closest.gap === 0) return { text: 'ink touches', contact: true };
-  return { text: `${closest.gap} px of space`, contact: false };
+  if (closest.shared && closest.gap < 0) return { text: 'strokes pass each other', contact: true };
+  if (closest.shared && closest.gap === 0) return { text: 'ink touches', contact: true };
+  if (clearance === null) return { text: 'no near ink', contact: false };
+  if (clearance === 0) return { text: 'corners touch', contact: false };
+  return { text: clearance < 0 ? 'no space' : `${clearance} px of space`, contact: false };
 }
 
 // A sample text's notation with each mark as it is written, not by its glyph's name.
@@ -223,7 +224,7 @@ export function createKernFeed({ root, host }) {
   // The items with a pair that is on whose ink would meet at the value at the right.
   function inContact(one) {
     const model = host.model();
-    return one.items.filter((item) => item.pairs.some((id) => !feed.off.has(id) && gapWords(pairDrawList(model, model.doc.pairs[id].member, feed.proposed).closest).contact));
+    return one.items.filter((item) => item.pairs.some((id) => !feed.off.has(id) && gapWords(pairDrawList(model, model.doc.pairs[id].member, feed.proposed).closest, null).contact));
   }
 
   // Work the cards out from the values as they stand, and return the cards before. A pair that waits for the reply to a "keep" is left out, since the reader has answered it.
@@ -343,8 +344,8 @@ export function createKernFeed({ root, host }) {
     const buttons = {};
     const labels = {};
     for (const [name, text, action, key, title] of [
-      ['match', '', 'kern-feed-match', 'y', 'Set what is on to the value at the right'],
-      ['keep', '', 'kern-feed-keep', 'h', 'The value is meant: ask again only if it or the suggestion changes'],
+      ['keep', '', 'kern-feed-keep', 'd', 'The value is meant: ask again only if it or the suggestion changes'],
+      ['match', '', 'kern-feed-match', 'f', 'Set what is checked to the value at the right'],
       ['others', '', 'kern-feed-others', 'm', 'Give the listed similar pairs that differ this pair’s value; asks once more first'],
       ['tighter', 'Tighter', 'kern-feed-tighter', 'j', 'Tighten the drawing at the right by a pixel; nothing is written until you match'],
       ['looser', 'Looser', 'kern-feed-looser', 'l', 'Loosen the drawing at the right by a pixel; nothing is written until you match'],
@@ -488,7 +489,7 @@ export function createKernFeed({ root, host }) {
     const several = one.items.length > 1;
     const on = one.items.filter((item) => item.pairs.some((id) => !feed.off.has(id))).length;
     const name = besideMark(model, one) ? cardLabel(model, { ...one, pairs: [drawn], exemplar: drawn }) : pairLabel(model, drawn);
-    dom.names.textContent = several ? `${name} · ${on === one.items.length ? `all ${on}` : `${on} of ${one.items.length}`} on` : name;
+    dom.names.textContent = several ? `${name} · ${on === one.items.length ? `all ${on}` : `${on} of ${one.items.length}`} checked` : name;
     const touching = inContact(one);
     renderPair(one);
     renderItems(one, touching);
@@ -509,7 +510,7 @@ export function createKernFeed({ root, host }) {
     const captions = ['now', feed.proposed === one.suggested ? 'suggested' : `yours, not ${signed(one.suggested)}`];
     for (const [index, side] of feed.dom.sides.entries()) {
       const value = index === 0 ? one.now : feed.proposed;
-      const gap = gapWords(draws[index].closest);
+      const gap = gapWords(draws[index].closest, clearanceOf(model, drawnPair(one), value));
       side.caption.replaceChildren(el('strong', null, signed(value)), ` ${captions[index]} · `, el('span', gap.contact ? 'kern-gap touch' : 'kern-gap', gap.text));
       side.canvas.setAttribute('aria-label', `${feed.dom.names.textContent.split(' · ')[0]} at ${signed(value)}, ${gap.text}`);
       paint(side.canvas, draws[index], frame, width, STAGE_ROWS * scale);
@@ -564,8 +565,10 @@ export function createKernFeed({ root, host }) {
       if (touching.includes(item)) node.classList.add('touching');
       if (item.pairs.length > 1) node.title = item.pairs.map((id) => pairLabel(model, id)).join('\n');
       const id = pairOf(one, item);
-      const what = el('span', 'kern-feed-item-name', item.label);
-      if (key) what.append(' ', el('kbd', null, key));
+      const box = el('span', 'kern-feed-item-check', on ? '☑' : '☐');
+      box.setAttribute('aria-hidden', 'true');
+      const what = el('span', 'kern-feed-item-head');
+      what.append(box, ...(key ? [el('kbd', null, key)] : []), el('span', 'kern-feed-item-name', item.label));
       node.append(what, smallDrawing(id, one.now, ITEM_SCALE, one.now), el('span', 'kern-feed-item-arrow', '→'), smallDrawing(id, feed.proposed, ITEM_SCALE, one.now));
       const entry = el('li');
       entry.append(node);
@@ -573,8 +576,8 @@ export function createKernFeed({ root, host }) {
     }
     const picks = partsOf(one).map((part, index) => ({ text: `Only ${part.name}`, action: `kern-feed-part-${index + 1}`, key: PART_KEYS[index] }));
     const head = el('div', 'kern-feed-pairs-head');
-    head.append(el('h4', null, 'The answer covers what is on'));
-    for (const { text, action, key } of [...picks, { text: 'All', action: 'kern-feed-all', key: 'x' }]) {
+    head.append(el('h4', null, 'Uncheck any to leave alone'));
+    for (const { text, action, key } of [...picks, { text: 'Check all', action: 'kern-feed-all', key: 'x' }]) {
       const node = button(text, action, null, key ? [key] : []);
       node.dataset.focus = action;
       head.append(node);
@@ -596,7 +599,7 @@ export function createKernFeed({ root, host }) {
     feed.part = feed.off.size > 0 ? on : null;
     feed.confirming = false;
     render();
-    host.say(`${name} on`);
+    host.say(`${name} checked`);
   }
 
   // Turn an item off, or on again, within the group of marks the card is narrowed to when the item has any of it. The item comes into focus, so the large drawing shows it.
@@ -610,7 +613,7 @@ export function createKernFeed({ root, host }) {
     feed.at = item.key;
     feed.confirming = false;
     render();
-    host.say(`${item.label} ${on ? 'off' : 'on'}`);
+    host.say(`${item.label} ${on ? 'unchecked' : 'checked'}`);
   }
 
   // Move the focus to the item `step` places on, which the large drawing then shows.
@@ -656,9 +659,14 @@ export function createKernFeed({ root, host }) {
     const { relation = 'same', gives = value } = precedentOf(id, one) ?? {};
     // Beside a mark a precedent can speak for another value than its own, since the two pairs' clearances differ.
     const notes = [...(relation === 'same' ? [] : [relationPhrase(relation)]), ...(gives === value ? [] : [`speaks for ${signed(gives)}`])];
+    const change = (from, to) => (changing ? `${from} → ${to}` : from);
+    const clearance = clearanceOf(model, id, value);
+    const figures = el('div', 'kern-feed-figures');
+    if (clearance !== null) figures.append(el('span', 'kern-feed-space', `${change(String(clearance), String(clearanceOf(model, id, one.now)))} px`));
+    figures.append(el('span', null, change(signed(value), signed(one.now))));
     const what = el('div');
     what.append(
-      el('span', `kern-value${value === 0 ? ' zero' : ''}`, changing ? `${signed(value)} → ${signed(one.now)}` : signed(value)),
+      figures,
       open,
       ...notes.map((note) => el('span', 'kern-feed-relation', note)),
     );

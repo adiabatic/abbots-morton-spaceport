@@ -210,8 +210,8 @@ test('the kerning view leaves the arrow keys and Enter to the browser, and the k
 });
 
 const FEED_KEYS = [
-  ['y', 'kern-feed-match'],
-  ['h', 'kern-feed-keep'],
+  ['f', 'kern-feed-match'],
+  ['d', 'kern-feed-keep'],
   ['m', 'kern-feed-others'],
   ['j', 'kern-feed-tighter'],
   ['l', 'kern-feed-looser'],
@@ -237,11 +237,11 @@ test('the kerning feed binds exactly its planned keys, and they yield to a field
     assert.equal(actionForKey(key, { view: 'kern-feed', overlayOpen: true }), key === '?' ? 'help' : null, key);
   }
   assert.equal(actionForKey('Escape', { view: 'kern-feed' }), 'escape');
-  for (const key of ['e', 's', 'd', 'f', 'i', 'k', 'p', '0', 'Enter', 'ArrowDown']) assert.equal(actionForKey(key, { view: 'kern-feed' }), null, key);
+  for (const key of ['e', 's', 'y', 'h', 'i', 'k', 'p', '0', 'Enter', 'ArrowDown']) assert.equal(actionForKey(key, { view: 'kern-feed' }), null, key);
 });
 
-test('a key the feed and the grid both bind does the like in each', () => {
-  const alike = { y: 'kern-take', m: 'kern-give', j: 'kern-tighten', l: 'kern-loosen', u: 'kern-undo', q: 'kern-feed', '/': 'kern-jump', '?': 'help' };
+test('a key the feed and the grid both bind does the like in each, but for d and f, which only move the cursor in the grid', () => {
+  const alike = { d: 'kern-down', f: 'kern-right', m: 'kern-give', j: 'kern-tighten', l: 'kern-loosen', u: 'kern-undo', q: 'kern-feed', '/': 'kern-jump', '?': 'help' };
   const shared = Object.fromEntries([...FEED_MAP.keys()].filter((key) => KERN_MAP.has(key)).map((key) => [key, KERN_MAP.get(key)]));
   assert.deepEqual(shared, alike);
 });

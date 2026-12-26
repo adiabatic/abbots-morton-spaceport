@@ -101,9 +101,11 @@ test('labels leave out the sides’ keys, and a relation reads as words', () => 
 });
 
 test('a caption says how near the ink comes, and whether it meets', () => {
-  assert.deepEqual(gapWords({ gap: 2, shared: true, y: 0 }), { text: '2 px of space', contact: false });
-  assert.deepEqual(gapWords({ gap: -3, shared: false, y: 0 }), { text: 'no shared row', contact: false });
-  for (const closest of [{ gap: 0, shared: true, y: 0 }, { gap: -1, shared: true, y: 0 }, { gap: 1, shared: true, overlap: true, y: 0 }]) assert.equal(gapWords(closest).contact, true);
+  assert.deepEqual(gapWords({ gap: 3, shared: true, y: 0 }, 2), { text: '2 px of space', contact: false });
+  assert.deepEqual(gapWords({ gap: -3, shared: false, y: null }, 2), { text: '2 px of space', contact: false });
+  assert.deepEqual(gapWords({ gap: -3, shared: false, y: null }, null), { text: 'no near ink', contact: false });
+  assert.deepEqual(gapWords({ gap: 1, shared: true, y: 0 }, 0), { text: 'corners touch', contact: false });
+  for (const closest of [{ gap: 0, shared: true, y: 0 }, { gap: -1, shared: true, y: 0 }, { gap: 1, shared: true, overlap: true, y: 0 }]) assert.equal(gapWords(closest, 1).contact, true);
 });
 
 test('a sample’s notation shows a mark as written', () => {
