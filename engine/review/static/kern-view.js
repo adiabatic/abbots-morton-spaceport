@@ -791,7 +791,8 @@ export function createKernView({ root, bar, toast, writeSelection }) {
   }
 
   function facingRow(id, index) {
-    const { model, values } = view;
+    const { model } = view;
+    const { values } = writes;
     const doc = model.doc;
     const pair = doc.pairs[id];
     const value = valueOf(id);
@@ -844,7 +845,8 @@ export function createKernView({ root, bar, toast, writeSelection }) {
 
   // A facing pair whose second shape is not the selected pair's, as one line: its two sides, its marks and its value. Selecting it opens its group in full.
   function compactFacingRow(id, index) {
-    const { model, values } = view;
+    const { model } = view;
+    const { values } = writes;
     const row = el('li', 'kern-facing-row compact');
     row.setAttribute('role', 'option');
     row.setAttribute('aria-selected', 'false');
@@ -1587,7 +1589,8 @@ export function createKernView({ root, bar, toast, writeSelection }) {
 
   // A tile of the relatives section: a facing pair drawn small as its two shapes alone at its value, its name (`label`), a line under it, and the buttons that tighten and loosen it in place. A relative's line is how its junction relates to the selected pair's; with `ownClearance` given the tile is a comparable, its line is its clearance, in color when it is not the selected pair's, and it has the button that sets it to that clearance. The rest is in the tile's tooltip, and a click on the tile goes to the pair as a new history entry.
   function relativeTile(relative, own, label, ownClearance = undefined) {
-    const { model, values } = view;
+    const { model } = view;
+    const { values } = writes;
     const pair = model.doc.pairs[relative.id];
     const value = valueOf(relative.id);
     const comparable = ownClearance !== undefined;
@@ -1712,7 +1715,8 @@ export function createKernView({ root, bar, toast, writeSelection }) {
 
   // The relatives section of the detail panel, for the selected facing pair: what its relatives are and whether they agree, the keys' buttons, the pair drawn alone for comparison, its relatives grouped by the value each takes (those that differ first, the largest group first), those marked apart, and its nearest near relatives.
   function renderRelatives() {
-    const { model, values } = view;
+    const { model } = view;
+    const { values } = writes;
     const box = view.dom.relatives;
     const id = selectedPair();
     if (id === null) {
