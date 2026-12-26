@@ -561,8 +561,6 @@ pub struct UnitPlan {
     pub settle_features: Vec<str>,
     /// The most windows the walk keeps, if there is a limit.
     pub memo_windows: Option<u64>,
-    pub simulated_prospect: bool,
-    pub follower_prefer_slots: bool,
     pub progress: bool,
     pub cache_stats: bool,
 }
@@ -668,10 +666,7 @@ pub fn Unit.open(index: ams_kernel.Index, move facts: Facts, font: str, plan: Un
         let .Some(feature) = index.sym_of(name) else { fail sweep_failure("$name is a feature the spec never mentions") }
         settled.push(feature)
     }
-    let modes = ams_kernel.PLAIN_MODES
-    modes.simulated = plan.simulated_prospect
-    modes.follower_slots = plan.follower_prefer_slots
-    let walk = ams_kernel.Walk.new(index, settled, modes)
+    let walk = ams_kernel.Walk.new(index, settled, ams_kernel.PLAIN_MODES)
     walk.with_horizon(horizon)
     let names = Names.new(facts)
     let dot = names.expected(facts, ams_kernel.NAMER_DOT_GLYPH)
@@ -887,7 +882,7 @@ pub fn count_flag(text: str) -> Option<u64> {
 
 /// Reads the arguments of `sweep-font`, or answers None for a usage error. Every flag but `--triggers=` is given at most once.
 ///
-/// The texts are every one of up to `--max-length=` symbols, or the ones of `--texts=`, a file or `-` for standard input, each a line of code points as `shape` reads it. With `--last=` a text ends in that symbol, and it holds a letter of each `--triggers=` group. HarfBuzz shapes with `--features=` and the walk settles under `--settle-features=`. `--memo-windows=` is the most windows the walk keeps, and `--config=` the name that the result carries. `--candidacy-prospect` and `--follower-prefer-slots-off` each turn off a mode of the walk that is on without the flag. On standard error `--progress` writes `[p] shaped <count>` after every [`TEXT_CHUNK`] texts and at the end of each length or of the list, and `--cache-stats` the walk's `[c]` lines at the end.
+/// The texts are every one of up to `--max-length=` symbols, or the ones of `--texts=`, a file or `-` for standard input, each a line of code points as `shape` reads it. With `--last=` a text ends in that symbol, and it holds a letter of each `--triggers=` group. HarfBuzz shapes with `--features=` and the walk settles under `--settle-features=`. `--memo-windows=` is the most windows the walk keeps, and `--config=` the name that the result carries. On standard error `--progress` writes `[p] shaped <count>` after every [`TEXT_CHUNK`] texts and at the end of each length or of the list, and `--cache-stats` the walk's `[c]` lines at the end.
 priv fn plan_sweep(rest: [str]) -> Option<SweepRequest> {
     let positionals: Vec<str> = []
     let max_length: Option<u64> = .None
@@ -898,8 +893,6 @@ priv fn plan_sweep(rest: [str]) -> Option<SweepRequest> {
     let triggers: Vec<Vec<u32>> = []
     let memo_windows: Option<u64> = .None
     let config: Option<str> = .None
-    let candidacy = false
-    let slots_off = false
     let progress = false
     let cache_stats = false
     let lifeline: Option<str> = .None
@@ -938,10 +931,6 @@ priv fn plan_sweep(rest: [str]) -> Option<SweepRequest> {
         } else if flag_value(argument, "--config=") is .Some(value) {
             if value.is_empty() || config.is_some() { return .None }
             config = .Some(value.clone())
-        } else if argument == "--candidacy-prospect" && !candidacy {
-            candidacy = true
-        } else if argument == "--follower-prefer-slots-off" && !slots_off {
-            slots_off = true
         } else if argument == "--progress" && !progress {
             progress = true
         } else if argument == "--cache-stats" && !cache_stats {
@@ -959,7 +948,7 @@ priv fn plan_sweep(rest: [str]) -> Option<SweepRequest> {
     if list.is_some() && (last.is_some() || !triggers.is_empty()) { return .None }
     .Some(SweepRequest {
         spec: positionals[0].clone(), facts: positionals[1].clone(), font: positionals[2].clone(), list, lengths: Lengths { max_length: max_length ?? 0, last, triggers: move triggers },
-        unit: UnitPlan { config: config ?? "default", features: features ?? [], settle_features: settle_features ?? [], memo_windows, simulated_prospect: !candidacy, follower_prefer_slots: !slots_off, progress, cache_stats },
+        unit: UnitPlan { config: config ?? "default", features: features ?? [], settle_features: settle_features ?? [], memo_windows, progress, cache_stats },
         lifeline,
     })
 }

@@ -1,6 +1,6 @@
 // `ams-build after-tables`: everything a build does once its tables are written, in one process: the glyph chain with its emission and its compile of Senior Regular and Bold ([`run_chain_stages`]), the chain's own files, read-back of the two fonts from their files, and the kern inventory over the cells the chain minted. `run` takes the same phases ([`after_phases`]) beside the other parts of a build, through a host of its own ([`AfterHost`]).
 //
-// `ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]` reads a spec dump and a request ([`read_after_request`]), whose rule for the files it names holds before anything is written or removed ([`distinct_files`]).
+// `ams-build after-tables <spec> <request> [--timings]` reads a spec dump and a request ([`read_after_request`]), whose rule for the files it names holds before anything is written or removed ([`distinct_files`]).
 //
 // **The run** has four phases. A phase's refusal ends the run with what was written before it and nothing after.
 //
@@ -21,7 +21,7 @@
 namespace ams_build
 
 priv const AFTER_ANSWER_FORMAT: str = "ams-after-tables/1"
-priv const AFTER_USAGE: str = "usage: ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]"
+priv const AFTER_USAGE: str = "usage: ams-build after-tables <spec> <request> [--timings]"
 /// How many unused records the line names before it counts the rest: a build of a few runes leaves most of the others' records unused.
 priv const UNUSED_RECORDS_NAMED: u64 = 8
 
@@ -200,12 +200,11 @@ priv struct AfterCarried {
     minting: Option<AfterMinting>,
 }
 
-/// What every phase reads of a run beside its request: the name of the spec dump, the name of the request, each named in an error, the modes the inventory's walks run in, and whether the `[phase]` and `[t]` lines are asked for.
+/// What every phase reads of a run beside its request: the name of the spec dump, the name of the request, each named in an error, and whether the `[phase]` and `[t]` lines are asked for.
 @derive(Copy)
 priv struct AfterAsked {
     spec: view str,
     request_name: view str,
-    modes: SettleModes,
     timings: bool,
 }
 
@@ -401,7 +400,7 @@ priv fn build_inventory_file(index: ams_kernel.Index, asked: AfterAsked, paths: 
     let clock = ams_kernel.Timings.new(false)
     let AfterMinting { pool, cells, ss10_copies, tables, joins, .. } = std.mem.replace(mut minting, no_minting(index))
     let inputs = InventoryInputs { cells, ss10_copies, paths, tables, joins }
-    let written = write_inventory(index, mut pool, asked.spec, asked.request_name, move payload, inputs, .Walks(asked.modes), target, .Fresh, mut clock) catch { BuildError { message } => fail after_refusal("KernInventoryRefusal", message) }
+    let written = write_inventory(index, mut pool, asked.spec, asked.request_name, move payload, inputs, .Walks, target, .Fresh, mut clock) catch { BuildError { message } => fail after_refusal("KernInventoryRefusal", message) }
     match move written {
         .Built(counts, _outcome) => counts,
         .Issues(_configs, issues) => fail kern_refusal(move issues),
@@ -451,8 +450,8 @@ priv fn later_phases(index: ams_kernel.Index, asked: AfterAsked, move request: A
 }
 
 /// Runs every phase over a request, for a caller that has held every path it touches to be a file of its own ([`distinct_files`]): each phase that ends goes to `done`. `dump` is the spec dump's text, or None for one that is read at `spec`, and `request_name` where the request was read.
-pub fn after_phases(spec: str, dump: Option<str>, request_name: str, move request: AfterRequest, modes: SettleModes, timings: bool, mut done: Vec<AfterPhase>) -> AfterMade needs { AfterHost, ams_sweep.Posix, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { BuildError, AfterRefusal } {
-    let asked = AfterAsked { spec, request_name, modes, timings }
+pub fn after_phases(spec: str, dump: Option<str>, request_name: str, move request: AfterRequest, timings: bool, mut done: Vec<AfterPhase>) -> AfterMade needs { AfterHost, ams_sweep.Posix, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { BuildError, AfterRefusal } {
+    let asked = AfterAsked { spec, request_name, timings }
     say_phase(asked, "glyph_chain")?
     let started = std.sys.Clock.now()
     let index = after_index(spec, dump) catch { BuildError { message } => fail after_refusal("GlyphChainError", message) }
@@ -537,19 +536,19 @@ priv fn after_answer(phases: [AfterPhase], ended: Result<AfterMade, AfterRefusal
 priv struct AfterPlan {
     spec: str,
     request: str,
-    modes: SettleModes,
     timings: bool,
 }
 
-/// Reads the arguments: the spec and the request, the two mode flags and `--timings`, each flag given once or more. A usage mistake fails with the line that names it, if any.
+/// Reads the arguments: the spec and the request, and `--timings`, given once or more. A usage mistake fails with the line that names it, if any.
 priv fn plan_after(rest: [str]) -> AfterPlan fails { BadUsage } {
     let named: Vec<str> = []
-    let plan = AfterPlan { spec: "", request: "", modes: SHIPPED_MODES, timings: false }
+    let plan = AfterPlan { spec: "", request: "", timings: false }
     for argument in rest {
         if argument == "--timings" {
             plan.timings = true
-        } else if !mode_flag(argument, mut plan.modes) {
-            if argument.starts_with("-") { fail unknown_flag(argument) }
+        } else if argument.starts_with("-") {
+            fail unknown_flag(argument)
+        } else {
             named.push(argument.clone())
         }
     }
@@ -575,7 +574,7 @@ pub fn after_tables_command(rest: [str]) -> u8 needs { std.sys.Host, ams_sweep.P
     if request.ship is .Some(path) { remove_stale_order(path)? }
     let shipping = request.ship.clone()
     let phases: Vec<AfterPhase> = []
-    let ended = try { provide { AfterHost.InPlace(shipping) } { after_phases(plan.spec, .None, plan.request, move request, plan.modes, plan.timings, mut phases)? } } catch {
+    let ended = try { provide { AfterHost.InPlace(shipping) } { after_phases(plan.spec, .None, plan.request, move request, plan.timings, mut phases)? } } catch {
         AfterRefusal { class, message, issues } => {
             write_answer(after_answer(phases, .Err(AfterRefusal { class, message, issues })))?
             return 0

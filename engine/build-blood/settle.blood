@@ -59,34 +59,6 @@ pub fn config_token(features: [str]) -> str {
     std.text.join(sorted_features(features), "+")
 }
 
-/// The two settlement modes a command line may turn off.
-@derive(Copy, Eq)
-pub struct SettleModes {
-    pub simulated: bool,
-    pub follower_slots: bool,
-}
-
-pub const SHIPPED_MODES: SettleModes = SettleModes { simulated: true, follower_slots: true }
-
-/// Turns off the mode a flag names, and answers false for an argument that is no mode flag. A flag given again changes nothing.
-pub fn mode_flag(argument: str, mut modes: SettleModes) -> bool {
-    match argument {
-        "--candidacy-prospect" => { modes.simulated = false },
-        "--follower-prefer-slots-off" => { modes.follower_slots = false },
-        _ => { return false },
-    }
-    true
-}
-
-/// The engine modes a settler runs in, with a memo of what it has settled.
-pub fn SettleModes.engine(modes: SettleModes) -> ams_kernel.Modes {
-    let out = ams_kernel.PLAIN_MODES
-    out.simulated = modes.simulated
-    out.follower_slots = modes.follower_slots
-    out.trace_memo = true
-    out
-}
-
 /// Whether any of some features is registered as an isolated overlay.
 pub fn isolated_overlay_active(index: ams_kernel.Index, features: [str]) -> bool {
     for name in overlay_features(index, "isolated") { if has_text(features, index.resolve(name).to_owned()) { return true } }
@@ -114,9 +86,10 @@ pub struct Settler {
     priv engines: Vec<ams_kernel.Engine>,
 }
 
-/// A settler over the spec read from `spec`. With `accounts` each settled letter keeps how it was chosen.
-pub fn Settler.new(index: ams_kernel.Index, spec: str, modes: SettleModes, accounts: bool) -> Settler {
-    let own = modes.engine()
+/// A settler over the spec read from `spec`, which keeps a memo of what it has settled. With `accounts` each settled letter keeps how it was chosen.
+pub fn Settler.new(index: ams_kernel.Index, spec: str, accounts: bool) -> Settler {
+    let own = ams_kernel.PLAIN_MODES
+    own.trace_memo = true
     own.explain = accounts
     Settler { spec: spec.clone(), modes: own, reader: TextReader.new(index), formation: TextFormation.new(index), configs: [], engine_of: [], engines: [] }
 }
@@ -231,17 +204,16 @@ priv fn settle_position(mut e: ams_kernel.Engine, index: ams_kernel.Index, token
 /// A text's token at a position, and the edge past its end.
 priv fn token_at(tokens: [ams_kernel.Token], at: u64) -> ams_kernel.Token { if at < tokens.len() { tokens[at] } else { ams_kernel.EDGE } }
 
-/// The command line of `explain` and of `probe`: the spec, the texts, the features its lists name together, or None where it has no list, and the modes.
+/// The command line of `explain` and of `probe`: the spec, the texts, and the features its lists name together, or None where it has no list.
 pub struct SettleLine {
     pub spec: str,
     pub texts: Vec<str>,
     pub features: Option<Vec<str>>,
-    pub modes: SettleModes,
 }
 
-/// Reads a command line of a spec, texts, feature lists and mode flags. Every argument that starts with `-` is a flag. `--features <list>` takes the next argument as its list and `--features=<list>` holds it, a list is feature names between commas with an empty one skipped, and several lists are one. The spec is empty where the line has none.
+/// Reads a command line of a spec, texts and feature lists. Every argument that starts with `-` is a flag. `--features <list>` takes the next argument as its list and `--features=<list>` holds it, a list is feature names between commas with an empty one skipped, and several lists are one. The spec is empty where the line has none.
 pub fn settle_line(rest: [str]) -> SettleLine fails { BadUsage } {
-    let line = SettleLine { spec: "", texts: [], features: .None, modes: SHIPPED_MODES }
+    let line = SettleLine { spec: "", texts: [], features: .None }
     let features: Vec<str> = []
     let listed = false
     let named = false
@@ -262,7 +234,6 @@ pub fn settle_line(rest: [str]) -> SettleLine fails { BadUsage } {
             for name in names.split(",") { if !name.is_empty() { features.push(name.clone()) } }
             continue
         }
-        if mode_flag(argument, mut line.modes) { continue }
         if argument.starts_with("-") { fail unknown_flag(argument) }
         if named { line.texts.push(argument.to_owned()) } else { line.spec = argument.to_owned() }
         named = true

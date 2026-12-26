@@ -2,13 +2,11 @@
 //
 // **Input and output.** Standard output carries only the answer, and a failure is one `ams-kernel: …` line on standard error. Without `--timings` or `--cache-stats` a run that succeeds writes nothing to standard error, and `engine/pipeline/kernel_exec.py` treats anything there as a failure. A path may name a pipe the process was given, such as `/dev/fd/N`. `-` stands for standard input only as the cases of `settle-cases`, the request of `resolve-kern`, `kern-inventory` and `ligature-outgoing`, and the windows of `replay-emitted`. Any command line that `USAGE` does not describe is a usage error, one that is not UTF-8 among them.
 //
-// **The modes.** `--candidacy-prospect`, `--follower-prefer-slots-off` and `--deep-classes-off` each turn a default off, so a run without them has the default modes.
-//
 // **The commands**, each with what it answers:
 //
 // - `spec-echo`: the spec as its canonical dump and a newline. `derive-spec`: the same for the spec the table `every-set` is built from; one that cannot be derived fails with what to write in the rune files.
 // - `settle-cases`: for each case line, that line, a tab and its result (`cases.blood`). `--features=` lists the sets that are on. A window that does not settle is a result like any other.
-// - `guard-sweep`: whether each ligature yields before each two tokens, one tab-separated line each (`guard.blood`). `--config=` asks for one configuration's guard and not the one the font ships, which holds over every subset of the capability features. The guard fixes its own modes, so a mode flag is a usage error.
+// - `guard-sweep`: whether each ligature yields before each two tokens, one tab-separated line each (`guard.blood`). `--config=` asks for one configuration's guard and not the one the font ships, which holds over every subset of the capability features.
 // - `build-tables`: writes `settlement-<config>.tsv`, `joins-<config>.tsv` and `windows-<config>.tsv` into the directory, which is made if it is missing and of which nothing is deleted, and answers a line for each table, `{"config":…,"digest":…,"windows_bytes":…}`, in the order of `--configs=`, with `every-set` last under `--every-set`.
 // - `replay-strings`: `{"config":…,"texts":…,"windows":…,"skipped":…}` for each configuration, after settling every text up to `--max-length=` against the rules of its table in the directory.
 // - `replay-emitted`: `{"config":…,"rows":…,"checked_per_member":…,"open_rows":…,"continued":…}`, after holding one table's rows to the order the font ships (`shipped_order.blood`).
@@ -29,7 +27,7 @@
 // **`--timings`** writes a `[t] <label> <seconds>s` line for each phase after the answer, in the command's order and not the schedule's, with the run's total last. **`--cache-stats`** writes `[c]` lines with the sizes of the memos (`build_stats.blood`).
 namespace ams_kernel
 
-priv const USAGE: str = "usage: ams-kernel spec-echo <spec>\n       ams-kernel derive-spec <spec>\n       ams-kernel settle-cases <spec> <cases> [--features=a,b] [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-kernel guard-sweep <spec> [--config=default|ss03+ss05]\n       ams-kernel build-tables <spec> <outdir> --configs=default,ss03 --inputs=<stamp> [--threads=N] [--prospect-memo-buckets=N] [--candidates-memo-buckets=N] [--trace-memo-buckets=N] [--no-trace-memo-skip] [--previous=<config>=<base>:N,<segment>:N] [--windows=<config>=<path>] [--every-set] [--candidacy-prospect] [--follower-prefer-slots-off] [--deep-classes-off] [--timings] [--cache-stats]\n       ams-kernel replay-strings <spec> <outdir> --configs=default,ss03 --max-length=N [--rules=every-set] [--settlement-sha256=<table>=<hex>…] [--families=qsPea,qsTea] [--answer-groups] [--last=U+E650] [--memo-windows=N] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]\n       ams-kernel replay-emitted <windows> --config=default --table=<settlement.tsv> --order=<order.tsv> --order-rules=N --context=<context.tsv> [--settlement-sha256=<config>=<hex>] [--base-rows=N [--segments=<segment>:N,<segment>:N]] [--timings]\n       ams-kernel witness-rules <spec> <outdir> --configs=default,ss03 --certificates=<config>=<path> [--every-set] [--settlement-sha256=<table>=<hex>…] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n       ams-kernel kern-echo <request>\n       ams-kernel resolve-kern <spec> <request> [--timings]\n       ams-kernel kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]\n       ams-kernel ligature-outgoing <spec> <request> [--threads=N] [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]"
+priv const USAGE: str = "usage: ams-kernel spec-echo <spec>\n       ams-kernel derive-spec <spec>\n       ams-kernel settle-cases <spec> <cases> [--features=a,b]\n       ams-kernel guard-sweep <spec> [--config=default|ss03+ss05]\n       ams-kernel build-tables <spec> <outdir> --configs=default,ss03 --inputs=<stamp> [--threads=N] [--prospect-memo-buckets=N] [--candidates-memo-buckets=N] [--trace-memo-buckets=N] [--no-trace-memo-skip] [--previous=<config>=<base>:N,<segment>:N] [--windows=<config>=<path>] [--every-set] [--timings] [--cache-stats]\n       ams-kernel replay-strings <spec> <outdir> --configs=default,ss03 --max-length=N [--rules=every-set] [--settlement-sha256=<table>=<hex>…] [--families=qsPea,qsTea] [--answer-groups] [--last=U+E650] [--memo-windows=N] [--threads=N] [--timings] [--cache-stats]\n       ams-kernel replay-emitted <windows> --config=default --table=<settlement.tsv> --order=<order.tsv> --order-rules=N --context=<context.tsv> [--settlement-sha256=<config>=<hex>] [--base-rows=N [--segments=<segment>:N,<segment>:N]] [--timings]\n       ams-kernel witness-rules <spec> <outdir> --configs=default,ss03 --certificates=<config>=<path> [--every-set] [--settlement-sha256=<table>=<hex>…] [--threads=N] [--timings]\n       ams-kernel kern-echo <request>\n       ams-kernel resolve-kern <spec> <request> [--timings]\n       ams-kernel kern-inventory <spec> <request> [--settle-answers=<path>] [--timings] [--cache-stats]\n       ams-kernel ligature-outgoing <spec> <request> [--threads=N] [--settle-answers=<path>] [--timings]"
 
 priv const FINDING_STATUS: u8 = 3
 
@@ -121,8 +119,6 @@ priv fn settle_cases(flags: Flags) needs { std.sys.Host } fails { RunError } {
     let index = read_index(spec)?
     let features = feature_syms(index, spec, flags.items("features"))?
     let modes = PLAIN_MODES
-    modes.simulated = !flags.has("candidacy-prospect")
-    modes.follower_slots = !flags.has("follower-prefer-slots-off")
     modes.trace_memo = true
     modes.journal = true
     let engine = Engine.new(index, features, modes)
@@ -177,8 +173,6 @@ priv fn ligature_outgoing(flags: Flags) needs { std.sys.Host, std.tasks.Tasks } 
     }
     let check = OutgoingCheck.new(index, request, move configs) catch { OutgoingError { message } => fail failed("$path: $message") }
     let modes = PLAIN_MODES
-    modes.simulated = !flags.has("candidacy-prospect")
-    modes.follower_slots = !flags.has("follower-prefer-slots-off")
     modes.trace_memo = true
     modes.explain = false
     since = std.sys.Clock.now()
@@ -190,11 +184,9 @@ priv fn ligature_outgoing(flags: Flags) needs { std.sys.Host, std.tasks.Tasks } 
     clock.finish("ligature_outgoing_total")
 }
 
-/// The engine modes a check's flags name.
+/// The engine modes a check runs in, by its flags.
 priv fn flagged_modes(flags: Flags) -> Modes {
     let modes = PLAIN_MODES
-    modes.simulated = !flags.has("candidacy-prospect")
-    modes.follower_slots = !flags.has("follower-prefer-slots-off")
     // The caches' sizes are the only thing here that reads what each evaluation fired.
     modes.journal = flags.has("cache-stats")
     modes
@@ -309,9 +301,8 @@ priv fn witness_rules(flags: Flags) needs { std.sys.Host, std.tasks.Tasks } fail
     clock.finish("rule_witnesses_total")
 }
 
-priv const REPLAY_FLAGS: [str; 13] = [
-    "configs", "threads", "timings", "cache-stats", "max-length", "families", "last", "memo-windows", "answer-groups", "settlement-sha256", "rules", "candidacy-prospect",
-    "follower-prefer-slots-off",
+priv const REPLAY_FLAGS: [str; 11] = [
+    "configs", "threads", "timings", "cache-stats", "max-length", "families", "last", "memo-windows", "answer-groups", "settlement-sha256", "rules",
 ]
 
 /// A replay names its configurations and its longest text, and a hash for every table it reads or for none.
@@ -333,7 +324,7 @@ fn hashes_fit(flags: Flags, tables: Vec<str>) -> bool {
     true
 }
 
-priv const WITNESS_FLAGS: [str; 8] = ["configs", "threads", "timings", "every-set", "settlement-sha256", "certificates", "candidacy-prospect", "follower-prefer-slots-off"]
+priv const WITNESS_FLAGS: [str; 6] = ["configs", "threads", "timings", "every-set", "settlement-sha256", "certificates"]
 
 /// A witness check names the certificates of each of its tables and of no other. It can check the table for every set alone.
 priv fn plan_witness(rest: [str]) -> Option<Flags> {
@@ -352,11 +343,10 @@ priv fn plan_witness(rest: [str]) -> Option<Flags> {
 priv fn plan(command: str, rest: [str]) -> Option<Flags> {
     match command {
         "spec-echo" | "derive-spec" => if rest.len() == 1 { .Some(Flags.of([rest[0].clone()])) } else { .None },
-        "settle-cases" => with_positionals(scan_flags(rest, ["features", "candidacy-prospect", "follower-prefer-slots-off"], true), 2),
+        "settle-cases" => with_positionals(scan_flags(rest, ["features"], true), 2),
         "guard-sweep" => {
-            let flags = with_positionals(scan_flags(rest, ["config", "candidacy-prospect", "follower-prefer-slots-off"], false), 1)
+            let flags = with_positionals(scan_flags(rest, ["config"], false), 1)
             let .Some(found) = flags else { return .None }
-            if found.has("candidacy-prospect") || found.has("follower-prefer-slots-off") { return .None }
             if found.text("config") is .Some(token) { if config_requests([token]).is_none() { return .None } }
             .Some(found.clone())
         },
@@ -372,14 +362,14 @@ priv fn plan(command: str, rest: [str]) -> Option<Flags> {
             .Some(found.clone())
         },
         "kern-inventory" => {
-            let read = scan_flags(rest, ["settle-answers", "candidacy-prospect", "follower-prefer-slots-off", "timings", "cache-stats"], true)
+            let read = scan_flags(rest, ["settle-answers", "timings", "cache-stats"], true)
             let .Some(found) = with_positionals(read, 2) else { return .None }
             // Only the request may come from standard input.
             if found.positionals[0] == "-" || found.text("settle-answers") == .Some("-") { return .None }
             .Some(found.clone())
         },
         "ligature-outgoing" => {
-            let read = scan_flags(rest, ["threads", "settle-answers", "candidacy-prospect", "follower-prefer-slots-off", "timings"], true)
+            let read = scan_flags(rest, ["threads", "settle-answers", "timings"], true)
             let .Some(found) = with_positionals(read, 2) else { return .None }
             // Only the request may come from standard input.
             if found.positionals[0] == "-" || found.text("settle-answers") == .Some("-") { return .None }

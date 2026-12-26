@@ -1,4 +1,4 @@
-"""Tests for `engine/pipeline/kernel_exec.py`, the kernel interface, and for the `run_build` code that calls it: the mode flags passed to the kernel, the product and tables it returns, the table build record's structure stamp, the table-reuse record that lets a build re-stamp the tables a green run left instead of running the kernel, the thread widths, the CLI, and the string replay. Every table is built on the mini fixture, which is enough to check the shape of the results; enumerating the live alphabet is the build's job.
+"""Tests for `engine/pipeline/kernel_exec.py`, the kernel interface, and for the `run_build` code that calls it: the arguments passed to the kernel, the product and tables it returns, the table build record's structure stamp, the table-reuse record that lets a build re-stamp the tables a green run left instead of running the kernel, the thread widths, the CLI, and the string replay. Every table is built on the mini fixture, which is enough to check the shape of the results; enumerating the live alphabet is the build's job.
 
 No test skips. On a machine where the kernel does not build, these tests fail with the remedy `KernelBuildError` carries, because the build cannot run there either.
 """
@@ -91,29 +91,8 @@ class Reached(Exception):
 
 
 class TestTheInvocationInterface:
-    def test_the_mode_flags_reflect_the_python_side_defaults(self, monkeypatch):
-        for _flag, module, attribute in kernel_exec.MODE_FLAGS:
-            monkeypatch.setattr(module, attribute, True)
-        assert kernel_exec.mode_flags() == []
-        for _flag, module, attribute in kernel_exec.MODE_FLAGS:
-            monkeypatch.setattr(module, attribute, False)
-        assert kernel_exec.mode_flags() == [flag for flag, _module, _attribute in kernel_exec.MODE_FLAGS]
-
-    def test_one_default_switched_off_carries_one_flag(self, monkeypatch):
-        for _flag, module, attribute in kernel_exec.MODE_FLAGS:
-            monkeypatch.setattr(module, attribute, True)
-        flag, module, attribute = kernel_exec.MODE_FLAGS[1]
-        monkeypatch.setattr(module, attribute, False)
-        assert kernel_exec.mode_flags() == [flag]
-
-    def test_settlement_flags_exclude_the_enumerations_deep_grain(self, monkeypatch):
-        for _flag, module, attribute in kernel_exec.MODE_FLAGS:
-            monkeypatch.setattr(module, attribute, False)
-        assert kernel_exec.settlement_flags() == ["--candidacy-prospect", "--follower-prefer-slots-off"]
-        assert "--deep-classes-off" not in kernel_exec.settlement_flags()
-
-    def test_settle_cases_batches_case_lines_with_canonical_features_and_modes(self, monkeypatch, tmp_path):
-        """Stdin carries only the case lines, one per line, and the cases path is `-`. The argv carries the sorted feature list and the mode flags. Each output line is its case line, a tab, and the case result, which decodes to parsed JSON by default."""
+    def test_settle_cases_batches_case_lines_with_canonical_features(self, monkeypatch, tmp_path):
+        """Stdin carries only the case lines, one per line, and the cases path is `-`. The argv carries the sorted feature list and no other flag. Each output line is its case line, a tab, and the case result, which decodes to parsed JSON by default."""
         case = kernel_exec.case_line(LeftContext("edge"), RightToken("letter", "qsMay"), (EDGE,) * 4)
         calls = []
 
@@ -127,8 +106,6 @@ class TestTheInvocationInterface:
             return Finished()
 
         monkeypatch.setattr(kernel_exec, "_run_kernel", run)
-        for _flag, module, attribute in kernel_exec.MODE_FLAGS:
-            monkeypatch.setattr(module, attribute, False)
         got = kernel_exec._settle_cases(
             tmp_path / "spec.json",
             [case],
@@ -138,10 +115,7 @@ class TestTheInvocationInterface:
         arguments, stdin = calls[0]
         assert stdin == (case + "\n").encode()
         assert arguments[1:4] == ["settle-cases", str(tmp_path / "spec.json"), "-"]
-        assert "--features=ss03,ss05" in arguments
-        assert "--candidacy-prospect" in arguments
-        assert "--follower-prefer-slots-off" in arguments
-        assert "--deep-classes-off" not in arguments
+        assert arguments[4:] == ["--features=ss03,ss05"]
 
     def test_settle_cases_refuses_a_result_for_a_different_case_line(self, monkeypatch, tmp_path):
         """Each output line must begin with its case line's exact bytes followed by a tab. A result for another case line fails, and so does a result with no tab after its case line."""
@@ -505,40 +479,6 @@ class TestTheInvocationInterface:
         kernel_exec.ensure_built()
         kernel_exec.ensure_built()
         assert builds == [1]
-
-    def test_a_named_mode_overrides_the_processs_own_mode_set(self, monkeypatch, tmp_path):
-        """A `SettlementModes` passed to `_settle_cases` overrides the module defaults in both directions. With every default on, modes that turn both off add `--candidacy-prospect` and `--follower-prefer-slots-off`. With every default off, modes that turn both on add no flag."""
-        case = kernel_exec.case_line(LeftContext("edge"), RightToken("letter", "qsMay"), (EDGE,) * 4)
-        calls = []
-
-        class Finished:
-            returncode = 0
-            stdout = (case + '\t{"settled":"trace"}\n').encode()
-            stderr = b""
-
-        def run(arguments, verb, stdin=None, *, timeout):
-            calls.append(arguments)
-            return Finished()
-
-        monkeypatch.setattr(kernel_exec, "_run_kernel", run)
-        for _flag, module, attribute in kernel_exec.MODE_FLAGS:
-            monkeypatch.setattr(module, attribute, True)
-        kernel_exec._settle_cases(
-            tmp_path / "spec.json",
-            [case],
-            frozenset(),
-            kernel_exec.SettlementModes(simulated_prospect=False, follower_prefer_slots=False),
-        )
-        assert calls[0][4:] == ["--candidacy-prospect", "--follower-prefer-slots-off"]
-        for _flag, module, attribute in kernel_exec.MODE_FLAGS:
-            monkeypatch.setattr(module, attribute, False)
-        kernel_exec._settle_cases(
-            tmp_path / "spec.json",
-            [case],
-            frozenset(),
-            kernel_exec.SettlementModes(simulated_prospect=True, follower_prefer_slots=True),
-        )
-        assert calls[1][4:] == []
 
     def test_a_refused_window_carries_the_kernels_bucket_and_sentence(self, monkeypatch):
         """A kernel refusal is `{raise, message}`. The caller gets a `SettleError` whose bucket is the `raise` value and whose message is the kernel's message verbatim. It is not a `KernelRunError`, which is reserved for a failure of the kernel interface itself."""
@@ -943,7 +883,7 @@ class TestKernInventory:
     DOCUMENT = '{"format":"ams-kern-inventory/1","notation":"·Pea | ·Tea"}\n'.encode()
 
     @classmethod
-    def _answered(cls, monkeypatch, stdout: bytes, returncode: int = 0, answers=None, modes=None):
+    def _answered(cls, monkeypatch, stdout: bytes, returncode: int = 0, answers=None):
         """Run `kern_inventory` over two mini cells and a `default` table with one break row, the Manual's one word, a stamp and, given, canned `answers`, against a stubbed `kern-inventory` that exits `returncode` with `stdout`. Return what it returns beside the arguments the stub ran with and every input the stub read, by label."""
         from engine.pipeline.model import GlyphRecord
         from engine.tools.peak_rss import ReapedPeaks
@@ -977,22 +917,20 @@ class TestKernInventory:
             stamp={"tables": "tables-1", "manual": "manual-1"},
             answers=answers,
             unlisted="error",
-            modes=modes,
         )
         return answer, calls
 
     def test_the_inputs_go_in_on_pipes_with_the_inventory_and_the_canned_answers(self, monkeypatch):
-        """The kern request on standard input carries the inventory section, the Manual's words, the marks and the stamp; canned answers reach the kernel on a pipe of their own, which `--settle-answers=` names, after the mode flags of the mode set asked for."""
+        """The kern request on standard input carries the inventory section, the Manual's words, the marks and the stamp; canned answers reach the kernel on a pipe of their own, which `--settle-answers=` names."""
         _answer, calls = self._answered(
             monkeypatch,
             self.SUMMARY + self.DOCUMENT,
             answers=[(None, (0xE650, 0xE652), [self.PEA, self.TEA]), ("default", (0xE650,), None)],
-            modes=kernel_exec.SettlementModes(simulated_prospect=False, follower_prefer_slots=True),
         )
         ((arguments, read),) = calls
         assert arguments[1] == "kern-inventory" and arguments[2].startswith("/dev/fd/")
-        assert arguments[3:5] == ["-", "--candidacy-prospect"]
-        assert arguments[5] == f"--settle-answers=/dev/fd/{arguments[5].rsplit('/', 1)[1]}"
+        assert arguments[3] == "-"
+        assert arguments[4] == f"--settle-answers=/dev/fd/{arguments[4].rsplit('/', 1)[1]}"
         request = json.loads(read["request"])
         assert request["inventory"] == {
             "words": [[0xE650, 0xE652]],
@@ -1126,53 +1064,7 @@ class TestKernInventory:
         )
 
 
-@pytest.mark.parametrize(
-    ("deep", "prospect", "follower_prefers", "wanted"),
-    [
-        (True, True, True, True),
-        (True, True, False, True),
-        (True, False, True, True),
-        (True, False, False, False),
-        (False, True, True, False),
-        (False, False, False, False),
-    ],
-)
-def test_the_class_grain_rule_needs_a_fiber_source(monkeypatch, deep, prospect, follower_prefers, wanted):
-    """`AMS_DEEP_CLASSES` asks for class grain, and `class_grain` grants it only when the simulated prospect or the shifted follower prefer slots are on. With both off, the kernel has no deep token to probe and enumerates at label grain whatever the flag says."""
-    monkeypatch.setattr(kernel_exec, "DEEP_CLASSES_DEFAULT", deep)
-    monkeypatch.setattr(kernel_exec, "SIMULATED_PROSPECT_DEFAULT", prospect)
-    monkeypatch.setattr(kernel_exec, "FOLLOWER_PREFER_SLOTS_DEFAULT", follower_prefers)
-    assert kernel_exec.class_grain() is wanted
-
-
-@pytest.mark.parametrize(
-    ("prospect", "follower_prefers", "deep", "wanted"),
-    [
-        (True, True, True, ["simulated-prospect", "follower-prefer-slots", "deep-classes"]),
-        (True, False, True, ["simulated-prospect", "deep-classes"]),
-        (False, True, True, ["follower-prefer-slots", "deep-classes"]),
-        (True, True, False, ["simulated-prospect", "follower-prefer-slots"]),
-        (False, False, True, []),
-        (False, False, False, []),
-    ],
-)
-def test_the_enumeration_tokens_name_every_flag_that_is_on(
-    monkeypatch, prospect, follower_prefers, deep, wanted
-):
-    """Each flag changes settlement or enumeration grain without changing any hashed source, so a key over the sources alone could not tell a flag-on enumeration from a flag-off one. The tokens come in the order a stamp appends them. The class-grain token follows `class_grain`, not `DEEP_CLASSES_DEFAULT` alone, because with both settlement flags off the kernel enumerates at label grain."""
-    monkeypatch.setattr(kernel_exec, "SIMULATED_PROSPECT_DEFAULT", prospect)
-    monkeypatch.setattr(kernel_exec, "FOLLOWER_PREFER_SLOTS_DEFAULT", follower_prefers)
-    monkeypatch.setattr(kernel_exec, "DEEP_CLASSES_DEFAULT", deep)
-    assert kernel_exec.enumeration_tokens() == wanted
-
-
-def test_the_tables_stamp_appends_exactly_the_enumeration_tokens(monkeypatch):
-    """`run_build.tables_inputs` appends exactly the tokens `kernel_exec.enumeration_tokens` returns. `run_build.memo_structure_stamp` and `run_build.locality_lines` read the same function, so a new engine flag reaches every stamp."""
-    monkeypatch.setattr(run_build.fingerprint, "tables_value", lambda repo_root: "sources")
-    assert run_build.tables_inputs() == "+".join(["sources", *kernel_exec.enumeration_tokens()])
-
-
-def test_the_default_configuration_enumerates_at_class_grain():
+def test_the_default_configuration_holds_deep_classes():
     """The mini fixture's `default` table, built as `build-tables` builds it, carries deep classes, each a content-addressed `#C` id standing for more than one letter."""
     decision, _joins = kernel_exec.build_tables(SPEC, frozenset())
     assert decision.deep_classes
@@ -1348,7 +1240,7 @@ class TestTheTableReuseKey:
             (root / "engine" / relative).parent.mkdir(parents=True, exist_ok=True)
             assert self._moved(root, f"engine/{relative}") == set(), relative
 
-    def test_the_spec_the_binary_and_the_modes_each_move_the_key(self, monkeypatch):
+    def test_the_spec_and_the_binary_each_move_the_key(self, monkeypatch):
         base = self._key()
 
         def moved(spec=SPEC) -> set[str]:
@@ -1363,9 +1255,6 @@ class TestTheTableReuseKey:
         with monkeypatch.context() as patch:
             patch.setattr(kernel_exec, "binary_sha256", lambda: "another binary")
             assert moved() == {"binary"}
-        with monkeypatch.context() as patch:
-            patch.setattr(kernel_exec, "SIMULATED_PROSPECT_DEFAULT", False)
-            assert "modes" in moved()
 
 
 class TestThePayloadPath:
@@ -1441,8 +1330,8 @@ class TestTheStructureStamp:
         main.write_text("fn main() {}\nfn other() {}\n", encoding="utf-8")
         assert run_build.memo_structure_stamp(SPEC, tmp_path) != base
 
-    def test_the_structure_moves_with_the_dumped_registry_the_rune_order_and_the_semantics(self, monkeypatch):
-        """The registry and the order of the runes reach the kernel through the dump, and the mode set through its command line, so each moves the structure stamp."""
+    def test_the_structure_moves_with_the_dumped_registry_and_the_rune_order(self):
+        """The registry and the order of the runes reach the kernel through the dump, so each moves the structure stamp."""
         assert [entry.name for entry in fields(ResolvedSpec) if entry.metadata.get(KERNEL_FIELD, True)] == [
             "runes",
             "registry",
@@ -1459,8 +1348,6 @@ class TestTheStructureStamp:
         reordered = replace(SPEC, runes=dict(reversed(list(SPEC.runes.items()))))
         for changed in (raised, reordered):
             assert run_build.memo_structure_stamp(changed) != base
-        monkeypatch.setattr(kernel_exec, "enumeration_tokens", lambda: ["other-mode-set"])
-        assert run_build.memo_structure_stamp(SPEC) != base
 
 
 class TestTheThreadDefaults:
@@ -1628,11 +1515,9 @@ class TestTheReplaysStamps:
         assert run_build.imports_digest(plain) != run_build.imports_digest(importing)
         assert run_build.imports_digest(importing) == run_build.imports_digest(dict(importing))
 
-    def test_the_structure_stamp_moves_with_the_max_length_and_the_semantics(self, monkeypatch):
+    def test_the_structure_stamp_moves_with_the_max_length(self, monkeypatch):
         base = run_build.replay_structure_stamp(SPEC)
         assert run_build.replay_structure_stamp(SPEC) == base
         with monkeypatch.context() as patch:
             patch.setattr(run_build_exec, "REPLAY_MAX_LENGTH", run_build_exec.REPLAY_MAX_LENGTH + 1)
             assert run_build.replay_structure_stamp(SPEC) != base
-        monkeypatch.setattr(kernel_exec, "enumeration_tokens", lambda: ["other-mode-set"])
-        assert run_build.replay_structure_stamp(SPEC) != base

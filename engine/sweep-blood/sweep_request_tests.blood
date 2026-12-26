@@ -24,7 +24,7 @@ pub fn configs_text(more: str) -> str {
 /// A deep request over all of these.
 priv fn deep_text(texts: str, more: str) -> str {
     let configs = configs_text(more)
-    "{\"format\": \"ams-sweep-run-request/2\", \"driver\": \"deep\", \"spec\": \"spec.json\", \"facts\": \"facts.json\", \"font\": \"/b/Senior-Regular.otf\", \"summary\": \"/b/summary.json\", \"jobs\": 4, \"memo_windows\": 7, \"settlement_flags\": [\"--candidacy-prospect\"], \"report_seconds\": 1200.0, \"relink_lock\": \"/r/relink.lock\", \"unit_program\": null, \"configs\": $configs, \"overlay_max_length\": 2, \"cosmetic_max_length\": 3, \"combined_max_length\": 5, \"texts\": $texts}"
+    "{\"format\": \"ams-sweep-run-request/2\", \"driver\": \"deep\", \"spec\": \"spec.json\", \"facts\": \"facts.json\", \"font\": \"/b/Senior-Regular.otf\", \"summary\": \"/b/summary.json\", \"jobs\": 4, \"memo_windows\": 7, \"report_seconds\": 1200.0, \"relink_lock\": \"/r/relink.lock\", \"unit_program\": null, \"configs\": $configs, \"overlay_max_length\": 2, \"cosmetic_max_length\": 3, \"combined_max_length\": 5, \"texts\": $texts}"
 }
 
 /// An exhaustive mode. `triggers` are the entries of its object.
@@ -77,11 +77,11 @@ test "a configuration with trigger letters counts the texts that hold one, and t
 test "a unit's arguments say what it sweeps, and leave out what its kind of configuration does not take" {
     let request = deep_request(4, "\"ss03\": [[97]]")?
     let units = sweep_units(request, [97, 98, 99], 4)?
-    assert unit_arguments(request, units[19])? == ["sweep-font", "spec.json", "facts.json", "/b/Senior-Regular.otf", "--max-length=4", "--config=ss03", "--last=U+0062", "--features=ss03", "--settle-features=ss03", "--triggers=U+0061", "--memo-windows=7", "--candidacy-prospect", "--progress"]
-    assert unit_arguments(request, units[0])? == ["sweep-font", "spec.json", "facts.json", "/b/Senior-Regular.otf", "--max-length=2", "--config=ss10", "--features=ss10", "--candidacy-prospect", "--progress"]
-    assert unit_arguments(request, units[2])? == ["sweep-font", "spec.json", "facts.json", "/b/Senior-Regular.otf", "--max-length=3", "--config=ss06+ss07", "--features=ss06,ss07", "--settle-features=ss07", "--memo-windows=7", "--candidacy-prospect", "--progress"]
+    assert unit_arguments(request, units[19])? == ["sweep-font", "spec.json", "facts.json", "/b/Senior-Regular.otf", "--max-length=4", "--config=ss03", "--last=U+0062", "--features=ss03", "--settle-features=ss03", "--triggers=U+0061", "--memo-windows=7", "--progress"]
+    assert unit_arguments(request, units[0])? == ["sweep-font", "spec.json", "facts.json", "/b/Senior-Regular.otf", "--max-length=2", "--config=ss10", "--features=ss10", "--progress"]
+    assert unit_arguments(request, units[2])? == ["sweep-font", "spec.json", "facts.json", "/b/Senior-Regular.otf", "--max-length=3", "--config=ss06+ss07", "--features=ss06,ss07", "--settle-features=ss07", "--memo-windows=7", "--progress"]
     let listed = SweepUnit { config: 0, last: .None, texts: 5, listed: .Some(TargetedSlice { config: 0, start: 0, end: 1, texts: 5 }) }
-    assert unit_arguments(request, listed)? == ["sweep-font", "spec.json", "facts.json", "/b/Senior-Regular.otf", "--texts=-", "--config=default", "--memo-windows=7", "--candidacy-prospect", "--progress"]
+    assert unit_arguments(request, listed)? == ["sweep-font", "spec.json", "facts.json", "/b/Senior-Regular.otf", "--texts=-", "--config=default", "--memo-windows=7", "--progress"]
     assert describe_unit(request, [listed], 0) == "unit 1 of 1 (default, a list of 5 texts)"
     assert describe_unit(request, units, 19) == "unit 20 of 21 (ss03, the texts that end in U+0062)" && describe_unit(request, units, 0) == "unit 1 of 21 (ss10, swept whole)"
 }
@@ -185,8 +185,6 @@ test "a request out of shape is refused with what is wrong" {
         ("\"jobs\": 4", "\"jobs\": 4, \"extra\": 1", "the request holds the field \"extra\", which it does not take"),
         ("\"jobs\": 4, ", "", "the request has no \"jobs\""),
         ("\"memo_windows\": 7", "\"memo_windows\": 0", "memo_windows is not a count of at least one"),
-        ("[\"--candidacy-prospect\"]", "[\"--no-kern\"]", "settlement_flags holds \"--no-kern\", which is no settlement flag"),
-        ("[\"--candidacy-prospect\"]", "[\"--candidacy-prospect\", \"--candidacy-prospect\"]", "settlement_flags holds a flag twice"),
         ("\"report_seconds\": 1200.0", "\"report_seconds\": -1", "report_seconds is not a positive number of seconds"),
         ("\"features\": [\"ss03\", \"ss05\"], \"settle", "\"features\": [\"ss05\", \"ss03\"], \"settle", "configs[4].features is not sorted and distinct"),
         ("{\"name\": \"ss07\", \"roster\": \"settlement\"", "{\"name\": \"ss07\", \"roster\": \"cosmetic\"", "configs lists ss10 after a configuration of a later roster"),

@@ -9,7 +9,7 @@ import dataclasses
 
 import pytest
 
-from engine.pipeline import build_exec, fixtures, kernel_exec, kernel_io, model, table
+from engine.pipeline import build_exec, fixtures, kernel_io, model, table
 from engine.pipeline.kernel_exec import build_tables
 from engine.pipeline.table import (
     BOUNDARY_LOOKAHEAD_CLASS,
@@ -21,33 +21,8 @@ from engine.pipeline.table import (
 SPEC = fixtures.mini_spec()
 
 
-def candidacy_tables(spec, features):
-    """Builds tables in the pinned mode set (`simulated_prospect` and `follower_prefer_slots` both off), whatever the default modes are. In this mode set a deep slot opens only for an input whose window reads a `then:` chain that reaches it, its own rune's or a resolve's whose `against:` names it (`chain_inputs`), which is what the lazy-enumeration tests below check. `kernel_exec.mode_flags` reads these module defaults at call time and passes them to the kernel. `MonkeyPatch.setattr` fails on a missing attribute, so a renamed default fails here instead of being set on a name nothing reads."""
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(kernel_exec, "SIMULATED_PROSPECT_DEFAULT", False)
-        patch.setattr(kernel_exec, "FOLLOWER_PREFER_SLOTS_DEFAULT", False)
-        return build_tables(spec, features)
-
-
-def chain_inputs(spec, reach):
-    """Returns the runes whose windows read a prefer or resolve record that can read a slot `reach` past the input's first lookahead: the record's own rune, and for a resolve also the rune its `against:` names, whose window the resolve is read in wherever its own rune follows. A `then:` hop advances one slot, and an `except:` entry tests its parent's slot, so its hops count from there. The kernel computes the same sets while enumerating; this is the test's own statement of which inputs may be split on a deep slot in the pinned mode set."""
-
-    def hops(condition):
-        reaches = [1 + hops(condition.then)] if condition.then is not None else [0]
-        reaches.extend(hops(entry) for entry in condition.except_)
-        return max(reaches)
-
-    return frozenset(
-        reader
-        for name, rune in spec.runes.items()
-        for record in tuple(rune.policy.prefer) + tuple(rune.policy.resolve)
-        if record.when.right is not None and hops(record.when.right) >= reach
-        for reader in (name, *(record.against[:1] if record.against is not None else ()))
-    )
-
-
 def tea_chain_spec(reach):
-    """Returns the mini spec with a synthetic `then:` chain added to ·Tea, because the fixture has none of its own (see the `fixtures.py` docstring and `test_the_fixture_spec_splits_no_third_slot`). ·Tea gets an absolute-mode prefer for its `half` stance whose right condition reads ·May in the first `reach` lookahead slots and ·It in the next one. So `chain_inputs(spec, reach)` is {"qsTea"}, and the outcome depends on the raw token `reach + 1` slots to the right. `TestDepthThreeTablesSynthetic` uses `reach=2` and `TestDepthFourTablesSynthetic` uses `reach=3`."""
+    """Returns the mini spec with a synthetic `then:` chain added to ·Tea, because the fixture has none of its own (see the `fixtures.py` docstring). ·Tea gets an absolute-mode prefer for its `half` stance whose right condition reads ·May in the first `reach` lookahead slots and ·It in the next one. So ·Tea's outcome depends on the raw token `reach + 1` slots to the right. `TestDepthThreeTablesSynthetic` uses `reach=2` and `TestDepthFourTablesSynthetic` uses `reach=3`."""
     spec = fixtures.mini_spec()
     tea = spec.runes["qsTea"]
     chain = model.Condition(family=("qsIt",))
@@ -258,20 +233,6 @@ def test_cited_provenance_records_demonstrably_firing_policy(default_tables, ss0
     assert "glyph_data/runes/qsTea.yaml:stances.half.surface.unlocks[0]" in ss03_decision.cited_provenance
 
 
-def test_the_fixture_spec_splits_no_third_slot():
-    assert chain_inputs(SPEC, 2) == frozenset()
-    decision, _joins = candidacy_tables(SPEC, frozenset())
-    assert all(row.right3 == NA_LABEL for row in decision.transitions)
-    assert all(rule.look3 is None for rule in decision.rules)
-
-
-def test_the_fixture_spec_splits_no_fourth_slot():
-    assert chain_inputs(SPEC, 3) == frozenset()
-    decision, _joins = candidacy_tables(SPEC, frozenset())
-    assert all(row.right4 == NA_LABEL for row in decision.transitions)
-    assert all(rule.look4 is None for rule in decision.rules)
-
-
 def test_cap_and_slot_arity_are_tied():
     table._assert_window_arity(model.RIGHT_WINDOW_SLOTS)
     with pytest.raises(AssertionError):
@@ -279,7 +240,7 @@ def test_cap_and_slot_arity_are_tied():
 
 
 class TestDepthThreeTablesSynthetic:
-    """Tests the lazily enumerated third lookahead slot over the reach-2 chain from `tea_chain_spec`: only the chain-bearing input's windows split the third slot, the split rows compile to three-slot rules ordered ahead of their shallower fallbacks, `replay` passes with the extra slot, and the fourth slot stays unsplit. The live alphabet's own depth-3 and depth-4 chain records are checked in the kernel at every `run_build` table build: a prefer conflict raises E-INCOMPARABLE or E-AMBIGUOUS, `replay_rows` checks first-match-wins, and either failure reaches Python as a `KernelRunError`. The class uses `candidacy_tables` because under the default simulated-prospect mode every input becomes a candidate for deep slots, and this class tests the chain case alone."""
+    """Tests the lazily enumerated third lookahead slot over the reach-2 chain from `tea_chain_spec`: ·Tea's windows split the third slot only where the chain reads it, the split rows compile to three-slot rules ordered ahead of their shallower fallbacks, and `replay` passes with the extra slot. The live alphabet's own depth-3 and depth-4 chain records are checked in the kernel at every `run_build` table build: a prefer conflict raises E-INCOMPARABLE or E-AMBIGUOUS, `replay_rows` checks first-match-wins, and either failure reaches Python as a `KernelRunError`."""
 
     @pytest.fixture(scope="class")
     def synthetic_spec(self):
@@ -287,26 +248,16 @@ class TestDepthThreeTablesSynthetic:
 
     @pytest.fixture(scope="class")
     def synthetic_decision(self, synthetic_spec):
-        decision, _joins = candidacy_tables(synthetic_spec, frozenset())
+        decision, _joins = build_tables(synthetic_spec, frozenset())
         return decision
 
-    def test_the_synthetic_chain_is_the_only_deep_input(self, synthetic_spec, synthetic_decision):
-        assert chain_inputs(synthetic_spec, 2) == frozenset({"qsTea"})
-        assert chain_inputs(synthetic_spec, 3) == frozenset()
-        assert all(row.right4 == NA_LABEL for row in synthetic_decision.transitions)
-        assert all(rule.look4 is None for rule in synthetic_decision.rules)
-
-    def test_look3_enumerated_lazily(self, synthetic_spec, synthetic_decision):
-        deep = chain_inputs(synthetic_spec, 2)
+    def test_look3_enumerated_lazily(self, synthetic_decision):
+        """The third slot is split only behind two letters, and some of ·Tea's windows split it."""
         saw_enumerated = False
         for row in synthetic_decision.transitions:
-            if (
-                row.input_glyph.split(".")[0] not in deep
-                or row.right1 in BOUNDARYISH
-                or row.right2 in BOUNDARYISH
-            ):
+            if row.right1 in BOUNDARYISH or row.right2 in BOUNDARYISH:
                 assert row.right3 == NA_LABEL, row.key
-            elif row.right3 != NA_LABEL:
+            elif row.input_glyph.split(".")[0] == "qsTea" and row.right3 != NA_LABEL:
                 saw_enumerated = True
         assert saw_enumerated
 
@@ -320,12 +271,6 @@ class TestDepthThreeTablesSynthetic:
 
     def test_hard_invariants_hold_with_the_third_slot(self, synthetic_decision):
         replay(synthetic_decision)
-
-    def test_three_slot_rules_only_for_chain_bearing_inputs(self, synthetic_spec, synthetic_decision):
-        deep = chain_inputs(synthetic_spec, 2)
-        three_slot = [rule for rule in synthetic_decision.rules if rule.look3 is not None]
-        assert three_slot
-        assert {rule.input_glyph.split(".")[0] for rule in three_slot} <= deep
 
     def test_it_window_rule_and_ordering(self, synthetic_decision):
         rules = [rule for rule in synthetic_decision.rules if rule.input_glyph == "qsTea"]
@@ -371,7 +316,7 @@ class TestDepthThreeTablesSynthetic:
 
 
 class TestDepthFourTablesSynthetic:
-    """Tests the lazily enumerated fourth lookahead slot over the reach-3 chain from `tea_chain_spec`, whose innermost hop reads the fourth raw token: only ·Tea's windows split the fourth slot, the split rows compile to four-slot rules ordered ahead of their three-slot fallbacks, and `replay` passes with the extra slot. It uses `candidacy_tables` for the same reason `TestDepthThreeTablesSynthetic` does."""
+    """Tests the lazily enumerated fourth lookahead slot over the reach-3 chain from `tea_chain_spec`, whose innermost hop reads the fourth raw token: ·Tea's windows split the fourth slot only where the chain reads it, the split rows hold a deep class and compile to four-slot rules ordered ahead of their three-slot fallbacks, and `replay` passes with the extra slot."""
 
     @pytest.fixture(scope="class")
     def synthetic_spec(self):
@@ -379,25 +324,16 @@ class TestDepthFourTablesSynthetic:
 
     @pytest.fixture(scope="class")
     def synthetic_decision(self, synthetic_spec):
-        decision, _joins = candidacy_tables(synthetic_spec, frozenset())
+        decision, _joins = build_tables(synthetic_spec, frozenset())
         return decision
 
-    def test_the_synthetic_chain_is_the_only_deep_input(self, synthetic_spec):
-        assert chain_inputs(synthetic_spec, 3) == frozenset({"qsTea"})
-        assert "qsTea" in chain_inputs(synthetic_spec, 2)
-
-    def test_look4_enumerated_lazily(self, synthetic_spec, synthetic_decision):
-        deep = chain_inputs(synthetic_spec, 3)
+    def test_look4_enumerated_lazily(self, synthetic_decision):
+        """The fourth slot is split only behind three letters, and some of ·Tea's windows split it."""
         saw_enumerated = False
         for row in synthetic_decision.transitions:
-            if (
-                row.input_glyph.split(".")[0] not in deep
-                or row.right1 in BOUNDARYISH
-                or row.right2 in BOUNDARYISH
-                or row.right3 in BOUNDARYISH
-            ):
+            if row.right1 in BOUNDARYISH or row.right2 in BOUNDARYISH or row.right3 in BOUNDARYISH:
                 assert row.right4 == NA_LABEL, row.key
-            elif row.right4 != NA_LABEL:
+            elif row.input_glyph.split(".")[0] == "qsTea" and row.right4 != NA_LABEL:
                 saw_enumerated = True
         assert saw_enumerated
 
@@ -411,14 +347,13 @@ class TestDepthFourTablesSynthetic:
             if row.right4 != NA_LABEL:
                 assert (row.right1, row.right2, row.right3) == ("qsMay", "qsMay", "qsMay"), row.key
 
+    def test_the_fourth_slot_holds_a_deep_class(self, synthetic_decision):
+        assert any(
+            row.right4 in synthetic_decision.deep_classes for row in synthetic_decision.transitions
+        ), "the synthetic reach-3 chain should mint an r4 class"
+
     def test_hard_invariants_hold_with_the_fourth_slot(self, synthetic_decision):
         replay(synthetic_decision)
-
-    def test_four_slot_rules_only_for_chain_bearing_inputs(self, synthetic_spec, synthetic_decision):
-        deep = chain_inputs(synthetic_spec, 3)
-        four_slot = [rule for rule in synthetic_decision.rules if rule.look4 is not None]
-        assert four_slot
-        assert {rule.input_glyph.split(".")[0] for rule in four_slot} <= deep
 
     def test_may_window_rule_and_ordering(self, synthetic_decision):
         rules = [rule for rule in synthetic_decision.rules if rule.input_glyph == "qsTea"]
@@ -476,18 +411,13 @@ def test_rule_provenance_carries_yaml_pointers(default_tables):
 
 
 class TestProspectLiveSlots:
-    """Tests the prospect case of deep-slot enumeration: with the simulated prospect on, a window where a raw deep token changes the input's own outcome through the follower's simulated settlement enumerates that slot, and only that token's rows settle differently. With it off, only a chain the input's window reads opens a slot: its own rune's, or a resolve's whose `against:` names it (`chain_inputs`). The kernel decides which slots are live; these tests check the table that results."""
+    """Tests the prospect case of deep-slot enumeration: a window where a raw deep token changes the input's own outcome through the follower's simulated settlement enumerates that slot, and only that token's rows settle differently. The kernel decides which slots are live; these tests check the table that results."""
 
     @pytest.fixture()
     def prospect_spec(self):
         return fixtures.prospect_spec()
 
-    def test_flag_off_keeps_only_the_chain_slots(self, prospect_spec):
-        decision, _joins = candidacy_tables(prospect_spec, frozenset())
-        assert all(row.right3 == NA_LABEL for row in decision.transitions)
-
-    def test_flag_on_opens_exactly_the_sensitive_window(self, prospect_spec, monkeypatch):
-        monkeypatch.setattr(kernel_exec, "SIMULATED_PROSPECT_DEFAULT", True)
+    def test_the_prospect_opens_exactly_the_sensitive_window(self, prospect_spec):
         decision, _joins = build_tables(prospect_spec, frozenset())
         replay(decision)
         split = {
@@ -502,86 +432,7 @@ class TestProspectLiveSlots:
 
 
 class TestDeepClasses:
-    """Tests class-grain enumeration, where deep slots hold outcome fibers that `expanded_transitions` expands back to labels. The `test_class_and_label_expansion_equality_*` tests build one spec with `DEEP_CLASSES_DEFAULT` on and off (off runs the kernel's label-grain path, which uses no fiber code) and assert the same expanded rows, rules, identity-guard count, reachable cells, cited provenance, and join rows. The kernel settles a second member of every class row at the row's own left and refuses one that settles differently (`emit_classes` in `engine/kernel-blood/enumerate.blood`)."""
-
-    @pytest.fixture()
-    def deep_modes(self, monkeypatch):
-        monkeypatch.setattr(kernel_exec, "SIMULATED_PROSPECT_DEFAULT", True)
-        return None
-
-    @pytest.fixture()
-    def prospect_spec(self):
-        return fixtures.prospect_spec()
-
-    @pytest.fixture()
-    def synthetic_depth4_spec(self):
-        spec = fixtures.mini_spec()
-        tea = spec.runes["qsTea"]
-        chain = model.Condition(
-            family=("qsMay",),
-            then=model.Condition(
-                family=("qsMay",),
-                then=model.Condition(
-                    family=("qsMay",),
-                    then=model.Condition(family=("qsIt",)),
-                ),
-            ),
-        )
-        record = model.PolicyRecord(
-            kind="prefer", stance="half", mode="absolute", when=model.When(right=chain)
-        )
-        runes = dict(spec.runes)
-        runes["qsTea"] = dataclasses.replace(tea, policy=dataclasses.replace(tea.policy, prefer=(record,)))
-        return dataclasses.replace(spec, runes=runes)
-
-    def _both_builds(self, spec, monkeypatch):
-        monkeypatch.setattr(kernel_exec, "DEEP_CLASSES_DEFAULT", True)
-        class_decision, class_joins = build_tables(spec, frozenset())
-        monkeypatch.setattr(kernel_exec, "DEEP_CLASSES_DEFAULT", False)
-        label_decision, label_joins = build_tables(spec, frozenset())
-        return class_decision, class_joins, label_decision, label_joins
-
-    def _assert_builds_equal(self, class_decision, class_joins, label_decision, label_joins):
-        assert not label_decision.deep_classes
-        expanded = list(class_decision.expanded_transitions())
-        assert [(r.key, r.outcome) for r in expanded] == [
-            (r.key, r.outcome) for r in label_decision.transitions
-        ]
-        assert class_decision.rules == label_decision.rules
-        assert class_decision.identity_guard_rules == label_decision.identity_guard_rules
-        assert class_decision.reachable_cells() == label_decision.reachable_cells()
-        assert class_decision.cited_provenance == label_decision.cited_provenance
-        assert class_joins.rows == label_joins.rows
-
-    def test_class_and_label_expansion_equality_on_the_mini_spec(self, monkeypatch):
-        class_decision, class_joins, label_decision, label_joins = self._both_builds(SPEC, monkeypatch)
-        assert class_decision.deep_classes
-        assert len(class_decision.transitions) < len(label_decision.transitions)
-        self._assert_builds_equal(class_decision, class_joins, label_decision, label_joins)
-
-    def test_class_and_label_expansion_equality_on_the_synthetic_depth4_spec(
-        self, synthetic_depth4_spec, monkeypatch
-    ):
-        class_decision, class_joins, label_decision, label_joins = self._both_builds(
-            synthetic_depth4_spec, monkeypatch
-        )
-        assert any(
-            row.right4 in class_decision.deep_classes for row in class_decision.transitions
-        ), "the synthetic reach-3 chain should mint an r4 class"
-        self._assert_builds_equal(class_decision, class_joins, label_decision, label_joins)
-
-    def test_class_and_label_expansion_equality_on_the_prospect_spec(
-        self, deep_modes, prospect_spec, monkeypatch
-    ):
-        class_decision, class_joins, label_decision, label_joins = self._both_builds(
-            prospect_spec, monkeypatch
-        )
-        assert class_decision.deep_classes
-        self._assert_builds_equal(class_decision, class_joins, label_decision, label_joins)
-
-    def test_the_pinned_mode_set_stays_label_grain(self):
-        decision, _joins = candidacy_tables(SPEC, frozenset())
-        assert not decision.deep_classes
+    """Tests the deep classes, the outcome fibers a deep slot holds, which `expanded_transitions` expands back to labels. The kernel's own tests settle every window of a table one by one against its expanded rows (`check_rows` in `engine/kernel-blood/enumerate_tests.blood`), and it settles a second member of every class row at the row's own left and refuses one that settles differently (`emit_classes` in `engine/kernel-blood/enumerate.blood`)."""
 
     def test_class_ids_are_content_addressed(self, default_tables):
         decision, _joins = default_tables

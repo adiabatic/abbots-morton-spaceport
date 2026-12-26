@@ -44,29 +44,12 @@ test "a replay refuses a length, a family list, a last symbol or a ceiling that 
     refuses(REPLAY_LINE, ["--memo-windows=", "--memo-windows=0", "--memo-windows=+3", "--memo-windows=2.5M", "--memo-windows=5 --memo-windows=5"])
     refuses("replay-strings spec.json out --max-length=4", [""])
     refuses("replay-strings spec.json --configs=default --max-length=4", [""])
-    refuses(REPLAY_LINE, ["--deep-classes-off", "--inputs=stamp", "--features=ss03", "--every-set"])
+    refuses(REPLAY_LINE, ["--inputs=stamp", "--features=ss03", "--every-set"])
 }
 
 test "a flag of one subcommand is refused by the others" {
-    refuses(CASES_LINE, ["--max-length=4", "--memo-windows=5", "--deep-classes-off", "--threads=4", "--configs=default", "--timings", "--cache-stats"])
+    refuses(CASES_LINE, ["--max-length=4", "--memo-windows=5", "--threads=4", "--configs=default", "--timings", "--cache-stats"])
     refuses(TABLES_LINE, ["--families=qsPea", "--memo-windows=5", "--last=U+E650", "--features=ss03"])
-}
-
-test "each mode flag turns off the mode it names and no other" {
-    let bare = table_modes(read_line(TABLES_LINE))
-    assert bare.simulated && bare.follower_slots && bare.classes
-    let pinned = table_modes(read_line("$TABLES_LINE --candidacy-prospect --follower-prefer-slots-off"))
-    assert !pinned.simulated && !pinned.follower_slots && pinned.classes
-    let labels = table_modes(read_line("$TABLES_LINE --deep-classes-off"))
-    assert labels.simulated && labels.follower_slots && !labels.classes
-    for command in [REPLAY_LINE.clone(), CASES_LINE.clone()] {
-        let both = flagged_modes(read_line(command))
-        assert both.simulated && both.follower_slots && !both.journal
-        let one = flagged_modes(read_line("$command --candidacy-prospect"))
-        assert !one.simulated && one.follower_slots
-        let other = flagged_modes(read_line("$command --follower-prefer-slots-off"))
-        assert other.simulated && !other.follower_slots
-    }
 }
 
 test "a feature list is named once and is never empty" {
@@ -143,15 +126,15 @@ test "a kern command names its spec and its request, which alone may be standard
     refuses("resolve-kern spec.json", [""])
     refuses("resolve-kern - request.json", [""])
     refuses("resolve-kern spec.json -", [
-        "extra", "--cache-stats", "--candidacy-prospect", "--follower-prefer-slots-off", "--deep-classes-off", "--config=default", "--configs=default", "--settle-answers=answers.json",
+        "extra", "--cache-stats", "--config=default", "--configs=default", "--settle-answers=answers.json",
     ])
-    let canned = read_line("kern-inventory spec.json - --settle-answers=/dev/fd/7 --candidacy-prospect --timings --cache-stats")
+    let canned = read_line("kern-inventory spec.json - --settle-answers=/dev/fd/7 --timings --cache-stats")
     assert canned.text("settle-answers") == .Some("/dev/fd/7") && canned.has("timings") && canned.has("cache-stats")
-    assert !flagged_modes(canned).simulated && flagged_modes(canned).follower_slots
+    assert flagged_modes(canned).journal
     assert !read_line("kern-inventory /dev/fd/5 request.json").has("settle-answers")
     refuses("kern-inventory spec.json", [""])
     refuses("kern-inventory - request.json", [""])
     refuses("kern-inventory spec.json -", [
-        "extra", "--settle-answers=-", "--settle-answers=", "--settle-answers=a --settle-answers=b", "--deep-classes-off", "--config=default", "--configs=default", "--threads=2",
+        "extra", "--settle-answers=-", "--settle-answers=", "--settle-answers=a --settle-answers=b", "--config=default", "--configs=default", "--threads=2",
     ])
 }

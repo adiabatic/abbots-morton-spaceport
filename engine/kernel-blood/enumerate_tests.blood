@@ -57,19 +57,17 @@ priv fn windows_of_every_text(index: Index, features: Vec<Sym>, modes: Modes) ->
     out
 }
 
-/// The windows of every text as an engine settles them that reads what a table's modes read.
-priv fn windows_under(index: Index, features: Vec<Sym>, modes: TableModes) -> Map<str, str> {
+/// The windows of every text as an engine without memos settles them.
+priv fn windows_under(index: Index, features: Vec<Sym>) -> Map<str, str> {
     let settling = PLAIN_MODES
-    settling.simulated = modes.simulated
-    settling.follower_slots = modes.follower_slots
     settling.explain = false
     windows_of_every_text(index, features, settling)
 }
 
 /// Checks a table against every window the texts hold: each is in exactly one row, which settles as it does, and every row has a window for each letter its classes hold. Answers how many rows the classes save.
-priv fn check_rows(index: Index, features: Vec<Sym>, modes: TableModes, wanted: Map<str, str>) -> u64 {
+priv fn check_rows(index: Index, features: Vec<Sym>, wanted: Map<str, str>) -> u64 {
     let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
-    let made = enumerate_settled(index, features, modes, stop) catch { SettleError { message, .. } => {
+    let made = enumerate_settled(index, features, TABLE_MODES, stop) catch { SettleError { message, .. } => {
         dbg(message.clone())
         assert false
     } }
@@ -112,40 +110,23 @@ test "a table has the windows the texts hold and no other, each settled as its l
     let saved: u64 = 0
     for item in deep_dumps() {
         let index = index_of_dump(item.1)
-        saved += check_rows(index, [], TABLE_MODES, windows_under(index, [], TABLE_MODES))
+        saved += check_rows(index, [], windows_under(index, []))
     }
     // Some row is one for a class of letters. Two left states with one label may share a base while no window follows both.
     assert saved > 0
     let apart = index_of_dump(colliding_dump(false))
-    let _ = check_rows(apart, [], TABLE_MODES, windows_under(apart, [], TABLE_MODES))
+    let _ = check_rows(apart, [], windows_under(apart, []))
     let mini = mini_index()
     let sets: Vec<Vec<Sym>> = [[], [known_sym(mini, "ss03")]]
-    for features in sets { let _ = check_rows(mini, features, TABLE_MODES, windows_under(mini, features, TABLE_MODES)) }
-}
-
-test "with and without classes, and in each way of reading past the letter after, a table settles as the engine does" {
-    for dump in [prospect_dump(), four_letters_dump(), two_sided_dump()] {
-        let index = index_of_dump(dump)
-        for each in mode_sets() {
-            let modes = each
-            if !modes.classes { continue }
-            let wanted = windows_under(index, [], modes)
-            let _ = check_rows(index, [], modes, wanted)
-            modes.classes = false
-            assert check_rows(index, [], modes, wanted) == 0
-        }
-    }
+    for features in sets { let _ = check_rows(mini, features, windows_under(mini, features)) }
 }
 
 test "a table where two left states have one label is refused with both of them" {
     let index = index_of_dump(colliding_dump(true))
     let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
-    for each in mode_sets() {
-        let modes = each
-        let message = refused(try enumerate_settled(index, [], modes, stop))
-        assert message.starts_with("window [\"qsTea\", \"qsPea.half.ex-y0\", \"qsMay\", ") && message.contains("] reached from two left states sharing one label: ")
-        assert message.contains("qsPea.half.ex-y0 (junction floor, extension 0)") && message.contains("qsPea.half.ex-y0 (junction baseline, extension 0)")
-    }
+    let message = refused(try enumerate_settled(index, [], TABLE_MODES, stop))
+    assert message.starts_with("window [\"qsTea\", \"qsPea.half.ex-y0\", \"qsMay\", ") && message.contains("] reached from two left states sharing one label: ")
+    assert message.contains("qsPea.half.ex-y0 (junction floor, extension 0)") && message.contains("qsPea.half.ex-y0 (junction baseline, extension 0)")
     assert enumerate_settled(index, [known_sym(index, "ss03")], TABLE_MODES, stop)?.product.rows.len() > 0
 }
 
@@ -349,7 +330,7 @@ test "a class row is found again from the left it was settled behind and refused
     settling.explain = false
     let e = Engine.new(index, [], settling)
     let o = Options.new(index)?
-    let live = Liveness.new(index, settling)
+    let live = Liveness.new(index)
     let fibers = Fibers.new()
     let tokens = o.order.clone()
     let log = new_log(index, tokens)
@@ -369,7 +350,7 @@ test "a class row is found again from the left it was settled behind and refused
         let third = NO_BITS
         if letters { for letter in o.letters { third.add(letter.code()) } } else { third.add(EDGE.code()) }
         let item = Item { number, left: left_of(e, number), rune: tea, second: .Some(single(pea)), third: .Some(third) }
-        let tried = try settle_item(mut e, cx, mut o, mut live, mut fibers, mut log, mut w, mut passed, tokens, stands, item, may, true, 0xFFFF_FFFF)
+        let tried = try settle_item(mut e, cx, mut o, mut live, mut fibers, mut log, mut w, mut passed, tokens, stands, item, may, 0xFFFF_FFFF)
         counts.push(log.pending.len())
         if tried is .Err(error) { told.push(error.message.clone()) }
     }

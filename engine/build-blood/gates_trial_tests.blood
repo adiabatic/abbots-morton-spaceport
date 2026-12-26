@@ -91,7 +91,7 @@ test "the gates' summaries, lines and arguments are the ones they document" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let trial = GatesTrial.new(dir.path(), true)?
         let bench = trial.bench
-        let end = trial.run(trial.but("\"modes\":[]", "\"modes\":[\"--candidacy-prospect\"]").replace("{\"replay\":1,\"witnesses\":1", "{\"replay\":4,\"witnesses\":3"))?
+        let end = trial.run(trial.but("{\"replay\":1,\"witnesses\":1", "{\"replay\":4,\"witnesses\":3"))?
         assert end.verdict() == ("-", "passed, passed, passed")
         let record = trial.summary(REPLAY_SUMMARY)
         let doc = ams_kernel.parse_json(record)?
@@ -127,10 +127,10 @@ test "the gates' summaries, lines and arguments are the ones they document" {
         for config in ["default", "ss03"] { held.push("--settlement-sha256=$config=${ams_kernel.sha256_hex(std.sys.Fs.read(trial.at("settlement-$config.tsv"))?)}") }
         let words = bench.read("arguments.replay-strings").trim().split("\n")
         assert words[0] == "replay-strings" && words[1].starts_with("/dev/fd/")
-        assert words[2..].to_vec() == [bench.tables.clone(), "--configs=default,ss03", "--max-length=2", "--threads=4", "--answer-groups", held[0].clone(), held[1].clone(), "--candidacy-prospect", "--timings"]
+        assert words[2..].to_vec() == [bench.tables.clone(), "--configs=default,ss03", "--max-length=2", "--threads=4", "--answer-groups", held[0].clone(), held[1].clone(), "--timings"]
         words = bench.read("arguments.witness-rules").trim().split("\n")
         assert words[2..6].to_vec() == [bench.tables.clone(), "--configs=default,ss03", held[0].clone(), held[1].clone()] && words[6].starts_with("--certificates=default=/dev/fd/") && words[7].starts_with("--certificates=ss03=/dev/fd/")
-        assert words[8..].to_vec() == ["--threads=3", "--candidacy-prospect", "--timings"]
+        assert words[8..].to_vec() == ["--threads=3", "--timings"]
         words = bench.read("arguments.replay-emitted.ss03").trim().split("\n")
         assert words[1..5].to_vec() == ["-", "--config=ss03", "--table=${trial.at("settlement-ss03.tsv")}", held[1].clone()]
         assert words[5].starts_with("--order=/dev/fd/") && words[6] == "--order-rules=2" && words[7].starts_with("--context=/dev/fd/") && words[8] == "--base-rows=8" && words[9].starts_with("--segments=/dev/fd/") && words[9].ends_with(":1") && words[10] == "--timings" && words.len() == 11

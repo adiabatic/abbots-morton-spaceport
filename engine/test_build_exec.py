@@ -1,11 +1,10 @@
-"""The explain and probe command lines (`engine/pipeline/explain.py`, `engine/tools/probe.py`) over `ams-build` (`engine/build-blood`), through `build_exec.run_command_line`: what crosses the boundary between them. The arguments reach the binary as given, after the spec's dump and the mode flags this process's settings ask for; the binary's exit status, stdout and stderr come back unchanged, but for a usage mistake, which names the command line's own usage, and a binary killed by a signal; a help flag prints the command line's usage without loading or running anything; and the dump is gone once the run ends. The reports and messages are the binary's, which its own tests pin (`engine/build-blood/explain_tests.blood` and `engine/build-blood/probe_tests.blood`).
+"""The explain and probe command lines (`engine/pipeline/explain.py`, `engine/tools/probe.py`) over `ams-build` (`engine/build-blood`), through `build_exec.run_command_line`: what crosses the boundary between them. The arguments reach the binary as given, after the spec's dump; the binary's exit status, stdout and stderr come back unchanged, but for a usage mistake, which names the command line's own usage, and a binary killed by a signal; a help flag prints the command line's usage without loading or running anything; and the dump is gone once the run ends. The reports and messages are the binary's, which its own tests pin (`engine/build-blood/explain_tests.blood` and `engine/build-blood/probe_tests.blood`).
 
 `test_every_short_text_of_the_live_alphabet_explains_and_probes` runs the binary over the live rune files: every text of one and two symbols explains under every acceptance configuration and probes, one report or block a text. It checks no text's output, which every rune edit would move.
 """
 
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 import warnings
@@ -13,12 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import build_exec, conform, fixtures, kernel_exec, kernel_io, labels, spec_load
+from engine.pipeline import build_exec, conform, fixtures, kernel_io, labels, spec_load
 from engine.pipeline import explain as explain_module
 from engine.tools import probe
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MODE_VARIABLES = ("AMS_SIMULATED_PROSPECT", "AMS_FOLLOWER_PREFER_SLOTS")
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -28,12 +26,10 @@ def _built():
 
 @pytest.fixture
 def mini_runs(monkeypatch):
-    """Both command lines over the mini fixture (`fixtures.mini_spec`) in the default modes, with every binary run's arguments recorded in the returned list."""
+    """Both command lines over the mini fixture (`fixtures.mini_spec`), with every binary run's arguments recorded in the returned list."""
     dump = kernel_io.spec_bytes(fixtures.mini_spec())
     monkeypatch.setattr(explain_module, "_spec_dump", lambda: dump)
     monkeypatch.setattr(probe, "_spec_dump", lambda: dump)
-    monkeypatch.setattr(kernel_exec, "SIMULATED_PROSPECT_DEFAULT", True)
-    monkeypatch.setattr(kernel_exec, "FOLLOWER_PREFER_SLOTS_DEFAULT", True)
     calls: list[list[str]] = []
     invoke = build_exec.invoke
 
@@ -130,19 +126,6 @@ def test_a_binary_killed_by_a_signal_ends_the_command_line_with_the_shells_statu
     assert _ends(explain_module.main, ["E650"], capsys) == (137, "", "ams-build: killed by signal 9\n")
 
 
-def test_the_mode_settings_reach_the_binary_as_its_flags(mini_runs, monkeypatch, capsys):
-    """With the simulated prospect and the shifted follower prefer slots off in this process, as `AMS_SIMULATED_PROSPECT=0` and `AMS_FOLLOWER_PREFER_SLOTS=0` turn them off, the binary runs with `--candidacy-prospect` and `--follower-prefer-slots-off`, and a chain of four ·May settles as the candidacy prospect pairs it; the same flag given again on the command line changes nothing."""
-    monkeypatch.setattr(kernel_exec, "SIMULATED_PROSPECT_DEFAULT", False)
-    monkeypatch.setattr(kernel_exec, "FOLLOWER_PREFER_SLOTS_DEFAULT", False)
-    status, out, _err = _ends(explain_module.main, ["E665:E665:E665:E665"], capsys)
-    assert mini_runs[-1][2:] == ["--candidacy-prospect", "--follower-prefer-slots-off", "E665:E665:E665:E665"]
-    assert status == 0
-    assert out.split("\n")[1] == (
-        "settled: qsMay.loop.ex-bind-pulled-back qsMay.loop.ex-bind-pulled-back qsMay.grounded-loop.ex-y0 qsMay.loop.en-y0"
-    )
-    assert _ends(explain_module.main, ["E665:E665:E665:E665", "--candidacy-prospect"], capsys) == (0, out, "")
-
-
 def _live_spec():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -151,12 +134,9 @@ def _live_spec():
         )
 
 
-def _process(argv: list[str], **variables: str) -> subprocess.CompletedProcess[bytes]:
-    """A command line run as a process from the repository root, its mode switches cleared from the environment but for `variables`."""
-    env = {name: value for name, value in os.environ.items() if name not in MODE_VARIABLES}
-    return subprocess.run(
-        [sys.executable, *argv], cwd=REPO_ROOT, env={**env, **variables}, capture_output=True, timeout=600
-    )
+def _process(argv: list[str]) -> subprocess.CompletedProcess[bytes]:
+    """A command line run as a process from the repository root."""
+    return subprocess.run([sys.executable, *argv], cwd=REPO_ROOT, capture_output=True, timeout=600)
 
 
 @pytest.fixture(scope="module")
@@ -166,11 +146,11 @@ def live_dump(tmp_path_factory) -> Path:
     return dump
 
 
-def test_the_environment_switches_reach_the_binary_through_a_process(live_dump):
-    """`AMS_SIMULATED_PROSPECT=0` in the environment of `python -m engine.pipeline.explain` gives what the binary gives with `--candidacy-prospect` over the live rune files."""
+def test_the_explain_module_runs_as_a_process(live_dump):
+    """`python -m engine.pipeline.explain` gives the binary's report over the live rune files."""
     text = "qsMay:qsMay:qsMay:qsMay"
-    shim = _process(["-m", "engine.pipeline.explain", text], AMS_SIMULATED_PROSPECT="0")
-    direct = build_exec.invoke(["explain", str(live_dump), "--candidacy-prospect", text])
+    shim = _process(["-m", "engine.pipeline.explain", text])
+    direct = build_exec.invoke(["explain", str(live_dump), text])
     assert (shim.returncode, shim.stdout, shim.stderr) == (direct.returncode, direct.stdout, direct.stderr)
 
 

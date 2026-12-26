@@ -2,7 +2,6 @@
 
 Every file is kept once, gzipped with no timestamp, under `sweep-mini/store/`, named by the first sixteen hexadecimal digits of its SHA-256 and its kind, and `sweep-mini/manifest.json` names each by its hash. The builds are `engine/test_sweep_boundary.py`'s `mini` and `leaky` (`build_mini`, `build_leaky`), whose docstrings say what each font holds:
 
-- `settlement_flags`: the settlement mode flags every unit takes (`kernel_exec.settlement_flags`);
 - for each build, the spec's dump (`kernel_io.write_spec`), each font, and the facts the build binary writes for each font over the build's tables and, for `mini`, its kern assignment (`sweep_facts_exec.sweep_facts`; `leaky` has no kern lookup and its facts carry none);
 - for each build, the list of texts `listed_texts` gives, which a targeted unit's list stands for, and the letters of each ligature rune;
 - for `leaky`, the leak `_misordered` finds: its configuration, the glyph the row's input settles to before the ZWNJ and the glyph the misordered row gives it, the ligature's letters, and the texts that reach it;
@@ -106,7 +105,7 @@ def entries(
     from engine.test_kern_inventory import write_head
     from engine.test_sweep_boundary import listed_texts
 
-    manifest: dict = {"settlement_flags": kernel_exec.settlement_flags()}
+    manifest: dict = {}
     with tempfile.TemporaryDirectory(prefix="ams-sweep-mini-") as scratch:
         for name, build, kern_classes in (
             ("mini", mini, mini.kern_classes),

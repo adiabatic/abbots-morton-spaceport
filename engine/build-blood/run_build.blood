@@ -10,7 +10,7 @@
 //
 // A run makes and ships the table `every-set`, the one for every combination of the stylistic sets, when all three sections ask for it: `tables.every_set` and `gates.every_set` are true, and `after_tables.chain` lists it last among its `tables` and names it as `emit.ships`. A request that asks for it in some of them alone is refused, so no table ships that was not built and checked, and none is built for nothing. The outgoing check asks nothing of it.
 //
-// What the sections say twice must agree ([`parse_run_request`]): the kernel, its relink lock, the dump, the directory, the configurations and their order, the stamp, the settlement modes and the waits' limits. The outgoing check is asked for every configuration the run builds tables for, whatever else it is asked for. The glyph chain's section names every file a build has, each at its own name in the directory ([`RUN_OUTPUTS`]). The widths, the limits, the keys and the stamps are the caller's to derive, and so is this process's environment.
+// What the sections say twice must agree ([`parse_run_request`]): the kernel, its relink lock, the dump, the directory, the configurations and their order, the stamp and the waits' limits. The outgoing check is asked for every configuration the run builds tables for, whatever else it is asked for. The glyph chain's section names every file a build has, each at its own name in the directory ([`RUN_OUTPUTS`]). The widths, the limits, the keys and the stamps are the caller's to derive, and so is this process's environment.
 //
 // Every file the run writes is a file of its own. That is checked before the outgoing check starts, which writes lines and whose kernel may create the relink lock, where the directory is there by then, and again once it has passed and the directory is made, before the run writes any file: each section's own check runs ([`own_run_files`], [`own_gate_outputs`], [`distinct_files`]), and between the sections nothing but the tables that the run reads lies in the directory, and what stands at an output's name there is a regular file with no other name, no link ([`own_directory`]).
 //
@@ -476,22 +476,22 @@ priv struct ChainEnded {
 }
 
 /// The glyph chain's phases, from the first configuration's commit on.
-priv fn glyph_phases(request_name: str, move request: AfterRequest, first: str, spec_name: str, spec: [u8], modes: SettleModes, mut done: Vec<AfterPhase>) -> AfterMade needs { AfterHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ams_sweep.Posix } fails { RunRed } {
+priv fn glyph_phases(request_name: str, move request: AfterRequest, first: str, spec_name: str, spec: [u8], mut done: Vec<AfterPhase>) -> AfterMade needs { AfterHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ams_sweep.Posix } fails { RunRed } {
     AfterHost.ready(first) catch { BuildError { message } => fail failed_red(.GlyphChain, message) }
     if ams_kernel.utf8_flaw(spec) is .Some(flaw) { fail failed_red(.GlyphChain, "$spec_name: $flaw") }
-    after_phases(spec_name, .Some(std.text.from_utf8_lossy(spec)), request_name, move request, modes, true, mut done) catch {
+    after_phases(spec_name, .Some(std.text.from_utf8_lossy(spec)), request_name, move request, true, mut done) catch {
         BuildError { message } => fail failed_red(.GlyphChain, message),
         AfterRefusal { class, message, issues } => fail RunRed { part: .GlyphChain, class: .Some(class.clone()), bucket: .None, message: message.clone(), issues },
     }
 }
 
 /// The glyph chain's branch, which hands the shipped order to the gates, or None for one that never starts.
-priv fn glyph_branch(request_name: str, first: str, spec_name: str, spec: [u8], modes: SettleModes, links: RunLinks, watch: RunWatch, lines: RunLines) -> Option<ChainEnded> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ams_sweep.Posix } {
+priv fn glyph_branch(request_name: str, first: str, spec_name: str, spec: [u8], links: RunLinks, watch: RunWatch, lines: RunLines) -> Option<ChainEnded> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ams_sweep.Posix } {
     defer std.sync.Channel.close(links.shipped)
     let given = try links.begins.recv()
     let .Ok(request) = move given else { return .None }
     let phases: Vec<AfterPhase> = []
-    let made = provide { AfterHost.InRun(links, watch, lines) } { try glyph_phases(request_name, move request, first, spec_name, spec, modes, mut phases) }
+    let made = provide { AfterHost.InRun(links, watch, lines) } { try glyph_phases(request_name, move request, first, spec_name, spec, mut phases) }
     .Some(ChainEnded { phases, made })
 }
 
@@ -532,7 +532,7 @@ priv fn run_branches(request_name: str, move request: RunRequest, move spec: Vec
         answer.goes_red(failed_red(.Tables, failure_text(failure)))
         return .None
     }
-    let RunRequest { tables, gates: gates_request, after, modes, chain: limit, .. } = request
+    let RunRequest { tables, gates: gates_request, after, chain: limit, .. } = request
     let first = tables.configs[0].clone()
     let assignment = ams_sweep.path_in(tables.directory, KERN_CLASSES)
     let run = TableRun { request: tables, spec, counts: OutputCounts.from_env(), cycle: cycle_run(), lines, decides: false }
@@ -551,7 +551,7 @@ priv fn run_branches(request_name: str, move request: RunRequest, move spec: Vec
         // Both branches are there from the start, and wait to be told that the tables are checked.
         let checks = fork { gates_branch(run.spec, links, kernels, log, placed) }
         let font = fork {
-            let ended = glyph_branch(request_name, first, run.request.spec, run.spec, modes, links, watch, lines)
+            let ended = glyph_branch(request_name, first, run.request.spec, run.spec, links, watch, lines)
             done.notify_all()
             ended
         }

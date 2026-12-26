@@ -10,7 +10,7 @@
 // - `structure`: the replay's structure stamp, and `runes`, each rune's digest, in the order the record lists them. Every rune of the spec must have one.
 // - `max_length`: how long a text the replay walks.
 // - `shipped`: the shipped order in the form `after-tables` writes it, a file or a pipe, or null for a chain that stopped before its emission made one, which walks nothing and is answered as a stage that did not run. It must hold a context for each of the tables and no other: a context no walk covers is one nothing has checked.
-// - `threads`: `{"replay", "witnesses", "walks"}`, how many configurations each stage checks at once, and `modes`, the settlement flags. The widths are the caller's to derive.
+// - `threads`: `{"replay", "witnesses", "walks"}`, how many configurations each stage checks at once. The widths are the caller's to derive.
 // - `seconds`: `{"replay", "witnesses", "walk", "relink", "grace"}`, how long each stage's kernel and each other wait lasts at most.
 //
 // No summary may be a file the run reads, its staging name may be none either, no two of the files it writes may be one, however either is spelled, and what stands at a summary's path must be a regular file, no link ([`own_gate_outputs`]). That is checked before anything is written.
@@ -840,7 +840,6 @@ priv fn TableGates.walk_strings(gates: TableGates, combined: bool, families: Opt
     let words: Vec<str> = [request.directory.clone(), "--configs=${std.text.join(configs, ",")}", "--max-length=${request.max_length}", "--threads=${request.threads.replay}", "--answer-groups"]
     if combined { words.push("--rules=${ams_kernel.EVERY_SET}") }
     for config in read { words.push(gates.held(config)) }
-    for mode in request.modes { words.push(mode.clone()) }
     if families is .Some(held) { words.push("--families=${std.text.join(held, ",")}") }
     words.push("--timings")
     let own = watch.branch()
@@ -985,7 +984,6 @@ priv fn TableGates.witness(gates: TableGates, mut ended: GatesEnded, watch: RunW
         let certificates: Vec<str> = []
         for at in 0..request.tables.len() { certificates.push("--certificates=${request.tables[at]}=${paths[at + 1]}") }
         certificates.push("--threads=${request.threads.witnesses}")
-        for mode in request.modes { certificates.push(mode.clone()) }
         certificates.push("--timings")
         joined_words(joined_words([paths[0].clone()], words), certificates)
     }, own)

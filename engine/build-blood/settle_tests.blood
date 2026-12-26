@@ -9,7 +9,7 @@ priv fn settle_request(values: [i64], features: [str]) -> SettleRequest {
 
 /// The labels of each text of a batch, a line for each, or the batch's error.
 priv fn batch_lines(index: ams_kernel.Index, requests: [SettleRequest]) -> Vec<str> {
-    let settler = Settler.new(index, "spec.json", SHIPPED_MODES, false)
+    let settler = Settler.new(index, "spec.json", false)
     let answers = settler.settle(index, requests) catch { BuildError { message } => { return [message.clone()] } }
     let out: Vec<str> = []
     for outcomes in answers {
@@ -69,13 +69,13 @@ test "tokens fail before anything settles and overlay texts first" {
 priv fn line_told(arguments: [str]) -> str {
     let line = settle_line(arguments) catch { BadUsage { line } => { return line ?? "usage" } }
     let features = if line.features is .Some(names) { std.text.join(names, ",") } else { "none" }
-    "${line.spec} ${std.text.join(line.texts, ",")} $features ${line.modes.simulated} ${line.modes.follower_slots}"
+    "${line.spec} ${std.text.join(line.texts, ",")} $features"
 }
 
-test "a command line names its spec, its texts, its features and its modes" {
-    assert line_told(["spec.json", "qsMay:qsIt", "--features=ss03,,ss05", "U+E650", "--features", "ss02", "--candidacy-prospect", "--candidacy-prospect"]) == "spec.json qsMay:qsIt,U+E650 ss03,ss05,ss02 false true"
-    assert line_told(["spec.json", "--follower-prefer-slots-off", "E650", "--features="]) == "spec.json E650  true false"
-    assert line_told(["spec.json", "E650"]) == "spec.json E650 none true true"
+test "a command line names its spec, its texts and its features" {
+    assert line_told(["spec.json", "qsMay:qsIt", "--features=ss03,,ss05", "U+E650", "--features", "ss02"]) == "spec.json qsMay:qsIt,U+E650 ss03,ss05,ss02"
+    assert line_told(["spec.json", "E650", "--features="]) == "spec.json E650 "
+    assert line_told(["spec.json", "E650"]) == "spec.json E650 none"
     for stray in ["--bogus", "-x", "-", "-1", "-h", "--feat=ss03"] { assert line_told(["spec.json", "E650", stray.clone()]) == "unknown flag $stray" }
     let wanting = "--features takes a list of feature names after it"
     assert line_told(["spec.json", "--features"]) == wanting && line_told(["spec.json", "--features", "-1x"]) == wanting

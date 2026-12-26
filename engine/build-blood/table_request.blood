@@ -1,6 +1,6 @@
 // The two requests of `ams-build build-tables`, parsed and held to their form: a build's ([`parse_table_build`]) and a settle's ([`parse_table_settle`]). The requests of the table gates and of the ligature outgoing check are held to theirs by the same readers.
 //
-// Every object holds exactly its fields and none twice, but for `every_set`, which a request may leave out. Every count is an integer that is checked before it is used. What a request says twice must agree: the configurations, the modes, the structure stamp and the dump's digest. So no record is ever written under a key that describes another build.
+// Every object holds exactly its fields and none twice, but for `every_set`, which a request may leave out. Every count is an integer that is checked before it is used. What a request says twice must agree: the configurations, the structure stamp and the dump's digest. So no record is ever written under a key that describes another build.
 namespace ams_build
 
 priv const BUILD_FORMAT: str = "ams-table-build-request/1"
@@ -12,13 +12,10 @@ pub const UNSTAMPED: str = "unstamped"
 /// The field a request may leave out: whether the table for every combination of the stylistic sets is built, checked or walked beside the configurations'.
 pub const EVERY_SET_FIELD: str = "every_set"
 
-priv const BUILD_FIELDS: [str; 14] = ["format", "kernel", "relink_lock", "spec", "directory", "claims", "configs", "settlement_configs", "inputs", "threads", "modes", "seconds", "record", "reuse"]
+priv const BUILD_FIELDS: [str; 13] = ["format", "kernel", "relink_lock", "spec", "directory", "claims", "configs", "settlement_configs", "inputs", "threads", "seconds", "record", "reuse"]
 priv const RECORD_FIELDS: [str; 4] = ["structure", "code", "width", "runes"]
 /// The lines of the table-reuse key.
-priv const KEY_LINES: [str; 7] = ["format", "spec", "binary", "structure", "driver", "configs", "modes"]
-/// The mode flags that pick how the engine settles.
-priv const SETTLEMENT_FLAGS: [str; 2] = ["--candidacy-prospect", "--follower-prefer-slots-off"]
-priv const MODE_FLAGS: [str; 3] = ["--candidacy-prospect", "--follower-prefer-slots-off", "--deep-classes-off"]
+priv const KEY_LINES: [str; 6] = ["format", "spec", "binary", "structure", "driver", "configs"]
 /// The most seconds a limit names, about four months.
 priv const MOST_SECONDS: f64 = 10000000.0
 /// The widest table build: far past the configurations any caller names, which cap the width.
@@ -80,7 +77,6 @@ pub struct TableRequest {
     pub tables: Vec<str>,
     pub inputs: Option<str>,
     pub threads: u64,
-    pub modes: Vec<str>,
     pub limits: RunLimits,
     pub record: Option<BuildRecord>,
     pub reuse: Option<ReuseKey>,
@@ -263,22 +259,6 @@ pub fn asked_configs(doc: ams_kernel.Json, node: u32, what: str) -> Vec<str> fai
     names
 }
 
-/// The flags a request's `modes` lists, each one of `known`, and none twice.
-priv fn asked_flags(doc: ams_kernel.Json, node: u32, known: [str]) -> Vec<str> fails { BuildError } {
-    if doc.kind(node) != .Array { fail build_failure("modes is not a list") }
-    let flags: Vec<str> = []
-    for at in 0..doc.len(node) {
-        let flag = asked_text(doc, doc.item(node, at), "an item of modes")?
-        if !names_one(known, flag) { fail build_failure("modes holds ${ams_kernel.debug_str(flag)}, which is no mode flag") }
-        if names_one(flags, flag) { fail build_failure("modes holds $flag twice") }
-        flags.push(move flag)
-    }
-    flags
-}
-
-/// The settlement flags a request's `modes` lists, all a kernel that builds no table takes.
-pub fn asked_settlement_flags(doc: ams_kernel.Json, node: u32) -> Vec<str> fails { BuildError } { asked_flags(doc, node, SETTLEMENT_FLAGS)? }
-
 /// The limits of a request that names all three.
 pub fn asked_limits(doc: ams_kernel.Json, node: u32) -> RunLimits fails { BuildError } {
     check_object(doc, node, "seconds", ["kernel", "relink", "grace"], [])?
@@ -332,7 +312,6 @@ pub fn parse_table_build(raw: [u8]) -> TableRequest fails { BuildError } {
     let inputs: Option<str> = .None
     if doc.kind(stamp) != .Null { inputs = .Some(asked_word(doc, stamp, "inputs")?) }
     if inputs is .Some(word) && word == UNSTAMPED { fail build_failure("inputs is \"$UNSTAMPED\", the kernel's word for no stamp; a build with none gives null") }
-    let modes = asked_flags(doc, ams_sweep.field_of(doc, top, "modes"), MODE_FLAGS)?
     let limits = asked_limits(doc, ams_sweep.field_of(doc, top, "seconds"))?
     let threads = asked_count(doc, ams_sweep.field_of(doc, top, "threads"), "threads", 1, MOST_THREADS)?
     let record = asked_record(doc, ams_sweep.field_of(doc, top, "record"))?
@@ -343,7 +322,7 @@ pub fn parse_table_build(raw: [u8]) -> TableRequest fails { BuildError } {
         let structure: Option<str> = .None
         if record is .Some(held) { structure = .Some(held.structure.clone()) }
         let .Some(own) = structure else { fail build_failure("reuse is asked for by a build with no record") }
-        for pair in [("structure", own), ("configs", std.text.join(tables, ",")), ("modes", std.text.join(modes, ","))] {
+        for pair in [("structure", own), ("configs", std.text.join(tables, ","))] {
             let line = named_text(key.lines, pair.0)
             if line != pair.1 { fail build_failure("reuse.lines.${pair.0} is ${ams_kernel.debug_str(line)}, where the request's own is ${ams_kernel.debug_str(pair.1)}") }
         }
@@ -352,7 +331,7 @@ pub fn parse_table_build(raw: [u8]) -> TableRequest fails { BuildError } {
     let paths: Vec<str> = []
     for name in ["relink_lock", "spec", "directory", "claims"] { paths.push(asked_path(doc, ams_sweep.field_of(doc, top, name), name)?) }
     TableRequest {
-        kernel, relink_lock: paths[0].clone(), spec: paths[1].clone(), directory: paths[2].clone(), claims: paths[3].clone(), configs, settlement_configs, tables, inputs, threads, modes, limits, record, reuse,
+        kernel, relink_lock: paths[0].clone(), spec: paths[1].clone(), directory: paths[2].clone(), claims: paths[3].clone(), configs, settlement_configs, tables, inputs, threads, limits, record, reuse,
     }
 }
 

@@ -267,13 +267,9 @@ pub fn PassedOver.take(mut p: PassedOver, stands: [u32], windows: Vec<(Vec<u16>,
     for item in agreeing { p.unsettled.push(item.clone()) }
 }
 
-/// The modes one table is enumerated under.
+/// The limits of the memos one table is enumerated with, as [`Modes`] describes them. They change the time and the memory it takes and none of its rows.
 @derive(Copy)
 pub struct TableModes {
-    pub simulated: bool,
-    pub follower_slots: bool,
-    /// Whether live deep slots are enumerated by class.
-    pub classes: bool,
     pub prospect_entries: u64,
     pub candidate_entries: u64,
     pub trace_buckets: u64,
@@ -282,7 +278,7 @@ pub struct TableModes {
 
 /// The limits a table's memos have unless the command line gives others: 2^20 buckets of prospects, 2^22 of candidates and 2^25 of traces, each seven eighths full before it is cleared.
 pub const TABLE_MODES: TableModes = TableModes {
-    simulated: true, follower_slots: true, classes: true, prospect_entries: 917_504, candidate_entries: 3_670_016, trace_buckets: 33_554_432, skip_concrete_deep: true,
+    prospect_entries: 917_504, candidate_entries: 3_670_016, trace_buckets: 33_554_432, skip_concrete_deep: true,
 }
 
 /// A finished enumeration, with the options it ran over, whose guard the fold goes on asking.
@@ -314,8 +310,6 @@ pub fn enumerate_table(index: Index, features: Vec<Sym>, modes: TableModes, stan
 pub fn enumerate_telling(index: Index, features: Vec<Sym>, modes: TableModes, stands: [u32], stop: std.sync.Atomic<bool>, tells: bool, mut lines: Vec<str>, resident: () -> u64) -> Enumeration fails { SettleError } {
     let cx = Cx { index }
     let settling = PLAIN_MODES
-    settling.simulated = modes.simulated
-    settling.follower_slots = modes.follower_slots
     settling.trace_memo = true
     settling.explain = false
     settling.prospect_entries = modes.prospect_entries
@@ -324,9 +318,8 @@ pub fn enumerate_telling(index: Index, features: Vec<Sym>, modes: TableModes, st
     settling.skip_concrete_deep = modes.skip_concrete_deep
     let e = Engine.new(index, features, settling)
     let o = Options.new(index)?
-    let live = Liveness.new(index, settling)
+    let live = Liveness.new(index)
     let fibers = Fibers.new()
-    let by_class = modes.classes && live.deep
     let tokens = o.order.clone()
     let log = new_log(index, tokens)
     let w = Items { ids: WordMap.new(0), items: [], done: [], under: [], stack: [], allowed: ListPool.new() }
@@ -348,9 +341,9 @@ pub fn enumerate_telling(index: Index, features: Vec<Sym>, modes: TableModes, st
         let under = w.under[id.to_u64()] & stands[rune.code().to_u64()]
         let item = Item { number, left: left_of(e, number), rune, second, third }
         if after != UNKNOWN {
-            settle_item(mut e, cx, mut o, mut live, mut fibers, mut log, mut w, mut passed, tokens, stands, item, after, by_class, under)?
+            settle_item(mut e, cx, mut o, mut live, mut fibers, mut log, mut w, mut passed, tokens, stands, item, after, under)?
         } else {
-            for right1 in tokens { settle_item(mut e, cx, mut o, mut live, mut fibers, mut log, mut w, mut passed, tokens, stands, item, right1, by_class, under)? }
+            for right1 in tokens { settle_item(mut e, cx, mut o, mut live, mut fibers, mut log, mut w, mut passed, tokens, stands, item, right1, under)? }
         }
     }
     let config = if index.is_every_set() { EVERY_SET.clone() } else { feature_config_token(index, features) }
@@ -376,7 +369,7 @@ pub fn enumerate_telling(index: Index, features: Vec<Sym>, modes: TableModes, st
     if tells { push_resident(mut lines, config, "resident_after_sort", resident()) }
     passed.windows.sort()
     for window in passed.windows { if product.passed_over.is_empty() || product.passed_over[product.passed_over.len() - 1] != window { product.passed_over.push(window) } }
-    if by_class && passed.unsettled.is_empty() { check_classes(product, mut e, cx, mut o, mut live, mut fibers, tokens)? }
+    if passed.unsettled.is_empty() { check_classes(product, mut e, cx, mut o, mut live, mut fibers, tokens)? }
     let pools = (move e).into_pools()
     product.settled = std.mem.replace(mut pools.0, ListPool.new())
     product.notes = std.mem.replace(mut pools.1, ListPool.new())
@@ -440,7 +433,7 @@ priv fn stands_with(stands: [u32], tokens: [Token], members: Mask) -> u32 {
 /// Settles every window of an item with one token after its letter.
 priv fn settle_item(
     mut e: Engine, cx: Cx, mut o: Options, mut live: Liveness, mut fibers: Fibers, mut log: Log, mut w: Items, mut passed: PassedOver, tokens: [Token], stands: [u32],
-    item: Item, right1: Token, by_class: bool, reached: u32,
+    item: Item, right1: Token, reached: u32,
 ) fails { SettleError } {
     let index = cx.index
     let rune = item.rune
@@ -463,8 +456,8 @@ priv fn settle_item(
     for right2 in tokens {
         if !seconds.has(right2.code()) { continue }
         let under = under1 & stands[right2.code().to_u64()]
-        let deep = right1.is_letter() && right2.is_letter() && live.asks_third(rune.code()) && live.third(mut e, cx, tokens, rune, right1, right2)?
-        if deep && by_class {
+        let deep = right1.is_letter() && right2.is_letter() && live.third(mut e, cx, tokens, rune, right1, right2)?
+        if deep {
             let context = fibers.context(mut e, cx, mut live, mut o, rune, right1, right2)?
             for turn in 0..2 {
                 let count = if turn == 0 { 4 } else { (context.fibers_to - context.fibers_from).to_u64() }
@@ -486,14 +479,14 @@ priv fn settle_item(
                         admitted = if item.third is .Some(mask) { fiber.members.both(mask) } else { fiber.members }
                         if admitted.is_empty() { continue }
                         traced = fiber.first
-                        if fiber.fourth_matters && live.asks_fourth(rune.code()) {
+                        if fiber.fourth_matters {
                             groups_from = fiber.groups_from
                             groups_to = fiber.groups_to
                         }
                     }
                     // A dead fourth slot is one class row, whose fourth label is `#NA`.
                     let dead = turn == 0 || groups_to == groups_from
-                    if turn == 1 && dead && fibers.fibers[fiber_id].fourth_matters && live.asks_fourth(rune.code()) { continue }
+                    if turn == 1 && dead && fibers.fibers[fiber_id].fourth_matters { continue }
                     if dead { groups_to = groups_from + 1 }
                     for group in groups_from..groups_to {
                         let held = if stay is .Some(s) { s } else { log.visit(input_label, left_label, label1, left_settled, chain) }
@@ -546,63 +539,36 @@ priv fn settle_item(
             }
             continue
         }
-        let thirds = single(UNKNOWN)
-        if deep {
-            thirds = o.third(index, right1, right2, map)?
-            if item.third is .Some(mask) { thirds = thirds.both(mask) }
-        }
-        for at3 in 0..=tokens.len() {
-            // An undivided slot is settled as the end of the text and labeled `#NA`.
-            let right3 = if at3 == tokens.len() { UNKNOWN } else { tokens[at3] }
-            if !thirds.has(right3.code()) { continue }
-            let fourths = single(UNKNOWN)
-            if right3.is_letter() && live.asks_fourth(rune.code()) && live.fourth(mut e, cx, tokens, rune, right1, right2, right3)? { fourths = o.fourth(index, right1, right2, right3)? }
-            for at4 in 0..=tokens.len() {
-                let right4 = if at4 == tokens.len() { UNKNOWN } else { tokens[at4] }
-                if !fourths.has(right4.code()) { continue }
-                let held = if stay is .Some(s) { s } else { log.visit(input_label, left_label, label1, left_settled, chain) }
-                let label2 = if right1.is_letter() { log.token_labels[right2.code().to_u64()] } else { log.none }
-                let label3 = if right3 == UNKNOWN { log.none } else { log.token_labels[right3.code().to_u64()] }
-                let label4 = if right4 == UNKNOWN { log.none } else { log.token_labels[right4.code().to_u64()] }
-                let settled: u32 = 0
-                stay = .Some(held)
-                let known: Option<u32> = if held.again { log.met.get(row_key(label2, label3, label4)) } else { .None }
-                if known is .Some(found) {
-                    let recorded = log.marked_left(held.group, (found >> 16 << 2).to_u16())
-                    if recorded != left_settled { fail two_lefts(e, index, log.labels.spelled([input_label, left_label, label1, label2, label3, label4]), recorded, left_settled) }
-                    settled = found & 0xFFFF
-                } else {
-                    let third = if right3 == UNKNOWN { EDGE } else { right3 }
-                    let fourth = if right4 == UNKNOWN { EDGE } else { right4 }
-                    let tried = try e.trace(cx, item.left, rune, Slots.new(right1, right2, third, fourth))
-                    match tried {
-                        .Ok(trace) => {
-                            settled = e.collapsed(index, trace.settled())
-                            log.append(mut held, Row { right2: label2, right3: label3, right4: label4, settled: two_bytes(settled), notes: two_bytes(trace.notes()), flags: flags_of(trace) | log.left_mark(held.group, left_settled) })
-                            stay = .Some(held)
-                        },
-                        .Err(error) => {
-                            let window: Vec<u16> = [input_label, left_label, label1, label2, label3, label4]
-                            passed.take(stands, [(window, [rune, right1, right2, third, fourth])], named(e, index, error, item.number), under)?
-                            continue
-                        },
-                    }
-                }
-                if !right1.is_letter() { continue }
-                let next: Option<Mask> = .None
-                if right3 != UNKNOWN {
-                    next = .Some(single(right3))
-                } else {
-                    // What the third slot may hold is the second slot's business in the next window, though this one was not divided by it.
-                    if map is .Some(at) { next = o.maps[at].after(right2.code()) }
-                    if item.third is .Some(limit) { next = if next is .Some(mask) { .Some(mask.both(limit)) } else { .Some(limit) } }
-                }
-                let leads = under
-                if right3 != UNKNOWN { leads &= stands[right3.code().to_u64()] }
-                if right4 != UNKNOWN { leads &= stands[right4.code().to_u64()] }
-                w.push(settled + LETTER_LEFTS, right1, right2, next, if right4 == UNKNOWN { .None } else { .Some(single(right4)) }, leads)
+        // A dead third slot is settled as the end of the text and labeled `#NA`, and so is the fourth.
+        let held = if stay is .Some(s) { s } else { log.visit(input_label, left_label, label1, left_settled, chain) }
+        let label2 = if right1.is_letter() { log.token_labels[right2.code().to_u64()] } else { log.none }
+        let settled: u32 = 0
+        stay = .Some(held)
+        let known: Option<u32> = if held.again { log.met.get(row_key(label2, log.none, log.none)) } else { .None }
+        if known is .Some(found) {
+            let recorded = log.marked_left(held.group, (found >> 16 << 2).to_u16())
+            if recorded != left_settled { fail two_lefts(e, index, log.labels.spelled([input_label, left_label, label1, label2, log.none, log.none]), recorded, left_settled) }
+            settled = found & 0xFFFF
+        } else {
+            let tried = try e.trace(cx, item.left, rune, Slots.new(right1, right2, EDGE, EDGE))
+            match tried {
+                .Ok(trace) => {
+                    settled = e.collapsed(index, trace.settled())
+                    log.append(mut held, Row { right2: label2, right3: log.none, right4: log.none, settled: two_bytes(settled), notes: two_bytes(trace.notes()), flags: flags_of(trace) | log.left_mark(held.group, left_settled) })
+                    stay = .Some(held)
+                },
+                .Err(error) => {
+                    let window: Vec<u16> = [input_label, left_label, label1, label2, log.none, log.none]
+                    passed.take(stands, [(window, [rune, right1, right2, EDGE, EDGE])], named(e, index, error, item.number), under)?
+                    continue
+                },
             }
         }
+        if !right1.is_letter() { continue }
+        // What the third slot may hold is the second slot's business in the next window, though this one was not divided by it.
+        let next: Option<Mask> = if map is .Some(at) { o.maps[at].after(right2.code()) } else { .None }
+        if item.third is .Some(limit) { next = if next is .Some(mask) { .Some(mask.both(limit)) } else { .Some(limit) } }
+        w.push(settled + LETTER_LEFTS, right1, right2, next, .None, under)
     }
 }
 
@@ -785,7 +751,7 @@ priv fn check_classes(p: Product, mut e: Engine, cx: Cx, mut o: Options, mut liv
             let right2 = letters[label2.to_u64()]
             let to = at
             while to < base.to && p.rows[to.to_u64()].right2 == label2 { to += 1 }
-            let deep = right1.is_letter() && right2.is_letter() && live.asks_third(family.code()) && live.third(mut e, cx, tokens, family, right1, right2)?
+            let deep = right1.is_letter() && right2.is_letter() && live.third(mut e, cx, tokens, family, right1, right2)?
             if !deep {
                 for place in at..to {
                     let row = p.rows[place.to_u64()]
@@ -830,7 +796,6 @@ priv fn check_classes(p: Product, mut e: Engine, cx: Cx, mut o: Options, mut liv
                     if own != fourth { fail plain_error("${debug_strs(key)}: members disagree on the fourth_slot_matters verdict") }
                     if allowed != shared { fail plain_error("${debug_strs(key)}: members induce different computed r4 option lists") }
                 }
-                fourth = fourth && live.asks_fourth(family.code())
                 let taken4 = NO_BITS
                 for place in at..end {
                     let label4 = p.rows[place.to_u64()].right4

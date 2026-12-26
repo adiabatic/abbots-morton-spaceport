@@ -15,7 +15,6 @@ from engine.pipeline import (
     alphabet,
     fingerprint,
     fixtures,
-    kernel_exec,
     run_build,
     run_build_gates,
     spec_load,
@@ -115,13 +114,11 @@ def test_the_alphabet_token_joins_every_stamp_only_while_the_switch_is_set(monke
     monkeypatch.setattr(blood_build, "key_lines", lambda root, *names: [])
     monkeypatch.setattr(fingerprint, "tables_value", lambda root: "T")
     monkeypatch.setattr(fingerprint, "FORMAT", "stage-a-format")
-    monkeypatch.setattr(kernel_exec, "enumeration_tokens", lambda: ["simulated-prospect"])
-    monkeypatch.setattr(kernel_exec, "settlement_flags", lambda modes=None: ["--candidacy-prospect"])
     monkeypatch.setattr(spec_load, "spec_structure_digest", lambda spec: "S")
     monkeypatch.setattr(spec_load, "capability_features", lambda spec: ["ss03"])
     monkeypatch.delenv(spec_load.RUNES_ENV, raising=False)
     whole = _stamps(tmp_path, "whole")
-    assert whole["tables"] == "T+simulated-prospect"
+    assert whole["tables"] == "T"
     assert whole["skip_value"] == "4ee1818f96d356343ac7ba1fc0128cd1c9bf7521e971fbf68848a082f8b2fd20"
     assert whole["stage_a"] == (
         '{\n  "format": "stage-a-format",\n'

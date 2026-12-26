@@ -266,7 +266,7 @@ priv fn segments_kept(at: str, texts: str) -> u64 needs { std.sys.Host, Harfbuzz
     let index = read_sweep_index("$at/spec.json")?
     let facts = read_sweep_facts("$at/built.json")?
     let list = UnitTexts.List(read_text_list(texts, facts.alphabet)?)
-    let plan = UnitPlan { config: "default", features: [], settle_features: [], memo_windows: .None, simulated_prospect: true, follower_prefer_slots: true, progress: false, cache_stats: false }
+    let plan = UnitPlan { config: "default", features: [], settle_features: [], memo_windows: .None, progress: false, cache_stats: false }
     let unit = Unit.open(index, move facts, "$at/built.otf", plan, .Settlement, list.horizon())?
     let result = unit.sweep(index, plan, list)?
     assert result.kinds.is_empty()

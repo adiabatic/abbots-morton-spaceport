@@ -202,15 +202,15 @@ test "each recorded check comes out as it was recorded at one worker, at a few a
     }
 }
 
-priv const OUTGOING_ASK: str = "{\"format\":\"ams-ligature-outgoing-request/1\",\"kernel\":\"/k\",\"relink_lock\":\"/l\",\"spec\":\"/s\",\"runes\":\"/r\",\"configs\":[\"default\"],\"threads\":2,\"modes\":[],\"seconds\":{\"kernel\":9,\"relink\":9,\"grace\":9}}"
+priv const OUTGOING_ASK: str = "{\"format\":\"ams-ligature-outgoing-request/1\",\"kernel\":\"/k\",\"relink_lock\":\"/l\",\"spec\":\"/s\",\"runes\":\"/r\",\"configs\":[\"default\"],\"threads\":2,\"seconds\":{\"kernel\":9,\"relink\":9,\"grace\":9}}"
 
 test "a request of another form is refused" {
     let read = parse_outgoing(std.bytes.of_str(OUTGOING_ASK))?
-    assert read.kernel == "/k" && read.relink_lock == "/l" && read.spec == "/s" && read.runes == "/r" && read.configs == ["default"] && read.threads == 2 && read.modes.is_empty() && read.limits.kernel == 9_000_000_000
+    assert read.kernel == "/k" && read.relink_lock == "/l" && read.spec == "/s" && read.runes == "/r" && read.configs == ["default"] && read.threads == 2 && read.limits.kernel == 9_000_000_000
     for (from, to) in [
         ("request/1", "request/0"), ("\"/k\"", "\"\""), ("\"/k\"", "\"ams-kernel\""), ("[\"default\"]", "[]"), ("[\"default\"]", "[\"default\",\"default\"]"), ("\"threads\":2", "\"threads\":0"), ("\"threads\":2", "\"threads\":1.0"),
-        ("\"modes\":[]", "\"modes\":[\"--timings\"]"), ("\"modes\":[]", "\"modes\":[\"--candidacy-prospect\",\"--candidacy-prospect\"]"), ("{\"kernel\":9", "{\"kernel\":-1"), (",\"grace\":9", ""), ("\"threads\":2", "\"threads\":2,\"more\":1"), ("\"threads\":2", "\"threads\":2,\"threads\":2"),
-        ("\"format\":\"ams-ligature-outgoing-request/1\",", ""), ("\"kernel\":\"/k\",", ""), ("\"relink_lock\":\"/l\",", ""), ("\"spec\":\"/s\",", ""), ("\"runes\":\"/r\",", ""), ("\"configs\":[\"default\"],", ""), ("\"threads\":2,", ""), ("\"modes\":[],", ""), (",\"seconds\":{\"kernel\":9,\"relink\":9,\"grace\":9}", ""),
+        ("{\"kernel\":9", "{\"kernel\":-1"), (",\"grace\":9", ""), ("\"threads\":2", "\"threads\":2,\"more\":1"), ("\"threads\":2", "\"threads\":2,\"threads\":2"),
+        ("\"format\":\"ams-ligature-outgoing-request/1\",", ""), ("\"kernel\":\"/k\",", ""), ("\"relink_lock\":\"/l\",", ""), ("\"spec\":\"/s\",", ""), ("\"runes\":\"/r\",", ""), ("\"configs\":[\"default\"],", ""), ("\"threads\":2,", ""), (",\"seconds\":{\"kernel\":9,\"relink\":9,\"grace\":9}", ""),
     ] {
         let tried = try parse_outgoing(std.bytes.of_str(edited_once(OUTGOING_ASK, from, to)))
         assert tried.is_err()
@@ -220,7 +220,7 @@ test "a request of another form is refused" {
 /// A bench whose outgoing check is asked for four configurations, one that is isolated and one that no spec registers among them.
 priv fn outgoing_bench(root: str) -> WholeBench needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError } {
     let bench = WholeBench.new(root)?
-    let section = run_section_text(bench.request, "outgoing", "tables").replace("[\"default\",\"ss10\",\"ss03\"]", "[\"default\",\"ss03\",\"ss10\",\"ss99\"]").replace("\"threads\":2,\"modes\":[]", "\"threads\":3,\"modes\":[\"--follower-prefer-slots-off\"]")
+    let section = run_section_text(bench.request, "outgoing", "tables").replace("[\"default\",\"ss10\",\"ss03\"]", "[\"default\",\"ss03\",\"ss10\",\"ss99\"]").replace("\"threads\":2", "\"threads\":3")
     WholeBench { root: bench.root.clone(), tables: bench.tables.clone(), request: section }
 }
 
@@ -242,7 +242,7 @@ test "the outgoing check asks the kernel for every mapping under the configurati
         assert lines.len() == 2 && lines[0] == "[phase] ligature_outgoing" && masked_line(lines[1]) == "[t] ligature_outgoing mappings=2 windows=$WHOLE_OUTGOING" && end.member("lines") == "[\"${lines[1]}\"]"
         assert bench.read("seen.ligature-outgoing.stdin") == "{\"format\":\"ams-outgoing-request/1\",\"configs\":[\"default\",\"ss03\"],\"mappings\":[{\"ligature\":\"qsTea_qsOy\",\"stance\":\"sole\",\"source\":\"sole\",\"exceptions\":[],\"replacements\":{}},{\"ligature\":\"qsDay_qsUtter\",\"stance\":\"full\",\"source\":null,\"exceptions\":[],\"replacements\":{}}]}\n"
         assert bench.read("seen.ligature-outgoing.spec") == bench.read("spec.json")
-        assert bench.read("arguments.ligature-outgoing").trim().split("\n")[2..].to_vec() == ["-", "--threads=3", "--follower-prefer-slots-off"]
+        assert bench.read("arguments.ligature-outgoing").trim().split("\n")[2..].to_vec() == ["-", "--threads=3"]
         // Canned answers go to the kernel as they are, and without `--timings` no line is written.
         bench.write("canned.json", "canned\n")?
         let canned = bench.command(["ligature-outgoing", "${bench.root}/outgoing.json", "--settle-answers=${bench.root}/canned.json"])?

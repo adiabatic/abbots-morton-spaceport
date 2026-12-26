@@ -221,15 +221,6 @@ test "a guard that cannot answer fails only the texts whose formation asks it" {
     }
 }
 
-test "both commands take the mode flags, as often as they are given" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
-        for command in ["explain", "probe"] {
-            let line: [str; 3] = ["E665:E652", "--candidacy-prospect", "--follower-prefer-slots-off"]
-            assert command_answer(command, explain_spec("sets"), words(line, ["--candidacy-prospect"])) == command_answer(command, explain_spec("sets"), line)
-        }
-    }
-}
-
 test "a usage mistake exits 2 with the usage" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
         let spec = explain_spec("sets")
@@ -326,9 +317,8 @@ position 1: qsIt
     }
 }
 
-test "the letters of the small alphabet settle as recorded, and by candidacy where that is asked" {
+test "the letters of the small alphabet settle as recorded" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
-        let chain = "E665:E665:E665:E665"
         let cases: Vec<(Vec<str>, str)> = [
             (["qsMay:qsIt:qsMay"], "qsMay.loop.ex-y5.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsMay.loop.en-y0"),
             (["qsMay:qsTea"], "qsMay.loop.ex-bind-pulled-back qsTea.full"),
@@ -336,15 +326,13 @@ test "the letters of the small alphabet settle as recorded, and by candidacy whe
             (["qsIt:zwnj:qsTea"], "qsIt.sole uni200C qsTea.full.locked"),
             (["qsTea:qsOy:zwnj:qsIt"], "qsTea_qsOy.sole uni200C qsIt.sole.locked"),
             (["qsTea:qsOy:zwnj:qsIt", "--features=ss10"], "qsTea.full qsOy.sole uni200C qsIt.sole"),
-            ([chain.clone()], "qsMay.grounded-loop.ex-y0 qsMay.loop.en-y0.ex-bind-pulled-back qsMay.grounded-loop.ex-y0 qsMay.loop.en-y0"),
-            ([chain.clone(), "--candidacy-prospect"], "qsMay.loop.ex-bind-pulled-back qsMay.loop.ex-bind-pulled-back qsMay.grounded-loop.ex-y0 qsMay.loop.en-y0"),
+            (["E665:E665:E665:E665"], "qsMay.grounded-loop.ex-y0 qsMay.loop.en-y0.ex-bind-pulled-back qsMay.grounded-loop.ex-y0 qsMay.loop.en-y0"),
         ]
         for case in cases { assert settled_line(alphabet_answer("explain", case.0)) == "settled: ${case.1}" }
         assert alphabet_answer("explain", ["qsMay:qsTea", "--features", "ss03"]).starts_with("sequence E665:E652   config ss03\n")
         assert alphabet_answer("explain", ["qsIt:zwnj:qsTea"]).contains("\nposition 1: zwnj\n  boundary token; splits run\n")
         let overlay = alphabet_answer("explain", ["qsTea:qsOy:zwnj:qsIt", "--features=ss10"])
         assert overlay.split("  isolated overlay: ").len() == 4 && !overlay.contains("join-count")
-        assert alphabet_answer("explain", [chain.clone(), "--candidacy-prospect", "--candidacy-prospect"]) == alphabet_answer("explain", [chain.clone(), "--candidacy-prospect"])
     }
 }
 

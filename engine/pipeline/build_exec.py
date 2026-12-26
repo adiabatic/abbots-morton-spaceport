@@ -364,7 +364,7 @@ def run_command_line(
     """A command line over `ams-build <subcommand>`: run it on the spec dump `spec_dump` returns (`kernel_io.spec_bytes`'s bytes, which `spec_load.default_dump` takes from the spec loader) and return the exit status the command line exits with. `arguments` default to this process's command line.
 
     - With `-h` or `--help` among the arguments, `usage` and `help_text` go to stdout, and nothing is loaded or run; the status is 0.
-    - Otherwise the binary runs as `ams-build <subcommand> <dump> <mode flags> <arguments>`. The dump is written to a file in a scratch directory removed when the run ends, and the mode flags are the ones this process's `AMS_SIMULATED_PROSPECT` and `AMS_FOLLOWER_PREFER_SLOTS` ask for (`kernel_exec.settlement_flags`).
+    - Otherwise the binary runs as `ams-build <subcommand> <dump> <arguments>`. The dump is written to a file in a scratch directory removed when the run ends.
     - A usage mistake, the binary's exit 2, writes the line the binary names it with, if it gave one, and then `usage`, in place of the binary's usage, which names a binary and a `<spec>` the person did not type.
     - A binary killed by a signal writes `ams-build: killed by signal <N>` and no stdout; the status is 128 plus the signal's number, as a shell gives it.
     - Any other run writes the binary's stdout and stderr as they are and exits as it exited.
@@ -379,7 +379,7 @@ def run_command_line(
     with tempfile.TemporaryDirectory() as scratch:
         dump = Path(scratch) / "spec.json"
         dump.write_bytes(dump_bytes)
-        finished = invoke([subcommand, str(dump), *kernel_exec.settlement_flags(), *given])
+        finished = invoke([subcommand, str(dump), *given])
     if finished.returncode < 0:
         signal = -finished.returncode
         sys.stderr.write(f"ams-build: killed by signal {signal}\n")

@@ -81,7 +81,7 @@ pub fn probe_command(rest: [str]) -> u8 needs { std.sys.Host } fails { BuildErro
     let index = read_spec_index(line.spec)?
     let requests: Vec<SettleRequest> = []
     for codepoints in windows { for config in configs { requests.push(SettleRequest.new(codepoints, config)) } }
-    let settler = Settler.new(index, line.spec, line.modes, false)
+    let settler = Settler.new(index, line.spec, false)
     let answers = settler.settle(index, requests)?
     let out = ""
     for at in 0..names.len() { push_window(mut out, index, names[at], configs, answers[at * configs.len()..(at + 1) * configs.len()]) }

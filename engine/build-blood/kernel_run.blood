@@ -717,7 +717,6 @@ pub struct TablesCall {
     /// The stamp the kernel writes into every head line.
     pub inputs: str,
     pub threads: u64,
-    pub modes: Vec<str>,
     pub limits: RunLimits,
     /// The files that are deleted just before the kernel starts.
     pub withdrawn: Vec<str>,
@@ -800,7 +799,6 @@ priv fn give_tables_pipes(mut child: KernelChild, mut payloads: KernelPayloads, 
     if every_set { child.arguments.push("--every-set") }
     child.arguments.push("--inputs=${call.inputs}")
     child.arguments.push("--threads=${call.threads}")
-    for mode in call.modes { child.arguments.push(mode.clone()) }
     for words in previous { child.arguments.push(words.clone()) }
     for config in call.configs {
         let ends = open_pipe() catch { std.os.Errno { code } => fail pipes_failure(code) }

@@ -105,7 +105,7 @@ pub fn explain_command(rest: [str]) -> u8 needs { std.sys.Host } fails { BuildEr
     let features = line.features ?? []
     let requests: Vec<SettleRequest> = []
     for text in line.texts { requests.push(SettleRequest.new(parse_sequence(index, text)?, features)) }
-    let settler = Settler.new(index, line.spec, line.modes, true)
+    let settler = Settler.new(index, line.spec, true)
     let answers = settler.settle(index, requests)?
     let out = ""
     for at in 0..requests.len() {

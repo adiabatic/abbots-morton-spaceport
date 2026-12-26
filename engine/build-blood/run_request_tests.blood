@@ -4,10 +4,10 @@ namespace ams_build
 /// A request whose sections agree, for a build in `/b` of the configurations `default` and `ss03`.
 priv fn whole_run_request() -> str needs { std.sys.Fs } {
     let digest = std.text.repeat("5", 64)
-    let lines = "{\"format\":\"ams-table-reuse/1\",\"spec\":\"$digest\",\"binary\":\"$digest\",\"structure\":\"$digest\",\"driver\":\"$digest\",\"configs\":\"default,ss03\",\"modes\":\"--deep-classes-off\"}"
-    let tables = "{\"format\":\"ams-table-build-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/b\",\"claims\":\"/k/claims\",\"configs\":[\"default\",\"ss03\"],\"settlement_configs\":[\"default\",\"ss03\"],\"inputs\":\"kern-inventory-cli\",\"threads\":2,\"modes\":[\"--deep-classes-off\"],\"seconds\":{\"kernel\":60,\"relink\":10,\"grace\":1.5},\"record\":{\"structure\":\"$digest\",\"code\":\"c0de\",\"width\":2,\"runes\":1},\"reuse\":{\"force\":false,\"lines\":$lines}}"
-    let gates = "{\"format\":\"ams-table-gates-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/b\",\"configs\":[\"default\",\"ss03\"],\"settlement_configs\":[\"default\",\"ss03\"],\"inputs\":\"kern-inventory-cli\",\"structure\":\"$digest\",\"runes\":{\"qsPea\":\"$digest\"},\"max_length\":2,\"shipped\":null,\"threads\":{\"replay\":1,\"witnesses\":1,\"walks\":1},\"modes\":[],\"seconds\":{\"replay\":60,\"witnesses\":60,\"walk\":60,\"relink\":10,\"grace\":1.5}}"
-    let outgoing = "{\"format\":\"ams-ligature-outgoing-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"runes\":\"/k/runes\",\"configs\":[\"default\",\"ss10\",\"ss03\"],\"threads\":2,\"modes\":[],\"seconds\":{\"kernel\":60,\"relink\":10,\"grace\":1.5}}"
+    let lines = "{\"format\":\"ams-table-reuse/1\",\"spec\":\"$digest\",\"binary\":\"$digest\",\"structure\":\"$digest\",\"driver\":\"$digest\",\"configs\":\"default,ss03\"}"
+    let tables = "{\"format\":\"ams-table-build-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/b\",\"claims\":\"/k/claims\",\"configs\":[\"default\",\"ss03\"],\"settlement_configs\":[\"default\",\"ss03\"],\"inputs\":\"kern-inventory-cli\",\"threads\":2,\"seconds\":{\"kernel\":60,\"relink\":10,\"grace\":1.5},\"record\":{\"structure\":\"$digest\",\"code\":\"c0de\",\"width\":2,\"runes\":1},\"reuse\":{\"force\":false,\"lines\":$lines}}"
+    let gates = "{\"format\":\"ams-table-gates-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/b\",\"configs\":[\"default\",\"ss03\"],\"settlement_configs\":[\"default\",\"ss03\"],\"inputs\":\"kern-inventory-cli\",\"structure\":\"$digest\",\"runes\":{\"qsPea\":\"$digest\"},\"max_length\":2,\"shipped\":null,\"threads\":{\"replay\":1,\"witnesses\":1,\"walks\":1},\"seconds\":{\"replay\":60,\"witnesses\":60,\"walk\":60,\"relink\":10,\"grace\":1.5}}"
+    let outgoing = "{\"format\":\"ams-ligature-outgoing-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"runes\":\"/k/runes\",\"configs\":[\"default\",\"ss10\",\"ss03\"],\"threads\":2,\"seconds\":{\"kernel\":60,\"relink\":10,\"grace\":1.5}}"
     // The two tables of the fixture's request lie beside its inputs, where a run's lie in the directory.
     let after = whole_text("$MINI_BUILD/request.json").replace("@IN@/windows-", "/b/windows-").replace("@IN@/joins-", "/b/joins-").replace("@OUT@/", "/b/").replace("@IN@", "/k").replace("\"ship\":\"/b/shipped-order.bin\"", "\"ship\":null")
     "{\"format\":\"ams-run-build-request/1\",\"outgoing\":$outgoing,\"tables\":$tables,\"gates\":$gates,\"after_tables\":$after,\"seconds\":{\"chain\":60}}"
@@ -30,8 +30,8 @@ priv fn section_refusal(section: str, from: str, to: str) -> str needs { std.sys
 test "a request whose sections agree is read" {
     provide { std.sys.Host } {
         let request = parse_run_request(std.bytes.of_str(whole_run_request()))?
-        assert request.outgoing.is_some() && request.chain == 60_000_000_000 && request.modes == SHIPPED_MODES
-        assert request.tables.modes == ["--deep-classes-off"] && request.after.hands && request.after.ship.is_none()
+        assert request.outgoing.is_some() && request.chain == 60_000_000_000
+        assert request.after.hands && request.after.ship.is_none()
         let without = whole_run_request().replace("\"outgoing\":{\"format\"", "\"outgoing\":null,\"was\":{\"format\"")
         assert whole_refusal(without).contains("was")
         let named: Vec<str> = []
@@ -44,7 +44,6 @@ test "a section that says another thing than the table build is refused by name"
     provide { std.sys.Host } {
         assert section_refusal("gates", "\"/k/kernel\"", "\"/k/other\"") == "gates.kernel is \"/k/other\", where the table build's is \"/k/kernel\""
         assert section_refusal("gates", "\"directory\":\"/b\"", "\"directory\":\"/c\"") == "gates.directory is \"/c\", where the table build's is \"/b\""
-        assert section_refusal("gates", "\"modes\":[]", "\"modes\":[\"--candidacy-prospect\"]") == "gates.modes is \"--candidacy-prospect\", where the table build's is \"\""
         assert section_refusal("gates", "\"grace\":1.5", "\"grace\":0.0015") == "gates.seconds.relink and seconds.grace is \"10s and 1.5ms\", where the table build's is \"10s and 1.5s\""
         assert section_refusal("gates", "\"shipped\":null", "\"shipped\":\"/k/o\"") == "gates.shipped names a path, where the run hands the shipped order over itself"
         assert section_refusal("after_tables", "\"kern-inventory-cli\"", "\"moved\"") == "after_tables.chain.inputs is \"moved\", where the table build's is \"kern-inventory-cli\""
@@ -59,7 +58,6 @@ test "a section that says another thing than the table build is refused by name"
         assert section_refusal("gates", "\"kern-inventory-cli\"", "\"moved\"").starts_with("gates.inputs is ")
         assert section_refusal("outgoing", "\"/k/kernel\"", "\"/k/other\"").starts_with("outgoing.kernel is ")
         assert section_refusal("outgoing", "\"/k/spec.json\"", "\"/k/other\"").starts_with("outgoing.spec is ")
-        assert section_refusal("outgoing", "\"modes\":[]", "\"modes\":[\"--candidacy-prospect\"]").starts_with("outgoing.modes is ")
         assert section_refusal("outgoing", "\"relink\":10", "\"relink\":3").starts_with("outgoing.seconds.relink and ")
         // The gates walk the configurations in the order they are built in.
         assert section_refusal("gates", "\"configs\":[\"default\",\"ss03\"]", "\"configs\":[\"ss03\",\"default\"]").starts_with("gates.configs is ")

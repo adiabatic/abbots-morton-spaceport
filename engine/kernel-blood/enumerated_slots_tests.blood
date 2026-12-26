@@ -1,14 +1,6 @@
 // Tests of exactly which rows a small table has: the slots that are divided and the ones that are not, their order, and the records and classes the table lists beside them.
 namespace ams_kernel
 
-/// A table whose deep slots only the conditions of a letter's own window open, a row for each letter.
-priv fn plainly_enumerated(index: Index) -> Product {
-    let modes = TABLE_MODES
-    modes.simulated = false
-    modes.follower_slots = false
-    enumerated(index, modes)
-}
-
 /// The slots after a letter in the rows it has behind one left, in their order.
 priv fn slots_behind(p: Product, input: str, left: str) -> Vec<str> {
     let out: Vec<str> = []
@@ -20,7 +12,7 @@ priv fn slots_behind(p: Product, input: str, left: str) -> Vec<str> {
 }
 
 test "a spec of one letter has nine windows behind each of the lefts it reaches" {
-    let p = plainly_enumerated(index_of_dump(dump_json([inclined("qsPea", [shape("half", [], [], [])], [])], true, [])))
+    let p = enumerated(index_of_dump(dump_json([inclined("qsPea", [shape("half", [], [], [])], [])], true, [])), TABLE_MODES)
     let heads: Vec<str> = []
     for base in p.bases {
         let head = "${p.labels.text(base.input)} ${p.labels.text(base.left)}"
@@ -37,21 +29,20 @@ test "a spec of one letter has nine windows behind each of the lefts it reaches"
 
 /// ·Pea's one record looks for ·Tea, ·May, ·Pea and ·Tea, and nothing else of the spec reads past the second letter.
 test "a deep slot is divided only in the windows whose letters leave the record that reads it unanswered" {
-    let p = plainly_enumerated(index_of_dump(four_letters_dump()))
+    let p = enumerated(index_of_dump(four_letters_dump()), TABLE_MODES)
     let divided: Set<str> = Set.new()
+    let slots: Vec<str> = []
     let settled: Vec<str> = []
-    for base in p.bases {
-        for at in base.from..base.to {
-            let row = p.rows[at.to_u64()]
-            let key = p.key(base, row)
-            if key[4] == NA_LABEL { continue }
-            divided.insert("${key[0]} ${key[2]} ${key[3]}")
-            if key[0] == "qsPea" && key[1] == EDGE_LABEL && key[4] == "qsPea" { settled.push("${key[5]} ${p.labels.text(p.outcomes[row.settled.to_u64()])}") }
-        }
+    // The rows as they are for each letter of their classes.
+    for item in spelled_out(p) {
+        let key: view Vec<str> = item.0
+        if key[4] == NA_LABEL { continue }
+        divided.insert("${key[0]} ${key[2]} ${key[3]}")
+        if key[0] != "qsPea" || key[1] != EDGE_LABEL { continue }
+        slots.push("${key[4]} ${key[5]}")
+        if key[4] == "qsPea" { settled.push("${key[5]} ${p.labels.text(p.outcomes[p.rows[item.1].settled.to_u64()])}") }
     }
     assert divided.len() == 2 && divided.contains("qsPea qsTea qsMay") && divided.contains("qsPea.noentry qsTea qsMay")
-    let slots: Vec<str> = []
-    for slot in slots_behind(p, "qsPea", "#EDGE") { if slot.starts_with("qsTea qsMay ") { slots.push(slot["qsTea qsMay ".len()..].clone()) } }
     assert slots == [
         "#EDGE #NA", "periodcentered #NA", "qsMay #NA", "qsPea #EDGE", "qsPea periodcentered", "qsPea qsMay", "qsPea qsPea", "qsPea qsTea", "qsPea space", "qsPea uni200C", "qsTea #NA", "space #NA", "uni200C #NA",
     ]
@@ -62,7 +53,7 @@ test "a deep slot is divided only in the windows whose letters leave the record 
 
 /// ·Pea joins at the x-height only before ·Tea, ·May, ·Pea and ·Tea, so the letters after that join are the ones it was settled before, and the letter after next is too.
 test "what a left was settled before limits the windows of the two letters after it" {
-    let p = plainly_enumerated(index_of_dump(four_letters_dump()))
+    let p = enumerated(index_of_dump(four_letters_dump()), TABLE_MODES)
     assert slots_behind(p, "qsTea", "qsPea.full.ex-y5") == ["qsMay qsPea #NA #NA"]
     assert slots_behind(p, "qsMay", "qsTea.plain.en-y5.ex-y0") == ["qsPea qsTea #NA #NA"]
     let open: Vec<str> = []

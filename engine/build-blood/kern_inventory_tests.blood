@@ -40,8 +40,8 @@ priv fn usage_mistake(more: [str]) -> str {
 }
 
 test "a line names its spec, its request and its flags" {
-    let plan = plan_inventory(["spec.json", "--settle-answers=a", "--follower-prefer-slots-off", "request.json", "--timings", "--timings"])?
-    assert plan == InventoryPlan { spec: "spec.json", request: "request.json", answers: .Some("a"), modes: SettleModes { simulated: true, follower_slots: false }, timings: true, echo: false }
+    let plan = plan_inventory(["spec.json", "--settle-answers=a", "request.json", "--timings", "--timings"])?
+    assert plan == InventoryPlan { spec: "spec.json", request: "request.json", answers: .Some("a"), timings: true, echo: false }
     assert (try plan_inventory(["spec.json"])) is .Err(BadUsage { line: .None })
     assert usage_mistake(["--settle-answers="]) == "--settle-answers= takes one path, once"
     assert usage_mistake(["--settle-answers=a", "--settle-answers=b"]) == "--settle-answers= takes one path, once"

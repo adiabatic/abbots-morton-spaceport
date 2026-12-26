@@ -67,13 +67,12 @@ CONTACT_ALLOW_YAML = REPO_ROOT / "engine" / "contact-allow.yaml"
 
 
 def memo_structure_stamp(spec: ResolvedSpec, root: Path = REPO_ROOT) -> str:
-    """Return the table build's structure stamp, the `structure` its `TableBuildRecord` carries: what the kernel reads apart from each rune's content and each predicate class's membership. The kernel reads nothing but the spec dump and its command line (`engine/build-blood/kernel_run.blood` starts it). The lines are the kernel's code (`blood_build.key_lines`), the dumped registry with each class reduced to its name (`_registry_digest`), the rune order, the semantics tokens, the alphabet with its ligature sequences and the resolved rune-local groups, and the capability features. Every other file of the build reaches the kernel, if at all, only through the dump, or through command-line values that change no table: the width, which the kernel's own tests (engine/kernel-blood/table_build_tests.blood) show changes no table; the schedule flags, which the identity tests in engine/test_kernel_exec.py show change no table; and `--inputs` and `--timings`, which only label or time what the kernel writes. So an edit to the spec loader, to an emitter, to read-back or to run_build.py moves none of these code lines, and it moves the stamp only where it changes the dump or what the stamp's own code in run_build.py and `spec_load.capability_features` compute from it; `replay_structure_stamp` hashes that code instead. The table-reuse record's key holds it beside the dump's own digest and the driver's (`table_reuse_lines`)."""
+    """Return the table build's structure stamp, the `structure` its `TableBuildRecord` carries: what the kernel reads apart from each rune's content and each predicate class's membership. The kernel reads nothing but the spec dump and its command line (`engine/build-blood/kernel_run.blood` starts it). The lines are the kernel's code (`blood_build.key_lines`), the dumped registry with each class reduced to its name (`_registry_digest`), the rune order, the alphabet with its ligature sequences and the resolved rune-local groups, and the capability features. Every other file of the build reaches the kernel, if at all, only through the dump, or through command-line values that change no table: the width, which the kernel's own tests (engine/kernel-blood/table_build_tests.blood) show changes no table; the schedule flags, which the identity tests in engine/test_kernel_exec.py show change no table; and `--inputs` and `--timings`, which only label or time what the kernel writes. So an edit to the spec loader, to an emitter, to read-back or to run_build.py moves none of these code lines, and it moves the stamp only where it changes the dump or what the stamp's own code in run_build.py and `spec_load.capability_features` compute from it; `replay_structure_stamp` hashes that code instead. The table-reuse record's key holds it beside the dump's own digest and the driver's (`table_reuse_lines`)."""
     from engine.pipeline import spec_load
 
     lines = [
         f"registry\t{_registry_digest(spec)}",
         "rune_order\t" + ",".join(spec.runes),
-        "semantics\t" + "+".join(kernel_exec.enumeration_tokens()),
         f"structure\t{_classless_structure_digest(spec)}",
         "capabilities\t" + ",".join(spec_load.capability_features(spec)),
         *blood_build.key_lines(root, kernel_exec.PACKAGE),
@@ -108,7 +107,7 @@ def table_build_code_digest(root: Path = REPO_ROOT) -> str:
 
 @dataclass(frozen=True)
 class TableBuildRecord:
-    """What the timings journal records of a table build into an `out_dir`, so that two builds with the same code and a different alphabet can be paired across an alphabet change: the structure stamp (`memo_structure_stamp`, which hashes the kernel's code, which `code` covers too, beside the dumped registry, the rune order, the semantics tokens, the alphabet and the capability features, so under one `code` it moves with the spec, with the mode set, or with an edit to its own code in run_build.py or to `spec_load.capability_features`, which `code` does not cover), the digest of the code the table build runs (`table_build_code_digest`), the table build's width, and the number of runes in the alphabet. Every build enumerates cold, since none reads a memo an earlier build wrote. `tokens` writes the record as the `key=value` tail of the `[t] kernel_build_tables` line, and `cycle_timings.parse_inner_timings` reads each token back under its key. A run that reuses the tables prints none."""
+    """What the timings journal records of a table build into an `out_dir`, so that two builds with the same code and a different alphabet can be paired across an alphabet change: the structure stamp (`memo_structure_stamp`, which hashes the kernel's code, which `code` covers too, beside the dumped registry, the rune order, the alphabet and the capability features, so under one `code` it moves with the spec or with an edit to its own code in run_build.py or to `spec_load.capability_features`, which `code` does not cover), the digest of the code the table build runs (`table_build_code_digest`), the table build's width, and the number of runes in the alphabet. Every build enumerates cold, since none reads a memo an earlier build wrote. `tokens` writes the record as the `key=value` tail of the `[t] kernel_build_tables` line, and `cycle_timings.parse_inner_timings` reads each token back under its key. A run that reuses the tables prints none."""
 
     structure: str
     code: str
@@ -171,7 +170,6 @@ def table_reuse_lines(
     - `structure`, the structure stamp (`memo_structure_stamp`), which hashes the kernel package's sources and manifest and the workspace's lock.
     - `driver`, the code of `ams-build`'s table driver, by the programs' sources (`table_build_code_digest`). `driver` gives the line as a build took it before it compiled that binary (`BuildSources`); without it the line is taken here.
     - `configs`, the names of the tables built, in order. A table that is no settlement configuration is named here with them.
-    - `modes`, the mode flags the kernel runs under (`kernel_exec.mode_flags`).
 
     It leaves out the widths, the schedule and the stamp, which change no table (`memo_structure_stamp` names the tests that show it), and the prior parts the kernel merges against, which change only how the rows that differ are written, never the materialized table. `ams-build build-tables` compares the lines with the record's, and `--settle` takes them again once the run is green (engine/build-blood/table_build.blood).
     """
@@ -182,7 +180,6 @@ def table_reuse_lines(
         "structure": structure,
         "driver": table_build_code_digest(root) if driver is None else driver,
         "configs": ",".join(configs),
-        "modes": ",".join(kernel_exec.mode_flags()),
     }
 
 
@@ -253,13 +250,12 @@ RUNE_LABEL_PREFIX = "glyph_data/runes/"
 
 
 def locality_lines(spec: ResolvedSpec, root: Path = REPO_ROOT) -> list[str]:
-    """Return the whole-store half of the window-locality key as lines: the non-rune data the tables' stamp covers (the script registry, the schemas, the punctuation), the build side of the pipeline code and the kernel, the engine's semantics tokens, the cross-rune structure `spec_load.spec_structure_digest` covers (the alphabet and its ligature sequences, the predicate classes' membership, the resolved rune-local groups), and the capability features. While these are unchanged, a window's result depends only on the runes it names. The string replay's stamp is built from these lines. The table build's structure stamp hashes less: the kernel, beside what reaches it through the dump and the mode set (`memo_structure_stamp`)."""
+    """Return the whole-store half of the window-locality key as lines: the non-rune data the tables' stamp covers (the script registry, the schemas, the punctuation), the build side of the pipeline code and the kernel, the cross-rune structure `spec_load.spec_structure_digest` covers (the alphabet and its ligature sequences, the predicate classes' membership, the resolved rune-local groups), and the capability features. While these are unchanged, a window's result depends only on the runes it names. The string replay's stamp is built from these lines. The table build's structure stamp hashes less: the kernel, beside what reaches it through the dump (`memo_structure_stamp`)."""
     from engine.pipeline import spec_load
 
     lines = [line for line in fingerprint.data_lines(root) if not line.startswith(RUNE_LABEL_PREFIX)]
     lines += fingerprint.path_lines(root, fingerprint.table_code_paths(root))
     lines += blood_build.key_lines(root)
-    lines.append("semantics\t" + "+".join(kernel_exec.enumeration_tokens()))
     lines.append(f"structure\t{spec_load.spec_structure_digest(spec)}")
     lines.append("capabilities\t" + ",".join(spec_load.capability_features(spec)))
     return lines
@@ -299,13 +295,11 @@ def serialized_tables(out_dir: Path, inputs: str) -> dict[str, DecisionTable] | 
 
 
 def tables_inputs() -> str:
-    """Return the stamp serialized windows carry: `fingerprint.tables_value` plus one token for each semantics mode that is on by default (`kernel_exec.enumeration_tokens`: the simulated prospect, the shifted follower prefer slots, the class-grain deep slots), then, while the alphabet switch is set, `alphabet=` and its token (`spec_load.alphabet_token`). These environment settings change settlement semantics, enumeration grain or the alphabet without changing any hashed source, so without the tokens an enumeration made with a flag on, or over a small alphabet, would look current to a process with it off, or over the whole alphabet, and the reverse, and the sweep would replay tables the in-process kernel no longer produces.
+    """Return the stamp serialized windows carry: `fingerprint.tables_value`, then, while the alphabet switch is set, `alphabet=` and its token (`spec_load.alphabet_token`). The switch changes the alphabet without changing any hashed source, so without the token an enumeration over a small alphabet would look current to a process over the whole one, and the reverse, and the sweep would replay tables the kernel does not produce from that alphabet.
 
     The stamp covers what the fixpoint reads. The contact allow-list, which is in no fingerprint component, is the defect gate's input, read against tables that are already built, so editing it leaves every enumeration on disk as current as it was, and `--gates-only` can re-check over the tables and font on disk. The same holds for the gate-side code (`fingerprint.gate_side_paths`): the stamp's code half is `fingerprint.table_code_paths`, the pipeline code without it, and engine/test_build_code_closure.py checks that the build never reaches it. These edits are still checked: every one of those labels is in the artifact cycle's run_build key (`artifact_cycle.run_build_skip_lines`), so the green record no longer matches and the gates they feed, the defect gate included, re-run over the artifacts on disk.
     """
     inputs = fingerprint.tables_value(REPO_ROOT)
-    for token in kernel_exec.enumeration_tokens():
-        inputs = f"{inputs}+{token}"
     alphabet = spec_load.alphabet_token()
     if alphabet is not None:
         inputs = f"{inputs}+{spec_load.ALPHABET_LABEL}={alphabet}"

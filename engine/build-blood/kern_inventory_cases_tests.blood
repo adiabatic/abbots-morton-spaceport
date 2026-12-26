@@ -451,6 +451,6 @@ test "what the inventory refuses it refuses in one line, and a usage mistake wit
         assert_one_line(case.run_with(["--settle-answers=$answers"])?, "ams-build: $answers: not an ams-settle-answers/1")
         let misused = command_run(["kern-inventory", "spec.json", "request.json", "--bogus"])
         assert misused.status == 2 && misused.out == ""
-        assert misused.err == "ams-build: unknown flag --bogus\nusage: ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]\n"
+        assert misused.err == "ams-build: unknown flag --bogus\nusage: ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--timings] [--kern-request]\n"
     }
 }

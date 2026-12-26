@@ -467,7 +467,7 @@ def test_a_run_with_no_answer_raises_and_says_how_it_ended(stand_in, request_ove
 
 
 def test_the_parts_of_a_request_agree(request_over_the_mini):
-    """Each part names the same kernel, dump, directory, configurations, stamp and modes, which the binary refuses to find otherwise."""
+    """Each part names the same kernel, dump, directory, configurations and stamp, which the binary refuses to find otherwise."""
     request = request_over_the_mini()
     outgoing, tables, gates, after = (
         request[name] for name in ("outgoing", "tables", "gates", "after_tables")

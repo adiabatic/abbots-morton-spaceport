@@ -23,7 +23,7 @@ priv const INVENTORY_ANSWER_FORMAT: str = "ams-kern-inventory-answer/1"
 priv const GLYPH_NAMES_LABEL: str = "postscript_glyph_names.yaml"
 /// How many of a document's shape errors its refusal names.
 priv const SHAPE_ERRORS_NAMED: u64 = 5
-priv const INVENTORY_USAGE: str = "usage: ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]"
+priv const INVENTORY_USAGE: str = "usage: ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--timings] [--kern-request]"
 
 /// A request's `inventory` section.
 pub struct InventoryPaths {
@@ -246,7 +246,7 @@ pub enum InventoryBuilt {
 
 /// How the witness texts settle: through the kernel's walks, or from canned answers read from a path.
 pub enum InventorySettlement {
-    Walks(SettleModes),
+    Walks,
     Canned(ams_kernel.SettleAnswers, str),
 }
 
@@ -289,14 +289,6 @@ priv fn witness_inventory<S: ams_kernel.Settle>(l: ams_kernel.LadderInputs, mut 
     .Document(document, counts)
 }
 
-/// The engine modes a walk settles in.
-priv fn walked_modes(modes: SettleModes) -> ams_kernel.Modes {
-    let out = ams_kernel.PLAIN_MODES
-    out.simulated = modes.simulated
-    out.follower_slots = modes.follower_slots
-    out
-}
-
 /// Builds the inventory's document. `payload` holds the kern records and the inventory section, `request_name` names the request in an error of its collection, its resolution or its walks, and `spec` the spec in a feature it never mentions.
 pub fn build_inventory(
     index: ams_kernel.Index,
@@ -326,7 +318,7 @@ pub fn build_inventory(
         .Issues(issues) => .Issues(c.configs.clone(), move issues),
         .Resolved(resolution) => {
             clock.record("kern_resolve", since)
-            let source = match settlement { .Canned(_answers, path) => path.clone(), .Walks(_modes) => request_name.clone() }
+            let source = match settlement { .Canned(_answers, path) => path.clone(), .Walks => request_name.clone() }
             let reached = match move gathered { .Ok(found) => move found, .Err(error) => fail build_failure("$source: ${error.message}") }
             let cells = ams_kernel.CellSpace.new(c.request, resolution.cells)
             let ladder = ams_kernel.LadderInputs { index, collection: c, breaks, reached, resolution }
@@ -335,8 +327,8 @@ pub fn build_inventory(
                     let settler = ams_kernel.CannedSettle.new(index, answers, mut cells) catch { ams_kernel.KernFault { message } => fail build_failure("$path: $message") }
                     witness_inventory(ladder, mut cells, mut settler, path, mut clock)?
                 },
-                .Walks(modes) => {
-                    let walks = ams_kernel.walk_settler(index, c, spec, walked_modes(modes))
+                .Walks => {
+                    let walks = ams_kernel.walk_settler(index, c, spec, ams_kernel.PLAIN_MODES)
                     witness_inventory(ladder, mut cells, mut walks, request_name, mut clock)?
                 },
             }
@@ -451,7 +443,6 @@ priv struct InventoryPlan {
     spec: str,
     request: str,
     answers: Option<str>,
-    modes: SettleModes,
     timings: bool,
     echo: bool,
 }
@@ -459,7 +450,7 @@ priv struct InventoryPlan {
 /// Reads the arguments. A usage mistake fails with the line that names it, if any.
 priv fn plan_inventory(rest: [str]) -> InventoryPlan fails { BadUsage } {
     let positionals: Vec<str> = []
-    let plan = InventoryPlan { spec: "", request: "", answers: .None, modes: SHIPPED_MODES, timings: false, echo: false }
+    let plan = InventoryPlan { spec: "", request: "", answers: .None, timings: false, echo: false }
     for argument in rest {
         if argument.starts_with("--settle-answers=") {
             let path = argument["--settle-answers=".len()..].clone()
@@ -469,8 +460,9 @@ priv fn plan_inventory(rest: [str]) -> InventoryPlan fails { BadUsage } {
             plan.timings = true
         } else if argument == "--kern-request" {
             plan.echo = true
-        } else if !mode_flag(argument, mut plan.modes) {
-            if argument.starts_with("-") { fail unknown_flag(argument) }
+        } else if argument.starts_with("-") {
+            fail unknown_flag(argument)
+        } else {
             positionals.push(argument.clone())
         }
     }
@@ -504,7 +496,7 @@ priv fn run_inventory(plan: InventoryPlan, mut clock: ams_kernel.Timings) -> str
     if refused is .Some(refusal) { return inventory_answer(.Refused(refusal.clone())) }
     clock.record("manual_words", since)
 
-    let settlement = InventorySettlement.Walks(plan.modes)
+    let settlement = InventorySettlement.Walks
     if !plan.echo {
         if plan.answers is .Some(path) {
             let held = read_run_file(path)?

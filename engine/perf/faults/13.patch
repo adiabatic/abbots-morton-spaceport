@@ -1,6 +1,6 @@
 --- a/engine/kernel-blood/enumerate.blood
 +++ b/engine/kernel-blood/enumerate.blood
-@@ -540,7 +540,8 @@ priv fn settle_item(
+@@ -533,7 +533,8 @@ priv fn settle_item(
                          }
                          let past: Option<Mask> = if dead { .None } else { .Some(fibers.groups[group.to_u64()].members) }
                          let leads = if past is .Some(members) { under & stands_with(stands, tokens, members) } else { under }
@@ -10,13 +10,13 @@
                      }
                  }
              }
-@@ -600,7 +601,8 @@ priv fn settle_item(
-                 let leads = under
-                 if right3 != UNKNOWN { leads &= stands[right3.code().to_u64()] }
-                 if right4 != UNKNOWN { leads &= stands[right4.code().to_u64()] }
--                w.push(settled + LETTER_LEFTS, right1, right2, next, if right4 == UNKNOWN { .None } else { .Some(single(right4)) }, leads)
-+                let unpinned = index.rune_text(right1.code()) == "qsRoe" && cell_label(index, settled_of(e.settled_words(settled))) == "qsPea.full.ex-y0"
-+                w.push(settled + LETTER_LEFTS, right1, if unpinned { UNKNOWN } else { right2 }, next, if right4 == UNKNOWN { .None } else { .Some(single(right4)) }, leads)
-             }
-         }
+@@ -568,7 +569,8 @@ priv fn settle_item(
+         // What the third slot may hold is the second slot's business in the next window, though this one was not divided by it.
+         let next: Option<Mask> = if map is .Some(at) { o.maps[at].after(right2.code()) } else { .None }
+         if item.third is .Some(limit) { next = if next is .Some(mask) { .Some(mask.both(limit)) } else { .Some(limit) } }
+-        w.push(settled + LETTER_LEFTS, right1, right2, next, .None, under)
++        let unpinned = index.rune_text(right1.code()) == "qsRoe" && cell_label(index, settled_of(e.settled_words(settled))) == "qsPea.full.ex-y0"
++        w.push(settled + LETTER_LEFTS, right1, if unpinned { UNKNOWN } else { right2 }, next, .None, under)
      }
+ }
+ 

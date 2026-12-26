@@ -3246,29 +3246,6 @@ def test_an_edit_to_the_ligature_omission_ledger_reruns_the_gates_and_nothing_el
     assert ac.gates_only_rerun(record, ac.run_build_skip_files(root)) == [ac.LIGATURE_OMISSIONS_LABEL]
 
 
-@pytest.mark.parametrize(
-    "mode", ["SIMULATED_PROSPECT_DEFAULT", "FOLLOWER_PREFER_SLOTS_DEFAULT", "DEEP_CLASSES_DEFAULT"]
-)
-def test_a_build_under_another_settlement_mode_vouches_for_none_under_the_default(
-    monkeypatch, tmp_path, mode
-):
-    """`AMS_SIMULATED_PROSPECT=0` and the like build other tables from the same sources. The green of such a build must not let a default pass skip over them, nor a default green let a comparison build skip, and neither may be settled by the gates or the font alone."""
-    from engine.pipeline import kernel_exec
-
-    root = _fake_run_build_root(tmp_path)
-    for name in ("SIMULATED_PROSPECT_DEFAULT", "FOLLOWER_PREFER_SLOTS_DEFAULT", "DEEP_CLASSES_DEFAULT"):
-        monkeypatch.setattr(kernel_exec, name, True)
-    default = ac.run_build_skip_files(root)
-    assert ac.SETTLEMENT_MODES_LABEL not in default
-    monkeypatch.setattr(kernel_exec, mode, False)
-    compared = ac.run_build_skip_files(root)
-    for green, current in ((default, compared), (compared, default)):
-        record = {"fingerprint": "f", "files": green}
-        assert ac.moved_input_labels(record, current) == [ac.SETTLEMENT_MODES_LABEL]
-        assert ac.gates_only_rerun(record, current) is None
-        assert ac.kern_only_rebuild(record, current) is None
-
-
 def test_every_run_build_label_is_stamped_the_toolchain_kern_or_gate_side(tmp_path):
     """Every label in the run_build key must be covered by the tables' stamp, named by `gate_side_label`, or reach the font alone (`font_only_label`: a rune's kern line or a font-data line); otherwise a gates-only rerun or a kern-only rebuild would reuse artifacts that no longer match that input. The one exception is uv.lock, which is none of them, so a change to it prevents both. A new key line that fits no group fails this test."""
     from engine.pipeline import fingerprint

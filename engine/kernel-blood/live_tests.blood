@@ -1,14 +1,6 @@
 // Which deep slots are live, held to trying every token in them, and the lefts that stand for the others.
 namespace ams_kernel
 
-/// The modes in which a letter's deep slots are opened by the conditions of its own window alone.
-priv fn own_chains_only() -> Modes {
-    let modes = PLAIN_MODES
-    modes.simulated = false
-    modes.follower_slots = false
-    modes
-}
-
 /// A record of one kind that asks only for these letters after its own.
 priv fn looking(kind: str, families: [str]) -> str { record_json([("kind", json_str(kind)), when_right(letters_after(families))]) }
 
@@ -41,26 +33,23 @@ test "a condition reaches a slot further for each hop, and an exception's hops c
 test "a letter's own conditions open a deep slot where the letters before it leave them unanswered" {
     let index = index_of_dump(chains_dump())
     let cx = Cx { index }
-    let e = Engine.new(index, [], own_chains_only())
-    let live = Liveness.new(index, own_chains_only())
-    let every = Liveness.new(index, PLAIN_MODES)
+    let e = Engine.new(index, [], PLAIN_MODES)
+    let live = Liveness.new(index)
     let named: Vec<Token> = []
     for name in ["qsPea", "qsTea", "qsMay", "qsIt"] { named.push(letter_named(index, name)) }
     let (pea, tea, may, it) = (named[0], named[1], named[2], named[3])
     let thirds: Vec<bool> = []
     let fourths: Vec<bool> = []
     for letter in named {
-        thirds.push(live.asks_third(letter.code()))
-        fourths.push(live.asks_fourth(letter.code()))
-        // Where a follower's settlement carries deep tokens, no letter is left out.
-        assert every.asks_third(letter.code()) && every.asks_fourth(letter.code())
+        thirds.push(!live.third_chains[letter.code().to_u64()].is_empty())
+        fourths.push(!live.fourth_chains[letter.code().to_u64()].is_empty())
     }
     assert thirds == [true, true, false, false] && fourths == [false, true, false, false]
-    assert live.third(mut e, cx, named, pea, tea, may)?
-    assert !(live.third(mut e, cx, named, pea, pea, may)?) && !(live.third(mut e, cx, named, pea, tea, pea)?)
-    assert live.third(mut e, cx, named, tea, may, it)? && !(live.third(mut e, cx, named, may, tea, may)?)
-    assert live.fourth(mut e, cx, named, tea, may, it, pea)?
-    assert !(live.fourth(mut e, cx, named, tea, may, it, tea)?) && !(live.fourth(mut e, cx, named, pea, tea, may, it)?)
+    assert live.third_by_own(mut e, cx, pea, tea, may)?
+    assert !(live.third_by_own(mut e, cx, pea, pea, may)?) && !(Liveness.third_by_own(live, mut e, cx, pea, tea, pea)?)
+    assert live.third_by_own(mut e, cx, tea, may, it)? && !(Liveness.third_by_own(live, mut e, cx, may, tea, may)?)
+    assert live.fourth_by_own(mut e, cx, tea, may, it, pea)?
+    assert !(live.fourth_by_own(mut e, cx, tea, may, it, tea)?) && !(Liveness.fourth_by_own(live, mut e, cx, pea, tea, may, it)?)
 }
 
 test "a resolve opens the deep slots of the letter it is against, and reads its own letter's groups there" {
@@ -71,12 +60,12 @@ test "a resolve opens the deep slots of the letter it is against, and reads its 
         rune_json("qsTea", [], [("policy", policy_json([("resolve", list_of([against])), ("groups", mapping([("near", name_list(["qsMay"]))]))]))]),
         records_only("qsMay", "prefer", []), records_only("qsIt", "prefer", []),
     ], true, []))
-    let e = Engine.new(index, [], own_chains_only())
-    let live = Liveness.new(index, own_chains_only())
+    let e = Engine.new(index, [], PLAIN_MODES)
+    let live = Liveness.new(index)
     let (pea, tea) = (letter_named(index, "qsPea"), letter_named(index, "qsTea"))
-    assert live.asks_third(pea.code()) && !live.asks_fourth(pea.code())
-    assert live.third(mut e, Cx { index }, [], pea, tea, letter_named(index, "qsMay"))?
-    assert !(live.third(mut e, Cx { index }, [], pea, tea, letter_named(index, "qsIt"))?)
+    assert live.third_chains[pea.code().to_u64()].len() == 1 && live.fourth_chains[pea.code().to_u64()].is_empty()
+    assert live.third_by_own(mut e, Cx { index }, pea, tea, letter_named(index, "qsMay"))?
+    assert !(live.third_by_own(mut e, Cx { index }, pea, tea, letter_named(index, "qsIt"))?)
 }
 
 test "a condition on a class no letter defines is refused where a window reads it, each time" {
@@ -84,11 +73,11 @@ test "a condition on a class no letter defines is refused where a window reads i
     let index = index_of_dump(dump_json([
         records_only("qsPea", "prefer", [record_json([("kind", "\"prefer\""), when_right(ghost)])]), records_only("qsTea", "prefer", []), records_only("qsMay", "prefer", []),
     ], true, []))
-    let e = Engine.new(index, [], own_chains_only())
-    let live = Liveness.new(index, own_chains_only())
+    let e = Engine.new(index, [], PLAIN_MODES)
+    let live = Liveness.new(index)
     let (pea, tea, may) = (letter_named(index, "qsPea"), letter_named(index, "qsTea"), letter_named(index, "qsMay"))
-    assert !(live.third(mut e, Cx { index }, [], pea, may, tea)?)
-    for _ in 0..2 { assert refused(try live.third(mut e, Cx { index }, [], pea, tea, may)) == "unknown class or group: 'nowhere-class'" }
+    assert !(live.third_by_own(mut e, Cx { index }, pea, may, tea)?)
+    for _ in 0..2 { assert refused(try live.third_by_own(mut e, Cx { index }, pea, tea, may)) == "unknown class or group: 'nowhere-class'" }
 }
 
 /// What trying every token of a slot one by one says of it: that it is dead, that it moves the letter's cell behind some left, or nothing, where a window conflicts whatever stands there. A left behind which the letter has no cell is passed over.
@@ -121,8 +110,7 @@ test "a slot no condition of the letter's own opens is live exactly where some t
         let cx = Cx { index }
         let tokens = Options.new(index)?.order.clone()
         let e = Engine.new(index, [], PLAIN_MODES)
-        let live = Liveness.new(index, PLAIN_MODES)
-        let own = Liveness.new(index, own_chains_only())
+        let live = Liveness.new(index)
         for family in tokens {
             if !family.is_letter() { continue }
             live.find_lefts(mut e, cx, family)?
@@ -135,7 +123,7 @@ test "a slot no condition of the letter's own opens is live exactly where some t
                     for right3 in tokens {
                         if !right3.is_letter() { continue }
                         let found = live.fourth(mut e, cx, tokens, family, right1, right2, right3)?
-                        let mine = own.fourth(mut e, cx, tokens, family, right1, right2, right3)?
+                        let mine = live.fourth_by_own(mut e, cx, family, right1, right2, right3)?
                         match tried_out(mut e, cx, tokens, lefts, [family, right1, right2, right3]) {
                             .Still => { assert found == mine },
                             .Moves => {
@@ -148,7 +136,7 @@ test "a slot no condition of the letter's own opens is live exactly where some t
                     }
                     // A third slot is live too where one of its letters has a live slot after it.
                     let found = live.third(mut e, cx, tokens, family, right1, right2)?
-                    let mine = own.third(mut e, cx, tokens, family, right1, right2)?
+                    let mine = live.third_by_own(mut e, cx, family, right1, right2)?
                     match tried_out(mut e, cx, tokens, lefts, [family, right1, right2, UNKNOWN]) {
                         .Still => { if said { assert found == (deeper || mine) } },
                         .Moves => { assert found },
@@ -169,7 +157,7 @@ test "whatever a letter before leaves behind, some left kept for a letter settle
         let cx = Cx { index }
         let tokens = Options.new(index)?.order.clone()
         let e = Engine.new(index, [], PLAIN_MODES)
-        let live = Liveness.new(index, PLAIN_MODES)
+        let live = Liveness.new(index)
         for family in tokens {
             if !family.is_letter() { continue }
             live.find_lefts(mut e, cx, family)?

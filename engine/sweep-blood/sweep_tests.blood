@@ -288,7 +288,7 @@ test "an overlay slot stands at the pen with its advance and its kern" {
 /// The kind of a unit, or what refuses it.
 priv fn kind_told(facts: Facts, features: str, settled: str, windows: Option<u64>, texts: UnitTexts) -> str {
     let plan = UnitPlan {
-        config: "c", features: name_list(features) ?? [], settle_features: name_list(settled) ?? [], memo_windows: windows, simulated_prospect: true, follower_prefer_slots: true, progress: false, cache_stats: false,
+        config: "c", features: name_list(features) ?? [], settle_features: name_list(settled) ?? [], memo_windows: windows, progress: false, cache_stats: false,
     }
     let kind = facts.kind_of(plan, texts) catch { SweepError { message } => return message }
     match kind { .Settlement => "settlement", .Overlay => "overlay", .Cosmetic(at) => "cosmetic $at" }
@@ -319,15 +319,15 @@ test "a unit's features decide its kind and what it may be asked for" {
 
 test "a sweep names its three files, its texts and its unit" {
     let .Some(request) = plan_sweep([
-        "spec", "--max-length=5", "facts", "font", "--last=U+E652", "--features=ss03,ss05", "--settle-features=ss03", "--triggers=U+E650,U+E670", "--triggers=U+E652", "--memo-windows=7", "--config=ss03+ss05", "--follower-prefer-slots-off", "--progress", "--lifeline=/dev/fd/3",
+        "spec", "--max-length=5", "facts", "font", "--last=U+E652", "--features=ss03,ss05", "--settle-features=ss03", "--triggers=U+E650,U+E670", "--triggers=U+E652", "--memo-windows=7", "--config=ss03+ss05", "--progress", "--lifeline=/dev/fd/3",
     ]) else { assert false }
     assert request.spec == "spec" && request.facts == "facts" && request.font == "font" && request.list.is_none() && request.lifeline == .Some("/dev/fd/3")
     assert request.lengths.max_length == 5 && request.lengths.last == .Some(0xE652) && request.lengths.triggers == [[0xE650, 0xE670], [0xE652]]
     let unit = request.unit
     assert unit.config == "ss03+ss05" && unit.features == ["ss03", "ss05"] && unit.settle_features == ["ss03"] && unit.memo_windows == .Some(7)
-    assert unit.simulated_prospect && !unit.follower_prefer_slots && unit.progress && !unit.cache_stats
+    assert unit.progress && !unit.cache_stats
     let .Some(listed) = plan_sweep(["s", "f", "o", "--texts=-", "--memo-windows=9"]) else { assert false }
-    assert listed.list == .Some("-") && listed.unit.config == "default" && listed.unit.memo_windows == .Some(9) && listed.unit.follower_prefer_slots
+    assert listed.list == .Some("-") && listed.unit.config == "default" && listed.unit.memo_windows == .Some(9)
 }
 
 test "a malformed sweep is a usage error" {

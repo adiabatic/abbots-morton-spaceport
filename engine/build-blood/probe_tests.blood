@@ -18,7 +18,7 @@ test "a window's block lists each configuration's cells and junctions" {
     let configs: Vec<Vec<str>> = [[], ["ss10"]]
     let requests: Vec<SettleRequest> = []
     for config in configs { requests.push(settle_request([0xE652, 0xE674, 0xE670, 0x20], config)) }
-    let settler = Settler.new(index, "spec.json", SHIPPED_MODES, false)
+    let settler = Settler.new(index, "spec.json", false)
     let answers = settler.settle(index, requests) catch { BuildError { .. } => { assert false } }
     let block = ""
     push_window(mut block, index, "W", configs, answers)
@@ -50,7 +50,7 @@ test "a probe line reads its windows before the spec, and names one combination 
         std.sys.write_text(spec, chain_dump("[]", "baseline").replace(sets, "$sets\"ss03\":$taste,\"ss05\":$taste,\"ss07\":$taste,\"ss10\":$taste,"))?
         let all = command_told("probe", [spec.clone(), "e665:u+e666"])
         assert all.starts_with("=== window E665:U+E666 ===\n\n[default]\n") && blocks_in(all) == PROBE_CONFIGS.len()
-        let one = command_told("probe", [spec.clone(), "E665", "--features", "ss09,ss06", "--features=ss04", "--follower-prefer-slots-off"])
+        let one = command_told("probe", [spec.clone(), "E665", "--features", "ss09,ss06", "--features=ss04"])
         assert one.contains("\n[ss04+ss06+ss09]\n") && blocks_in(one) == 1
         let default = command_told("probe", [spec.clone(), "E665", "--features="])
         assert default.contains("\n[default]\n") && blocks_in(default) == 1

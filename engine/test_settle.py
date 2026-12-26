@@ -32,25 +32,22 @@ def _name_to_codepoint(spec) -> dict[str, int]:
     return mapping
 
 
-def _traces(spec, requests, *, modes=None):
-    """Settles a table of windows in one batch: one guard sweep, ligature formation against it, then one `kernel_exec.settle_sequences` call. That call invokes the kernel once per token position per feature configuration for every `SETTLE_CASE_BATCH_SIZE` windows, instead of once per row. `modes` selects a settlement mode set other than the process's own."""
+def _traces(spec, requests):
+    """Settles a table of windows in one batch: one guard sweep, ligature formation against it, then one `kernel_exec.settle_sequences` call. That call invokes the kernel once per token position per feature configuration for every `SETTLE_CASE_BATCH_SIZE` windows, instead of once per row."""
     guard = kernel_exec.guard_sweep(spec)
     formed = [
         (form_ligatures(spec, tokens_from_codepoints(spec, codepoints), guard), frozenset(features))
         for codepoints, features in requests
     ]
-    return kernel_exec.settle_sequences(spec, formed, modes=modes)
+    return kernel_exec.settle_sequences(spec, formed)
 
 
-def _settled(spec, requests, *, modes=None):
-    return [tuple(trace.settled for trace in row) for row in _traces(spec, requests, modes=modes)]
+def _settled(spec, requests):
+    return [tuple(trace.settled for trace in row) for row in _traces(spec, requests)]
 
 
-def _labels(spec, requests, *, modes=None):
-    return [
-        tuple(cell_label(spec, settled.cell) for settled in row)
-        for row in _settled(spec, requests, modes=modes)
-    ]
+def _labels(spec, requests):
+    return [tuple(cell_label(spec, settled.cell) for settled in row) for row in _settled(spec, requests)]
 
 
 def _requests(spec, windows):
@@ -58,9 +55,9 @@ def _requests(spec, windows):
     return [([codepoints[name] for name in names.split()], features) for names, features in windows]
 
 
-def _window_settled(spec, windows, *, modes=None):
+def _window_settled(spec, windows):
     """Settles every window in `windows` in one batch, keyed by its `(names, features)` pair."""
-    return dict(zip(windows, _settled(spec, _requests(spec, windows), modes=modes)))
+    return dict(zip(windows, _settled(spec, _requests(spec, windows))))
 
 
 ROWS = (
@@ -263,31 +260,12 @@ def test_bind_contract_is_included_in_the_adjustments_grammar():
 
 
 PROSPECT_SPEC = fixtures.prospect_spec()
-PROSPECT_WINDOWS = ("A B C D", "A B")
 
 
-@pytest.fixture(scope="module")
-def prospect_settled():
-    """Both prospect windows settled with the simulated prospect off and on, one batch each. `SettlementModes` sets the mode flags on each kernel invocation, so the test does not change the process defaults."""
-    settled = {}
-    for simulated in (False, True):
-        modes = kernel_exec.SettlementModes(simulated_prospect=simulated, follower_prefer_slots=True)
-        windows = tuple((names, ()) for names in PROSPECT_WINDOWS)
-        for (names, _features), row in _window_settled(PROSPECT_SPEC, windows, modes=modes).items():
-            settled[(names, simulated)] = row
-    return settled
-
-
-def test_simulated_prospect_sees_the_follower_yield_the_promised_join(prospect_settled):
-    optimistic = tuple(cell_label(PROSPECT_SPEC, s.cell) for s in prospect_settled[("A B C D", False)])
-    assert optimistic == ("A.stroke.ex-y0", "B.hook.en-y0", "C.base.ex-y0", "D.base.en-y0")
-    simulated = tuple(cell_label(PROSPECT_SPEC, s.cell) for s in prospect_settled[("A B C D", True)])
+def test_simulated_prospect_sees_the_follower_yield_the_promised_join():
+    settled = _window_settled(PROSPECT_SPEC, (("A B C D", ()),))[("A B C D", ())]
+    simulated = tuple(cell_label(PROSPECT_SPEC, s.cell) for s in settled)
     assert simulated == ("A.stroke.ex-y5", "B.hook.en-y5", "C.base.ex-y0", "D.base.en-y0")
-
-
-def test_simulated_prospect_bottoms_out_at_the_window_edge(prospect_settled):
-    """With two letters and nothing after them, the simulated prospect has no follower transition to run, so both mode sets settle the window the same way. The kernel's own test “the prospect bottoms out at the window edge where both modes agree” checks that the third term is zero there, which the settled cells returned here do not show."""
-    assert prospect_settled[("A B", False)] == prospect_settled[("A B", True)]
 
 
 # Round-1 verdict pins over the loaded rune YAML, which carries the round-1 verdict records the mini spec does not. They check the greedy ·May·May pairing of the round-1 verdict (u-0341, "the old way seems nicer to write out by hand"): a chain of ·May joins in pairs at the baseline with a break between pairs, as the old font does at every length. The four-letter chain is the verdicted window. Its first ·May's baseline exit is also the pick of qsMay's resolve, which settles the collision between the word-start prefer (policy.prefer[1]) and the copy of the chain-interior prefer (policy.prefer[2], scoped on an unjoined ·May to its left) that the follower's position gathers. The five- and six-letter chains are the only check on what the chain-interior prefer does inside a chain: the string replay's and the conformance sweep's windows stop at four letters, where it changes no outcome, and without it, chains of five or more fall back to the rejected grouping that defers to the tail.

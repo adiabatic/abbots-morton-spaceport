@@ -88,7 +88,7 @@ priv fn walked_failure(config: str) -> str needs { std.sys.Host, ams_sweep.Posix
     assert refused.is_none()
     let inputs = InventoryInputs { cells: read.minted.cells, ss10_copies: read.minted.raw.ss10_copies, paths: read.paths, tables: read.tables, joins: read.joins }
     let clock = ams_kernel.Timings.new(false)
-    let _ = build_inventory(index, mut read.pool, "spec.json", "request.json", read.payload.clone(), inputs, .Walks(SHIPPED_MODES), mut clock) catch { BuildError { message } => { return message.clone() } }
+    let _ = build_inventory(index, mut read.pool, "spec.json", "request.json", read.payload.clone(), inputs, .Walks, mut clock) catch { BuildError { message } => { return message.clone() } }
     ""
 }
 

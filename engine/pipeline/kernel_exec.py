@@ -1,6 +1,4 @@
-"""The kernel interface: the Python side of `ams-kernel`, the Blood package `engine/kernel-blood`. It builds the binary, runs the table build, reads the late-formation guard's verdicts, settles batched windows for the tests, resolves the kern stage's records, runs the kernel's kern inventory for the tests, runs the string replay for the deep replay, and returns single-configuration tables to the tests. A whole build starts the kernel from `ams-build` instead (`run_build_exec`), which this module gives its widths, its limits and its mode flags. It lives in the pipeline because the pipeline calls it.
-
-The semantics defaults live here beside the flags that pass them to the kernel. `SIMULATED_PROSPECT_DEFAULT` and `FOLLOWER_PREFER_SLOTS_DEFAULT` control settlement, and `DEEP_CLASSES_DEFAULT` controls enumeration. Each is a module attribute read at call time, so a process sets them through the environment and a test can monkeypatch them. A caller that wants a different mode set builds a `SettlementModes` and passes it to `settle_cases` or `settle_sequences`.
+"""The kernel interface: the Python side of `ams-kernel`, the Blood package `engine/kernel-blood`. It builds the binary, runs the table build, reads the late-formation guard's verdicts, settles batched windows for the tests, resolves the kern stage's records, runs the kernel's kern inventory for the tests, runs the string replay for the deep replay, and returns single-configuration tables to the tests. A whole build starts the kernel from `ams-build` instead (`run_build_exec`), which this module gives its widths and its limits. It lives in the pipeline because the pipeline calls it.
 
 The build is a release build of the package, through `blood_build.build`, which takes no source's modification time for its content. Release is the only profile anything in the repository runs: the pipeline and the spec-echo test in `engine/test_kernel_io.py` both run the release binary, and a debug binary is too slow to substitute for it. A machine without the compiler gets a `KernelBuildError` that says how to install it. `ensure_built` builds once per process, and every caller in the process shares that build. `make kernel-build` runs the same build by hand through `main`. `binary_sha256` hashes the binary that build left, for the table-reuse record's key (`run_build.table_reuse_lines`).
 
@@ -111,21 +109,6 @@ REPLAY_TEXT_SECONDS = 542.3 / 71_270_177
 LOCK_PATH = blood_build.relink_lock(PACKAGE)
 # How many lines of a failed build's stderr the exception includes: the compiler reports the error in its last few lines.
 BUILD_TAIL_LINES = 20
-# On by default: the third join-count term is scored by the follower's simulated transition instead of junction-bearing candidacy. `AMS_SIMULATED_PROSPECT=0` turns it off for a comparison run. It is read at call time, so a test may monkeypatch it; a caller that wants one named mode set regardless passes `SettlementModes`.
-SIMULATED_PROSPECT_DEFAULT = os.environ.get("AMS_SIMULATED_PROSPECT", "1") != "0"
-# On by default: follower prefers are evaluated over the settled position's real shifted slots (follower prefer right1 = position right2, right2 = position right3, right3 = position right4) instead of pinning every slot past the follower prefer's own right1 to UNKNOWN, so a chained follower prefer resolves inside the window instead of firing optimistically wherever its then: hop read the pin. `AMS_FOLLOWER_PREFER_SLOTS=0` is the comparison state. It is a module attribute read at call time, like SIMULATED_PROSPECT_DEFAULT.
-FOLLOWER_PREFER_SLOTS_DEFAULT = os.environ.get("AMS_FOLLOWER_PREFER_SLOTS", "1") != "0"
-# On by default: deep window slots are enumerated at class grain, one row per outcome fiber, expanded back to labels for every fold-side consumer. It is a kernel invocation flag passed by `mode_flags` like the two defaults above, read at call time, with `AMS_DEEP_CLASSES=0` the label-grain comparison state. `class_grain` states the grain rule the kernel applies.
-DEEP_CLASSES_DEFAULT = os.environ.get("AMS_DEEP_CLASSES", "1") != "0"
-# The semantics flags a fixpoint's shape depends on, each as (the kernel flag that turns it off, the module holding the default, the attribute name). The module is named instead of closed over so a later call reads a monkeypatched attribute. Only a flag that is off appears on the command line, so the default modes invoke the subcommand with none.
-SETTLEMENT_FLAGS = (
-    ("--candidacy-prospect", sys.modules[__name__], "SIMULATED_PROSPECT_DEFAULT"),
-    ("--follower-prefer-slots-off", sys.modules[__name__], "FOLLOWER_PREFER_SLOTS_DEFAULT"),
-)
-MODE_FLAGS = (
-    *SETTLEMENT_FLAGS,
-    ("--deep-classes-off", sys.modules[__name__], "DEEP_CLASSES_DEFAULT"),
-)
 GUARD_TAIL_TOKENS = {
     token.kind: token for token in (settle.EDGE, settle.SPACE, settle.ZWNJ, settle.NAMER_DOT, settle.UNKNOWN)
 }
@@ -510,56 +493,6 @@ def binary_sha256() -> str:
     return digest.hexdigest()
 
 
-def mode_flags() -> list[str]:
-    """The mode flags that make the kernel enumerate under this process's mode set: one per default that is off. The defaults are read at call time. `run_build.tables_inputs` stamps the same three settings through `enumeration_tokens`, so an enumeration made with a flag on is never mistaken for one made with it off."""
-    return [flag for flag, module, attribute in MODE_FLAGS if not getattr(module, attribute)]
-
-
-@dataclass(frozen=True)
-class SettlementModes:
-    """One named settlement mode set, for a caller that wants a mode set other than its process's. `current()` returns the process's own, read from the module defaults at call time. `flags()` returns the command-line flags for the two booleans, written and ordered by `SETTLEMENT_FLAGS`. Passing an explicit pair lets a caller, such as a test, choose a mode set without changing the module defaults every other caller in the process reads."""
-
-    simulated_prospect: bool
-    follower_prefer_slots: bool
-
-    @classmethod
-    def current(cls) -> SettlementModes:
-        return cls(
-            simulated_prospect=SIMULATED_PROSPECT_DEFAULT, follower_prefer_slots=FOLLOWER_PREFER_SLOTS_DEFAULT
-        )
-
-    def flags(self) -> list[str]:
-        on = {
-            "SIMULATED_PROSPECT_DEFAULT": self.simulated_prospect,
-            "FOLLOWER_PREFER_SLOTS_DEFAULT": self.follower_prefer_slots,
-        }
-        return [flag for flag, _module, attribute in SETTLEMENT_FLAGS if not on[attribute]]
-
-
-def settlement_flags(modes: SettlementModes | None = None) -> list[str]:
-    """The two mode flags every direct settlement invocation takes, for `modes` or for this process's mode set. Deep-class grain applies only to enumeration, so it is not in this list."""
-    if modes is None:
-        modes = SettlementModes.current()
-    return modes.flags()
-
-
-def class_grain() -> bool:
-    """Whether this process's enumeration splits deep slots into outcome fibers, restating the kernel's grain rule for Python callers. `AMS_DEEP_CLASSES` asks for class grain, but fibers exist only where a deep token can change an outcome. In the pinned mode set, with neither the simulated prospect nor the shifted follower prefer slots, nothing can, and the kernel enumerates at label grain whatever the flag says. `enumeration_tokens` reads this, because the stamp on a serialized enumeration must distinguish the two grains."""
-    return DEEP_CLASSES_DEFAULT and (SIMULATED_PROSPECT_DEFAULT or FOLLOWER_PREFER_SLOTS_DEFAULT)
-
-
-def enumeration_tokens() -> list[str]:
-    """The semantics tokens a stamp over this process's enumeration must include, in stamp order: the simulated prospect, the shifted follower prefer slots and the class-grain deep slots, each present only while it is on. Each changes settlement semantics or enumeration grain without changing a hashed source, so a key over the sources alone would treat an enumeration made with a flag on as current in a process with it off, and the reverse. `run_build.tables_inputs` appends these to the tables' stamp, `run_build.memo_structure_stamp` includes them in the table build record's structure stamp, `run_build.locality_lines` in the string replay's stamp, and `artifact_cycle.deep_replay_structure_stamp` in the deep replay's, so all four agree."""
-    tokens: list[str] = []
-    if SIMULATED_PROSPECT_DEFAULT:
-        tokens.append("simulated-prospect")
-    if FOLLOWER_PREFER_SLOTS_DEFAULT:
-        tokens.append("follower-prefer-slots")
-    if class_grain():
-        tokens.append("deep-classes")
-    return tokens
-
-
 def _spec_dump(spec: ResolvedSpec) -> Path:
     """The path of this spec's `spec.json`, dumped once per spec identity per process. Every settlement function and the guard sweep read the same file, so a walker that settles a hundred batches of one spec writes it once. The entry holds the spec so its `id` cannot be reused while the dump stands for it, and holds the `TemporaryDirectory` so eviction removes the file instead of garbage collection."""
     key = id(spec)
@@ -628,7 +561,6 @@ def build_table_files(
             f"--configs={','.join(configs)}",
             f"--inputs={inputs}",
             f"--threads={threads}",
-            *mode_flags(),
         ]
         if timings:
             arguments.append("--timings")
@@ -755,7 +687,6 @@ def replay_strings(
         f"--configs={','.join(configs)}",
         f"--max-length={max_length}",
         f"--threads={threads}",
-        *settlement_flags(),
     ]
     if every_set:
         arguments.append("--rules=every-set")
@@ -893,14 +824,12 @@ def _settle_cases(
     spec_path: Path,
     cases: Sequence[str],
     features: frozenset[str],
-    modes: SettlementModes | None = None,
     decode=_json_result,
 ):
     """Run `settle-cases` over the already-dumped spec with the case lines on its stdin, and check that the kernel returned one case result per case line without changing or reordering any. The check is on bytes: the kernel echoes each case line verbatim before its result, so an output line must start with its own case line and a tab, and the case line is never parsed back. A case line the kernel cannot read makes it exit with an error instead of settling. `decode` reads one case result's text (everything after that tab) into whatever the caller keeps, the parsed JSON by default. It runs once per distinct case result text in the batch, since identical case results decode to the same value. That keeps a batch's Python cost proportional to the distinct case results: the review corpus's windows overlap heavily, so much of every batch repeats a trace already decoded."""
     arguments = [str(BINARY), "settle-cases", str(spec_path), "-"]
     if features:
         arguments.append(f"--features={','.join(sorted(features))}")
-    arguments.extend(settlement_flags(modes))
     finished = _run_kernel(
         arguments, "settle-cases", "".join(line + "\n" for line in cases).encode(), timeout=TIMEOUT
     )
@@ -941,7 +870,6 @@ def _settle_batch(
     spec: ResolvedSpec,
     cases: Sequence[str],
     features: frozenset[str],
-    modes: SettlementModes | None,
     decode,
 ) -> list:
     """Settle one batch in one invocation. The spec dump is the memoized one, and the case lines go over a pipe, so a batch writes no file."""
@@ -949,20 +877,19 @@ def _settle_batch(
         return []
     spec_path = _spec_dump(spec)
     ensure_built()
-    return _settle_cases(spec_path, cases, frozenset(features), modes, decode)
+    return _settle_cases(spec_path, cases, frozenset(features), decode)
 
 
 def settle_cases(
     spec: ResolvedSpec,
     cases: Sequence[str],
     features: frozenset[str],
-    modes: SettlementModes | None = None,
     decode=None,
 ) -> list:
-    """Settle a batch of windows through the kernel in one invocation, for the tests. The cases are case lines (`case_line` builds one), and each case result is the kernel's whole trace. Without `decode`, the list holds each window's parsed result, which `trace_of` reads into a `TransitionTrace`. With `decode`, it holds what `decode` returned for each parsed result (`settle_sequences` wants a trace or a refusal), decoded once per distinct result in the batch (`_settle_cases`), so a caller that wants one model value per window never builds a list of result dictionaries. `modes` names the settlement mode set; without it the process's defaults apply."""
+    """Settle a batch of windows through the kernel in one invocation, for the tests. The cases are case lines (`case_line` builds one), and each case result is the kernel's whole trace. Without `decode`, the list holds each window's parsed result, which `trace_of` reads into a `TransitionTrace`. With `decode`, it holds what `decode` returned for each parsed result (`settle_sequences` wants a trace or a refusal), decoded once per distinct result in the batch (`_settle_cases`), so a caller that wants one model value per window never builds a list of result dictionaries."""
     if decode is None:
-        return _settle_batch(spec, cases, features, modes, _json_result)
-    return _settle_batch(spec, cases, features, modes, lambda text: decode(_json_result(text)))
+        return _settle_batch(spec, cases, features, _json_result)
+    return _settle_batch(spec, cases, features, lambda text: decode(_json_result(text)))
 
 
 # The index of the rune being settled among a case line's tab-separated fields: the left's kind and its seven record fields come first, the four right slots after.
@@ -1154,8 +1081,6 @@ class _SequenceState:
 def settle_sequences(
     spec: ResolvedSpec,
     requests: Sequence[tuple[Sequence[settle.RightToken], frozenset[str]]],
-    *,
-    modes: SettlementModes | None = None,
 ) -> list[list[settle.TransitionTrace]]:
     """A trace per position for each already-formed token sequence, in the order the sequences were given, for the tests. `settle-cases` settles independent windows, but a sequence's next left context is the previous window's result, so the batch advances in waves: every sequence's first position, then every sequence's second position using the first wave's results. Each wave costs one invocation per feature configuration per `SETTLE_CASE_BATCH_SIZE` windows instead of one per sequence. Boundary positions are not sent to the kernel: they settle to a model constant and reset the left here.
 
@@ -1188,7 +1113,7 @@ def settle_sequences(
             for start in range(0, len(pending), SETTLE_CASE_BATCH_SIZE):
                 chunk = pending[start : start + SETTLE_CASE_BATCH_SIZE]
                 results = settle_cases(
-                    spec, [case for _state, case in chunk], features, modes=modes, decode=_trace_or_refusal
+                    spec, [case for _state, case in chunk], features, decode=_trace_or_refusal
                 )
                 for (state, _case), trace in zip(chunk, results):
                     if isinstance(trace, settle.SettleError):
@@ -1262,9 +1187,8 @@ def _kern_output(
     build: bool,
     inventory: Mapping[str, Any] | None = None,
     answers: bytes | None = None,
-    flags: Sequence[str] = (),
 ) -> tuple[bytes, ReapedPeaks]:
-    """Run `verb` over one kern request as `resolve_kern` says, with the inventory section `inventory` (`kernel_io.inventory_section`), the canned-answer document `answers` on a pipe of its own named by `--settle-answers=`, and `flags` after the two positionals, and return its standard output beside the process's peaks (`_run_kernel_reaped`). A failure the CLI contract distinguishes raises `KernelRunError`."""
+    """Run `verb` over one kern request as `resolve_kern` says, with the inventory section `inventory` (`kernel_io.inventory_section`) and the canned-answer document `answers` on a pipe of its own named by `--settle-answers=`, and return its standard output beside the process's peaks (`_run_kernel_reaped`). A failure the CLI contract distinguishes raises `KernelRunError`."""
     if build:
         ensure_built()
     else:
@@ -1296,7 +1220,7 @@ def _kern_output(
                 inventory,
             )
         )
-        arguments = [str(BINARY), verb, pipes.path("spec"), "-", *flags]
+        arguments = [str(BINARY), verb, pipes.path("spec"), "-"]
         if answers is not None:
             arguments.append(f"--settle-answers={pipes.path('answers')}")
         finished, peaks = _run_kernel_reaped(arguments, verb, timeout=TIMEOUT, pipes=pipes)
@@ -1593,10 +1517,9 @@ def kern_inventory(
     stamp: Mapping[str, str],
     answers: Iterable[kernel_io.SettleAnswer] | None = None,
     unlisted: str = "refused",
-    modes: SettlementModes | None = None,
     build: bool = True,
 ) -> KernInventory:
-    """Build the kern inventory with the kernel's `kern-inventory` subcommand (`engine/kernel-blood/kern_ladder.blood`, `engine/kernel-blood/kern_document.blood`) and return its answer as plain data (`KernInventory`). It takes `resolve_kern`'s inputs, which it hands the kernel the same way, and the inventory section of the request (`kernel_io.inventory_section`): the Manual's words, each kern glyph's code point and the stamp. One process collects the breaks, resolves the records, finds the witnesses, settling each candidate text through one settled-window walk per configuration it keeps for the run, and writes the document; the answer carries the process's resident peak beside it (`_run_kernel_reaped`). With `answers` it settles from those canned answers instead (`kernel_io.settle_answers_json`, on a pipe of its own), answering a text they do not list as `unlisted` says. `modes` names the settlement mode set; without it the process's defaults apply.
+    """Build the kern inventory with the kernel's `kern-inventory` subcommand (`engine/kernel-blood/kern_ladder.blood`, `engine/kernel-blood/kern_document.blood`) and return its answer as plain data (`KernInventory`). It takes `resolve_kern`'s inputs, which it hands the kernel the same way, and the inventory section of the request (`kernel_io.inventory_section`): the Manual's words, each kern glyph's code point and the stamp. One process collects the breaks, resolves the records, finds the witnesses, settling each candidate text through one settled-window walk per configuration it keeps for the run, and writes the document; the answer carries the process's resident peak beside it (`_run_kernel_reaped`). With `answers` it settles from those canned answers instead (`kernel_io.settle_answers_json`, on a pipe of its own), answering a text they do not list as `unlisted` says.
 
     With `build` false it runs the binary already built and no compiler, raising `KernelRunError` when there is none. A failure the CLI contract distinguishes, a formation question the guard cannot answer and a text the canned answers lack among them, or an answer that is not a summary line and one line of document, the authoring errors, an internal error's message or a refusal's, raises `KernelRunError`.
     """
@@ -1614,7 +1537,6 @@ def kern_inventory(
             if answers is None
             else (kernel_io.settle_answers_json(answers, unlisted=unlisted) + "\n").encode()
         ),
-        flags=settlement_flags(modes),
     )
     head, _newline, document = stdout.partition(b"\n")
     try:

@@ -27,10 +27,9 @@ priv fn classed_table(windows: Vec<[str; 6]>, classes: Vec<str>) -> Product {
 /// What the check says of a table, or an empty text. `fibers`, where there are any, are the letters that ·Pea before ·Tea and ·May does not tell apart in its third slot, in place of the ones it is asked for.
 priv fn class_fault(index: Index, p: Product, fibers: Vec<str>) -> str fails { SettleError } {
     let cx = Cx { index }
-    let modes = own_chains_only()
-    let e = Engine.new(index, [], modes)
+    let e = Engine.new(index, [], PLAIN_MODES)
     let o = Options.new(index)?
-    let live = Liveness.new(index, modes)
+    let live = Liveness.new(index)
     let made = Fibers.new()
     let tokens = o.order.clone()
     if !fibers.is_empty() {

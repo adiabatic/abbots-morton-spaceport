@@ -126,7 +126,7 @@ priv fn asked_run(root: str, inventory: bool, ends_at: str, doctor: Doctor, day_
 priv fn noted_phases(noted: std.sync.Shared<Mutex<NotedRun>>, input: str, move request: AfterRequest, doctor: Doctor, timings: bool, mut phases: Vec<AfterPhase>, mut failure: str) -> Result<AfterMade, AfterRefusal> needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { BuildError } {
     let spec = "$input/spec.json"
     let index = after_index(spec, .None)?
-    let asked = AfterAsked { spec, request_name: "the request", modes: SHIPPED_MODES, timings }
+    let asked = AfterAsked { spec, request_name: "the request", timings }
     provide { AfterHost.Noting(noted) } {
         try { doctored_phases(index, asked, move request, doctor, mut phases)? } catch {
             AfterRefusal { class, message, issues } => .Err(AfterRefusal { class, message, issues }),
@@ -418,8 +418,8 @@ test "only a regular file that the path names is removed as a stale order" {
 }
 
 test "the command line names a spec and a request, and each flag as often as it likes" {
-    let plan = plan_after(["s", "--timings", "r", "--candidacy-prospect", "--candidacy-prospect"])?
-    assert plan.spec == "s" && plan.request == "r" && plan.timings && !plan.modes.simulated && plan.modes.follower_slots
+    let plan = plan_after(["s", "--timings", "r", "--timings"])?
+    assert plan.spec == "s" && plan.request == "r" && plan.timings
     assert (try plan_after(["s"])) is .Err(BadUsage { line: .None })
     assert (try plan_after(["s", "r", "--plan"])) is .Err(BadUsage { line: .Some("unknown flag --plan") })
 }

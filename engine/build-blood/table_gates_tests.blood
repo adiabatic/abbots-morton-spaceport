@@ -123,7 +123,7 @@ priv fn gates_bench(root: str) -> GatesBench needs { std.sys.Host, ams_sweep.Pos
     std.sys.Fs.write_atomic(ams_sweep.path_in(root, "base"), [])?
     let runes: Vec<str> = []
     for entry in rune_closure(mini_index()?) { runes.push("\"${entry.rune}\":\"${std.text.repeat("1", 64)}\"") }
-    let request = GATES_REQUEST.replace("/k/spec.json", "$root/spec.json").replace("/k/build", root).replace("/k/", "$root/").replace("\"qsPea\":\"${std.text.repeat("1", 64)}\",\"qsIt\":\"${std.text.repeat("2", 64)}\"", std.text.join(runes, ",")).replace("\"every_set\":true,", "").replace("[\"--candidacy-prospect\"]", "[]")
+    let request = GATES_REQUEST.replace("/k/spec.json", "$root/spec.json").replace("/k/build", root).replace("/k/", "$root/").replace("\"qsPea\":\"${std.text.repeat("1", 64)}\",\"qsIt\":\"${std.text.repeat("2", 64)}\"", std.text.join(runes, ",")).replace("\"every_set\":true,", "")
     let bench = GatesBench { root: root.clone(), request }
     bench.put("spec.json", whole_text(MINI_SPEC))?
     bench.put("kernel", whole_text("fixtures/table-gates/kernel.sh"))?

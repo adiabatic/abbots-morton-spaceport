@@ -13,8 +13,6 @@ priv const DEAD: u8 = 0
 priv const LIVE: u8 = 1
 
 pub struct Liveness {
-    /// Whether deep tokens reach a window through its follower, which they do when the engine settles followers or their prefers read the deep slots.
-    pub deep: bool,
     /// By the code of a letter, the conditions read in its window that reach the third slot, and the fourth.
     priv third_chains: Vec<Vec<u32>>,
     priv fourth_chains: Vec<Vec<u32>>,
@@ -122,7 +120,7 @@ priv fn push_left(index: Index, when: u32, mut out: Vec<u32>) {
     if left != 0 { out.push(left) }
 }
 
-pub fn Liveness.new(index: Index, modes: Modes) -> Liveness {
+pub fn Liveness.new(index: Index) -> Liveness {
     let shapes: Vec<Vec<Candidate>> = []
     let conditions: Vec<Vec<u32>> = []
     let lefts: Vec<Vec<Left>> = []
@@ -132,34 +130,39 @@ pub fn Liveness.new(index: Index, modes: Modes) -> Liveness {
         lefts.push([])
     }
     Liveness {
-        deep: modes.simulated || modes.follower_slots, third_chains: chains_at(index, 2), fourth_chains: chains_at(index, 3), thirds: WordMap.new(0),
+        third_chains: chains_at(index, 2), fourth_chains: chains_at(index, 3), thirds: WordMap.new(0),
         fourths: WordMap.new(0), shapes, conditions, lefts, answers: ListPool.new(), signatures: WordMap.new(0), replays: WordMap.new(0),
         fallbacks: WordMap.new(0), prospects: WordMap.new(0), prefers: WordMap.new(0),
     }
 }
-
-/// Whether a letter's windows can have a live third slot at all. Where deep tokens reach a window through its follower, every letter's can.
-pub fn Liveness.asks_third(l: Liveness, code: u32) -> bool { l.deep || !l.third_chains[code.to_u64()].is_empty() }
-pub fn Liveness.asks_fourth(l: Liveness, code: u32) -> bool { l.deep || !l.fourth_chains[code.to_u64()].is_empty() }
 
 @inline
 priv fn window_key(family: Token, right1: Token, right2: Token, right3: Token) -> u64 {
     family.code().to_u64() | (right1.code().to_u64() << 7) | (right2.code().to_u64() << 14) | (right3.code().to_u64() << 21)
 }
 
+/// Whether one of these conditions is still open in a window without the slot past it.
+priv fn some_open(mut e: Engine, cx: Cx, chains: [u32], window: Slots) -> bool fails { SettleError } {
+    for id in chains { if e.right(cx, id, window, 0)? == OPEN { return true } }
+    false
+}
+
+/// Whether a condition read in a letter's own window opens its third slot.
+fn Liveness.third_by_own(l: Liveness, mut e: Engine, cx: Cx, family: Token, right1: Token, right2: Token) -> bool fails { SettleError } {
+    some_open(mut e, cx, l.third_chains[family.code().to_u64()], Slots.pair(right1, right2))?
+}
+
+/// Whether one opens its fourth slot.
+fn Liveness.fourth_by_own(l: Liveness, mut e: Engine, cx: Cx, family: Token, right1: Token, right2: Token, right3: Token) -> bool fails { SettleError } {
+    some_open(mut e, cx, l.fourth_chains[family.code().to_u64()], Slots.new(right1, right2, right3, UNKNOWN))?
+}
+
 /// Whether the third slot can decide a letter's window whose first two slots hold letters.
 pub fn Liveness.third(mut l: Liveness, mut e: Engine, cx: Cx, tokens: [Token], family: Token, right1: Token, right2: Token) -> bool fails { SettleError } {
     let key = window_key(family, right1, right2, UNKNOWN)
     if l.thirds.get(key) is .Some(found) { return found == LIVE }
-    let live = false
-    let window = Slots.pair(right1, right2)
-    for id in l.third_chains[family.code().to_u64()] {
-        if e.right(cx, id, window, 0)? == OPEN {
-            live = true
-            break
-        }
-    }
-    if !live && l.deep { live = l.third_through(mut e, cx, tokens, family, right1, right2)? }
+    let live = l.third_by_own(mut e, cx, family, right1, right2)?
+    if !live { live = l.third_through(mut e, cx, tokens, family, right1, right2)? }
     l.thirds.put(key, if live { LIVE } else { DEAD })
     live
 }
@@ -168,15 +171,8 @@ pub fn Liveness.third(mut l: Liveness, mut e: Engine, cx: Cx, tokens: [Token], f
 pub fn Liveness.fourth(mut l: Liveness, mut e: Engine, cx: Cx, tokens: [Token], family: Token, right1: Token, right2: Token, right3: Token) -> bool fails { SettleError } {
     let key = window_key(family, right1, right2, right3)
     if l.fourths.get(key) is .Some(found) { return found == LIVE }
-    let live = false
-    let window = Slots.new(right1, right2, right3, UNKNOWN)
-    for id in l.fourth_chains[family.code().to_u64()] {
-        if e.right(cx, id, window, 0)? == OPEN {
-            live = true
-            break
-        }
-    }
-    if !live && l.deep { live = l.fourth_through(mut e, cx, tokens, family, right1, right2, right3)? }
+    let live = l.fourth_by_own(mut e, cx, family, right1, right2, right3)?
+    if !live { live = l.fourth_through(mut e, cx, tokens, family, right1, right2, right3)? }
     l.fourths.put(key, if live { LIVE } else { DEAD })
     live
 }
@@ -219,21 +215,19 @@ priv fn Liveness.fourth_through(mut l: Liveness, mut e: Engine, cx: Cx, tokens: 
 priv fn Liveness.varies(mut l: Liveness, mut e: Engine, cx: Cx, tokens: [Token], family: Token, right1: Token, right2: Token, right3: Token) -> bool fails { SettleError } {
     let slots = window_key(right1, right2, right3, EDGE)
     let count = l.shapes[family.code().to_u64()].len()
-    if e.modes.simulated {
-        for at in 0..count {
-            let shape = l.shapes[family.code().to_u64()][at]
-            let key = slots | (l.signature(mut e, cx, right1, shape)?.to_u64() << 21)
-            let found = l.prospects.get(key)
-            let varies = if found is .Some(held) { held == LIVE } else {
-                let changes = prospect_varies(mut e, cx, tokens, shape, right1, right2, right3)?
-                l.prospects.put(key, if changes { LIVE } else { DEAD })
-                changes
-            }
-            if varies { return true }
+    for at in 0..count {
+        let shape = l.shapes[family.code().to_u64()][at]
+        let key = slots | (l.signature(mut e, cx, right1, shape)?.to_u64() << 21)
+        let found = l.prospects.get(key)
+        let varies = if found is .Some(held) { held == LIVE } else {
+            let changes = prospect_varies(mut e, cx, tokens, shape, right1, right2, right3)?
+            l.prospects.put(key, if changes { LIVE } else { DEAD })
+            changes
         }
+        if varies { return true }
     }
     let form = cx.index.form(right1.code())
-    if e.modes.follower_slots && form.prefer != form.extend {
+    if form.prefer != form.extend {
         for at in 0..count {
             let shape = l.shapes[family.code().to_u64()][at]
             let key = slots | (l.signature(mut e, cx, right1, shape)?.to_u64() << 21)

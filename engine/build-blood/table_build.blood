@@ -8,7 +8,7 @@
 // - `configs`: the settlement configurations to build, in the order their answers come; `settlement_configs`: every one there is, `configs` among them. A table file of any other is deleted. Neither names `every-set`, the table for every combination of the stylistic sets, which is no configuration.
 // - `every_set`, the one field a request may leave out: true for a build that makes the table `every-set` as well. It is made, checked, committed, recorded and answered with the configurations' tables and after them all, and deleted as stale by a build that does not ask for it. The key's `configs` and the record's digests name it after the configurations.
 // - `inputs`: the stamp of the sources the spec was loaded from, or null for a build over runes no stamp names, whose window payloads are read to their end and dropped, and which commits no head.
-// - `threads` and `modes`, which the kernel is given as they are. The width is the caller's to derive.
+// - `threads`, which the kernel is given as it is. The width is the caller's to derive.
 // - `seconds`: `{"kernel", "relink", "grace"}`, how long each wait lasts at most ([`RunLimits`]).
 // - `record`: null, or `{"structure", "code", "width", "runes"}`, the build's record for the timings journal.
 // - `reuse`: null, or `{"force", "lines"}`: the table-reuse key of this build, and whether to run the kernel whatever the last record says.
@@ -661,7 +661,7 @@ priv fn run_miss(run: TableRun, stamp: str, mut routes: Vec<WindowRoute>, watch:
     if request.reuse is .Some(reuse) { binary = .Some(named_text(reuse.lines, "binary")) }
     let call = TablesCall {
         kernel: request.kernel.clone(), relink_lock: request.relink_lock.clone(), binary, spec: run.spec.clone(), directory: request.directory.clone(), configs: request.tables.clone(), inputs: stamp.clone(),
-        threads: request.threads, modes: request.modes.clone(), limits: request.limits, withdrawn,
+        threads: request.threads, limits: request.limits, withdrawn,
     }
     run_tables_kernel(call, mut routes, run.counts, watch)?
 }

@@ -10,7 +10,7 @@ priv const SLEEPER: str = "echo $$$$ >> \"$${0%/*}/pids\"\nexec sleep 60\n"
 priv fn write_run(directory: str, body: str, jobs: u64) -> str needs { std.sys.Host, Posix } fails { SweepError } {
     write_script("$directory/unit", "#!/bin/sh\n$body")?
     write_script("$directory/facts.json", "{\"format\": \"ams-sweep-facts/2\", \"alphabet\": [97, 98]}")?
-    "{\"format\": \"ams-sweep-run-request/2\", \"driver\": \"conform\", \"spec\": \"unread.json\", \"facts\": \"$directory/facts.json\", \"font\": \"f.otf\", \"summary\": \"$directory/summary.json\", \"jobs\": $jobs, \"memo_windows\": null, \"settlement_flags\": [], \"report_seconds\": null, \"relink_lock\": \"$directory/relink.lock\", \"unit_program\": \"$directory/unit\", \"configs\": ${configs_text("")}, \"overlay_max_length\": 1, \"cosmetic_max_length\": 1, \"combined_max_length\": 5, \"texts\": ${exhaustive_text(1, "")}}"
+    "{\"format\": \"ams-sweep-run-request/2\", \"driver\": \"conform\", \"spec\": \"unread.json\", \"facts\": \"$directory/facts.json\", \"font\": \"f.otf\", \"summary\": \"$directory/summary.json\", \"jobs\": $jobs, \"memo_windows\": null, \"report_seconds\": null, \"relink_lock\": \"$directory/relink.lock\", \"unit_program\": \"$directory/unit\", \"configs\": ${configs_text("")}, \"overlay_max_length\": 1, \"cosmetic_max_length\": 1, \"combined_max_length\": 5, \"texts\": ${exhaustive_text(1, "")}}"
 }
 
 /// Whether a file is there.

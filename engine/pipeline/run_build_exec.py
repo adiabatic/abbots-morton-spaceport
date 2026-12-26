@@ -1,6 +1,6 @@
 """Run `ams-build run` (`engine/build-blood/run_build.blood`, whose opening comment specifies the request, the run, the order of its reds, what a run that does not pass leaves, the lines and the answer), a whole build in one process of the build binary: the ligature outgoing check, the tables, the checks of the tables alone, and the font with its read-back. `run_build.full_run` starts it between the records it takes and the gates that stay its own.
 
-`request_document` writes the request: the four sections the run's parts read, each naming the same kernel, dump, directory, configurations, stamp and modes. The widths are derived here for this machine and the limits of each wait taken from what the kernel's calls are waited for (`kernel_exec`); the stamps and digests come from the caller. `run` writes it to a scratch directory, starts the binary with the allocator environment of the kernel's verbs (`kernel_exec._allocator_environment`), since what one phase frees is to go back to the system before the next one needs it, hands its lines on as they come (`build_exec.follow`), and decodes the answer. A run that answers has exited 0, whether it passed or went red; any other exit is no answer (`RunBuildError`), and says nothing of what the run changed under the directory.
+`request_document` writes the request: the four sections the run's parts read, each naming the same kernel, dump, directory, configurations and stamp. The widths are derived here for this machine and the limits of each wait taken from what the kernel's calls are waited for (`kernel_exec`); the stamps and digests come from the caller. `run` writes it to a scratch directory, starts the binary with the allocator environment of the kernel's verbs (`kernel_exec._allocator_environment`), since what one phase frees is to go back to the system before the next one needs it, hands its lines on as they come (`build_exec.follow`), and decodes the answer. A run that answers has exited 0, whether it passed or went red; any other exit is no answer (`RunBuildError`), and says nothing of what the run changed under the directory.
 """
 
 from __future__ import annotations
@@ -149,7 +149,6 @@ def outgoing_request(spec_path: Path, runes: Path, *, threads: int | None = None
         "runes": str(runes),
         "configs": list(conform.ACCEPTANCE_CONFIGS),
         "threads": outgoing_threads() if threads is None else threads,
-        "modes": list(kernel_exec.settlement_flags()),
         "seconds": limits(kernel=float(kernel_exec.TIMEOUT)),
     }
 
@@ -182,7 +181,6 @@ def request_document(
         reuse=reuse,
     )
     shared = {key: tables[key] for key in ("kernel", "relink_lock", "spec")}
-    modes = list(kernel_exec.settlement_flags())
     walks = replay_threads(replay_width)
     per_table = core_bound_threads(len(every_set.tables(configs)))
     after = after_tables_exec.request_document(
@@ -214,7 +212,6 @@ def request_document(
             "max_length": REPLAY_MAX_LENGTH,
             "shipped": None,
             "threads": {"replay": walks, "witnesses": per_table, "walks": per_table},
-            "modes": modes,
             "seconds": limits(
                 replay=kernel_exec.replay_timeout(
                     symbols=len(conform.spec_alphabet(spec)),

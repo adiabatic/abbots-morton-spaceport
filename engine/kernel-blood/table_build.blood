@@ -263,9 +263,9 @@ priv fn make_outdir(path: str) needs { std.sys.Fs } fails { RunError } {
     make_dirs(path) catch { std.sys.IoError { kind, .. } => fail failed("$path: ${io_text(kind)}") }
 }
 
-priv const TABLES_FLAGS: [str; 15] = [
-    "configs", "inputs", "threads", "prospect-memo-buckets", "candidates-memo-buckets", "trace-memo-buckets", "no-trace-memo-skip", "previous", "windows", "every-set", "candidacy-prospect",
-    "follower-prefer-slots-off", "deep-classes-off", "timings", "cache-stats",
+priv const TABLES_FLAGS: [str; 12] = [
+    "configs", "inputs", "threads", "prospect-memo-buckets", "candidates-memo-buckets", "trace-memo-buckets", "no-trace-memo-skip", "previous", "windows", "every-set", "timings",
+    "cache-stats",
 ]
 
 /// Whether a memo's limit is a power of two and at least `least` buckets.
@@ -288,12 +288,9 @@ pub fn plan_tables(rest: [str]) -> Option<Flags> {
     .Some(flags)
 }
 
-/// The modes and memo limits a command line asks for.
+/// The memo limits a command line asks for.
 priv fn table_modes(flags: Flags) -> TableModes {
     let modes = TABLE_MODES
-    modes.simulated = !flags.has("candidacy-prospect")
-    modes.follower_slots = !flags.has("follower-prefer-slots-off")
-    modes.classes = !flags.has("deep-classes-off")
     if flags.count("prospect-memo-buckets") is .Some(buckets) { modes.prospect_entries = buckets / 8 * 7 }
     if flags.count("candidates-memo-buckets") is .Some(buckets) { modes.candidate_entries = buckets / 8 * 7 }
     if flags.count("trace-memo-buckets") is .Some(buckets) { modes.trace_buckets = buckets }

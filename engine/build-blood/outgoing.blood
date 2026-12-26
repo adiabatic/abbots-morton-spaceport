@@ -5,7 +5,7 @@
 // - `kernel`, `relink_lock` and `spec`: as in a table build's request (`table_build.blood`).
 // - `runes`: the directory of the rune files. Only the ligatures' own are read, `<rune>.yaml`, by the spec loader's YAML reader, since the dump carries what the inheritance came to and not the declaration.
 // - `configs`: the configurations to choose from, in the order the check visits them.
-// - `threads`: how many units, a mapping under a configuration, the kernel checks at once; `modes`, the settlement flags.
+// - `threads`: how many units, a mapping under a configuration, the kernel checks at once.
 // - `seconds`: `{"kernel", "relink", "grace"}` ([`RunLimits`]).
 //
 // `--settle-answers=` names a document of canned answers that the kernel reads instead of settling, which is how a test hands it a stand-in settler.
@@ -25,7 +25,7 @@ namespace ams_build
 
 priv const OUTGOING_FORMAT: str = "ams-ligature-outgoing-request/1"
 priv const OUTGOING_VERB: str = "ligature-outgoing"
-priv const OUTGOING_FIELDS: [str; 9] = ["format", "kernel", "relink_lock", "spec", "runes", "configs", "threads", "modes", "seconds"]
+priv const OUTGOING_FIELDS: [str; 8] = ["format", "kernel", "relink_lock", "spec", "runes", "configs", "threads", "seconds"]
 /// The fields that say where a mismatch or a refusal fell, then each one's own.
 priv const MISMATCH_FIELDS: [str; 9] = ["ligature", "stance", "source", "source_stance", "config", "left", "right", "expected", "actual"]
 priv const REFUSAL_FIELDS: [str; 10] = ["ligature", "stance", "source", "source_stance", "config", "left", "right", "projection", "bucket", "message"]
@@ -40,7 +40,6 @@ pub struct OutgoingRequest {
     pub runes: str,
     pub configs: Vec<str>,
     pub threads: u64,
-    pub modes: Vec<str>,
     pub limits: RunLimits,
 }
 
@@ -55,8 +54,7 @@ pub fn parse_outgoing(raw: [u8]) -> OutgoingRequest fails { BuildError } {
     let runes = asked_path(doc, ams_sweep.field_of(doc, top, "runes"), "runes")?
     let configs = asked_configs(doc, ams_sweep.field_of(doc, top, "configs"), "configs")?
     let threads = asked_count(doc, ams_sweep.field_of(doc, top, "threads"), "threads", 1, MOST_THREADS)?
-    let modes = asked_settlement_flags(doc, ams_sweep.field_of(doc, top, "modes"))?
-    OutgoingRequest { kernel, relink_lock, spec, runes, configs, threads, modes, limits: asked_limits(doc, seconds)? }
+    OutgoingRequest { kernel, relink_lock, spec, runes, configs, threads, limits: asked_limits(doc, seconds)? }
 }
 
 /// What the command line asks for.
@@ -488,7 +486,6 @@ pub fn check_outgoing(request: OutgoingRequest, spec: [u8], answers: Option<Vec<
     let question = KernelQuestion { verb: OUTGOING_VERB, kernel: request.kernel.clone(), relink_lock: request.relink_lock.clone(), limits: request.limits, allocator: false, timings: false, finds: false }
     let answer = ask_kernel(question, move inputs, .Some(move stdin), { paths =>
         let words: Vec<str> = [paths[0].clone(), "-", "--threads=${request.threads}"]
-        for mode in request.modes { words.push(mode.clone()) }
         for path in paths[1..] { words.push("--settle-answers=$path") }
         words
     }, watch)?

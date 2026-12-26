@@ -43,7 +43,7 @@ priv fn context_bench(text: str) -> ContextBench fails { SettleError } {
     let index = index_of_dump(text)
     let options = Options.new(index)?
     let engine = Engine.new(index, [], PLAIN_MODES)
-    let live = Liveness.new(index, PLAIN_MODES)
+    let live = Liveness.new(index)
     ContextBench { index, engine, live, options, fibers: Fibers.new() }
 }
 
@@ -190,7 +190,7 @@ test "a letter with a dead fourth slot is settled before the end of the text and
     let modes = PLAIN_MODES
     modes.trace_memo = true
     let e = Engine.new(index, [], modes)
-    let live = Liveness.new(index, modes)
+    let live = Liveness.new(index)
     let options = Options.new(index)?
     let fibers = Fibers.new()
     let (pea, tea, may, it) = (letter_named(index, "qsPea"), letter_named(index, "qsTea"), letter_named(index, "qsMay"), letter_named(index, "qsIt"))

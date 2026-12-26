@@ -42,10 +42,7 @@ def _run(*arguments: object) -> subprocess.CompletedProcess:
         (["readback", "a.json", "-h"], "unknown flag -h"),
         (["glyph-chain", "spec.json"], None),
         (["glyph-chain", "spec.json", "request.json", "more"], None),
-        (
-            ["glyph-chain", "spec.json", "request.json", "--candidacy-prospect"],
-            "unknown flag --candidacy-prospect",
-        ),
+        (["glyph-chain", "spec.json", "request.json", "--bogus"], "unknown flag --bogus"),
     ],
 )
 def test_a_malformed_command_line_is_a_usage_mistake(arguments, line):

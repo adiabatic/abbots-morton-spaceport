@@ -224,7 +224,7 @@ def request_document(
     report_seconds: float | None = None,
     unit_program: Path | None = None,
 ) -> dict:
-    """The request for one run over the facts file `facts` for `font_path`, its summary written at `summary`, as `parse_run_request` in `engine/sweep-blood/sweep_request.blood` reads it; the spec dump is `kernel_exec._spec_dump`'s and the settlement flags this process's."""
+    """The request for one run over the facts file `facts` for `font_path`, its summary written at `summary`, as `parse_run_request` in `engine/sweep-blood/sweep_request.blood` reads it; the spec dump is `kernel_exec._spec_dump`'s."""
     return {
         "format": REQUEST_FORMAT,
         "driver": driver,
@@ -234,7 +234,6 @@ def request_document(
         "summary": str(summary),
         "jobs": jobs,
         "memo_windows": memo_windows,
-        "settlement_flags": kernel_exec.settlement_flags(),
         "report_seconds": report_seconds,
         "relink_lock": str(sweep_binary.LOCK_PATH),
         "unit_program": None if unit_program is None else str(unit_program),

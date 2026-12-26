@@ -1,6 +1,6 @@
 --- a/engine/kernel-blood/engine.blood
 +++ b/engine/kernel-blood/engine.blood
-@@ -118,6 +118,8 @@ pub struct Engine {
+@@ -136,6 +136,8 @@ pub struct Engine {
      priv gathered: Vec<u32>,
      priv expanded: Vec<u32>,
      priv spare: Vec<Vec<Candidate>>,
@@ -9,7 +9,7 @@
  }
  
  pub fn Engine.new(index: Index, features: Vec<Sym>, modes: Modes) -> Engine {
-@@ -132,7 +134,7 @@ pub fn Engine.new(index: Index, features: Vec<Sym>, modes: Modes) -> Engine {
+@@ -150,7 +152,7 @@ pub fn Engine.new(index: Index, features: Vec<Sym>, modes: Modes) -> Engine {
          read_sets: ListPool.new(), effects: [0], effect_ids: WordMap.new(0), cells: WordMap.new(Cells { list: 0, eliminated: 0, effects: 0 }),
          lists: ListPool.new(), eliminations: ListPool.new(), prospects: WordMap.new(0), traces: TraceTable.new(modes.trace_buckets),
          settled: ListPool.new(), notes: ListPool.new(), ranks: WordMap.new(0), ranking: Ranking { ranked: [], eliminated: 0, runner_up: NO_CANDIDATE },
@@ -18,7 +18,7 @@
      }
  }
  
-@@ -1206,9 +1208,25 @@ pub fn Engine.trace(mut e: Engine, cx: Cx, left: Left, token: Token, slots: Slot
+@@ -1229,9 +1231,25 @@ pub fn Engine.trace(mut e: Engine, cx: Cx, left: Left, token: Token, slots: Slot
      }
      if !e.modes.trace_memo { return e.settle(cx, left, token, slots, WHOLE)? }
      if e.traced(left, token, slots) is .Some(trace) { return trace }
@@ -46,26 +46,26 @@
  
 --- a/engine/kernel-blood/enumerate.blood
 +++ b/engine/kernel-blood/enumerate.blood
-@@ -323,6 +323,7 @@ pub fn enumerate_telling(index: Index, features: Vec<Sym>, modes: TableModes, st
+@@ -317,6 +317,7 @@ pub fn enumerate_telling(index: Index, features: Vec<Sym>, modes: TableModes, st
      settling.trace_buckets = modes.trace_buckets
      settling.skip_concrete_deep = modes.skip_concrete_deep
      let e = Engine.new(index, features, settling)
-+    if !features.is_empty() && !index.is_every_set() { e.defaults = .Some(std.Box.new(defaults_engine(index, settling, modes, stands)?)) }
++    if !features.is_empty() && !index.is_every_set() { e.defaults = .Some(std.Box.new(defaults_engine(index, settling, stands)?)) }
      let o = Options.new(index)?
-     let live = Liveness.new(index, settling)
+     let live = Liveness.new(index)
      let fibers = Fibers.new()
-@@ -383,6 +384,40 @@ pub fn enumerate_telling(index: Index, features: Vec<Sym>, modes: TableModes, st
+@@ -376,6 +377,40 @@ pub fn enumerate_telling(index: Index, features: Vec<Sym>, modes: TableModes, st
      Enumeration { product, options: o, unsettled: passed.unsettled.clone() }
  }
  
 +/// The engine that has enumerated the default configuration, with its memos full.
-+priv fn defaults_engine(index: Index, settling: Modes, modes: TableModes, stands: [u32]) -> Engine fails { SettleError } {
++priv fn defaults_engine(index: Index, settling: Modes, stands: [u32]) -> Engine fails { SettleError } {
 +    let cx = Cx { index }
 +    let kept = settling
 +    kept.skip_concrete_deep = false
 +    let e = Engine.new(index, [], kept)
 +    let o = Options.new(index)?
-+    let live = Liveness.new(index, settling)
++    let live = Liveness.new(index)
 +    let fibers = Fibers.new()
 +    let tokens = o.order.clone()
 +    let log = new_log(index, tokens)
@@ -86,7 +86,7 @@
 +        let under = w.under[id.to_u64()] & stands[rune.code().to_u64()]
 +        for right1 in tokens {
 +            if after != UNKNOWN && right1 != after { continue }
-+            settle_item(mut e, cx, mut o, mut live, mut fibers, mut log, mut w, mut passed, tokens, stands, item, right1, modes.classes && live.deep, under)?
++            settle_item(mut e, cx, mut o, mut live, mut fibers, mut log, mut w, mut passed, tokens, stands, item, right1, under)?
 +        }
 +    }
 +    e

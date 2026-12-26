@@ -494,19 +494,17 @@ test "a walk refuses a refused window's text, and fails on a guard that cannot a
 }
 
 test "a kern inventory names its spec, its request and its canned answers" {
-    let timed = plan("kern-inventory", ["spec.json", "-", "--settle-answers=/dev/fd/7", "--candidacy-prospect", "--timings", "--cache-stats"])
+    let timed = plan("kern-inventory", ["spec.json", "-", "--settle-answers=/dev/fd/7", "--timings", "--cache-stats"])
     let .Some(flags) = timed else { assert false }
     assert flags.positionals == ["spec.json", "-"] && flags.text("settle-answers") == .Some("/dev/fd/7")
-    let modes = flagged_modes(flags)
-    assert !modes.simulated && modes.follower_slots
     assert flags.has("timings") && flags.has("cache-stats")
     let bare = plan("kern-inventory", ["/dev/fd/5", "request.json"])
     let .Some(none) = bare else { assert false }
-    assert none.text("settle-answers").is_none() && flagged_modes(none).simulated && flagged_modes(none).follower_slots
+    assert none.text("settle-answers").is_none()
     assert !none.has("timings") && !none.has("cache-stats")
     let refused: Vec<Vec<str>> = [
         ["spec.json"], ["spec.json", "-", "extra"], ["-", "request.json"], ["spec.json", "-", "--settle-answers=-"], ["spec.json", "-", "--settle-answers="],
-        ["spec.json", "-", "--settle-answers=a", "--settle-answers=b"], ["spec.json", "-", "--deep-classes-off"], ["spec.json", "-", "--config=default"],
+        ["spec.json", "-", "--settle-answers=a", "--settle-answers=b"], ["spec.json", "-", "--config=default"],
         ["spec.json", "-", "--configs=default"], ["spec.json", "-", "--threads=2"],
     ]
     for arguments in refused { assert plan("kern-inventory", arguments).is_none() }

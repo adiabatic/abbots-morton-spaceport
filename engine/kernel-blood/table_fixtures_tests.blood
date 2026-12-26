@@ -258,19 +258,6 @@ priv fn enumerated(index: Index, modes: TableModes) -> Product {
     std.mem.replace(mut done.product, Product.empty())
 }
 
-/// The mode sets an enumeration can run in: classes on and off, and each way of reading the letter after next.
-priv fn mode_sets() -> Vec<TableModes> {
-    let out: Vec<TableModes> = []
-    for bits in 0u32..8 {
-        let modes = TABLE_MODES
-        modes.simulated = (bits & 1) == 0
-        modes.follower_slots = (bits & 2) == 0
-        modes.classes = (bits & 4) == 0
-        out.push(modes)
-    }
-    out
-}
-
 /// A row as one line: its six labels, and the label it settles to.
 priv fn row_line(g: Grain, row: u32) -> str { "${std.text.join(g.spelled(row), " ")} > ${g.product.labels.text(g.outcome(row))}" }
 

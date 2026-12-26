@@ -68,10 +68,8 @@ priv fn folding_specs() -> Vec<str> {
 
 test "the rules answer every row, whichever left it has" {
     let index = mini_index()
-    for modes in mode_sets() {
-        let g = Grain.of(enumerated(index, modes))
-        check_answers(g, rules_of(index, g)?.table)
-    }
+    let g = Grain.of(enumerated(index, TABLE_MODES))
+    check_answers(g, rules_of(index, g)?.table)
     for text in folding_specs() {
         let spec = index_of_dump(text)
         let g = Grain.of(enumerated(spec, TABLE_MODES))

@@ -3,7 +3,7 @@
 // **The request** is one JSON object with exactly the fields of [`REQUEST_FIELDS`]. `engine/tools/sweep_run_exec.py` writes it.
 // - `driver` is `conform` for the sweep of gate:conform or `deep` for `make conform-deep`'s. A `conform` run takes no targeted mode, no trigger groups but a combined configuration's, and null for `memo_windows` and `report_seconds`.
 // - `spec`, `facts` and `font` are the paths of the spec dump, the facts file (`sweep_facts.blood`), whose alphabet the texts are over, and the font. `summary` is where the summary file goes.
-// - `jobs` is how many units run at once. `memo_windows` is the most windows each unit's walk keeps, or null for no limit. `settlement_flags` are those of [`SETTLEMENT_FLAGS`] that every unit gets, each at most once. `report_seconds` is how often progress is reported, or null for never.
+// - `jobs` is how many units run at once. `memo_windows` is the most windows each unit's walk keeps, or null for no limit. `report_seconds` is how often progress is reported, or null for never.
 // - `relink_lock` is the file that is locked shared while a unit starts. `unit_program` is null, or a program that takes the arguments of `sweep-font` and runs in place of this one.
 // - `configs` lists the configurations in the order the results are answered in, each `{name, roster, features, settle_features, cosmetic, overlay}` with a name of its own. `roster` is `settlement`, `overlay`, `cosmetic` or `combined`, and the configurations of one roster stand together, in that order of the rosters. The two feature lists, what HarfBuzz shapes with and what the walk settles under, are sorted and name nothing twice. `cosmetic` says that the two differ, by sets that only redraw settled glyphs, and `overlay` that the isolated overlay is on, under which nothing settles. The units of a configuration with either take every text up to `cosmetic_max_length` or `overlay_max_length`, and one with `overlay` gets neither its settle features nor `memo_windows`.
 // - `overlay_max_length`, `cosmetic_max_length` and `combined_max_length` are the most symbols in a text of such a configuration. A combined one's texts are no longer than the mode's own `max_length` either.
@@ -17,9 +17,6 @@ namespace ams_sweep
 /// The `format` of a request, and of a plan's answer.
 pub const RUN_REQUEST_FORMAT: str = "ams-sweep-run-request/2"
 priv const RUN_PLAN_FORMAT: str = "ams-sweep-run-plan/2"
-
-/// The flags a request may pass on to each unit's walk.
-priv const SETTLEMENT_FLAGS: [str; 2] = ["--candidacy-prospect", "--follower-prefer-slots-off"]
 
 /// The most trigger groups a configuration may carry: each is one bit where texts are counted.
 priv const TRIGGER_GROUPS: u64 = 64
@@ -67,7 +64,6 @@ pub struct RunRequest {
     pub summary: str,
     pub jobs: u64,
     pub memo_windows: Option<u64>,
-    pub settlement_flags: Vec<str>,
     pub report_seconds: Option<f64>,
     pub relink_lock: str,
     /// The program each unit runs in place of this one.
@@ -79,7 +75,7 @@ pub struct RunRequest {
     pub texts: SweepTexts,
 }
 
-priv const REQUEST_FIELDS: [str; 17] = ["format", "driver", "spec", "facts", "font", "summary", "jobs", "memo_windows", "settlement_flags", "report_seconds", "relink_lock", "unit_program", "configs", "overlay_max_length", "cosmetic_max_length", "combined_max_length", "texts"]
+priv const REQUEST_FIELDS: [str; 16] = ["format", "driver", "spec", "facts", "font", "summary", "jobs", "memo_windows", "report_seconds", "relink_lock", "unit_program", "configs", "overlay_max_length", "cosmetic_max_length", "combined_max_length", "texts"]
 priv const CONFIG_FIELDS: [str; 6] = ["name", "roster", "features", "settle_features", "cosmetic", "overlay"]
 
 /// Refuses a value that is not an object with exactly these fields.
@@ -250,15 +246,6 @@ pub fn parse_run_request(source: str) -> RunRequest fails { SweepError } {
         _ => fail sweep_failure("the request's driver is neither conform nor deep"),
     }
     let memo_windows = optional_run_count(doc, "memo_windows")?
-    let listed = field_of(doc, doc.root, "settlement_flags")
-    if doc.kind(listed) != .Array { fail sweep_failure("settlement_flags is not a list") }
-    let settlement_flags: Vec<str> = []
-    for at in 0..doc.len(listed) {
-        let item = doc.item(listed, at)
-        if doc.kind(item) != .String || !is_settlement_flag(doc.text(item)) { fail sweep_failure("settlement_flags holds ${json_line(doc, item)}, which is no settlement flag") }
-        settlement_flags.push(doc.text(item).to_owned())
-    }
-    for at in 1..settlement_flags.len() { for before in 0..at { if settlement_flags[before] == settlement_flags[at] { fail sweep_failure("settlement_flags holds a flag twice") } } }
     let interval = field_of(doc, doc.root, "report_seconds")
     let report_seconds: Option<f64> = .None
     if doc.kind(interval) != .Null {
@@ -280,7 +267,6 @@ pub fn parse_run_request(source: str) -> RunRequest fails { SweepError } {
         summary: run_text_field(doc, "summary")?,
         jobs: run_count_field(doc, "jobs")?,
         memo_windows,
-        settlement_flags: move settlement_flags,
         report_seconds,
         relink_lock: run_text_field(doc, "relink_lock")?,
         unit_program,
@@ -351,11 +337,6 @@ pub struct SweepUnit {
 pub fn sum_of(a: u64, b: u64) -> Option<u64> {
     let sum: Option<u64> = try a.checked_add(b)
     sum
-}
-
-priv fn is_settlement_flag(text: str) -> bool {
-    for flag in SETTLEMENT_FLAGS { if flag == text { return true } }
-    false
 }
 
 /// Adds to the count of the texts that hold these groups, each group a bit, or answers None past 64 bits.
@@ -475,7 +456,6 @@ pub fn unit_arguments(request: RunRequest, unit: SweepUnit) -> Vec<str> fails { 
         arguments.push("--triggers=${std.text.join(letters, ",")}")
     }
     if request.memo_windows is .Some(windows) && !swept.overlay { arguments.push("--memo-windows=$windows") }
-    for flag in request.settlement_flags { arguments.push(flag.clone()) }
     arguments.push("--progress")
     arguments
 }

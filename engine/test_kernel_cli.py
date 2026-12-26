@@ -462,9 +462,7 @@ class TestTheStatuses:
             "guard-sweep SPEC --config=ss03+",
             "guard-sweep SPEC --config=default --config=ss03",
             "guard-sweep SPEC --features=ss03",
-            "guard-sweep SPEC --candidacy-prospect",
-            "guard-sweep SPEC --follower-prefer-slots-off",
-            "guard-sweep SPEC --deep-classes-off",
+            "guard-sweep SPEC --no-such-flag",
             "build-tables SPEC OUT --inputs=s --configs=+ss03",
             "build-tables SPEC OUT --inputs=s --configs=ss03++ss05",
             "build-tables SPEC OUT --inputs=s --configs=ss03+",
@@ -523,7 +521,7 @@ class TestTheStatuses:
                 for words in (
                     "SPEC REQUEST REQUEST",
                     "- REQUEST",
-                    "SPEC REQUEST --deep-classes-off",
+                    "SPEC REQUEST --no-such-flag",
                     "SPEC REQUEST --config=default",
                     "SPEC REQUEST --configs=default",
                 )
@@ -699,7 +697,7 @@ class TestTheShippedOrderWalk:
         _failed(walk(windows, order_rules=rules + 1), "order.tsv", str(rules), str(rules + 1))
         for name in ("context", "order_rules"):
             assert walk(windows, **{name: None}).returncode == USAGE_ERROR
-        assert walk(windows, "--follower-prefer-slots-off").returncode == USAGE_ERROR
+        assert walk(windows, "--no-such-flag").returncode == USAGE_ERROR
 
 
 class TestTheReplay:

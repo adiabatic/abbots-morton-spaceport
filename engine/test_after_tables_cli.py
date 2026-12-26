@@ -24,7 +24,7 @@ GOLDEN = FIXTURE.parent / "mini-build-golden"
 STAMP = "kern-inventory-cli"
 COUNTS = "AMS_OUTPUT_COUNTS"
 TIMEOUT = 120
-USAGE_LINE = "usage: ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n"
+USAGE_LINE = "usage: ams-build after-tables <spec> <request> [--timings]\n"
 
 LEFTOVER = "Senior-Regular.layout-base.json"
 INVENTORY = "kern-inventory.json"
@@ -455,52 +455,29 @@ def test_an_inventory_for_other_tables_is_not_parsed_and_a_damaged_one_is_writte
     assert target.read_text() == whole
 
 
-CANDIDACY, SLOTS_OFF = "--candidacy-prospect", "--follower-prefer-slots-off"
-
-
-@pytest.mark.parametrize(
-    ("word", "prefers", "moving", "still"),
-    [
-        ("&#xE665;&#xE665;&#xE665;&#xE665;", False, CANDIDACY, SLOTS_OFF),
-        ("&#xE670;&#xE665;&#xE665;&#xE665;", True, SLOTS_OFF, CANDIDACY),
-    ],
-    ids=["candidacy", "slots-off"],
-)
-def test_each_settlement_flag_settles_the_inventory_s_texts(build, word, prefers, moving, still):
-    """The Manual page holds one word that a single flag settles otherwise. The second word's spec has ·May prefer its grounded loop before two more, which the tables do not hold, so the run without the flag is refused at the word."""
+def test_a_word_that_breaks_where_the_tables_hold_no_break_is_refused(build):
+    """The Manual page holds one word, and the spec has ·May prefer its grounded loop before two more, which the tables do not hold, so the run is refused at the word."""
     page = build.input / "page.html"
-    page.write_text(f"<p>{word}</p>\n")
+    page.write_text("<p>&#xE670;&#xE665;&#xE665;&#xE665;</p>\n")
     build.request["inventory"]["pages"] = [{"name": "site/the-manual.html", "path": str(page)}]
-    if prefers:
-        path = build.input / "spec.json"
-        spec = json.loads(path.read_text())
-        record = json.loads(json.dumps(spec["runes"]["qsUtter"]["policy"]["prefer"][0]))
-        may = json.loads(json.dumps(record["when"]["right"]))
-        record["when"]["self_entry"] = None
-        record["when"]["right"]["then"] = may
-        record |= {
-            "cell": None,
-            "stance": "grounded-loop",
-            "provenance": ["glyph_data/runes/qsMay.yaml", "policy.prefer[0]"],
-        }
-        spec["runes"]["qsMay"]["policy"]["prefer"] = [record]
-        path.write_text(json.dumps(spec))
-    target = build.out / INVENTORY
-
-    def ends(*flags: str) -> str:
-        target.unlink(missing_ok=True)
-        answer = _answer(build.run(*flags))
-        if "refused" not in answer:
-            return target.read_text()
-        kind, message = _refused(answer)
-        assert kind == "KernInventoryError"
-        return message
-
-    plain = ends()
-    refusal = "E670:E665:E665:E665 breaks between qsIt.sole and qsMay.grounded-loop.ex-y0 under default, which no facing pair holds"
-    assert (plain == refusal) == prefers
-    assert ends(still) == plain
-    assert ends(moving) != plain
+    path = build.input / "spec.json"
+    spec = json.loads(path.read_text())
+    record = json.loads(json.dumps(spec["runes"]["qsUtter"]["policy"]["prefer"][0]))
+    may = json.loads(json.dumps(record["when"]["right"]))
+    record["when"]["self_entry"] = None
+    record["when"]["right"]["then"] = may
+    record |= {
+        "cell": None,
+        "stance": "grounded-loop",
+        "provenance": ["glyph_data/runes/qsMay.yaml", "policy.prefer[0]"],
+    }
+    spec["runes"]["qsMay"]["policy"]["prefer"] = [record]
+    path.write_text(json.dumps(spec))
+    kind, message = _refused(_answer(build.run()))
+    assert (kind, message) == (
+        "KernInventoryError",
+        "E670:E665:E665:E665 breaks between qsIt.sole and qsMay.grounded-loop.ex-y0 under default, which no facing pair holds",
+    )
 
 
 # What each refusal says and leaves.

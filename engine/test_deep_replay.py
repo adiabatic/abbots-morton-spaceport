@@ -470,10 +470,8 @@ def test_a_moved_structure_stamp_makes_the_replay_due_and_walks_every_text(bench
     assert ac.deep_replay_status(bench, 5) == ("current", "maximum length 5")
 
 
-def test_the_structure_stamp_hashes_the_kernel_the_semantics_the_structure_and_the_capabilities(
-    tmp_path, monkeypatch
-):
-    """The deep replay's structure stamp moves with the kernel package's code and manifest, the workspace's lock, the semantics tokens, the cross-rune structure and the capability features. A whole-line comment of the kernel's and an edit to the build-side Python leave it alone."""
+def test_the_structure_stamp_hashes_the_kernel_the_structure_and_the_capabilities(tmp_path, monkeypatch):
+    """The deep replay's structure stamp moves with the kernel package's code and manifest, the workspace's lock, the cross-rune structure and the capability features. A whole-line comment of the kernel's and an edit to the build-side Python leave it alone."""
     kernel = tmp_path / "engine" / "kernel-blood"
     kernel.mkdir(parents=True)
     manifest = kernel / "package.blood"
@@ -485,8 +483,7 @@ def test_the_structure_stamp_hashes_the_kernel_the_semantics_the_structure_and_t
     compiler = tmp_path / "engine" / "pipeline" / "compile_exec.py"
     compiler.parent.mkdir(parents=True)
     compiler.write_text("RULES = 1\n")
-    inputs: dict = {"tokens": ["simulated-prospect"], "structure": "s1", "capabilities": ["ss03"]}
-    monkeypatch.setattr("engine.pipeline.kernel_exec.enumeration_tokens", lambda: list(inputs["tokens"]))
+    inputs: dict = {"structure": "s1", "capabilities": ["ss03"]}
     monkeypatch.setattr("engine.pipeline.spec_load.spec_structure_digest", lambda spec: inputs["structure"])
     monkeypatch.setattr(
         "engine.pipeline.spec_load.capability_features", lambda spec: list(inputs["capabilities"])
@@ -500,7 +497,6 @@ def test_the_structure_stamp_hashes_the_kernel_the_semantics_the_structure_and_t
         lambda: engine.write_text("fn settle() -> u8 {\n    2\n}\n"),
         lambda: lock.write_text("Lock { deps: [] }\n"),
         lambda: manifest.write_text('Package { name: "kernel2" }\n'),
-        lambda: inputs.update(tokens=[]),
         lambda: inputs.update(structure="s2"),
         lambda: inputs.update(capabilities=["ss03", "ss05"]),
     ):

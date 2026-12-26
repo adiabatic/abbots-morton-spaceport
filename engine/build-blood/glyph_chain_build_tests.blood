@@ -391,7 +391,7 @@ test "a command line with a path too few or too many, or a flag it does not take
     provide { std.sys.Host, ams_sweep.Posix } {
         let lines: Vec<Vec<str>> = [["spec.json"], ["spec.json", "request.json", "more"], ["--timings", "--timings"], []]
         for line in lines { assert chain_usage_told(line) == "usage" }
-        assert chain_usage_told(["spec.json", "request.json", "--candidacy-prospect"]) == "unknown flag --candidacy-prospect"
+        assert chain_usage_told(["spec.json", "request.json", "--bogus"]) == "unknown flag --bogus"
         assert chain_usage_told(["/nowhere/spec.json", "--timings", "request.json", "--timings"]).starts_with("ran: /nowhere/spec.json: ")
         assert USAGE.contains("ams-build glyph-chain <spec> <request> [--timings]\n")
     }

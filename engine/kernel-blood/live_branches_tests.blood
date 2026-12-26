@@ -8,26 +8,24 @@ priv fn letters_named(index: Index, names: [str]) -> Vec<Token> {
     out
 }
 
-/// Whether the third slot of ·Pea before ·Tea and ·May is live in each of the four modes: with the follower settled and its prefers read, with one of the two alone, and with neither.
-priv fn third_by_mode(index: Index) -> Vec<bool> fails { SettleError } {
+/// Which question about the letter after found the third slot of ·Pea before ·Tea and ·May live: whether its join onward changes, and whether a prefer of its own does.
+priv fn third_opened_by(index: Index) -> (bool, bool) fails { SettleError } {
     let tokens = (Options.new(index)?).order.clone()
     let window = letters_named(index, ["qsPea", "qsTea", "qsMay"])
-    let out: Vec<bool> = []
-    for (simulated, follower_slots) in [(true, true), (true, false), (false, true), (false, false)] {
-        let modes = PLAIN_MODES
-        modes.simulated = simulated
-        modes.follower_slots = follower_slots
-        let e = Engine.new(index, [], modes)
-        let live = Liveness.new(index, modes)
-        out.push(live.third(mut e, Cx { index }, tokens, window[0], window[1], window[2])?)
-    }
-    out
+    let e = Engine.new(index, [], PLAIN_MODES)
+    let live = Liveness.new(index)
+    assert !(live.third_by_own(mut e, Cx { index }, window[0], window[1], window[2])?)
+    assert live.third(mut e, Cx { index }, tokens, window[0], window[1], window[2])?
+    let found = [false, false]
+    for place in 0..live.prospects.places() { if live.prospects.key_at(place) != 0 && live.prospects.value_at(place) == LIVE { found[0] = true } }
+    for place in 0..live.prefers.places() { if live.prefers.key_at(place) != 0 && live.prefers.value_at(place) == LIVE { found[1] = true } }
+    (found[0], found[1])
 }
 
 /// No record of ·Pea reads past the letter after it. In the first spec the third letter takes ·Tea's join onward away, and in the second, whose ·Tea never exits, a prefer of ·Tea's reads it.
-test "a slot no condition reaches opens by the follower's join or by its prefer, each only where the engine reads it" {
-    assert third_by_mode(index_of_dump(prospect_dump()))? == [true, true, false, false]
-    assert third_by_mode(index_of_dump(follower_prefer_dump()))? == [true, false, true, false]
+test "a slot no condition reaches opens by the follower's join or by its prefer" {
+    assert third_opened_by(index_of_dump(prospect_dump()))? == (true, false)
+    assert third_opened_by(index_of_dump(follower_prefer_dump()))? == (false, true)
 }
 
 /// A prefer that is asked fires, and what fired is part of the table, so the order of the two questions and the end of the search are too.
@@ -38,7 +36,7 @@ test "a slot the follower's join opens leaves the follower's prefers unasked" {
     let form = index.form(window[1].code())
     assert form.prefer != form.extend
     let e = Engine.new(index, [], PLAIN_MODES)
-    let live = Liveness.new(index, PLAIN_MODES)
+    let live = Liveness.new(index)
     assert live.third(mut e, Cx { index }, tokens, window[0], window[1], window[2])?
     assert live.prospects.len() > 0 && live.prefers.len() == 0
 }
@@ -50,7 +48,7 @@ test "a third slot opens for a live fourth one alone, and then its own letter is
     let tokens = Options.new(index)?.order.clone()
     let window = letters_named(index, ["qsPea", "qsTea", "qsMay"])
     let e = Engine.new(index, [], PLAIN_MODES)
-    let live = Liveness.new(index, PLAIN_MODES)
+    let live = Liveness.new(index)
     assert live.third(mut e, cx, tokens, window[0], window[1], window[2])?
     assert live.replays.get(window_key(window[0], window[1], window[2], UNKNOWN)).is_none()
     for name in ["qsPea", "qsTea", "qsMay", "qsIt"] { assert live.fourth(mut e, cx, tokens, window[0], window[1], window[2], letter_named(index, name))? == (name == "qsIt") }
@@ -59,7 +57,7 @@ test "a third slot opens for a live fourth one alone, and then its own letter is
 /// The lefts kept for a letter: the boundaries' kinds, then the letters with their stances.
 priv fn kept_lefts(index: Index, name: str) -> Vec<str> fails { SettleError } {
     let e = Engine.new(index, [], PLAIN_MODES)
-    let live = Liveness.new(index, PLAIN_MODES)
+    let live = Liveness.new(index)
     let family = letter_named(index, name)
     live.find_lefts(mut e, Cx { index }, family)?
     let out: Vec<str> = []
@@ -131,7 +129,7 @@ priv fn third_behind_tea(stances: [(str, str)], prefers: [str]) -> (bool, Vec<u3
     let tokens = Options.new(index)?.order.clone()
     let window = letters_named(index, ["qsPea", "qsTea", "qsMay"])
     let e = Engine.new(index, [], PLAIN_MODES)
-    let live = Liveness.new(index, PLAIN_MODES)
+    let live = Liveness.new(index)
     let found = live.third(mut e, cx, tokens, window[0], window[1], window[2])?
     // The slot is asked about by settling ·Pea behind each left, since ·Tea's join onward varies.
     assert live.replays.get(window_key(window[0], window[1], window[2], UNKNOWN)) == .Some(if found { LIVE } else { DEAD })

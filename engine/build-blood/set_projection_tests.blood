@@ -305,7 +305,7 @@ priv const PROJECTED_OY: i64 = 0xE679
 
 /// The height that each letter of a text exits at under these sets, as its place in the registry, and 0 where it has no exit.
 priv fn exits_told(index: ams_kernel.Index, sets: [str], text: [i64]) -> Vec<u32> fails { BuildError } {
-    let settler = Settler.new(index, "spec.json", SHIPPED_MODES, false)
+    let settler = Settler.new(index, "spec.json", false)
     let out: Vec<u32> = []
     for outcome in settler.settle(index, [settle_request(text, sets)])?[0] { out.push(outcome.settled.exit()) }
     out

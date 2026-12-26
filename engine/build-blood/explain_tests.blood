@@ -2,7 +2,7 @@
 namespace ams_build
 
 priv fn told_report(index: ams_kernel.Index, request: SettleRequest) -> str {
-    let settler = Settler.new(index, "spec.json", SHIPPED_MODES, true)
+    let settler = Settler.new(index, "spec.json", true)
     let answers = settler.settle(index, [request.clone()]) catch { BuildError { .. } => { assert false } }
     let out = ""
     push_report(mut out, index, request, answers[0])
@@ -36,7 +36,7 @@ test "an explain line without a text is a usage mistake, and every argument that
 test "a report shows the ranking, each elimination with its record, the runner-up, the tiebreak and the notes" {
     let index = chain_index()
     let request = settle_request([0xE666, 0xE665], ["ss04"])
-    let settler = Settler.new(index, "spec.json", SHIPPED_MODES, true)
+    let settler = Settler.new(index, "spec.json", true)
     let answers = settler.settle(index, [request.clone()])?
     let won = answers[0][0].settled.clone()
     let chosen = ams_kernel.Candidate { bits: won.head & 0x7FFFFFF }

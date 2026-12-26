@@ -395,15 +395,12 @@ def stand_in(monkeypatch, tmp_path) -> StandIn:
     return StandIn(monkeypatch, tmp_path)
 
 
-def test_the_process_is_spawned_with_the_settlement_modes_and_the_allocator_environment(
-    stand_in, monkeypatch
-):
-    """This process's settlement modes go on the command line, where the kern inventory's walks read them, and the process runs with the allocator's cache of freed large allocations off on macOS, as the kernel verbs do."""
-    monkeypatch.setattr(kernel_exec, "SIMULATED_PROSPECT_DEFAULT", False)
+def test_the_process_is_spawned_with_the_allocator_environment(stand_in, monkeypatch):
+    """The command line names the spec, the request and `--timings`, and the process runs with the allocator's cache of freed large allocations off on macOS, as the kernel verbs do."""
     monkeypatch.setattr(sys, "platform", "darwin")
     answer = stand_in.run("answer(4, summary=SUMMARY)")
     assert stand_in.arguments[0] == "after-tables"
-    assert stand_in.arguments[3:] == ["--candidacy-prospect", "--timings"]
+    assert stand_in.arguments[3:] == ["--timings"]
     assert stand_in.env == {**os.environ, "MallocLargeCache": "0"}
     assert answer.summary == stand_in.summary()
     assert answer.phases[0] == after_tables_exec.Phase("glyph_chain", 0.5, 10, None)

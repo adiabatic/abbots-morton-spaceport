@@ -247,14 +247,6 @@ class TestWindowsDigest:
         assert table_module.windows_digest(moved) != table_module.windows_digest(built)
 
 
-def test_the_deep_classes_stamp_is_included_in_tables_inputs(monkeypatch):
-    monkeypatch.setattr(kernel_exec, "DEEP_CLASSES_DEFAULT", True)
-    with_classes = run_build.tables_inputs()
-    assert with_classes.endswith("+deep-classes")
-    monkeypatch.setattr(kernel_exec, "DEEP_CLASSES_DEFAULT", False)
-    assert run_build.tables_inputs() == with_classes.removesuffix("+deep-classes")
-
-
 class TestFingerprintGuard:
     @pytest.fixture
     def stamped(self, build_a, tmp_path):

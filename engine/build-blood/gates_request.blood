@@ -2,7 +2,7 @@
 namespace ams_build
 
 priv const GATES_FORMAT: str = "ams-table-gates-request/1"
-priv const GATES_FIELDS: [str; 15] = ["format", "kernel", "relink_lock", "spec", "directory", "configs", "settlement_configs", "inputs", "structure", "runes", "max_length", "shipped", "threads", "modes", "seconds"]
+priv const GATES_FIELDS: [str; 14] = ["format", "kernel", "relink_lock", "spec", "directory", "configs", "settlement_configs", "inputs", "structure", "runes", "max_length", "shipped", "threads", "seconds"]
 /// The longest text a replay walks: far past any whose texts a replay could end over.
 priv const MOST_LENGTH: u64 = 16
 
@@ -44,7 +44,6 @@ pub struct GatesRequest {
     pub max_length: u64,
     pub shipped: Option<str>,
     pub threads: GateThreads,
-    pub modes: Vec<str>,
     pub seconds: GateSeconds,
 }
 
@@ -81,7 +80,6 @@ pub fn parse_gates_request(raw: [u8]) -> GatesRequest fails { BuildError } {
         witnesses: asked_count(doc, ams_sweep.field_of(doc, widths, "witnesses"), "threads.witnesses", 1, MOST_THREADS)?,
         walks: asked_count(doc, ams_sweep.field_of(doc, widths, "walks"), "threads.walks", 1, MOST_THREADS)?,
     }
-    let modes = asked_settlement_flags(doc, ams_sweep.field_of(doc, top, "modes"))?
     let seconds = GateSeconds {
         replay: asked_seconds(doc, ams_sweep.field_of(doc, limits, "replay"), "seconds.replay")?,
         witnesses: asked_seconds(doc, ams_sweep.field_of(doc, limits, "witnesses"), "seconds.witnesses")?,
@@ -89,7 +87,7 @@ pub fn parse_gates_request(raw: [u8]) -> GatesRequest fails { BuildError } {
         relink: asked_seconds(doc, ams_sweep.field_of(doc, limits, "relink"), "seconds.relink")?,
         grace: asked_seconds(doc, ams_sweep.field_of(doc, limits, "grace"), "seconds.grace")?,
     }
-    GatesRequest { kernel, relink_lock: paths[0].clone(), spec: paths[1].clone(), directory: paths[2].clone(), configs, tables, inputs, structure, runes, max_length, shipped, threads, modes, seconds }
+    GatesRequest { kernel, relink_lock: paths[0].clone(), spec: paths[1].clone(), directory: paths[2].clone(), configs, tables, inputs, structure, runes, max_length, shipped, threads, seconds }
 }
 
 /// Takes the next text of a shipped order, whose size the value at `node` gives.

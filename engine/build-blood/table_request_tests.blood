@@ -5,8 +5,8 @@ priv const HASH: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 /// A build's request that holds, with one text replaced by another.
 priv fn build_request_text(from: str, to: str) -> str {
-    let key = "{\"format\": \"ams-table-reuse/1\", \"spec\": \"$HASH\", \"binary\": \"$HASH\", \"structure\": \"$HASH\", \"driver\": \"$HASH\", \"configs\": \"default,ss03+ss05\", \"modes\": \"\"}"
-    let text = "{\"format\": \"ams-table-build-request/1\", \"kernel\": \"./k\", \"relink_lock\": \"l\", \"spec\": \"s\", \"directory\": \"d\", \"claims\": \"c\", \"configs\": [\"default\", \"ss03+ss05\"], \"settlement_configs\": [\"default\", \"ss03+ss05\", \"ss07\"], \"inputs\": \"fp\", \"threads\": 3, \"modes\": [], \"seconds\": {\"kernel\": 1.5, \"relink\": 1, \"grace\": 1e-3}, \"record\": {\"structure\": \"$HASH\", \"code\": \"c\", \"width\": 3, \"runes\": 9}, \"reuse\": {\"force\": false, \"lines\": $key}}"
+    let key = "{\"format\": \"ams-table-reuse/1\", \"spec\": \"$HASH\", \"binary\": \"$HASH\", \"structure\": \"$HASH\", \"driver\": \"$HASH\", \"configs\": \"default,ss03+ss05\"}"
+    let text = "{\"format\": \"ams-table-build-request/1\", \"kernel\": \"./k\", \"relink_lock\": \"l\", \"spec\": \"s\", \"directory\": \"d\", \"claims\": \"c\", \"configs\": [\"default\", \"ss03+ss05\"], \"settlement_configs\": [\"default\", \"ss03+ss05\", \"ss07\"], \"inputs\": \"fp\", \"threads\": 3, \"seconds\": {\"kernel\": 1.5, \"relink\": 1, \"grace\": 1e-3}, \"record\": {\"structure\": \"$HASH\", \"code\": \"c\", \"width\": 3, \"runes\": 9}, \"reuse\": {\"force\": false, \"lines\": $key}}"
     assert text.contains(from)
     text.replace(from, to)
 }
@@ -46,7 +46,6 @@ test "a build's request is refused by what is wrong with it" {
         ("\"fp\"", "null", "reuse is asked for by a build with no inputs, which keeps no windows to reuse"),
         ("\"threads\": 3", "\"threads\": 1E3", "threads is 1e+3, not an integer from 1 to 1024"),
         ("\"threads\": 3", "\"threads\": 4", "record.width is not the build's threads"),
-        ("\"modes\": []", "\"modes\": [\"--deep-classes-off\"]", "reuse.lines.modes is \"\", where the request's own is \"--deep-classes-off\""),
         ("1.5", "0", "seconds.kernel is 0, not a number of seconds past 0 and up to 10000000"),
         ("\"force\": false", "\"force\": 0", "reuse.force is not true or false"),
         ("\"driver\": \"a", "\"driver\": \"A", "reuse.lines.driver is \"A${HASH[1..]}\", not a SHA-256"),
@@ -65,8 +64,6 @@ test "every field of a build's request is held to its form" {
         ("\"fp\"", "\"a\\\"b\"", "inputs is \"a\\\"b\", not printable ASCII"), ("\"fp\"", "\"a\\\\b\"", "inputs is \"a\\\\b\", not printable ASCII"), ("\"fp\"", "\"a\\u007f\"", "not printable ASCII"),
         ("\"threads\": 3", "\"threads\": 0", "threads is 0, not an integer from 1 to 1024"), ("\"threads\": 3", "\"threads\": 1025", "threads is 1025, not an integer from 1 to 1024"), ("\"threads\": 3", "\"threads\": -1", "threads is -1"),
         ("\"threads\": 3", "\"threads\": 3 3", "not an ams-table-build-request/1 request: expected"), ("\"threads\": 3", "\"threads\": \"3\"", "threads is \"3\""),
-        ("\"modes\": []", "\"modes\": [\"--timings\"]", "modes holds \"--timings\", which is no mode flag"), ("\"modes\": []", "\"modes\": 7", "modes is not a list"),
-        ("\"modes\": []", "\"modes\": [\"--deep-classes-off\", \"--deep-classes-off\"]", "modes holds --deep-classes-off twice"),
         ("\"relink\": 1,", "\"relink\": 1e300,", "seconds.relink is 1e+300, not a number of seconds"), ("\"relink\": 1,", "\"relink\": -1,", "seconds.relink is -1"), ("\"relink\": 1, ", "", "seconds has no relink"), ("\"seconds\": {", "\"seconds\": {\"more\": 1, ", "seconds holds \"more\""),
         ("\"runes\": 9", "\"runes\": 1.5", "record.runes is 1.5"), ("\"code\": \"c\"", "\"code\": \"c rss_gb=1\"", "record.code is"), ("\"runes\": 9", "\"runes\": 9, \"more\": 1", "record holds \"more\""),
         ("\"structure\": \"$HASH\", \"code\"", "\"structure\": \"${"0".repeat(64)}\", \"code\"", "reuse.lines.structure is"), ("\"force\": false", "\"force\": false, \"more\": 1", "reuse holds \"more\""),
@@ -90,7 +87,7 @@ test "every field of a build's request is held to its form" {
 }
 
 test "a settle's request names each configuration once in its key and its digests" {
-    let key = "{\"format\": \"ams-table-reuse/1\", \"spec\": \"$HASH\", \"binary\": \"$HASH\", \"structure\": \"$HASH\", \"driver\": \"$HASH\", \"configs\": \"default\", \"modes\": \"\"}"
+    let key = "{\"format\": \"ams-table-reuse/1\", \"spec\": \"$HASH\", \"binary\": \"$HASH\", \"structure\": \"$HASH\", \"driver\": \"$HASH\", \"configs\": \"default\"}"
     let text = "{\"format\": \"ams-table-settle-request/1\", \"directory\": \"d\", \"lines\": $key, \"pending\": {\"format\": \"ams-table-reuse/1\", \"lines\": $key, \"digests\": {\"default\": \"$HASH\"}, \"files\": {}}}"
     let request = parse_table_settle(std.bytes.of_str(text))?
     assert request.pending.digests == [NamedText { name: "default", value: HASH }] && request.lines == request.pending.lines

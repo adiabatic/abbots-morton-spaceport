@@ -1,6 +1,6 @@
 """Run `ams-build build-tables` (`engine/build-blood/table_build.blood`, whose opening comment specifies the request, the build, the lines, the answer and the settle), one table build in one process of the build binary, which starts the kernel and writes the windows beside its tables.
 
-`request_document` writes the request, which is also the `tables` section of a whole build's (`run_build_exec.request_document`): the kernel and its relink lock, the spec's dump, the directory, the configurations, the width (`table_build_threads`), the settlement modes, the limits of each wait, the build's record for the timings journal and the table-reuse key. `build` runs one and decodes its answer. `settle` writes the table-reuse record of a build whose run has gone green (`build-tables --settle`). `write_tables` is the build for callers that want the files (the accept's remake and `engine/tools/scratch_build.py`), and `build_tables`, which reads them back, is the tests'.
+`request_document` writes the request, which is also the `tables` section of a whole build's (`run_build_exec.request_document`): the kernel and its relink lock, the spec's dump, the directory, the configurations, the width (`table_build_threads`), the limits of each wait, the build's record for the timings journal and the table-reuse key. `build` runs one and decodes its answer. `settle` writes the table-reuse record of a build whose run has gone green (`build-tables --settle`). `write_tables` is the build for callers that want the files (the accept's remake and `engine/tools/scratch_build.py`), and `build_tables`, which reads them back, is the tests'.
 """
 
 from __future__ import annotations
@@ -102,7 +102,6 @@ def request_document(
         **every_set.field(configs),
         "inputs": inputs,
         "threads": table_build_threads(kernel_threads, len(configs)),
-        "modes": list(kernel_exec.mode_flags()),
         "seconds": limits(kernel=kernel_exec.build_tables_timeout(len(conform.spec_alphabet(spec)))),
         "record": None if record is None else dict(record),
         "reuse": None if reuse is None else {"force": reuse.force, "lines": dict(reuse.lines)},

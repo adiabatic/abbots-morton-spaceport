@@ -2,7 +2,7 @@
 namespace ams_build
 
 /// A request that reads, over the configurations `default` and `ss03`.
-pub const GATES_REQUEST: str = "{\"format\":\"ams-table-gates-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/k/build\",\"configs\":[\"default\",\"ss03\"],\"settlement_configs\":[\"default\",\"ss03\"],\"every_set\":true,\"inputs\":\"stamp\",\"structure\":\"5555555555555555555555555555555555555555555555555555555555555555\",\"runes\":{\"qsPea\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"qsIt\":\"2222222222222222222222222222222222222222222222222222222222222222\"},\"max_length\":2,\"shipped\":null,\"threads\":{\"replay\":2,\"witnesses\":3,\"walks\":1},\"modes\":[\"--candidacy-prospect\"],\"seconds\":{\"replay\":60,\"witnesses\":61,\"walk\":62.5,\"relink\":10,\"grace\":5}}"
+pub const GATES_REQUEST: str = "{\"format\":\"ams-table-gates-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/k/build\",\"configs\":[\"default\",\"ss03\"],\"settlement_configs\":[\"default\",\"ss03\"],\"every_set\":true,\"inputs\":\"stamp\",\"structure\":\"5555555555555555555555555555555555555555555555555555555555555555\",\"runes\":{\"qsPea\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"qsIt\":\"2222222222222222222222222222222222222222222222222222222222222222\"},\"max_length\":2,\"shipped\":null,\"threads\":{\"replay\":2,\"witnesses\":3,\"walks\":1},\"seconds\":{\"replay\":60,\"witnesses\":61,\"walk\":62.5,\"relink\":10,\"grace\":5}}"
 
 priv fn gates_request_refusal(text: str) -> str {
     let tried = try parse_gates_request(std.bytes.of_str(text))
@@ -16,7 +16,7 @@ test "a request of the gates holds every field as it was written" {
     let request = parse_gates_request(std.bytes.of_str(GATES_REQUEST))?
     assert request.kernel == "/k/kernel" && request.relink_lock == "/k/lock" && request.spec == "/k/spec.json" && request.directory == "/k/build"
     assert request.configs == ["default", "ss03"] && request.tables == ["default", "ss03", "every-set"] && request.every_set()
-    assert request.inputs == "stamp" && request.structure == std.text.repeat("5", 64) && request.max_length == 2 && request.shipped == .None && request.modes == ["--candidacy-prospect"]
+    assert request.inputs == "stamp" && request.structure == std.text.repeat("5", 64) && request.max_length == 2 && request.shipped == .None
     assert request.runes.len() == 2 && request.runes[0].name == "qsPea" && request.runes[1].value == std.text.repeat("2", 64)
     assert request.threads.replay == 2 && request.threads.witnesses == 3 && request.threads.walks == 1
     let limits = request.seconds.limits(request.seconds.walk)
@@ -31,13 +31,12 @@ test "a request of the gates that is not whole is refused by the field" {
         ("\"inputs\":\"stamp\",", "", "has no inputs"),
         ("22\"}", "2\"}", "runes.qsIt is \"2222"),
         ("\"inputs\":", "\"more\":1,\"inputs\":", "holds \"more\", which it has no field for"),
-        ("\"inputs\":", "\"modes\":[],\"inputs\":", "not an ams-table-gates-request/1 request: an object holds \"modes\" twice"),
+        ("\"inputs\":", "\"runes\":{},\"inputs\":", "not an ams-table-gates-request/1 request: an object holds \"runes\" twice"),
         ("\"every_set\":true", "\"every_set\":1", "every_set is not true or false"),
         ("\"walks\":1", "\"walks\":0", "threads.walks is 0, not an integer from 1 to 1024"),
         ("\"walks\":1", "\"walks\":1,\"more\":1", "threads holds \"more\", which it has no field for"),
         ("\"grace\":5", "\"grace\":0", "seconds.grace is 0"),
         ("\"max_length\":2", "\"max_length\":0", "max_length is 0, not an integer from 1 to 16"),
-        ("--candidacy-prospect", "--threads=3", "which is no mode flag"),
         ("\"configs\":[\"default\",\"ss03\"],\"set", "\"configs\":[\"default\"],\"set", "a narrowed replay (default) cannot record"),
         ("\"shipped\":null", "\"shipped\":\"\"", "shipped is not a string that holds something"),
         ("\"configs\":[\"default\",\"ss03\"],\"set", "\"configs\":[\"default\",\"ss04\"],\"set", "a narrowed replay (default, ss04) cannot record"),
