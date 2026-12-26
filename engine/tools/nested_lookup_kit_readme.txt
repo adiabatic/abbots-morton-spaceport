@@ -38,4 +38,4 @@ Part 1 prints one line a test with each shaper's glyph names and [ok] or [WRONG]
 
 Part 2 shapes the built font over the texts in each feature setting. The "ot" rows are HarfBuzz's own shaper, the reference. Every other row says on how many of the texts that shaper gives the glyph names the reference gives, and shows the first text that differs when one does. Every directwrite count should equal the row's texts= number. A count near zero means the shaper did not run the rules under test, and the row says nothing.
 
-A uniscribe count below texts= in part 2 is expected. Uniscribe differs from HarfBuzz on some texts for reasons that have nothing to do with nested lookups, which the font's GitHub issue #644 tracks. Part 1 and the directwrite rows of part 2 are what answer the question.
+A uniscribe count below texts= in part 2 is expected. Uniscribe differs from HarfBuzz on some texts for reasons that have nothing to do with nested lookups, and the font does not support it (GitHub issue #644). Part 1 and the directwrite rows of part 2 are what answer the question.
