@@ -86,11 +86,11 @@ export function drawingsOf(pair) {
   return Array.isArray(pair?.drawings) && pair.drawings.length > 1 ? pair.drawings : [];
 }
 
-// The widest a grid cell's two glyphs can be at a value of 0, in pixels: the leading glyph's advance and the following glyph's drawing.
-export function gridCellPixels(model) {
+// The widest a grid cell's two glyphs can be at a value of 0, in pixels: the leading glyph's advance and the following glyph's drawing. `listed` holds the entries of a list, whose facing pairs the grid's cells need not draw.
+export function gridCellPixels(model, listed = []) {
   const inkX = model.doc.ink_x ?? 1;
   let widest = 0;
-  for (const entry of model.doc.rune_pairs) {
+  for (const entry of [...model.doc.rune_pairs, ...listed]) {
     if (entry.pairs.length === 0) continue;
     const [lead, follow] = cellMember(model, entry);
     const rows = model.doc.glyphs[follow].rows;

@@ -1965,14 +1965,19 @@ body.kern-view {
     }
   }
 
+  /* The rows share their columns, so the cells line up after labels of any length. */
   .kern-list {
+    display: grid;
+    grid-template-columns: max-content max-content auto;
     list-style: none;
     margin: 0;
     padding: 0;
   }
 
   .kern-list-row {
-    display: flex;
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
     align-items: center;
     height: var(--kern-cell-height);
     border-bottom: 1px solid var(--hairline);
@@ -1990,7 +1995,6 @@ body.kern-view {
   }
 
   .kern-list-label {
-    flex: none;
     min-width: var(--kern-label-width);
     padding: 0 0.4rem;
     font-size: 12px;
@@ -1999,7 +2003,6 @@ body.kern-view {
 
   .kern-list-canvas {
     display: block;
-    flex: none;
   }
 
   .kern-list-note {

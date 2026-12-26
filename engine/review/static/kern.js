@@ -295,19 +295,19 @@ export function pairFromQuery(query, model) {
   return { lead: found[0], follow: found[1] };
 }
 
-// The view's selection from the URL hash's `pair` (`qsNo:qsTea`) and `facing` (a facing pair's key), with the grid cursor at the top left and the first facing pair when the hash names none the inventory has. In list mode (`list`, `resolvePairList`'s) a `pair` that is no listed pair the inventory knows gives way to the first listed pair it knows.
+// The view's selection from the URL hash's `pair` (`qsNo:qsTea`) and `facing` (a facing pair's key), with the grid cursor at the top left and the first facing pair when the hash names none the inventory has. In list mode (`list`, `resolvePairList`'s) a `pair` that is no listed pair the inventory knows gives way to the first listed pair it knows, and with no `facing` the inventory has, a listed facing pair is the one selected.
 export function selectionFromState(model, pair, facing, list = null) {
   let cursor = null;
   const [lead, follow] = String(pair ?? '').split(':');
   if (model.runeIndex.has(lead) && model.runeIndex.has(follow)) {
     cursor = { row: model.runeIndex.get(lead), col: model.runeIndex.get(follow) };
   }
-  const first = list?.find((one) => one.cursor)?.cursor;
-  if (first && (!cursor || listedAt(list, cursor) < 0)) cursor = first;
-  cursor ??= { row: 0, col: 0 };
+  let item = list && cursor ? list[listedAt(list, cursor)] : null;
+  if (!item) item = list?.find((one) => one.cursor);
+  cursor = item?.cursor ?? cursor ?? { row: 0, col: 0 };
   const entry = runePairAt(model, cursor.row, cursor.col);
-  const facingIndex = facing && entry ? entry.pairs.findIndex((id) => model.pairKeys[id] === facing) : -1;
-  return { cursor, facing: Math.max(facingIndex, 0) };
+  const named = facing && entry ? entry.pairs.findIndex((id) => model.pairKeys[id] === facing) : -1;
+  return { cursor, facing: named >= 0 ? named : listedFacing(entry, item) };
 }
 
 export function stateFromSelection(model, cursor, facingIndex) {
@@ -319,7 +319,7 @@ export function stateFromSelection(model, cursor, facingIndex) {
   return { pair: `${lead}:${follow}`, facing: id === undefined ? null : model.pairKeys[id] };
 }
 
-// List mode. The URL hash's `pairs` lists pairs of letters to judge, in order, comma-separated, each `lead:follow` by rune name, a ligature named as the inventory names it (`qsDay_qsUtter:qsTea`). Each listed pair is `{name, lead, follow}`, listed once, where it first appears; a token that is not two names around one colon keeps its `name` with `lead` and `follow` null.
+// List mode. The URL hash's `pairs` lists pairs of letters to judge, in order, comma-separated, each `lead:follow` by rune name, a ligature named as the inventory names it (`qsDay_qsUtter:qsTea`), or one facing pair of the two by its key, as the hash's `facing` has it (`qsLlan|qsHe[half]`), which the list draws and opens on that facing pair. Each listed pair is `{name, lead, follow, facing}`, listed once, where it first appears, `facing` being the key or null; a token that is neither keeps its `name` with the rest null.
 export function parsePairList(text) {
   const listed = [];
   const seen = new Set();
@@ -327,9 +327,10 @@ export function parsePairList(text) {
     const name = token.trim();
     if (name === '' || seen.has(name)) continue;
     seen.add(name);
-    const parts = name.split(':');
+    const facing = name.includes('|');
+    const parts = facing ? name.split('|').map((side) => side.split('[')[0]) : name.split(':');
     const named = parts.length === 2 && parts[0] !== '' && parts[1] !== '';
-    listed.push({ name, lead: named ? parts[0] : null, follow: named ? parts[1] : null });
+    listed.push({ name, lead: named ? parts[0] : null, follow: named ? parts[1] : null, facing: named && facing ? name : null });
   }
   return listed;
 }
@@ -339,19 +340,32 @@ export function pairListText(listed) {
   return listed.length > 0 ? listed.map((one) => one.name).join(',') : null;
 }
 
-// Each listed pair against the inventory: its grid `cursor` and rune pair `entry` when the inventory has both runes, and otherwise a null cursor and entry with `missing`, the names it lacks (the whole token for one that is not `lead:follow`). A listed pair whose entry has no facing pair is two letters that never meet at a break.
+// Each listed pair against the inventory: its grid `cursor` and rune pair `entry` when the inventory has both runes, and otherwise a null cursor and entry with `missing`, the names it lacks (the whole token for one that names no two letters, or a facing pair the inventory does not have). A listed facing pair has its `id`, null for two letters, and an `entry` that holds it alone. A listed pair whose entry has no facing pair is two letters that never meet at a break.
 export function resolvePairList(model, listed) {
   return listed.map((one) => {
     const missing = one.lead === null ? [one.name] : [...new Set([one.lead, one.follow])].filter((name) => !model.runeIndex.has(name));
-    if (missing.length > 0) return { ...one, cursor: null, entry: null, missing };
+    const id = one.facing === null ? null : (model.pairByKey.get(one.facing) ?? null);
+    if (missing.length === 0 && one.facing !== null && id === null) missing.push(one.facing);
+    if (missing.length > 0) return { ...one, id: null, cursor: null, entry: null, missing };
     const cursor = { row: model.runeIndex.get(one.lead), col: model.runeIndex.get(one.follow) };
-    return { ...one, cursor, entry: runePairAt(model, cursor.row, cursor.col), missing };
+    const entry = runePairAt(model, cursor.row, cursor.col);
+    return { ...one, id, cursor, entry: id === null ? entry : { ...entry, pairs: [id], rep: id, rep_member: null }, missing };
   });
 }
 
-// The index of the listed pair at the grid cursor `cursor`, or -1 when no listed pair is there.
-export function listedAt(list, cursor) {
-  return list.findIndex((one) => one.cursor !== null && one.cursor.row === cursor.row && one.cursor.col === cursor.col);
+// The index of the listed pair at the grid cursor `cursor`, or -1 when no listed pair is there. When several are, it is the one that lists the selected facing pair `id`, or else the one the cursor was `last` on, or else the first; two letters listed as such stay the one the cursor is on whichever facing pair is selected.
+export function listedAt(list, cursor, id = null, last = -1) {
+  const here = (one) => Boolean(one?.cursor) && one.cursor.row === cursor.row && one.cursor.col === cursor.col;
+  const stays = here(list[last]);
+  if (stays && list[last].id === null) return last;
+  const exact = id === null ? -1 : list.findIndex((one) => here(one) && one.id === id);
+  if (exact >= 0) return exact;
+  return stays ? last : list.findIndex(here);
+}
+
+// The place among a rune pair's facing pairs (`entry`) of the one the listed pair `item` names, or 0 when it names none.
+export function listedFacing(entry, item) {
+  return item && item.id !== null && entry ? Math.max(entry.pairs.indexOf(item.id), 0) : 0;
 }
 
 // The index of the listed pair the inventory knows `step` places from index `at` (`step` 1 the next, -1 the previous), passing over those it does not know, or null past either end.
@@ -370,15 +384,15 @@ export function moveListCursor(list, at, action) {
   return step ? (stepListed(list, at, step) ?? at) : at;
 }
 
-// Why a listed pair has nothing to draw, or null when it has facing pairs: a token that is not `lead:follow`, a rune the inventory lacks, or two letters that never meet at a break. `unknown` marks the first two.
+// Why a listed pair has nothing to draw, or null when it has facing pairs: a token that names no two letters, a rune or a facing pair the inventory lacks, or two letters that never meet at a break. `unknown` marks the first two.
 export function listedNote(item) {
-  if (item.lead === null) return { unknown: true, text: 'not two letters written lead:follow' };
+  if (item.lead === null) return { unknown: true, text: 'not two letters written lead:follow, or two shapes written lead|follow' };
   if (item.missing.length > 0) return { unknown: true, text: `the kern inventory has no ${item.missing.join(' or ')}` };
   if (!hasFacingPairs(item.entry)) return { unknown: false, text: 'never meet at a break' };
   return null;
 }
 
-// The line above the list: how many pairs of letters it lists, and how many of them the inventory does not know or never meet at a break.
+// The line above the list: how many pairs it lists, and how many of them the inventory does not know or never meet at a break.
 export function listLine(list) {
   let unknown = 0;
   let apart = 0;
@@ -390,7 +404,8 @@ export function listLine(list) {
   const parts = [];
   if (unknown) parts.push(`${unknown} not in the kern inventory`);
   if (apart) parts.push(`${apart} whose letters never meet at a break`);
-  return `The link lists ${list.length} pair${list.length === 1 ? '' : 's'} of letters${parts.length ? `, ${parts.join(' and ')}` : ''}.`;
+  const what = list.some((item) => item.facing !== null) ? '' : ' of letters';
+  return `The link lists ${list.length} pair${list.length === 1 ? '' : 's'}${what}${parts.length ? `, ${parts.join(' and ')}` : ''}.`;
 }
 
 // The rows of the kerning view's counts popover, each `{label, value}`, with `sub` on a part of the row above it and `title` where the label needs saying at more length. The rows for what the built font lacks, what is being written and the shape-pair groups kerned differently are listed only when their counts are not zero.

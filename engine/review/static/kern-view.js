@@ -6,7 +6,7 @@
 //
 // Layout: the facing pairs are listed by second shape (`facingOrder`), under a line naming it when the two letters have several, and only those with the selected pair's second shape are listed in full, the others as one line each, unless the checkbox above the list (`view.expandAll`, kept in localStorage) lists every second shape in full; the relatives and comparables are tiles, a small drawing with a name, a line and its buttons, the rest in the tile's tooltip.
 //
-// List mode: with the URL hash's `pairs` (`parsePairList`), the grid pane shows only the listed pairs of letters, in the listed order, one cell each, drawn as the grid draws its cells (`paintCell`), with a line above it that counts them and a button that leaves the list for the whole grid. A listed pair the inventory does not know, or whose letters never meet at a break, keeps its place with a note saying which (`listedNote`), and the cursor passes over the ones the inventory does not know. The grid's moves, `]` and `[`, and a move past either end of the detail panel's facing pairs stay among the listed pairs; any other move to a pair outside the list, the jump box's among them, leaves list mode as a new history entry, so the browser's Back returns to the list.
+// List mode: with the URL hash's `pairs` (`parsePairList`), the grid pane shows only the listed pairs, in the listed order, one cell each, drawn as the grid draws its cells (`paintCell`), a listed facing pair drawn and opened as itself, with a line above it that counts them and a button that leaves the list for the whole grid. A listed pair the inventory does not know, or whose letters never meet at a break, keeps its place with a note saying which (`listedNote`), and the cursor passes over the ones the inventory does not know. The grid's moves, `]` and `[`, and a move past either end of the detail panel's facing pairs stay among the listed pairs; any other move to a pair outside the list, the jump box's among them, leaves list mode as a new history entry, so the browser's Back returns to the list.
 //
 // Sections: an inventory with punctuation marks (the registry's kern glyphs) has four grids, of which the pane shows one (`view.section`): every letter before every letter, every letter before every mark, every mark before every letter, and every mark before every mark. The buttons beside the title, and `g`, choose it, and a move to a pair of another section (the jump box, a relative's tile, `r` and `w`) shows that pair's section. A mark is a rune of the inventory like any letter, with one shape on each side, so the detail panel, the edits and the relatives treat a pair with one as any other; its record is written to the letter's rune file when the letter leads, and to the mark's own entry of glyph_data/punctuation.yaml when the mark does. The namer dot is two marks, `·` and its lowered form before a Short letter, and Chromium kerns neither against a letter beside it, since it shapes the dot in a run of its own.
 //
@@ -48,6 +48,7 @@ import {
   journalLines,
   listLine,
   listedAt,
+  listedFacing,
   listedNote,
   lettersScope,
   likenessText,
@@ -211,10 +212,11 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     // The grid's section and its rows and columns, as rune indexes (`sectionAxes`).
     section: SECTION_LETTERS,
     axes: { rows: [], cols: [] },
-    // List mode: the hash's `pairs` as parsed (`listed`) and as it reads (`listText`, null with no list), and the listed pairs resolved against the inventory (`list`, null outside list mode).
+    // List mode: the hash's `pairs` as parsed (`listed`) and as it reads (`listText`, null with no list), and the listed pairs resolved against the inventory (`list`, null outside list mode), with the one the cursor is on (`listAt`).
     listed: [],
     listText: null,
     list: null,
+    listAt: -1,
     scopeMode: SCOPE_FACING,
     loading: null,
     error: null,
@@ -475,7 +477,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       const listed = event.target.closest?.('[data-at]');
       if (listed && view.list) {
         const item = view.list[Number(listed.dataset.at)];
-        if (item?.cursor) setCursor(item.cursor);
+        if (item?.cursor) goListed(Number(listed.dataset.at));
         return;
       }
       const canvas = event.target.closest?.('canvas[data-row]');
@@ -550,7 +552,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
   function renderPane() {
     const listing = Boolean(view.list);
     view.cell = {
-      width: (gridCellPixels(view.model) + CELL_SLACK) * GRID_SCALE,
+      width: (gridCellPixels(view.model, listing ? view.list.map((item) => item.entry).filter(Boolean) : []) + CELL_SLACK) * GRID_SCALE,
       height: CELL_TOP + STAGE_ROWS * GRID_SCALE + CELL_BOTTOM,
     };
     view.dom.panes.classList.toggle('listing', listing);
@@ -575,7 +577,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     }
   }
 
-  // List mode's pane: one row a listed pair, in the list's order, each its letters' names, its grid cell, and why it has nothing to draw when it has nothing.
+  // List mode's pane: one row a listed pair, in the list's order, each its letters' names or its two shapes', its grid cell, and why it has nothing to draw when it has nothing.
   function renderList() {
     const list = el('ol', 'kern-list');
     list.setAttribute('role', 'presentation');
@@ -591,7 +593,11 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       if (item.cursor) {
         row.setAttribute('role', 'option');
         row.setAttribute('aria-selected', 'false');
-        label = el('span', 'kern-list-label', `${view.model.doc.runes[item.cursor.row].label}${view.model.doc.runes[item.cursor.col].label}`);
+        label = el(
+          'span',
+          'kern-list-label',
+          item.id === null ? `${view.model.doc.runes[item.cursor.row].label}${view.model.doc.runes[item.cursor.col].label}` : pairLabel(view.model, item.id),
+        );
       } else {
         row.classList.add('unknown');
         label = el('code', 'kern-list-label', item.name);
@@ -744,7 +750,8 @@ export function createKernView({ root, bar, toast, writeSelection }) {
 
   function placeCursor(scroll = true) {
     if (view.list) {
-      const at = listedAt(view.list, view.cursor);
+      const at = listedAt(view.list, view.cursor, selectedPair(), view.listAt);
+      view.listAt = at;
       for (const [index, row] of view.dom.listRows.entries()) if (row.hasAttribute('aria-selected')) row.setAttribute('aria-selected', String(index === at));
       if (scroll && at >= 0) view.dom.listRows[at].scrollIntoView({ block: 'nearest' });
       return;
@@ -1122,20 +1129,34 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     else view.countTimer = setTimeout(write, FEED_COUNT_MS);
   }
 
-  // Move the cursor to a pair of letters, leaving list mode first when the pair is not a listed one. With `push` the move is a new history entry; leaving list mode makes one either way.
-  function setCursor(cursor, { push = false } = {}) {
+  // Move the cursor to the listed pair at `at`, and when it is a facing pair, select it.
+  function goListed(at) {
+    setCursor(view.list[at].cursor, { at });
+  }
+
+  // Bring the detail panel's row of the facing pair that the list names into sight.
+  function showListed() {
+    const item = view.list?.[view.listAt];
+    if (item && item.id !== null && item.id === selectedPair()) view.dom.detail.querySelector('[data-facing][aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  // Move the cursor to a pair of letters, leaving list mode first when the pair is not a listed one; `at` is the listed pair it is, when a move in the list chose it. With `push` the move is a new history entry; leaving list mode makes one either way.
+  function setCursor(cursor, { push = false, at = null } = {}) {
     if (!view.model) return;
     leaveFeed();
     const leaving = Boolean(view.list) && listedAt(view.list, cursor) < 0;
     if (leaving) leaveList();
     const previous = selectedPair();
     view.cursor = cursor;
-    view.facing = carriedFacing(view.model, currentEntry(), previous);
+    if (at !== null) view.listAt = at;
+    const item = at === null ? null : view.list[at];
+    view.facing = item && item.id !== null ? listedFacing(currentEntry(), item) : carriedFacing(view.model, currentEntry(), previous);
     view.note = null;
     view.opened.clear();
     syncSection();
     placeCursor();
     renderDetail();
+    showListed();
     announce();
     writeState({ push: push && !leaving });
   }
@@ -1159,6 +1180,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       if (view.scopeMode === SCOPE_FACING) renderScope(entry);
       renderRelatives();
     }
+    if (view.list) placeCursor();
     writeState({ push });
   }
 
@@ -1167,6 +1189,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     view.listed = [];
     view.listText = null;
     view.list = null;
+    view.listAt = -1;
     if (view.model) view.section = sectionOf(view.model, view.cursor);
     renderPane();
     renderStatus();
@@ -1184,6 +1207,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     if (text === view.listText) return false;
     view.listed = listed;
     view.listText = text;
+    view.listAt = -1;
     if (view.model) {
       resolveList();
       renderPane();
@@ -1350,6 +1374,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     syncSection();
     placeCursor();
     renderDetail();
+    showListed();
   }
 
   // Show the view with the selection and the list of pairs, or the feed's card, the URL hash names, loading the inventory the first time.
@@ -1427,7 +1452,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       if (view.feeding) view.feed.handle(action);
     } else if (action === 'kern-up' || action === 'kern-down' || action === 'kern-left' || action === 'kern-right') {
       if (!view.list) setCursor(moveGridCursor(view.cursor, action, view.model.size, view.axes));
-      else if (!unlisted()) setCursor(view.list[moveListCursor(view.list, listedAt(view.list, view.cursor), action)].cursor);
+      else if (!unlisted()) goListed(moveListCursor(view.list, view.listAt, action));
     } else if (action === 'kern-prev-pair' || action === 'kern-next-pair') {
       const step = action === 'kern-next-pair' ? 1 : -1;
       const at = entry ? stepInOrder(facingOrder(view.model, entry), view.facing, step) : null;
@@ -1797,9 +1822,9 @@ export function createKernView({ root, bar, toast, writeSelection }) {
   // What `]` and `[` do, and up and down past either end of the detail panel: in list mode, move to the next (`step` 1) or the previous (`step` -1) listed pair, stopping at either end; outside list mode, nothing.
   function moveOn(step) {
     if (!view.list) return;
-    const at = stepListed(view.list, listedAt(view.list, view.cursor), step);
-    if (at !== null) setCursor(view.list[at].cursor);
-    else if (!unlisted()) toast(step > 0 ? 'This is the last listed pair of letters' : 'This is the first listed pair of letters');
+    const at = stepListed(view.list, view.listAt, step);
+    if (at !== null) goListed(at);
+    else if (!unlisted()) toast(step > 0 ? 'This is the last listed pair' : 'This is the first listed pair');
   }
 
   // Take back what a key asked about before writing it.

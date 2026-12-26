@@ -41,6 +41,7 @@ import {
   junctionOf,
   listLine,
   listedAt,
+  listedFacing,
   listedNote,
   lettersScope,
   lettersValue,
@@ -326,10 +327,10 @@ const itNoCursor = { row: rune('qsIt'), col: rune('qsNo') };
 
 test('a list of pairs is read in its order, each pair once, and a token that is not lead:follow keeps its place', () => {
   assert.deepEqual(parsePairList(' qsNo:qsTea, qsIt:qsNo,,qsNo:qsTea,qsNope,a:b:c'), [
-    { name: 'qsNo:qsTea', lead: 'qsNo', follow: 'qsTea' },
-    { name: 'qsIt:qsNo', lead: 'qsIt', follow: 'qsNo' },
-    { name: 'qsNope', lead: null, follow: null },
-    { name: 'a:b:c', lead: null, follow: null },
+    { name: 'qsNo:qsTea', lead: 'qsNo', follow: 'qsTea', facing: null },
+    { name: 'qsIt:qsNo', lead: 'qsIt', follow: 'qsNo', facing: null },
+    { name: 'qsNope', lead: null, follow: null, facing: null },
+    { name: 'a:b:c', lead: null, follow: null, facing: null },
   ]);
   assert.deepEqual(parsePairList(null), []);
   assert.deepEqual(parsePairList(' , '), []);
@@ -355,7 +356,7 @@ test('each listed pair is resolved against the inventory, and one it does not kn
       null,
       { unknown: false, text: 'never meet at a break' },
       null,
-      { unknown: true, text: 'not two letters written lead:follow' },
+      { unknown: true, text: 'not two letters written lead:follow, or two shapes written lead|follow' },
     ],
   );
   assert.equal(listLine(listed), 'The link lists 5 pairs of letters, 2 not in the kern inventory and 1 whose letters never meet at a break.');
@@ -386,6 +387,34 @@ test('in list mode the hash’s pair is focused when it is listed, and otherwise
   assert.deepEqual(selectionFromState(model, 'qsNope:qsTea', null, listed), { cursor: itNoCursor, facing: 0 });
   const unknown = resolvePairList(model, parsePairList('qsSeee:qsTea'));
   assert.deepEqual(selectionFromState(model, 'qsNo:qsTea', null, unknown), { cursor: noTeaCursor, facing: 0 });
+});
+
+test('a listed facing pair is drawn as itself, opened on, and told from another of the same two letters', () => {
+  const key = 'qsNo[flipped]|qsTea[half exit=x-height]';
+  const other = model.pairKeys[noTea.pairs.find((id) => id !== flippedHalf)];
+  assert.deepEqual(parsePairList(key), [{ name: key, lead: 'qsNo', follow: 'qsTea', facing: key }]);
+  assert.equal(pairListText(parsePairList(`${key},qsIt:qsNo`)), `${key},qsIt:qsNo`);
+  const list = resolvePairList(model, parsePairList(`qsIt:qsNo,${other},${key},qsNo:qsTea,qsNo[gone]|qsTea,a|b|c`));
+  assert.deepEqual(list[2].entry.pairs, [flippedHalf]);
+  assert.equal(list[2].entry.rep, flippedHalf);
+  assert.deepEqual([list[2].id, list[3].id, list[3].entry], [flippedHalf, null, noTea]);
+  assert.deepEqual(listedNote(list[4]), { unknown: true, text: 'the kern inventory has no qsNo[gone]|qsTea' });
+  assert.equal(listedNote(list[5]).unknown, true);
+  assert.equal(listLine(list.slice(0, 4)), 'The link lists 4 pairs.');
+  assert.equal(listedFacing(noTea, list[2]), noTea.pairs.indexOf(flippedHalf));
+  assert.equal(listedFacing(noTea, list[3]), 0);
+  // The selected facing pair says which, then where the cursor was; two letters listed as such keep the cursor.
+  assert.equal(listedAt(list, noTeaCursor), 1);
+  assert.equal(listedAt(list, noTeaCursor, flippedHalf), 2);
+  assert.equal(listedAt(list, noTeaCursor, flippedHalf, 1), 2);
+  assert.equal(listedAt(list, noTeaCursor, -5, 2), 2);
+  assert.equal(listedAt(list, noTeaCursor, flippedHalf, 3), 3);
+  assert.equal(listedAt(list, itNoCursor, null, 2), 0);
+  const alone = resolvePairList(model, parsePairList(key));
+  const chosen = { cursor: noTeaCursor, facing: noTea.pairs.indexOf(flippedHalf) };
+  assert.deepEqual(selectionFromState(model, null, null, alone), chosen);
+  assert.deepEqual(selectionFromState(model, 'qsNo:qsTea', null, alone), chosen);
+  assert.deepEqual(selectionFromState(model, 'qsNo:qsTea', other, alone), { cursor: noTeaCursor, facing: noTea.pairs.indexOf(model.pairKeys.indexOf(other)) });
 });
 
 test('a value shifts every glyph after its break, and a join never moves', () => {
