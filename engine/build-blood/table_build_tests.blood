@@ -986,6 +986,8 @@ test "a build deletes the files of every other table" {
         for path in stale_table_files(root)? { stale.push(ams_sweep.path_name(path) ?? "") }
         stale.sort()
         assert stale == ["joins-ss03.tsv", "joins-ss04.tsv", "settlement-DEFAULT.tsv", "windows-ss04.head.json.gz.tmp", "windows-ss04.tsv.gz.0.base", "windows-ss05.tsv.gz.1.1.delta.partial"]
+        // On a volume that folds case, this one stands for the table's own settlement file.
+        remove_table_file("$root/settlement-Every-Set.tsv")?
         // A directory is no table file on disk, and a head that cannot be read is no head that is not there.
         assert reuse_files(root)? == ["joins-every-set.tsv"]
         let head = "$root/windows-every-set.tsv.gz.head"
