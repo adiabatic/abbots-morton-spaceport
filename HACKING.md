@@ -43,6 +43,8 @@ The artifact cycle plans the gates a change needs (`make artifact-cycle ARGS=--d
 
 Open `site/index.html` (through `make serve`) to test the fonts interactively.
 
+`make fontspector` checks the six fonts with [Fontspector](https://github.com/fonttools/fontspector), the Rust port of Font Bakery, and prints one line for each check that warns or fails on a font; `make fontspector ARGS='-c rupee'` prints one check's whole message. It is a report and not a gate, so a complaint does not fail it. `engine/tools/fontspector.toml` picks the checks and says how to leave one out once its complaint is settled.
+
 ## Reviewing an edit
 
 `make review-cycle` rebuilds what an edit touches, runs the gates, and serves the review app on `http://localhost:7294/`, whose Queue shows what the edit changed against the accepted build; `make review-accept ARGS=--apply` accepts the changes once each has a verdict. The module docstring of `engine/tools/artifact_cycle.py` is the runbook, and `make artifact-cycle` is the same verification without the server, for commit time.

@@ -1,0 +1,16 @@
+# The Fontspector profile `make fontspector` checks the six fonts against (engine/tools/fontspector.py): every check of the `universal` profile, which takes in the `opentype` one, and the checks of the `googlefonts` profile that suit a font outside the Google Fonts collection. The other built-in profiles hold a font to one company's rules, or to in-car displays; issue #654 says which of their complaints do not apply to these fonts, and why.
+#
+# When the decision on a complaint is to leave the fonts as they are, put its check in `exclude_checks`, on a line of its own with the number of the issue that decided it in a comment.
+include_profiles = ["universal"]
+exclude_checks = []
+
+[sections]
+"Checks from the Google Fonts profile" = [
+    "googlefonts/fstype",
+    "googlefonts/glyph_coverage",
+    "googlefonts/glyphsets/shape_languages",
+    "googlefonts/separator_glyphs",
+    "googlefonts/vendor_id",
+    "googlefonts/weightclass",
+    "soft_dotted",
+]

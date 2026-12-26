@@ -17,7 +17,7 @@ __pycache__/
 # Scratch files, wiped freely between change sets
 tmp/
 
-# Kept output: cycle build logs, review-corpus snapshots, hand-kept archives, the verdict orphans and the kerning view's journal
+# Kept output: cycle build logs, review-corpus snapshots, hand-kept archives, the verdict orphans, the kerning view's journal and the Fontspector binary
 /var/
 
 # Engine output: the build, the review corpus, green records, and the cycle-timings journal
