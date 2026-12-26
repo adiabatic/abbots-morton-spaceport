@@ -1,6 +1,6 @@
 """Tests for the kern glyphs: the punctuation marks the registry lists, which kern against the letters.
 
-They follow one mark through every layer: the loader (`load_kern_glyphs` in `engine/spec-blood/kern.blood`), the kern stage's breaks and records (`kern.resolve`), the kern lookup's plan, the contact check, the conformance sweep's kern reading, the keys (`fingerprint`), the block writer (`kern_writer.locate_glyph`) and the routes' edits; the inventory's texts of the marks are the build package's to test (the `marked` cases of `engine/build-blood/kern_inventory_cases_tests.blood`). The alphabet is engine/test_kern.py's, over a registry that lists the marks and a small glyph file written under `tmp_path`, so no test reads glyph_data/punctuation.yaml.
+They follow one mark through every layer: the loader (`load_kern_glyphs` in `engine/spec-blood/kern.blood`), the kern stage's breaks and records (`kern.resolve`), the kern lookup's plan, the contact check, the conformance sweep's kern reading, the keys (`fingerprint`), the block writer (`kern_writer.locate_glyph`, `kern_writer.locate_group`) and the routes' edits, a kern group's among them; the inventory's texts of the marks are the build package's to test (the `marked` cases of `engine/build-blood/kern_inventory_cases_tests.blood`). The alphabet is engine/test_kern.py's, over a registry that lists the marks and a small glyph file written under `tmp_path`, and only the tests of the checked-in groups read glyph_data/punctuation.yaml.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from engine.pipeline import table as table_module
 from engine.pipeline.model import CellId, ResolvedSpec, kern_glyph_cell
 from engine.pipeline.settle import cell_label
 from engine.pipeline.table import DecisionTable
-from engine.review import kern_routes, kern_writer
+from engine.review import kern_routes, kern_writer, store_lock
 from engine.test_kern import (
     IT,
     LIGATURE_FULL,
@@ -800,6 +800,121 @@ class TestTheWriter:
         with pytest.raises(kern_writer.BlockRefused, match=message):
             kern_writer.locate_glyph(text, name, self.FILE)
 
+    GROUPS = """\
+        # What the groups are for.
+        quotes:  # a note on the entry
+          glyphs: [period, quotedblleft]
+          kern:
+          - {right: {family: qsTea}, by: -1}
+          - {right: {family: qsIt}, by: 1}
+
+        # The next group's note.
+        one:
+          glyphs: [period]
+          kern: []
+        """
+
+    def test_a_group_s_list_is_cut_out_of_its_entry_and_every_other_byte_stays(self):
+        text = with_groups(self.GROUPS)
+        located = kern_writer.locate_group(text, "quotes", self.FILE)
+        assert (
+            located.block == "kern:\n- {right: {family: qsTea}, by: -1}\n- {right: {family: qsIt}, by: 1}\n"
+        )
+        assert located.with_block(located.block, self.FILE) == text
+        one = "kern:\n- {right: {family: qsTea}, by: 2}\n"
+        assert located.with_block(one, self.FILE) == text.replace(
+            "    - {right: {family: qsTea}, by: -1}\n    - {right: {family: qsIt}, by: 1}\n",
+            "    - {right: {family: qsTea}, by: 2}\n",
+        )
+
+    @pytest.mark.parametrize("newline", ["\n", "\r\n"])
+    def test_a_group_with_no_record_keeps_its_key_with_an_empty_list(self, newline):
+        text = with_groups(self.GROUPS).replace("\n", newline)
+        located = kern_writer.locate_group(text, "one", self.FILE)
+        assert located.block == "" and located.with_block("", self.FILE) == text
+        block = f"kern:{newline}- {{right: {{family: qsTea}}, by: -1}}{newline}"
+        written = located.with_block(block, self.FILE)
+        again = kern_writer.locate_group(written, "one", self.FILE)
+        assert again.block == block and again.with_block("", self.FILE) == text
+        assert yaml.safe_load(written)["kern_groups"]["one"]["kern"] == [
+            {"right": {"family": "qsTea"}, "by": -1}
+        ]
+
+    @pytest.mark.parametrize(
+        "text, message",
+        [
+            (PUNCTUATION, "has no kern group period"),
+            (with_groups("other:\n  glyphs: [period]\n  kern: []\n"), "has no kern group period"),
+            (with_groups("period: {glyphs: [quotedblleft], kern: []}\n"), "has no kern group period"),
+            (with_groups("period:\n  kern: []\n  glyphs: [quotedblleft]\n"), "must be the entry's last key"),
+            (
+                with_groups("period:\n  glyphs: [period]\n  kern: [{right: {family: qsTea}, by: 1}]\n"),
+                "is not a block list",
+            ),
+        ],
+    )
+    def test_a_group_the_writer_cannot_find_is_refused(self, text, message):
+        """A mark's entry under `glyphs:` is never taken for a group's."""
+        with pytest.raises(kern_writer.BlockRefused, match=message):
+            kern_writer.locate_group(text, "period", self.FILE)
+
+    def test_a_group_s_entry_is_never_taken_for_a_mark_s(self):
+        text = with_groups("qsAngleParenLeft:\n  glyphs: [period]\n  kern: []\n")
+        located = kern_writer.locate_glyph(text, "qsAngleParenLeft", self.FILE)
+        assert located.prefix == text and located.block == ""
+
+    def test_each_checked_in_group_s_list_is_rewritten_alone(self, tmp_path):
+        """Over a copy of glyph_data/punctuation.yaml, a record added to each group's list and one taken out change lines of that list alone, comments and every other list staying byte for byte, and the first text comes back."""
+        path = tmp_path / "punctuation.yaml"
+        path.write_bytes((spec_load.REPO_ROOT / "glyph_data" / "punctuation.yaml").read_bytes())
+        whole = kern_writer.read_text(path)
+        document = yaml.safe_load(whole)
+        assert document["kern_groups"]
+        for name, group in document["kern_groups"].items():
+            located = kern_writer.locate_group(whole, name, self.FILE)
+            records = kern_writer.parse_block(located.block, self.FILE)
+            assert [kern_writer.plain(record) for record in records] == group["kern"]
+            assert located.with_block(kern_writer.render_block(records), self.FILE) == whole
+            added = kern_writer.group_scope(name, "qsTea[half exit=x-height]").record(
+                5, "A note, with a comma"
+            )
+            for changed in ([*records, added], records[1:], []):
+                kern_writer.replace_text(
+                    path,
+                    located.with_block(kern_writer.render_block(changed), self.FILE),
+                    tmp_path / "staging",
+                )
+                written = kern_writer.read_text(path)
+                assert written.startswith(located.prefix) and written.endswith(located.suffix)
+                lines = written.splitlines()[len(located.prefix.splitlines()) :]
+                lines = lines[: len(lines) - len(located.suffix.splitlines())]
+                assert len(lines) == (len(changed) + 1 if changed else 1)
+                found = yaml.safe_load(written)
+                assert found["kern_groups"][name].pop("kern") == [kern_writer.plain(one) for one in changed]
+                other = yaml.safe_load(whole)
+                del other["kern_groups"][name]["kern"]
+                assert found == other
+                back = kern_writer.locate_group(written, name, self.FILE)
+                assert back.with_block(located.block, self.FILE) == whole
+
+    def test_a_group_s_scope_fits_the_cells_its_follower_s_keys_name(self):
+        half = cell("qsTea", "half", None, "x-height", "ex-bind-padded-left-1")
+        for follow, fits in (
+            ("qsTea", True),
+            ("qsTea[half]", True),
+            ("qsTea[full]", False),
+            ("qsTea[half exit=x-height]", True),
+            ("qsTea[half exit=none]", False),
+            ("qsTea[half exit=x-height bitmap=padded-left-1]", True),
+            ("qsTea[half exit=x-height bitmap=other]", False),
+            ("qsIt", False),
+        ):
+            assert kern_writer.group_scope("quotes", follow).fits(half) == fits, follow
+        assert kern_writer.group_scope("quotes", "qsTea[full exit=none]").fits(TEA_FULL)
+        mark = kern_writer.group_scope("quotes", "period").bound(["period"])
+        assert mark.right == (("glyph", "period"),) and mark.fits(PERIOD) and not mark.fits(DOT)
+        assert (mark.label, mark.group, mark.rune) == ("quotes | period", "quotes", "group:quotes")
+
     def test_a_scope_names_a_mark_as_a_follower_once_bound_and_as_a_side(self):
         scope = kern_writer.letters_scope("qsNo", "period").bound(["period"])
         assert scope.right == (("glyph", "period"),) and scope.follow_rune == "period"
@@ -848,7 +963,10 @@ class MarkedTree:
         self.routes.tables = lambda: (built, "the-stamp", None)  # pyright: ignore[reportAttributeAccessIssue]
 
     def base(self, owner: str) -> str:
-        if owner in ("period", "quotedblleft"):
+        if owner.startswith("group:"):
+            text = self.glyphs_path.read_text()
+            block = kern_writer.locate_group(text, owner.removeprefix("group:"), "punctuation.yaml").block
+        elif owner in ("period", "quotedblleft"):
             block = kern_writer.locate_glyph(self.glyphs_path.read_text(), owner, "punctuation.yaml").block
         else:
             block = kern_writer.split_file((self.routes.runes_dir / f"{owner}.yaml").read_text())[1]
@@ -857,19 +975,10 @@ class MarkedTree:
     def set(
         self, lead: str, follow: str, by: int | None, scope: str = "letters", **extra
     ) -> tuple[int, dict]:
+        if "base" not in extra:
+            extra["base"] = self.base(f"group:{lead}" if scope == "group" else lead.split("[")[0])
         return self.routes.post_delta(
-            {
-                "sets": [
-                    {
-                        "scope": scope,
-                        "lead": lead,
-                        "follow": follow,
-                        "by": by,
-                        "base": self.base(lead.split("[")[0]),
-                        **extra,
-                    }
-                ]
-            }
+            {"sets": [{"scope": scope, "lead": lead, "follow": follow, "by": by, **extra}]}
         )
 
 
@@ -1023,3 +1132,230 @@ class TestTheRoutes:
         )
         assert status == 422 and "has no entry for quotedblleft" in reply["message"]
         assert tree.glyphs_path.read_text() == flow
+
+
+NESTED = """\
+    every:
+      glyphs: [period, quotedblleft]
+      kern:
+      - {right: {family: qsIt}, by: 1}
+    one:  # the narrower group
+      glyphs: [period]
+      kern: []
+    """
+
+
+@pytest.mark.usefixtures("minted")
+class TestTheGroupEdits:
+    """A set of scope `group` on the routes: one record in the group's own list, which each mark takes below its own records and a narrower group's."""
+
+    def _tree(self, tmp_path: Path, groups: str = NESTED, punctuation: str = PUNCTUATION) -> MarkedTree:
+        return MarkedTree(tmp_path, punctuation=with_groups(groups, punctuation))
+
+    def test_the_answer_lists_each_group_s_list_with_its_marks(self, tmp_path):
+        payload = self._tree(tmp_path).routes.values_payload()
+        assert kern_routes.check_values_payload(payload) == []
+        assert list(payload["groups"]) == ["every", "one"]
+        every, one = payload["groups"].values()
+        assert (every["file"], every["members"]) == (
+            "glyph_data/punctuation.yaml",
+            ["period", "quotedblleft"],
+        )
+        assert every["text"] == "kern:\n- {right: {family: qsIt}, by: 1}\n"
+        assert every["sha256"] == kern_writer.block_sha(every["text"])
+        (record,) = every["records"]
+        assert (record["path"], record["sides"]) == ("kern_groups.every.kern[0]", ["every", "qsIt"])
+        assert (one["text"], one["records"], one["refusal"]) == ("", [], None)
+
+    @pytest.mark.parametrize(
+        "broken",
+        [None, {"every": None}, {"every": {"file": "f", "text": "", "refusal": None, "records": []}}],
+    )
+    def test_an_answer_with_broken_groups_is_named(self, tmp_path, broken):
+        payload = {**self._tree(tmp_path).routes.values_payload(), "groups": broken}
+        assert kern_routes.check_values_payload(payload)
+
+    def test_one_edit_kerns_every_mark_of_the_group_and_its_undo_gives_the_file_back(self, tmp_path):
+        tree = self._tree(tmp_path)
+        original = tree.glyphs_path.read_bytes()
+        status, reply = tree.set("every", "qsTea", -1, "group", why="Tucked under the marks")
+        assert (status, reply["status"]) == (200, "applied"), reply
+        assert tree.glyphs_path.read_text() == with_groups(
+            NESTED.replace(
+                "      - {right: {family: qsIt}, by: 1}\n",
+                "      - {right: {family: qsTea}, by: -1, why: Tucked under the marks}\n      - {right: {family: qsIt}, by: 1}\n",
+            )
+        )
+        found = live(reply)
+        assert found[("period", "qsTea")] == found[("quotedblleft", "qsTea")] == -1
+        assert reply["changes"][0]["scope"] == "every | qsTea"
+        both = ["period|qsTea", "quotedblleft|qsTea"]
+        assert (reply["reaches"], reply["exceptions"]) == (both, [])
+        assert reply["values"]["decided"] == {"facing": dict.fromkeys(both, -1), "letters": {}}
+        (event,) = [json.loads(line) for line in tree.routes.journal.path.read_text().splitlines()]
+        assert (event["rune"], sorted(event["reaches"][0])) == ("group:every", both)
+        status, undone = tree.routes.post_undo({"undoes": reply["seq"]})
+        assert (status, undone["status"]) == (200, "undone"), undone
+        assert tree.glyphs_path.read_bytes() == original
+        assert undone["values"]["decided"] == {"facing": {}, "letters": {}}
+
+    def test_a_mark_s_own_record_and_a_narrower_group_s_stay_and_are_listed(self, tmp_path):
+        own = with_kern("quotedblleft", "- {right: {family: qsTea}, by: -1}\n")
+        groups = NESTED.replace("kern: []", "kern:\n      - {right: {family: qsTea}, by: 2}")
+        tree = self._tree(tmp_path, groups, own)
+        status, reply = tree.set("every", "qsTea", 1, "group")
+        assert (status, reply["status"], reply["reaches"]) == (200, "unchanged", []), reply
+        listed = {"follow": "qsTea", "kind": "group", "lead": "period", "by": 2, "owner": "one"}
+        mark = {"follow": "qsTea", "kind": "mark", "lead": "quotedblleft", "by": -1, "owner": "quotedblleft"}
+        assert reply["exceptions"] == [listed, mark]
+        assert tree.glyphs_path.read_text() == with_groups(groups, own)
+
+        assert tree.set("one", "qsTea", None, "group")[0] == 200
+        assert "    kern: []\n" in tree.glyphs_path.read_text()
+        status, reply = tree.set("every", "qsTea", 1, "group")
+        assert (status, reply["status"], reply["exceptions"]) == (200, "applied", [mark]), reply
+        assert live(reply)[("period", "qsTea")] == 1 and live(reply)[("quotedblleft", "qsTea")] == -1
+        assert reply["reaches"] == ["period|qsTea"]
+        assert reply["values"]["decided"]["facing"] == {"period|qsTea": 1}
+        status, reply = tree.set("one", "qsTea", 3, "group")
+        assert live(reply)[("period", "qsTea")] == 3
+        assert reply["values"]["decided"]["facing"] == {"period|qsTea": 3}
+
+    def test_a_drop_takes_the_group_s_record_and_its_marks_keep_what_they_inherit(self, tmp_path):
+        tree = self._tree(tmp_path)
+        assert tree.set("one", "qsIt", 2, "group")[0] == 200
+        status, reply = tree.set("every", "qsIt", None, "group")
+        assert (status, reply["status"]) == (200, "applied"), reply
+        found = live(reply)
+        assert found[("period", "qsIt")] == 2 and ("quotedblleft", "qsIt") not in found
+        assert [one["lead"] for one in reply["exceptions"]] == ["period"]
+        assert reply["values"]["decided"]["facing"] == {"period|qsIt": 2}
+        status, reply = tree.set("one", "qsIt", None, "group")
+        assert ("period", "qsIt") not in live(reply) and reply["values"]["decided"]["facing"] == {}
+        assert tree.glyphs_path.read_text() == with_groups(
+            NESTED.replace("kern:\n      - {right: {family: qsIt}, by: 1}", "kern: []")
+        )
+
+    def test_a_record_that_restates_the_broader_group_s_is_dropped(self, tmp_path):
+        tree = self._tree(tmp_path)
+        original = tree.glyphs_path.read_text()
+        assert tree.set("one", "qsIt", 2, "group")[0] == 200
+        status, reply = tree.set("one", "qsIt", 1, "group")
+        assert (status, reply["status"], reply["changes"][0]["after"]) == (200, "applied", None)
+        assert tree.glyphs_path.read_text() == original
+        assert reply["values"]["decided"]["facing"] == {"period|qsIt": 1}
+
+    def test_the_mark_s_own_later_edit_is_the_one_decided_until_it_is_dropped(self, tmp_path):
+        tree = self._tree(tmp_path)
+        assert tree.set("quotedblleft", "qsTea", 1)[0] == 200
+        assert tree.set("quotedblleft", "qsTea", 0)[1]["values"]["decided"]["letters"] == {
+            "quotedblleft|qsTea": 0
+        }
+        both = {"period|qsTea": -1, "quotedblleft|qsTea": -1}
+        reply = tree.set("every", "qsTea", -1, "group")[1]
+        assert reply["values"]["decided"] == {"facing": both, "letters": {}}
+        reply = tree.set("quotedblleft", "qsTea", 2)[1]
+        assert reply["values"]["decided"] == {
+            "facing": {"period|qsTea": -1},
+            "letters": {"quotedblleft|qsTea": 2},
+        }
+        reply = tree.set("quotedblleft", "qsTea", None)[1]
+        assert reply["values"]["decided"] == {"facing": both, "letters": {}}
+
+    def test_contact_on_one_mark_refuses_the_whole_edit(self, tmp_path):
+        tree = self._tree(tmp_path)
+        original = tree.glyphs_path.read_text()
+        status, reply = tree.set("every", "qsTea", -3, "group")
+        assert (status, reply["status"]) == (422, "refused")
+        assert any("contact:quotedblleft:qsTea.full:overlap" in text for _code, text in reply["issues"])
+        assert tree.glyphs_path.read_text() == original and not tree.routes.journal.path.exists()
+
+    def test_a_group_s_edit_is_checked_for_joins(self, tmp_path, monkeypatch):
+        tree = self._tree(tmp_path)
+
+        def refuse(_self, _glyphs):
+            raise kern.KernPlanError("a join would move")
+
+        monkeypatch.setattr(kern.KernResolution, "check_joins", refuse)
+        status, reply = tree.set("every", "qsTea", -1, "group")
+        assert (status, reply["issues"]) == (422, [["KernPlanError", "a join would move"]])
+
+    def test_a_stale_base_is_a_conflict_that_carries_the_group_s_list(self, tmp_path):
+        tree = self._tree(tmp_path)
+        stale = tree.base("group:every")
+        assert tree.set("every", "qsTea", -1, "group")[0] == 200
+        written = tree.glyphs_path.read_text()
+        status, reply = tree.set("every", "qsTea", 1, "group", base=stale)
+        assert (status, reply["status"]) == (409, "conflict")
+        assert reply["block"]["text"] == kern_writer.locate_group(written, "every", "f").block
+        assert tree.glyphs_path.read_text() == written
+        assert tree.set("one", "qsTea", 2, "group")[0] == 200, "another list of the file is no conflict"
+
+    def test_an_edit_waits_for_a_running_pass_and_is_decided_once_it_is_written(self, tmp_path):
+        tree = self._tree(tmp_path)
+        with store_lock.hold_flock(tree.routes.pass_lock):
+            status, reply = tree.set("every", "qsTea", -1, "group")
+            assert (status, reply["status"], reply["values"]["decided"]["facing"]) == (202, "pending", {})
+        tree.routes.drain()
+        payload = tree.routes.values_payload()
+        assert payload["journal"]["pending"] == 0 and payload["journal"]["dropped"] == []
+        assert payload["decided"]["facing"] == {"period|qsTea": -1, "quotedblleft|qsTea": -1}
+        assert tree.routes.post_undo({"undoes": reply["seq"]})[1]["status"] == "undone"
+        assert tree.routes.values_payload()["decided"]["facing"] == {}
+
+    @pytest.mark.parametrize(
+        ("lead", "follow", "code", "says"),
+        [
+            ("none-such", "qsTea", 422, "no kern group"),
+            ("every", "qsNone", 422, "no rune of the alphabet"),
+            ("Every", "qsTea", 400, "kern group's name"),
+            ("every", "qsTea[entry=none]", 400, "does not take"),
+        ],
+    )
+    def test_a_set_that_names_no_group_or_no_follower_is_refused(self, tmp_path, lead, follow, code, says):
+        tree = self._tree(tmp_path)
+        original = tree.glyphs_path.read_text()
+        status, reply = tree.set(lead, follow, -1, "group", base="0" * 64)
+        assert status == code and says in reply["message"], reply
+        assert tree.glyphs_path.read_text() == original
+
+    def test_a_group_s_record_for_a_mark(self, tmp_path):
+        tree = self._tree(tmp_path)
+        status, reply = tree.set("every", "period", 1, "group")
+        assert status == 200, reply
+        assert "- {right: {glyph: period}, by: 1}" in tree.glyphs_path.read_text()
+        assert reply["reaches"] == ["period|period", "quotedblleft|period"]
+
+    def test_the_group_s_own_record_for_one_stance_stays_and_is_listed(self, tmp_path):
+        tree = self._tree(tmp_path)
+        spec = tree.routes._load(tree.routes.runes_dir)
+        built = built_tables(spec, BREAK_ROWS, {**EDGES, "edge_after": [TEA_FULL, TEA_HALF, IT]})
+        tree.routes.tables = lambda: (built, "the-stamp", None)  # pyright: ignore[reportAttributeAccessIssue]
+        status, reply = tree.set("every", "qsTea[half]", 1, "group")
+        assert (status, reply["reaches"]) == (200, ["period|qsTea[half]", "quotedblleft|qsTea[half]"]), reply
+        status, reply = tree.set("every", "qsTea", 2, "group")
+        assert status == 200, reply
+        assert tree.glyphs_path.read_text() == with_groups(
+            NESTED.replace(
+                "      - {right: {family: qsIt}, by: 1}\n",
+                "      - {right: {family: qsTea}, by: 2}\n      - {right: {family: qsTea, stance: half}, by: 1}\n      - {right: {family: qsIt}, by: 1}\n",
+            )
+        )
+        assert reply["reaches"] == ["period|qsTea[full]", "quotedblleft|qsTea[full]"]
+        assert reply["exceptions"] == [
+            {"lead": lead, "follow": "qsTea[half]", "by": 1, "owner": "every", "kind": "group"}
+            for lead in ("period", "quotedblleft")
+        ]
+
+
+def test_a_group_event_with_no_usable_reach_decides_nothing_and_breaks_nothing(tmp_path):
+    delta = {"sets": [{"scope": "group", "lead": "every", "follow": "qsTea", "by": 1, "base": "0" * 64}]}
+    path = tmp_path / "journal.ndjson"
+    events = [{"reaches": reach} for reach in (None, "x", [], [None], [[1]])] + [{}]
+    path.write_text(
+        "".join(
+            json.dumps({"seq": seq, "event": "applied", "delta": delta, **event}) + "\n"
+            for seq, event in enumerate(events, 1)
+        )
+    )
+    assert kern_routes.Decisions(path).payload() == {"facing": {}, "letters": {}}

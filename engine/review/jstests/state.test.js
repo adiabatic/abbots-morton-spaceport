@@ -39,7 +39,7 @@ test('hash state round-trips', () => {
     status: 'reject',
   };
   const reparsed = parseHash(`#${writeHash(state)}`);
-  assert.deepEqual(reparsed, { ...state, family: null, machine: null, units: null, order: null, queue: null, decision: null, stamp: null, view: null, pair: null, facing: null, pairs: null });
+  assert.deepEqual(reparsed, { ...state, family: null, machine: null, units: null, order: null, queue: null, decision: null, stamp: null, view: null, pair: null, facing: null, pairs: null, feed: null });
 });
 
 test('a units worklist is stored in the hash and round-trips', () => {
@@ -73,7 +73,7 @@ test('the queue cursor is stored in the hash beside a units worklist and round-t
 
 test('shedWorklist drops the units worklist, the queue cursor, the view, and the kerning view’s selection and list of pairs when a navigation patch changes class, batch, group, config, family, or status', () => {
   for (const [key, value] of [['class', 'join-dropped'], ['batch', 2], ['group', 'qsTea:qsOy'], ['config', 'ss04'], ['family', 'qsMay'], ['status', 'verdicted']]) {
-    assert.deepEqual(shedWorklist({ [key]: value }), { units: null, order: null, queue: null, decision: null, stamp: null, view: null, pair: null, facing: null, pairs: null, [key]: value }, `changing ${key} must shed the worklist, queue cursor, view, and kerning selection and list`);
+    assert.deepEqual(shedWorklist({ [key]: value }), { units: null, order: null, queue: null, decision: null, stamp: null, view: null, pair: null, facing: null, pairs: null, feed: null, [key]: value }, `changing ${key} must shed the worklist, queue cursor, view, and kerning selection and list`);
   }
   const cleared = shedWorklist({ family: null, config: null, status: null, group: null });
   assert.equal(cleared.units, null, 'clear-filters sheds the worklist alongside the other filters');
@@ -154,4 +154,16 @@ test('the kerning view’s list of pairs is stored in the hash beside the focuse
   assert.equal(parseHash('#view=kern&pair=qsNo:qsTea').pairs, null);
   assert.equal(shedWorklist({ class: 'join-dropped' }).pairs, null);
   assert.deepEqual(shedWorklist({ pair: 'qsSee:qsOwe', facing: null, pairs }), { pair: 'qsSee:qsOwe', facing: null, pairs });
+});
+
+test('the kerning view’s feed card is stored in the hash beside the focused pair, round-trips, and is shed when a navigation leaves the view', () => {
+  const feed = 'qsAwe|qsAwe:-3>-2';
+  const parsed = parseHash(`#${writeHash({ view: 'kern', pair: 'qsAwe:qsAwe', feed })}`);
+  assert.equal(parsed.view, 'kern');
+  assert.equal(parsed.feed, feed);
+  assert.equal(parsed.pair, 'qsAwe:qsAwe');
+  assert.equal(parseHash('#view=kern&pair=qsNo:qsTea').feed, null);
+  assert.equal(shedWorklist({ class: 'join-dropped' }).feed, null);
+  assert.equal(shedWorklist({ batch: 2 }).feed, null);
+  assert.deepEqual(shedWorklist({ pair: 'qsNo:qsTea', facing: null, feed }), { pair: 'qsNo:qsTea', facing: null, feed });
 });

@@ -8,6 +8,8 @@ A pass refuses before it parses its command line while the alphabet switch (`spe
 
 A pass started on the command line in the foreground of an agent harness's shell refuses before its first stage of minutes, the accepted snapshot's remake or a step of its resolved plan (`foreground_refusal`), and gives the `--detach` command, which starts the pass apart from the shell (`engine.tools.cycle_control`).
 
+A pass, a dry run included, refuses as it takes the pass lock while var/kern/unfinished.json records a kern answer the review server was killed while writing (`unfinished_kern_refusal`), since some of the rune files may hold it and others not.
+
 run_build's exit status is its own gate's result, but this driver evaluates the two summary JSONs it writes, so a build that died before its evaluator is reported by what it left behind. The gates are defect_errors and the Manual-pin gate (including its scope, so a gate that replayed nothing cannot pass).
 
 The pass reads the write meter (`engine.tools.write_meter`) as it starts, once `_preflight` has settled the review server, at each child's spawn and reap, and after every step has joined, with the review server's pid named when the server is this checkout's (`review_server_pid`). `cycle_timings.CycleTimings` puts each child's window on its step line and the pass's total, its basis and its write class on the run line; the summary table shows each window and the summary one line for the pass, with a warning when the pass wrote more than its class's ceiling (`cycle_timings.PASS_WRITE_CEILING_BYTES`). A reading never fails the pass. The driver also names a counts file for the pass in the environment (`cycle_timings.OUTPUT_COUNTS_ENV`), which every child inherits, so each write through `output_sink`'s helper counts what it wrote or left in place, and the run line's `written` block carries the sum as `outputs`; the file is removed as the pass ends, or by the next pass when the driver was killed outright (`sweep_run_dirs`).
@@ -4072,6 +4074,17 @@ def main(argv: list[str] | None = None, *, guard_foreground: bool = False) -> in
         return _run_pass(args)
 
 
+def unfinished_kern_refusal() -> str | None:
+    """Return the refusal of a pass that finds the record the review server keeps while it writes a kern answer or its undo (**A write cut short** in `engine/review/kern_routes.py`), or None. The server writes under the pass lock, which this pass holds, so a record found here is of a write that was cut short, and the rune files may hold half of it. The server settles it when it starts."""
+    record = cycle_paths.CYCLE_VAR.parent / "kern" / "unfinished.json"
+    if not os.path.lexists(record):
+        return None
+    return (
+        f"The review server stopped while it wrote a kern answer, so the rune files may hold half of it ({record}), and this pass stops before it plans.\n"
+        "Start the review server first (make review-serve; restart it if it is running), which puts the answer back or prints what keeps it from doing so, and re-run."
+    )
+
+
 def missing_accepted_snapshot(
     root: Path | None = None, home: Path | None = None, *, load: bool = True
 ) -> tuple[str, str] | None:
@@ -4142,7 +4155,10 @@ def install_accepted_snapshot(*, dry_run: bool = False) -> str | None:
 
 
 def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
-    """Resolve the plan for the parsed arguments and run it, or print it on a dry run. `main` runs it under the pass lock (`pass_lock`), except a dry run that found the lock held, which passes `recover=False` and leaves what earlier passes left to the pass that holds it. Recovery runs first, in order: a `.superseded` tree (`recover_superseded_corpus`), then the run directories and counts files (`sweep_run_dirs`), then an unfinished `review.next` (`recover_next_corpus`). A pass that is not a staging one then installs the accepted snapshot when the machine lacks it (`install_accepted_snapshot`), before anything is planned."""
+    """Resolve the plan for the parsed arguments and run it, or print it on a dry run. `main` runs it under the pass lock (`pass_lock`), except a dry run that found the lock held, which passes `recover=False` and leaves what earlier passes left to the pass that holds it. A pass that holds the lock refuses first while a kern answer is half written (`unfinished_kern_refusal`). Recovery runs next, in order: a `.superseded` tree (`recover_superseded_corpus`), then the run directories and counts files (`sweep_run_dirs`), then an unfinished `review.next` (`recover_next_corpus`). A pass that is not a staging one then installs the accepted snapshot when the machine lacks it (`install_accepted_snapshot`), before anything is planned."""
+    if recover and (refusal := unfinished_kern_refusal()) is not None:
+        print(refusal)
+        return 2
     recovered = recover_superseded_corpus(delete=not args.dry_run) if recover else None
     if recover and not args.dry_run:
         sweep_run_dirs()

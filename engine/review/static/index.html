@@ -80,7 +80,7 @@
           </div>
         </div>
         <button type="button" id="open-import">Import/Export…</button>
-        <button type="button" id="open-queue" title="A live work order over the units that still need a verdict: clusters sharing one before→after ink delta, largest first. Every button stacks a decision as a worklist here in the app, and the view re-sorts itself as verdicts land.">Queue</button>
+        <button type="button" id="open-queue" title="A live work order over the units that still need a verdict: clusters sharing one before→after ink delta. Every button stacks a decision as a worklist here in the app, and the view re-sorts itself as verdicts land.">Queue</button>
         <button type="button" id="open-kern" title="The kerning view: every pair of letters that meet at a break, drawn from the last build's pixels with the kern values the rune files set, which it edits.">Kerning</button>
         <button type="button" id="jump-unverdicted" title="Jump to the first unverdicted unit, across every class and batch" hidden>First unverdicted</button>
         <button type="button" id="open-help" aria-keyshortcuts="?">Keys <kbd>?</kbd></button>
@@ -189,6 +189,20 @@
           <tr><td><kbd>-</kbd> / <kbd>=</kbd> or <kbd>+</kbd></td><td>Tighten / loosen the two letters by a pixel, for every unjoined pair of them without a value of its own</td></tr>
           <tr><td><kbd>]</kbd> / <kbd>[</kbd></td><td>In a link’s list of pairs: the next / previous listed pair</td></tr>
           <tr><td><kbd>/</kbd></td><td>Jump to a pair of letters by name (<code>·no·tea</code>); in a link’s list of pairs, a pair not in the list leaves the list for the whole grid</td></tr>
+          <tr><td><kbd>q</kbd></td><td>Open the kerning feed (the header’s Feed button): one card at a time, each a pair of letters whose value differs from what similar pairs take</td></tr>
+          <tr><td colspan="2"><strong>In the kerning feed</strong></td></tr>
+          <tr><td><kbd>y</kbd></td><td>Match: set what is on to the value shown at the right</td></tr>
+          <tr><td><kbd>h</kbd></td><td>Keep: the value of what is on is meant, so the feed asks again only if the value or the suggestion changes</td></tr>
+          <tr><td><kbd>m</kbd></td><td>Change the others: when this pair’s value is one you set, mark the listed similar pairs that have another, and pressed again, give them this one. <kbd>Escape</kbd> takes the first press back</td></tr>
+          <tr><td><kbd>j</kbd> / <kbd>l</kbd></td><td>Tighten / loosen the drawing at the right by a pixel; <kbd>y</kbd> then sets that value, and the feed takes it as meant</td></tr>
+          <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> <kbd>5</kbd> <kbd>6</kbd> <kbd>7</kbd> <kbd>8</kbd> <kbd>9</kbd></td><td>On a card about several letters, marks or shapes, turn one off or on again. An answer leaves what is off as it is, and it stays open</td></tr>
+          <tr><td><kbd>←</kbd> / <kbd>→</kbd></td><td>Move between them; the large drawing shows the one in focus, and <kbd>Space</kbd> turns it off or on</td></tr>
+          <tr><td><kbd>(</kbd> / <kbd>)</kbd></td><td>On a card with several marks, leave only one group of them on: the opening or the closing quotation marks</td></tr>
+          <tr><td><kbd>x</kbd></td><td>Turn everything on the card on again</td></tr>
+          <tr><td><kbd>a</kbd></td><td>Skip: the card stays open and comes back after the others in this tab</td></tr>
+          <tr><td><kbd>u</kbd></td><td>Undo the last answer and return to its card</td></tr>
+          <tr><td><kbd>q</kbd></td><td>Open the card’s pair in the grid; <kbd>q</kbd> or the browser’s Back returns to the card</td></tr>
+          <tr><td><kbd>/</kbd></td><td>Leave the feed for a pair of letters by name</td></tr>
           <tr><td><kbd>Escape</kbd></td><td>Blur input / close overlay</td></tr>
         </tbody>
       </table>
@@ -205,7 +219,7 @@
       <p>Units whose ink is identical in both fonts under every config, or whose two renderings fill exactly the same pixel cells and differ only in which glyph owns each pixel, were machine-approved at build time, and units of a class that takes no verdict (Kerning, whose values the kerning view judges, and Provenance only, which draws nothing new) never need individual verdicts; both kinds are hidden by default. The “Show units that need no review” toggle reveals them, badged and with verdict controls disabled — batches, progress counts, and the verdict keys cover the human units only.</p>
       <p>Both columns render with kerning disabled (<code>font-kerning: none</code>), and every build-time comparison shapes with <code>kern</code> off, but for a Kerning unit, which shows a moved kern value and is shaped and drawn with kerning on.</p>
       <p>Unmarked regions render identically in both fonts, or differ only invisibly, at name grain.</p>
-      <p>The “Queue” button opens a live work order over the units in Open questions that still need a verdict (no verdict yet, or skipped): clusters of units whose change paints the same pixels, largest first, then singletons. Every button stacks a decision as a worklist in this app, and the queue recomputes as verdicts land — clusters shrink, empty, and promote without a new snapshot. Judging the last unit of a queue worklist advances straight to the next decision in queue order, the progress line up top counts down the units in the queue that still need a verdict, and the strip above the rows links back to the full queue.</p>
+      <p>The “Queue” button opens a live work order over the units in Open questions that still need a verdict (no verdict yet, or skipped): clusters of units whose change paints the same pixels, then singletons. Every button stacks a decision as a worklist in this app, and the queue recomputes as verdicts land — clusters shrink, empty, and promote without a new snapshot. Judging the last unit of a queue worklist advances straight to the next decision in queue order, the progress line up top counts down the units in the queue that still need a verdict, and the strip above the rows links back to the full queue.</p>
       <p>Verdicts autosave to the server after every change, and every open copy of the app re-syncs from that autosave whenever its window regains focus — so a queue view or batch left in another tab picks up verdicts landed elsewhere on its own (the newer record per unit wins, same as import). Clearing a verdict doesn’t cross tabs: another still-open copy may re-save it, so do any clearing in the tab you’re actively judging in.</p>
       <form method="dialog"><button>Close</button></form>
     </dialog>

@@ -161,6 +161,8 @@ let corpusError = null;
 const queueShown = loadQueueShown();
 // The kerning view (`#view=kern`, static/kern-view.js), created the first time the view opens.
 let kernView = null;
+// The feed's keys that act again while held.
+const FEED_REPEATS = new Set(['kern-feed-tighter', 'kern-feed-looser', 'kern-feed-item-next', 'kern-feed-item-prev']);
 let lastQueueShownKey = null;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -1301,7 +1303,7 @@ async function applyHashState(resume = false) {
     renderedKey = null;
     updateTitle();
     updateProgress();
-    await kernViewOf().show({ pair: state.pair, facing: state.facing, pairs: state.pairs });
+    await kernViewOf().show({ pair: state.pair, facing: state.facing, pairs: state.pairs, feed: state.feed });
     return;
   }
   document.body.classList.toggle('queue-view', queueView);
@@ -1396,9 +1398,9 @@ function kernViewOf() {
   return kernView;
 }
 
-// Put the kerning view's selection and its list of pairs in the URL hash without a hashchange, so a reload or a shared link reopens it. With `push` it is a new history entry, so the browser's Back returns to the one before, as from leaving list mode for the whole grid or from going to a relative.
-function writeKernSelection({ pair, facing, pairs }, { push = false } = {}) {
-  state = { ...state, pair, facing, pairs };
+// Put the kerning view's selection, its list of pairs and its feed's card in the URL hash without a hashchange, so a reload or a shared link reopens it. With `push` it is a new history entry, so the browser's Back returns to the one before, as from leaving list mode for the whole grid or from going to a relative.
+function writeKernSelection({ pair, facing, pairs, feed = null }, { push = false } = {}) {
+  state = { ...state, pair, facing, pairs, feed };
   if (push) history.pushState(null, '', `#${writeHash(state)}`);
   else history.replaceState(null, '', `#${writeHash(state)}`);
 }
@@ -2840,15 +2842,18 @@ function wireEvents() {
       neitherMenuOpen: neitherMenuUnitId !== null,
       noteInput: Boolean(event.target.closest?.('.note')),
       shift: event.shiftKey,
-      view: kernOn ? 'kern' : null,
+      view: kernOn ? (state.feed ? 'kern-feed' : 'kern') : null,
     });
     if (!action) return;
     if (action === 'escape') {
       if (isEditableTarget(event.target)) event.target.blur();
+      else if (kernOn && !overlayOpen) kernViewOf().cancel();
       return;
     }
     if (action.startsWith('kern-')) {
       event.preventDefault();
+      // A held key answers one card of the kerning feed, and undoes one change, not one after another.
+      if (event.repeat && (action === 'kern-feed' || action === 'kern-undo' || (state.feed && !FEED_REPEATS.has(action)))) return;
       kernViewOf().handle(action);
       return;
     }
@@ -3124,7 +3129,7 @@ function wireEvents() {
   });
   document.getElementById('open-kern').addEventListener('click', () => {
     if (state.view === 'kern') return;
-    location.hash = writeHash({ view: 'kern', pair: state.pair, facing: state.facing, pairs: state.pairs });
+    location.hash = writeHash({ view: 'kern', pair: state.pair, facing: state.facing, pairs: state.pairs, feed: state.feed });
   });
   document.getElementById('jump-unverdicted').addEventListener('click', jumpToFirstUnverdicted);
   document.getElementById('prev-batch').addEventListener('click', () => shiftBatch(-1));

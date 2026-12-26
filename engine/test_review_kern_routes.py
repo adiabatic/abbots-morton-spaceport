@@ -12,6 +12,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -263,6 +264,13 @@ class TestTheShape:
             {"live": {"values": [{"lead": "a"}], "error": None}},
             {"runes": {"qsNo": {"file": "f", "sha256": "0", "text": "kern:\n", "records": []}}},
             {"inventory": {"present": True, "stamp": None}},
+            {"decided": None},
+            {"decided": {"facing": {}}},
+            {"decided": {"facing": {"qsNo|qsTea": None}, "letters": {}}},
+            {"feed": None},
+            {"feed": {"kept": [{"lead": "qsNo", "follow": "qsTea", "by": 0}], "stale": [], "error": None}},
+            {"feed": {"kept": [], "stale": [1], "error": None}},
+            {"feed": {"kept": [], "stale": [], "error": 1}},
         ],
     )
     def test_a_broken_answer_is_named(self, broken):
@@ -944,9 +952,24 @@ def test_a_real_server_writes_a_copy_of_the_runes_journals_the_change_and_undoes
         )
         assert (status, apart["status"]) == (200, "apart")
         assert apart["values"]["apart"]["pairs"] == ["qsNo[loop]|qsTea[full]"]
+        assert apart["values"]["decided"]["facing"] == {"qsNo[loop]|qsTea[full]": -1}
+        both = [
+            {"lead": lead, "follow": follow, "by": -1, "suggested": 0}
+            for lead, follow in (LOOP_FULL, FLIPPED_HALF_PAIR)
+        ]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            replies = list(
+                pool.map(lambda pair: post(port, "/kern/feed", {"pairs": [pair], "kept": True}), both)
+            )
+        assert [(status, kept["status"]) for status, kept, _seconds in replies] == [(200, "kept")] * 2
+        feed = json.loads(get(port, "/kern")[2])["feed"]
+        assert [(entry["lead"], entry["follow"]) for entry in feed["kept"]] == [FLIPPED_HALF_PAIR, LOOP_FULL]
+        status, invalid, _seconds = post(port, "/kern/feed", {"pairs": both})
+        assert (status, invalid["status"]) == (400, "invalid")
         status, reply, _seconds = post(port, "/kern/undo", {"undoes": seq})
         assert (status, reply["status"]) == (200, "undone")
         assert rune.read_bytes() == original
+        assert reply["values"]["decided"] == {"facing": {}, "letters": {}}
     finally:
         server.send_signal(signal.SIGTERM)
         server.wait(timeout=30)
@@ -1263,6 +1286,231 @@ class TestApartMarks:
             "stale": ["qsNo|qsTea"],
             "error": None,
         }
+
+
+def kept(pair: tuple[str, str], by: int, suggested: int) -> dict:
+    return {"lead": pair[0], "follow": pair[1], "by": by, "suggested": suggested}
+
+
+@pytest.mark.usefixtures("no_kernel", "minted")
+class TestKeptAnswers:
+    def test_the_answer_lists_the_kept_values_and_one_is_replaced_and_taken_off(self, tmp_path, monkeypatch):
+        tree = Tree(tmp_path)
+        times = iter(["first", "second"])
+        monkeypatch.setattr(kern_routes.kern_writer, "now_stamp", lambda: next(times))
+        assert tree.routes.values_payload()["feed"] == {"kept": [], "stale": [], "error": None}
+        both = [kept(LOOP_FULL, 0, -1), {**kept(FLIPPED_HALF_PAIR, -1, 2), "time": "the client's"}]
+        status, reply = tree.routes.post_feed({"pairs": both, "kept": True})
+        assert (status, reply["status"]) == (200, "kept")
+        assert reply["pairs"] == ["qsNo[flipped]|qsTea[half]", "qsNo[loop]|qsTea[full]"]
+        flipped = {**kept(FLIPPED_HALF_PAIR, -1, 2), "time": "first"}
+        assert reply["values"]["feed"]["kept"] == [flipped, {**kept(LOOP_FULL, 0, -1), "time": "first"}]
+        assert kern_routes.check_values_payload(reply["values"]) == []
+        assert json.loads(tree.routes.feed_path.read_text())["format"] == kern_routes.FEED_FORMAT
+        status, reply = tree.routes.post_feed({"pairs": [kept(LOOP_FULL, 0, -2)], "kept": True})
+        again = {**kept(LOOP_FULL, 0, -2), "time": "second"}
+        assert reply["values"]["feed"]["kept"] == [flipped, again]
+        sides = {"lead": FLIPPED_HALF_PAIR[0], "follow": FLIPPED_HALF_PAIR[1]}
+        status, reply = tree.routes.post_feed({"pairs": [sides], "kept": False})
+        assert (status, reply["status"], reply["values"]["feed"]["kept"]) == (200, "removed", [again])
+
+    def test_an_answer_changes_no_rune_file_and_is_not_journaled(self, tmp_path):
+        tree = Tree(tmp_path)
+        before = block(tree)
+        reply = tree.routes.post_feed({"pairs": [kept(LOOP_FULL, 0, -1)], "kept": True})[1]
+        assert block(tree) == before
+        assert not tree.routes.journal.path.exists()
+        assert reply["values"]["decided"] == {"facing": {}, "letters": {}}
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            None,
+            {"pairs": [kept(LOOP_FULL, 0, -1)]},
+            {"pairs": [], "kept": True},
+            {"pairs": [kept(LOOP_FULL, 0, -1)] * (kern_routes.PAIRS_LIMIT + 1), "kept": True},
+            {"pairs": [{"lead": "qsNo[loop]", "by": 0, "suggested": -1}], "kept": False},
+            {"pairs": [{"lead": "qsNo[loop]", "follow": "qsTea[full]", "by": 0}], "kept": True},
+            {"pairs": [{**kept(LOOP_FULL, 0, -1), "by": True}], "kept": True},
+            {"pairs": [{**kept(LOOP_FULL, 0, -1), "suggested": -0.5}], "kept": True},
+            {"pairs": [kept(LOOP_FULL, 0, kern_routes.BY_LIMIT + 1)], "kept": True},
+        ],
+    )
+    def test_a_body_that_is_not_an_answer_is_answered_400(self, tmp_path, body):
+        tree = Tree(tmp_path)
+        status, reply = tree.routes.post_feed(body)
+        assert (status, reply["status"]) == (400, "invalid") and "values" in reply
+        assert not tree.routes.feed_path.exists()
+
+    @pytest.mark.parametrize("pair", [("qsNo", "qsTea"), ("qsno[loop]", "qsTea[full]")])
+    def test_an_answer_for_a_pair_the_build_does_not_have_refuses_the_whole_request(self, tmp_path, pair):
+        tree = Tree(tmp_path)
+        status, reply = tree.routes.post_feed(
+            {"pairs": [kept(LOOP_FULL, 0, -1), kept(pair, 0, -1)], "kept": True}
+        )
+        assert (status, reply["status"]) == (422, "refused")
+        assert not tree.routes.feed_path.exists()
+
+    @pytest.mark.parametrize(
+        ("written", "says"),
+        [
+            (b"[not json", "is not JSON"),
+            (b"\xff", "is not UTF-8"),
+            (b'{"format": "ams-kern-feed/1", "kept": [{"lead": "qsNo"}]}', "is not a list of kept answers"),
+            (b'{"format": "other", "kept": []}', "is not a list of kept answers"),
+        ],
+    )
+    def test_answers_that_cannot_be_read_are_reported_and_never_replaced(self, tmp_path, written, says):
+        tree = Tree(tmp_path)
+        tree.routes.feed_path.parent.mkdir(parents=True, exist_ok=True)
+        tree.routes.feed_path.write_bytes(written)
+        payload = tree.routes.values_payload()
+        assert says in payload["feed"]["error"] and payload["live"]["error"] is None
+        assert kern_routes.check_values_payload(payload) == []
+        status, reply = tree.routes.post_feed({"pairs": [kept(LOOP_FULL, 0, -1)], "kept": True})
+        assert (status, reply["status"]) == (409, "refused")
+        assert tree.routes.feed_path.read_bytes() == written
+
+    def test_a_kept_pair_the_build_lost_is_reported(self, tmp_path):
+        tree = Tree(tmp_path)
+        entries = [{**kept(pair, 0, -1), "time": "then"} for pair in (LOOP_FULL, ("qsNo", "qsTea"))]
+        tree.routes.feed_path.parent.mkdir(parents=True, exist_ok=True)
+        tree.routes.feed_path.write_text(json.dumps({"format": kern_routes.FEED_FORMAT, "kept": entries}))
+        assert tree.routes.values_payload()["feed"] == {
+            "kept": entries,
+            "stale": ["qsNo|qsTea"],
+            "error": None,
+        }
+
+
+def applied(seq: int, *sets: tuple[str, str, str, int | None]) -> dict:
+    """An `applied` event of the journal whose delta sets each `(scope, lead, follow, by)`."""
+    delta = [
+        {"scope": scope, "lead": lead, "follow": follow, "by": by, "base": "0" * 64}
+        for scope, lead, follow, by in sets
+    ]
+    return {"seq": seq, "event": "applied", "delta": {"sets": delta}}
+
+
+class TestDecided:
+    @staticmethod
+    def _append(path: Path, *events: dict | bytes) -> None:
+        with path.open("ab") as handle:
+            for event in events:
+                handle.write(event if isinstance(event, bytes) else json.dumps(event).encode() + b"\n")
+
+    @pytest.mark.usefixtures("no_kernel", "minted")
+    def test_an_edit_is_decided_until_its_undo_and_the_value_before_it_counts_again(self, tmp_path):
+        tree = Tree(tmp_path)
+        key = "qsNo[loop]|qsTea[full]"
+        assert facing(tree, LOOP_FULL, -1)[1]["values"]["decided"] == {"facing": {key: -1}, "letters": {}}
+        assert letters(tree, "qsNo", "qsTea", 1)[1]["values"]["decided"]["letters"] == {"qsNo|qsTea": 1}
+        status, reply = facing(tree, LOOP_FULL, 2)
+        assert (status, reply["values"]["decided"]["facing"]) == (200, {key: 2})
+        status, reply = tree.routes.post_undo({"undoes": reply["seq"]})
+        assert (status, reply["values"]["decided"]["facing"]) == (200, {key: -1})
+        status, reply = facing(tree, LOOP_FULL, None)
+        assert reply["values"]["decided"] == {"facing": {}, "letters": {"qsNo|qsTea": 1}}
+        assert tree.routes.post_undo({"undoes": reply["seq"]})[1]["values"]["decided"]["facing"] == {key: -1}
+
+    @pytest.mark.usefixtures("no_kernel", "minted")
+    def test_a_value_set_by_hand_to_0_is_decided_though_no_record_holds_it(self, tmp_path):
+        tree = Tree(tmp_path)
+        assert facing(tree, LOOP_FULL, -1)[0] == 200
+        reply = facing(tree, LOOP_FULL, 0)[1]
+        assert block(tree) == ""
+        assert reply["values"]["decided"]["facing"] == {"qsNo[loop]|qsTea[full]": 0}
+
+    @pytest.mark.usefixtures("no_kernel", "minted")
+    def test_a_request_that_waits_for_a_pass_is_decided_once_it_is_written(self, tmp_path):
+        tree = Tree(tmp_path)
+        with store_lock.hold_flock(tree.routes.pass_lock):
+            status, reply = facing(tree, LOOP_FULL, -1)
+            assert (status, reply["values"]["decided"]["facing"]) == (202, {})
+        tree.routes.drain()
+        assert tree.routes.values_payload()["decided"]["facing"] == {"qsNo[loop]|qsTea[full]": -1}
+
+    def test_an_undo_takes_back_only_the_event_it_names_wherever_it_lies(self, tmp_path):
+        path = tmp_path / "journal.ndjson"
+        self._append(
+            path,
+            applied(1, ("facing", "qsNo[loop]", "qsTea[full]", -1), ("letters", "qsNo", "qsTea", 1)),
+            applied(2, ("facing", "qsNo[loop]", "qsTea[full]", -2)),
+            {"seq": 3, "event": "undo", "undoes": 1},
+        )
+        decisions = kern_routes.Decisions(path)
+        assert decisions.payload() == {"facing": {"qsNo[loop]|qsTea[full]": -2}, "letters": {}}
+        self._append(path, {"seq": 4, "event": "undo", "undoes": 1}, {"seq": 5, "event": "undo", "undoes": 9})
+        assert decisions.payload()["facing"] == {"qsNo[loop]|qsTea[full]": -2}
+        self._append(path, {"seq": 6, "event": "undo", "undoes": 2})
+        assert decisions.payload() == {"facing": {}, "letters": {}}
+
+    def test_requests_that_wrote_nothing_decide_nothing(self, tmp_path):
+        path = tmp_path / "journal.ndjson"
+        request = {"kind": "delta", "delta": applied(1, ("letters", "qsNo", "qsTea", 1))["delta"]}
+        self._append(
+            path,
+            {"seq": 1, "event": "pending", "request": request},
+            {"seq": 2, "event": "dropped", "pending": 1, "reason": "no", "request": request},
+            {"seq": 3, "event": "pending", "request": request},
+            {"seq": 4, "event": "cancelled", "pending": 3},
+            {"seq": 5, "event": "pending", "request": request},
+            {"seq": 6, "event": "unchanged", "pending": 5},
+        )
+        assert kern_routes.Decisions(path).payload() == {"facing": {}, "letters": {}}
+
+    def test_two_whole_runes_facing_scope_and_their_letters_are_one_record(self, tmp_path):
+        path = tmp_path / "journal.ndjson"
+        self._append(path, applied(1, ("facing", "qsGay", "qsTea", -1)))
+        decisions = kern_routes.Decisions(path)
+        assert decisions.payload() == {"facing": {"qsGay|qsTea": -1}, "letters": {}}
+        self._append(path, applied(2, ("letters", "qsGay", "qsTea", -2)))
+        assert decisions.payload() == {"facing": {}, "letters": {"qsGay|qsTea": -2}}
+        self._append(path, applied(3, ("facing", "qsGay", "qsTea", None)))
+        assert decisions.payload() == {"facing": {}, "letters": {}}
+
+    @pytest.mark.usefixtures("no_kernel", "minted")
+    def test_a_line_that_cannot_be_read_loses_only_itself(self, tmp_path):
+        tree = Tree(tmp_path)
+        path = tree.routes.journal.path
+        path.parent.mkdir(parents=True)
+        whole = json.dumps(applied(2, ("letters", "qsNo", "qsTea", 1))).encode()
+        self._append(
+            path,
+            b"\xff\xfe\n",
+            b'{"seq": 1, "event": "app\n',
+            b"[1]\n",
+            {"seq": 1, "event": "applied"},
+            {"seq": 1, "event": "applied", "delta": {"sets": [{"scope": "letters"}]}},
+            whole[:40],
+        )
+        payload = tree.routes.values_payload()
+        assert payload["live"]["error"] is None
+        assert payload["decided"] == {"facing": {}, "letters": {}}
+        self._append(path, whole[40:] + b"\n")
+        assert tree.routes.values_payload()["decided"]["letters"] == {"qsNo|qsTea": 1}
+
+    def test_the_journal_is_read_only_when_it_moves_and_then_only_what_it_gained(self, tmp_path, monkeypatch):
+        path = tmp_path / "journal.ndjson"
+        decisions = kern_routes.Decisions(path)
+        assert decisions.payload() == {"facing": {}, "letters": {}}
+        self._append(path, applied(1, ("letters", "qsNo", "qsTea", 1)))
+        folded: list[int] = []
+        real = kern_routes.Decisions._fold
+        monkeypatch.setattr(
+            kern_routes.Decisions,
+            "_fold",
+            lambda self, event: folded.append(event["seq"]) or real(self, event),
+        )
+        assert decisions.payload() == decisions.payload() == {"facing": {}, "letters": {"qsNo|qsTea": 1}}
+        assert folded == [1]
+        self._append(path, applied(2, ("letters", "qsNo", "qsIt", 2)))
+        assert decisions.payload()["letters"] == {"qsNo|qsTea": 1, "qsNo|qsIt": 2}
+        assert folded == [1, 2]
+        path.unlink()
+        assert decisions.payload() == {"facing": {}, "letters": {}}
+        self._append(path, applied(1, ("letters", "qsNo", "qsIt", -1)))
+        assert decisions.payload()["letters"] == {"qsNo|qsIt": -1}
 
 
 # A font laid out as Senior's GPOS is: a Latin kern lookup before the `curs` lookups, and the rune kern lookup after them, invoking a value lookup.

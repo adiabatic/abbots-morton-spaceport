@@ -6152,6 +6152,42 @@ def test_main_runs_a_live_pass_under_the_pass_lock_with_its_own_scratch_director
     assert dry == [True]
 
 
+@pytest.mark.parametrize("argv", [[], ["--dry-run"], ["--review-out", "staged"]])
+def test_a_pass_refuses_while_a_kern_answer_is_half_written(tmp_path, monkeypatch, capsys, argv):
+    """The review server's record of a write that was cut short stops a pass before it recovers, plans or runs anything, and the refusal names the record and the server; once the record is gone the pass runs."""
+    from engine.review import kern_routes
+
+    _settled_repo(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ac, "server_listening", lambda port=ac.REVIEW_PORT: False)
+    monkeypatch.setattr(cycle_paths, "CYCLE_VAR", tmp_path / "var" / "cycle")
+    done: list[str] = []
+    monkeypatch.setattr(ac, "recover_superseded_corpus", lambda delete=True: done.append("recovered"))
+    monkeypatch.setattr(ac, "_run_cycle", lambda *_args, **_kwargs: done.append("ran") or 0)
+    record = kern_routes.KernRoutes(tmp_path, tmp_path / "build").unfinished_path
+    record.parent.mkdir(parents=True)
+    record.write_text("{}")
+    record.chmod(0)
+    assert ac.main(argv) == 2
+    printed = capsys.readouterr().out
+    assert done == [] and str(record) in printed and "Start the review server first" in printed
+    record.unlink()
+    assert ac.main(argv) == 0
+    assert done == (["recovered"] if argv == ["--dry-run"] else ["recovered", "ran"])
+
+
+def test_a_dry_run_leaves_a_kern_write_to_the_server_that_holds_the_lock(tmp_path, monkeypatch):
+    """The review server holds the pass lock while it writes, so its record says nothing is wrong then."""
+    _settled_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(ac, "server_listening", lambda port=ac.REVIEW_PORT: False)
+    monkeypatch.setattr(cycle_paths, "CYCLE_VAR", tmp_path / "var" / "cycle")
+    record = tmp_path / "var" / "kern" / "unfinished.json"
+    record.parent.mkdir(parents=True)
+    record.write_text("{}")
+    with ac.pass_lock():
+        assert ac.main(["--dry-run"]) == 0
+
+
 def test_a_dry_run_skips_the_recovery_while_a_pass_holds_the_lock(tmp_path, monkeypatch, capsys):
     """A dry run never waits on the pass lock. When a pass holds it, the dry run leaves the superseded corpus to that pass, whose land may be between its renames, and still prints its plan."""
     _settled_repo(tmp_path, monkeypatch)

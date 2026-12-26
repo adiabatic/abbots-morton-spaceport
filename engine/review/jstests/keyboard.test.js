@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { actionForKey, KEY_MAP, KERN_MAP, NEITHER_MENU_MAP, REJECT_MENU_MAP } from '../static/keyboard.js';
+import { actionForKey, FEED_MAP, KEY_MAP, KERN_MAP, NEITHER_MENU_MAP, REJECT_MENU_MAP } from '../static/keyboard.js';
 
 const EXPECTED = [
   ['a', 'skip'],
@@ -190,6 +190,7 @@ const KERN_ANYWHERE = [
   [']', 'kern-next-listed'],
   ['[', 'kern-prev-listed'],
   ['/', 'kern-jump'],
+  ['q', 'kern-feed'],
   ['?', 'help'],
 ];
 
@@ -206,6 +207,43 @@ test('the kerning view leaves the arrow keys and Enter to the browser, and the k
   assert.equal(actionForKey(']'), 'next-class');
   assert.equal(actionForKey('-', { view: 'kern', inInput: true }), null);
   assert.equal(actionForKey('j', { view: 'kern', inInput: true }), null);
+});
+
+const FEED_KEYS = [
+  ['y', 'kern-feed-match'],
+  ['h', 'kern-feed-keep'],
+  ['m', 'kern-feed-others'],
+  ['j', 'kern-feed-tighter'],
+  ['l', 'kern-feed-looser'],
+  ['a', 'kern-feed-skip'],
+  ['u', 'kern-undo'],
+  ['q', 'kern-feed-grid'],
+  ...['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((key) => [key, `kern-feed-pair-${key}`]),
+  ['ArrowRight', 'kern-feed-item-next'],
+  ['ArrowLeft', 'kern-feed-item-prev'],
+  ['(', 'kern-feed-part-1'],
+  [')', 'kern-feed-part-2'],
+  ['x', 'kern-feed-all'],
+  ['/', 'kern-jump'],
+  ['?', 'help'],
+];
+
+test('the kerning feed binds exactly its planned keys, and they yield to a field, a modifier and an open overlay', () => {
+  assert.deepEqual([...FEED_MAP], FEED_KEYS);
+  for (const [key, action] of FEED_KEYS) {
+    assert.equal(actionForKey(key, { view: 'kern-feed' }), action, key);
+    assert.equal(actionForKey(key, { view: 'kern-feed', inInput: true }), null, key);
+    assert.equal(actionForKey(key, { view: 'kern-feed', modified: true }), null, key);
+    assert.equal(actionForKey(key, { view: 'kern-feed', overlayOpen: true }), key === '?' ? 'help' : null, key);
+  }
+  assert.equal(actionForKey('Escape', { view: 'kern-feed' }), 'escape');
+  for (const key of ['e', 's', 'd', 'f', 'i', 'k', 'p', '0', 'Enter', 'ArrowDown']) assert.equal(actionForKey(key, { view: 'kern-feed' }), null, key);
+});
+
+test('a key the feed and the grid both bind does the like in each', () => {
+  const alike = { y: 'kern-take', m: 'kern-give', j: 'kern-tighten', l: 'kern-loosen', u: 'kern-undo', q: 'kern-feed', '/': 'kern-jump', '?': 'help' };
+  const shared = Object.fromEntries([...FEED_MAP.keys()].filter((key) => KERN_MAP.has(key)).map((key) => [key, KERN_MAP.get(key)]));
+  assert.deepEqual(shared, alike);
 });
 
 test('no review key acts in the kerning view', () => {
@@ -231,12 +269,14 @@ test('the kerning view’s keys yield to a field, a modifier and an open overlay
   assert.equal(actionForKey('?', { view: 'kern', overlayOpen: true }), 'help');
 });
 
-// The help overlay (`<dialog id="help">` in static/index.html) is where the keys are documented, so it is held to the maps here. A row's keys are the `<kbd>`s of its first cell; the rows after the one that opens with "In the kerning view" are that view's.
+// The help overlay (`<dialog id="help">` in static/index.html) is where the keys are documented, so it is held to the maps here. A row's keys are the `<kbd>`s of its first cell; the rows after the one that opens with "In the kerning view" are that view's, and those after "In the kerning feed" the feed's.
 const HELP_HTML = readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
 const KEY_GLYPHS = new Map([
   ['⌫', 'Backspace'],
   ['↓', 'ArrowDown'],
   ['↑', 'ArrowUp'],
+  ['←', 'ArrowLeft'],
+  ['→', 'ArrowRight'],
 ]);
 // Rows whose keys act alike in both views: `?` opens and closes the overlay, and Escape closes it or leaves a field.
 const SHARED_KEYS = new Set(['?', 'Escape']);
@@ -251,6 +291,7 @@ function helpRows() {
   const dialog = /<dialog id="help">([\s\S]*?)<\/dialog>/u.exec(HELP_HTML)[1];
   const review = [];
   const kern = [];
+  const feed = [];
   let rows = review;
   for (const [, row] of dialog.matchAll(/<tr>([\s\S]*?)<\/tr>/gu)) {
     const cells = [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gu)].map(([, cell]) => cell);
@@ -258,9 +299,13 @@ function helpRows() {
       rows = kern;
       continue;
     }
+    if (cells.length === 1 && cells[0].includes('In the kerning feed')) {
+      rows = feed;
+      continue;
+    }
     rows.push({ keys: kbds(cells[0]), text: cells[1] });
   }
-  return { review, kern };
+  return { review, kern, feed };
 }
 
 function documented(rows, shared) {
@@ -270,9 +315,9 @@ function documented(rows, shared) {
   ]);
 }
 
-test('the help overlay lists every key of either view, and no key the view does not bind', () => {
-  const { review, kern } = helpRows();
-  const shared = [...review, ...kern]
+test('the help overlay lists every key of each view and of the feed, and no key they do not bind', () => {
+  const { review, kern, feed } = helpRows();
+  const shared = [...review, ...kern, ...feed]
     .filter((row) => row.keys.every((key) => SHARED_KEYS.has(key)))
     .flatMap((row) => row.keys);
   assert.deepEqual(new Set(shared), SHARED_KEYS);
@@ -284,6 +329,7 @@ test('the help overlay lists every key of either view, and no key the view does 
   }
   assert.deepEqual(reviewKeys, new Set(KEY_MAP.keys()));
   assert.deepEqual(documented(kern, shared), new Set([...KERN_MAP.keys(), 'Escape']));
+  assert.deepEqual(documented(feed, shared), new Set([...FEED_MAP.keys(), 'Escape']));
 });
 
 test('the help overlay lists each follow-up menu’s keys in its verdict’s row, with the digits that reuse a recent note', () => {

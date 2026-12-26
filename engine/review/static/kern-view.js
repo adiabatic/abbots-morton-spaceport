@@ -1,6 +1,6 @@
 // The kerning view's DOM (`#view=kern`): the grid of leading rune by following rune, the detail panel of the focused pair of runes with its editing controls, and the status lines. It is the app's second DOM module beside app.js, and nothing touches the DOM until `createKernView` is called. Its model and drawing are the pure modules kern.js and kern-draw.js; it fetches the inventory (`GET kern/inventory`) once and the values (`GET kern`) on every refresh, and draws every pixel from them, shaping nothing.
 //
-// Editing: a change applies to the drawings at once, as an entry of `view.edits` that the drawings read before the server's values. Presses on one scope within `COALESCE_MS` of each other become one `POST kern`, and the view sends one request at a time, each against the block the last reply named. A reply that took the change gives the server's values, which replace the edit; a conflict whose reply carries the block as it stands is sent once more against that block; a refusal or a second conflict drops the edit, so the drawing goes back, and shows the server's message beside the pair; a reply that says a cycle pass holds the runes keeps the edit, marked as waiting, until `GET kern` reports no pending change. Each change the server wrote or queued goes on the tab's undo history with its journal seq (`historyAfterReply`). `u` drops the newest edit not sent yet, and otherwise asks the server to undo the history's newest change by its seq (`POST kern/undo`), which cancels it while it still waits for a pass.
+// Editing: a change applies to the drawings at once and goes to the server through kern-writes.js, which holds the changes on their way, the values, and the tab's undo history. Presses on one scope close together become one `POST kern`, and one request goes at a time, each against the block the last reply named. A reply that took the change gives the server's values, which replace the edit; a conflict whose reply carries the block as it stands is sent once more against that block; a refusal or a second conflict drops the edit, so the drawing goes back, and shows the server's message beside the pair; a reply that says a cycle pass holds the runes keeps the edit, marked as waiting, until `GET kern` reports no pending change. `u` takes back the tab's newest change: one not sent yet is dropped, and any other the server undoes by its journal seq (`POST kern/undo`), or cancels while it still waits for a pass.
 //
 // Relatives: under the facing pairs, the detail panel lists the selected facing pair's relatives (`relativesOf`, the facing pairs whose junction is the same one, mirrored, upside down or turned half round), grouped by the value each takes, and its near relatives (`nearRelativesOf`). A class of relatives that takes more than one value is kerned inconsistently (`splitStanding`): its members are marked in the grid and in their detail rows, `r` and `w` move to the next and the previous such class, `y` sets the selected facing pair to the value most of its relatives take, `m` gives its value to every relative that differs, and `p` marks it as apart on purpose (`POST kern/apart`), which leaves it out of the comparison, and moves on.
 //
@@ -11,11 +11,12 @@
 // Sections: an inventory with punctuation marks (the registry's kern glyphs) has four grids, of which the pane shows one (`view.section`): every letter before every letter, every letter before every mark, every mark before every letter, and every mark before every mark. The buttons beside the title, and `g`, choose it, and a move to a pair of another section (the jump box, a relative's tile, `r` and `w`) shows that pair's section. A mark is a rune of the inventory like any letter, with one shape on each side, so the detail panel, the edits and the relatives treat a pair with one as any other; its record is written to the letter's rune file when the letter leads, and to the mark's own entry of glyph_data/punctuation.yaml when the mark does. The namer dot is two marks, `·` and its lowered form before a Short letter, and Chromium kerns neither against a letter beside it, since it shapes the dot in a run of its own.
 //
 // Comparables: the section's three buttons, and `o`, choose what it lists (`view.compare`): the relatives, or the facing pairs with the same second shape whose first shape is like the selected pair's (`comparablesOf` with `COMPARE_LEAD`: every letter shaped like ·Ye before half ·Way), or those with the same first shape and a like second shape. Each row gives how alike the two shapes are, how far apart the pair's ink is where it is closest (`clearanceOf`) against the selected pair's, and buttons that tighten or loosen that pair in place or set it to the selected pair's clearance.
+//
+// Feed: with the URL hash's `feed`, a card of the kerning feed (kern-feed-view.js) stands in the grid's place, opened by the Feed button and `q`, which returns to the grid at the card's pair as a new history entry. An answer is one request and one step of the undo history, however many pairs it covers. While the feed is open the grid is not redrawn, and it is drawn again as the feed closes.
 
 import { formatCount } from './render.js';
 import {
   BY_LIMIT,
-  NEAR_BUDGET,
   COMPARE_FOLLOW,
   COMPARE_JUNCTION,
   COMPARE_LEAD,
@@ -23,7 +24,6 @@ import {
   SCOPE_LETTERS,
   SECTIONS,
   SECTION_LETTERS,
-  VALUES_FORMAT,
   blockOf,
   builtValue,
   carriedFacing,
@@ -34,16 +34,13 @@ import {
   countRows,
   decidersOf,
   deciderText,
-  deltaSet,
   facingOrder,
   facingScope,
   followsLetters,
   hasFacingPairs,
   hasMarks,
   heightPhrase,
-  historyAfterReply,
   indexInventory,
-  indexValues,
   inkGapText,
   inventoryMoved,
   inventoryRefusal,
@@ -53,8 +50,6 @@ import {
   listedAt,
   listedNote,
   lettersScope,
-  lettersScopeOfPair,
-  lettersValue,
   likenessText,
   manualTexts,
   moveFacing,
@@ -72,14 +67,12 @@ import {
   parsePairList,
   reachChip,
   reachText,
-  refusalText,
   resolvePairList,
   relationText,
   relationWord,
   relativesOf,
   relativesToGive,
   relativesValue,
-  resendAfter,
   runePairAt,
   scopeRecord,
   sectionAxes,
@@ -88,17 +81,14 @@ import {
   sectionOf,
   selectionFromState,
   selectionOfPair,
-  shownValue,
   sideLabel,
   signed,
   splitStanding,
-  staleAnswer,
   stalenessLines,
   stepInOrder,
   stepListed,
   stateFromSelection,
   valueForClearance,
-  valuesAfterFetch,
   worstInk,
 } from './kern.js';
 import {
@@ -112,6 +102,8 @@ import {
   pairDrawList,
   textDrawList,
 } from './kern-draw.js';
+import { FEED_NEXT, clickGate, createKernFeed } from './kern-feed-view.js';
+import { createKernWrites } from './kern-writes.js';
 
 const GRID_SCALE = 2;
 const STAGE_SCALE = 6;
@@ -120,12 +112,17 @@ const CELL_TOP = 12;
 const CELL_BOTTOM = 10;
 const CELL_SLACK = 4;
 const STAGE_MARGIN = 1;
-const COALESCE_MS = 330;
+// How long after the last change the Feed button's count is worked out again while the feed is closed.
+const FEED_COUNT_MS = 600;
 const COLOR_ROLES = [...ROLES, 'guide', 'text', 'muted', 'mark', 'differs'];
 // How many relatives a group of the detail panel lists before its "show all" button, and how many near relatives the panel lists.
 const GROUP_SHOWN = 8;
 const NEAR_SHOWN = 8;
 const GRID_CHIPS = { 'only across a ZWNJ': 'ZWNJ', 'only under ss10': 'ss10', 'only across a ZWNJ or under ss10': 'ZWNJ ss10' };
+// What to call the marks whose character no font of the page has, which the inventory labels with their glyph's name.
+const MARK_LABELS = { 'periodcentered.lowered': 'lowered namer dot', qsAngleParenLeft: 'left angle parenthesis', qsAngleParenRight: 'right angle parenthesis' };
+// The buttons a held Enter presses again: each moves a value by a pixel.
+const STEP_ACTIONS = new Set(['kern-tighten', 'kern-loosen', 'kern-row-tighten', 'kern-row-loosen', 'kern-feed-tighter', 'kern-feed-looser']);
 const EDIT_STATES = { local: 'not sent yet', sending: 'being written', waiting: 'waiting for the cycle pass to end' };
 
 function el(tag, className, text) {
@@ -184,7 +181,7 @@ async function postJson(url, body) {
     }
     return { status: response.status, reply };
   } catch (error) {
-    return { status: 0, reply: { message: `The server did not answer (${error.message}); the change was not written.` } };
+    return { status: 0, reply: { message: `The server did not answer (${error.message}); the change may not have been written.` } };
   }
 }
 
@@ -205,11 +202,10 @@ function saveExpandAll(on) {
   } catch {}
 }
 
-// Create the view in `root`, the app's `#kern` section, with its controls in `bar`, an element of the header strip. `toast` shows a short message; `writeSelection` puts the selection's `pair` and `facing`, and list mode's `pairs`, in the URL hash without moving the page, as a new history entry when its second argument has `push`.
+// Create the view in `root`, the app's `#kern` section, with its controls in `bar`, an element of the header strip. `toast` shows a short message; `writeSelection` puts the selection's `pair` and `facing`, list mode's `pairs`, and the feed's card as `feed`, in the URL hash without moving the page, as a new history entry when its second argument has `push`.
 export function createKernView({ root, bar, toast, writeSelection }) {
   const view = {
     model: null,
-    values: null,
     cursor: { row: 0, col: 0 },
     facing: 0,
     // The grid's section and its rows and columns, as rune indexes (`sectionAxes`).
@@ -229,14 +225,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     drawn: null,
     refreshError: null,
     requested: { pair: null, facing: null },
-    edits: new Map(),
-    timers: new Map(),
-    queue: [],
-    sending: false,
-    editCount: 0,
-    history: [],
     messages: new Map(),
-    seenSeq: null,
     note: null,
     split: { pairs: new Set(), classes: 0 },
     opened: new Set(),
@@ -244,21 +233,46 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     compare: COMPARE_JUNCTION,
     // Whether every second shape's facing pairs are listed in full, not only the selected pair's (`EXPAND_STORAGE_KEY`).
     expandAll: loadExpandAll(),
+    // The feed: whether it is open, its URL key, and what the hidden grid needs as it closes (`paint` for its cells, `build` for its rows too).
+    feeding: false,
+    feedKey: null,
+    behind: null,
+    countTimer: null,
   };
 
-  function valueOf(id) {
-    return shownValue(view.model, view.values, view.edits, id);
+  // The changes on their way to the server, and the values with them applied.
+  const writes = createKernWrites({
+    model: () => view.model,
+    post: postJson,
+    on: {
+      change: redraw,
+      toast,
+      say: (text) => {
+        view.dom.live.textContent = text;
+      },
+      message: setMessage,
+      refused: (answer, text, contact) => view.feed.refused(answer, text, contact),
+      undone: (answer) => view.feed.undone(answer),
+      restored: (answer) => view.feed.restored(answer),
+    },
+  });
+  const { valueOf } = writes;
+  const separateClick = clickGate();
+
+  // A double click on Undo, in the grid or the feed, undoes one change.
+  function clickUndo(event) {
+    if (separateClick(event)) writes.undo();
   }
 
   // The facing pairs kerned differently from a relative, with the view's changes applied.
   function stand() {
-    view.split = splitStanding(view.model, view.values, valueOf);
+    view.split = splitStanding(view.model, writes.values, valueOf);
     return view.split;
   }
 
   // What a change of the values redraws when it differs from the last one drawn.
   function drawnOf(body) {
-    return JSON.stringify([body?.live ?? null, body?.built ?? null, body?.journal ?? null, body?.apart ?? null]);
+    return JSON.stringify([body?.live ?? null, body?.built ?? null, body?.journal ?? null, body?.apart ?? null, body?.feed ?? null]);
   }
 
   function readColors() {
@@ -302,6 +316,8 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       if (!action) return;
       if (action === 'kern-scope-facing' || action === 'kern-scope-letters') {
         setScope(action === 'kern-scope-letters' ? SCOPE_LETTERS : SCOPE_FACING);
+      } else if (action === 'kern-undo') {
+        clickUndo(event);
       } else {
         handle(action);
       }
@@ -363,10 +379,18 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     sections.addEventListener('click', (event) => {
       const section = event.target.closest?.('button[data-section]')?.dataset.section;
       if (!section || !view.model) return;
+      leaveFeed();
       setSection(section);
       view.dom.grid.focus();
     });
-    bar.replaceChildren(counts, countsDetail, sections, jump);
+    const feedButton = button('', 'kern-feed', 'One card at a time: the pairs whose value is not the one similar pairs take, and the pairs not kerned yet', ['q']);
+    feedButton.classList.add('kern-feed-button');
+    const feedLabel = el('span', null, 'Feed');
+    feedButton.prepend(feedLabel);
+    feedButton.addEventListener('click', () => {
+      if (view.model && !view.feeding) openFeed(FEED_NEXT, { push: true });
+    });
+    bar.replaceChildren(counts, countsDetail, sections, feedButton, jump);
     const status = el('div', 'kern-status');
     status.setAttribute('role', 'status');
     const listLineNode = el('p', 'kern-list-line');
@@ -420,8 +444,20 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       renderDetail();
       view.dom.detail.querySelector('[data-facing][aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
     });
-    root.replaceChildren(status, listLineNode, panes, live, swatches);
-    view.dom = { counts, countsBody, input, status, sections, listLine: listLineNode, panes, grid, detail, live, swatches, relatives, expand, rows: new Map(), cursor: null, head: null, listRows: [], listCanvases: [], scope: buildScopeBox() };
+    const feedRoot = el('section', 'kern-feed');
+    feedRoot.setAttribute('aria-label', 'Kerning feed');
+    feedRoot.hidden = true;
+    root.replaceChildren(status, listLineNode, panes, feedRoot, live, swatches);
+    view.dom = { counts, countsBody, input, status, sections, listLine: listLineNode, panes, grid, detail, live, swatches, relatives, expand, rows: new Map(), cursor: null, head: null, listRows: [], listCanvases: [], scope: buildScopeBox(), feedButton, feedLabel };
+    // A button held under Enter is pressed again and again by the browser, which would answer card after card or undo change after change. Only a step by a pixel repeats.
+    const holding = (event) => {
+      if (!event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return;
+      const pressed = event.target.closest?.('button');
+      if (pressed && !STEP_ACTIONS.has(pressed.dataset.action)) event.preventDefault();
+    };
+    root.addEventListener('keydown', holding);
+    bar.addEventListener('keydown', holding);
+    view.feed = createKernFeed({ root: feedRoot, host: feedHost() });
 
     input.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter') return;
@@ -454,24 +490,24 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
       if (!view.model) return;
       view.colors = readColors();
+      if (view.feeding) {
+        view.behind ??= 'paint';
+        view.feed.render();
+        return;
+      }
       paintRows();
       renderDetail();
     });
-  }
-
-  function waitingCount() {
-    let count = 0;
-    for (const edit of view.edits.values()) if (edit.state === 'waiting') count += 1;
-    return count;
   }
 
   function renderStatus() {
     const lines = view.error
       ? [{ level: 'error', text: view.error }]
       : [
-          ...stalenessLines(view.model, view.values, view.refreshError),
-          ...journalLines(view.values, view.seenSeq),
-          ...(view.values?.payload?.apart?.error ? [{ level: 'error', text: `The apart marks cannot be read: ${view.values.payload.apart.error}` }] : []),
+          ...stalenessLines(view.model, writes.values, view.refreshError),
+          ...journalLines(writes.values, writes.seenSeq),
+          ...(writes.values?.payload?.apart?.error ? [{ level: 'error', text: `The apart marks cannot be read: ${writes.values.payload.apart.error}` }] : []),
+          ...(writes.values?.payload?.feed?.error ? [{ level: 'error', text: `The feed’s kept answers cannot be read: ${writes.values.payload.feed.error}` }] : []),
         ];
     const nodes = [];
     for (const line of lines) {
@@ -490,10 +526,10 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     let unbuilt = 0;
     for (const id of doc.pairs.keys()) {
       if (valueOf(id) !== 0) kerned += 1;
-      if (notInFont(view.model, view.values, id)) unbuilt += 1;
+      if (notInFont(view.model, writes.values, id)) unbuilt += 1;
     }
     const withPairs = doc.rune_pairs.filter((entry) => entry.pairs.length > 0).length;
-    const unsent = view.edits.size - waitingCount();
+    const unsent = writes.unsent();
     const split = stand().classes;
     view.dom.counts.textContent = `${formatCount(doc.pairs.length)} facing pairs`;
     view.dom.counts.hidden = false;
@@ -526,9 +562,9 @@ export function createKernView({ root, bar, toast, writeSelection }) {
         ? 'The listed pairs of letters, in the link’s order; e, s, d and f move the cursor, - and = tighten and loosen the two letters'
         : 'Kerning grid: the leading letter down the side, the following letter across the top; e, s, d and f move the cursor, - and = tighten and loosen the two letters',
     );
-    view.dom.listLine.hidden = !listing;
+    view.dom.listLine.hidden = !listing || view.feeding;
     view.dom.sections.hidden = listing || !hasMarks(view.model);
-    for (const node of view.dom.sections.querySelectorAll('button[data-section]')) node.setAttribute('aria-pressed', String(node.dataset.section === view.section));
+    for (const node of view.dom.sections.querySelectorAll('button[data-section]')) node.setAttribute('aria-pressed', String(!view.feeding && node.dataset.section === view.section));
     if (listing) {
       const leave = button('Show the whole grid', 'kern-list-leave', 'Leave the list for the grid of every pair of letters, keeping the focused pair; the browser’s Back returns to the list');
       view.dom.listLine.replaceChildren(el('span', null, listLine(view.list)), ' ', leave);
@@ -698,7 +734,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       context.fillText('≠', x0 + cell.width / 2, CELL_TOP - 2);
       context.font = '9px system-ui, sans-serif';
     }
-    if (entry.pairs.some((id) => notInFont(model, view.values, id))) {
+    if (entry.pairs.some((id) => notInFont(model, writes.values, id))) {
       context.strokeStyle = colors.mark;
       context.setLineDash([3, 2]);
       context.strokeRect(x0 + 1.5, 1.5, cell.width - 3, cell.height - 3);
@@ -754,14 +790,6 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     return el('span', `kern-gap ${gap.level}`.trim(), gap.text + suffix);
   }
 
-  // The view's change the drawing of a facing pair shows, and its state, or null.
-  function editOf(id) {
-    const own = view.edits.get(facingScope(view.model, id).key);
-    if (own) return own;
-    const letters = view.edits.get(lettersScopeOfPair(view.model, id).key);
-    return letters && followsLetters(view.model, view.values, id) ? letters : null;
-  }
-
   function facingRow(id, index) {
     const { model, values } = view;
     const doc = model.doc;
@@ -804,7 +832,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     if (view.scopeMode === SCOPE_LETTERS && !follows) {
       what.append(el('span', 'kern-keeps', `keeps its own value${source ? `, from ${source}` : ''}: a change to the two letters does not move it`));
     }
-    const edit = editOf(id);
+    const edit = writes.editOf(id);
     if (edit) what.append(el('span', `kern-pending ${edit.state}`, `changed here, ${EDIT_STATES[edit.state]}`));
     if (view.split.pairs.has(id)) what.append(el('span', 'kern-differs', 'kerned differently from a relative: see Relatives below'));
     if (isApart(model, values, id)) what.append(el('span', 'kern-apart', 'kerned apart from its relatives on purpose (p takes the mark off)'));
@@ -845,7 +873,6 @@ export function createKernView({ root, bar, toast, writeSelection }) {
         `${group.lead_stance} joins ${group.follow_stance} ${heightPhrase(group.height)} · ${group.members} glyph pair${group.members === 1 ? '' : 's'} · ${configNames(model, group.configs)}`,
       ),
     );
-    what.append(el('span', null, 'Joined, so not kerned: extend and contract set its length.'));
     if (text) {
       const draw = textDrawList(model, text, valueOf, group.at);
       row.append(stage(draw), what);
@@ -863,12 +890,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     const draw = textDrawList(model, text, valueOf, focus.gap);
     const what = el('div', 'kern-what');
     what.append(el('code', null, text.notation));
-    if (focus.joined) {
-      const group = focus.group === null ? null : model.doc.joined[focus.group];
-      what.append(el('span', null, group ? `the two letters join here ${heightPhrase(group.height)}, so no kern applies` : 'the two letters join here, so no kern applies'));
-    } else {
-      what.append(gapLine(draw.closest));
-    }
+    if (!focus.joined) what.append(gapLine(draw.closest));
     row.append(stage(draw), what);
     return row;
   }
@@ -896,7 +918,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
 
   // The value the selected scope stands at: the two letters' value, or the selected facing pair's.
   function scopeValue(entry) {
-    if (view.scopeMode === SCOPE_LETTERS) return lettersValue(view.model, view.values, view.edits, entry);
+    if (view.scopeMode === SCOPE_LETTERS) return writes.lettersValueOf(entry);
     return valueOf(entry.pairs[view.facing] ?? entry.pairs[0]);
   }
 
@@ -909,9 +931,9 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     parts.facingButton.setAttribute('aria-pressed', String(view.scopeMode === SCOPE_FACING));
     parts.lettersButton.setAttribute('aria-pressed', String(view.scopeMode === SCOPE_LETTERS));
     const scope = selectedScope();
-    const block = blockOf(view.values, scope.rune);
-    const record = scopeRecord(view.values, scope);
-    const edit = view.edits.get(scope.key);
+    const block = blockOf(writes.values, scope.rune);
+    const record = scopeRecord(writes.values, scope);
+    const edit = writes.editFor(scope);
     const file = block?.file ?? `${scope.rune}.yaml`;
     const recordNodes = [el('span', 'kern-file', file)];
     if (record) recordNodes.push(el('code', null, record.line ?? `- ${record.text}`));
@@ -1006,13 +1028,102 @@ export function createKernView({ root, bar, toast, writeSelection }) {
   }
 
   function writeState({ push = false } = {}) {
+    if (view.feeding) {
+      writeSelection({ pair: null, facing: null, pairs: null, feed: view.feedKey ?? FEED_NEXT }, { push });
+      return;
+    }
     const selection = unlisted() ? { pair: null, facing: null } : stateFromSelection(view.model, view.cursor, view.facing);
-    writeSelection({ ...selection, pairs: view.list ? pairListText(view.listed) : null }, { push });
+    writeSelection({ ...selection, pairs: view.list ? pairListText(view.listed) : null, feed: null }, { push });
+  }
+
+  // What the feed draws from and writes through.
+  function feedHost() {
+    return {
+      el,
+      button,
+      sizedContext,
+      toast,
+      model: () => view.model,
+      values: () => writes.values,
+      colors: () => view.colors,
+      valueOf,
+      clickUndo,
+      unsent: writes.unsent,
+      say: (text) => {
+        view.dom.live.textContent = text;
+      },
+      keeping: writes.keeping,
+      refusal: writes.refusal,
+      answer: writes.answer,
+      write: (key) => {
+        view.feedKey = key;
+        if (!root.hidden) writeState();
+      },
+      openPair: (id) => {
+        leaveFeed();
+        if (id !== null) goTo(selectionOfPair(view.model, id));
+        view.dom.grid.focus();
+      },
+    };
+  }
+
+  // Put the feed in the grid's place, on the card `key` names. With `push` it is a new history entry, so the browser's Back returns to the grid.
+  function openFeed(key, { push = false } = {}) {
+    if (!view.feeding) {
+      view.feeding = true;
+      view.note = null;
+      showFeeding();
+    }
+    view.feedKey = key;
+    if (push) writeState({ push });
+    view.feed.open(key);
+    countFeed();
+  }
+
+  // Show the grid again, drawn from the values as they stand.
+  function closeFeed() {
+    if (!view.feeding) return;
+    view.feeding = false;
+    view.feed.close();
+    showFeeding();
+    const { behind } = view;
+    view.behind = null;
+    if (behind === 'build') renderPane();
+    else if (behind === 'paint') paintRows();
+    if (behind) renderDetail();
+    placeCursor();
+  }
+
+  // Close the feed for a move into the grid, as a new history entry, so the browser's Back returns to the card.
+  function leaveFeed() {
+    if (!view.feeding) return;
+    closeFeed();
+    writeState({ push: true });
+  }
+
+  function showFeeding() {
+    view.dom.panes.hidden = view.feeding;
+    view.dom.listLine.hidden = view.feeding || !view.list;
+    view.dom.feedButton.setAttribute('aria-pressed', String(view.feeding));
+    for (const node of view.dom.sections.querySelectorAll('button[data-section]')) node.setAttribute('aria-pressed', String(!view.feeding && node.dataset.section === view.section));
+  }
+
+  // Put how many cards are open on the Feed button: at once while the feed is open, since it has them, and otherwise once no change has come for a while.
+  function countFeed() {
+    clearTimeout(view.countTimer);
+    const write = () => {
+      if (!view.model) return;
+      const count = view.feed.openCount();
+      view.dom.feedLabel.textContent = count === null ? 'Feed' : `Feed ${formatCount(count)}`;
+    };
+    if (view.feeding) write();
+    else view.countTimer = setTimeout(write, FEED_COUNT_MS);
   }
 
   // Move the cursor to a pair of letters, leaving list mode first when the pair is not a listed one. With `push` the move is a new history entry; leaving list mode makes one either way.
   function setCursor(cursor, { push = false } = {}) {
     if (!view.model) return;
+    leaveFeed();
     const leaving = Boolean(view.list) && listedAt(view.list, cursor) < 0;
     if (leaving) leaveList();
     const previous = selectedPair();
@@ -1087,26 +1198,20 @@ export function createKernView({ root, bar, toast, writeSelection }) {
 
   // Redraw what a change to the values or the edits moves: the grid's cells, the detail panel and the status lines.
   function redraw() {
-    paintRows();
-    renderDetail();
+    redrawPanes();
     renderStatus();
   }
 
-  function takeValues(reply) {
-    if (reply?.values?.format !== VALUES_FORMAT) return;
-    noteJournal(reply.values.journal);
-    view.values = indexValues(reply.values);
-    view.refreshError = null;
-    view.drawn = drawnOf(reply.values);
-  }
-
-  // Forget the undo history, and report every drop, when the server's journal is another file than the one the view's seqs came from.
-  function noteJournal(journal) {
-    const held = view.values?.payload?.journal;
-    if (held && journal && held.id !== journal.id) {
-      view.history = [];
-      view.seenSeq = 0;
+  // The feed's card, or the grid's cells and the detail panel, with the Feed button's count.
+  function redrawPanes() {
+    if (view.feeding) {
+      view.behind ??= 'paint';
+      view.feed.refresh();
+    } else {
+      paintRows();
+      renderDetail();
     }
+    countFeed();
   }
 
   function setMessage(scope, message) {
@@ -1115,130 +1220,13 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     else view.messages.delete(key);
   }
 
-  // Set `scope` to `by` (null drops its record) and, when given, its note, in the drawings at once, and send it once no press has come for `COALESCE_MS`, or at once with `now`.
-  function change(scope, by, { why = undefined, now = false, quiet = false } = {}) {
-    const previous = view.edits.get(scope.key);
-    let keptWhy = why !== undefined ? why : previous?.state === 'local' ? previous.why : undefined;
-    if (by === null) keptWhy = undefined;
-    view.editCount += 1;
-    view.edits.set(scope.key, { scope, by, why: keptWhy, state: 'local', order: view.editCount });
-    clearTimeout(view.timers.get(scope.key));
-    const send = () => {
-      view.timers.delete(scope.key);
-      enqueue({ kind: 'set', key: scope.key });
-    };
-    if (now) send();
-    else view.timers.set(scope.key, setTimeout(send, COALESCE_MS));
-    view.dom.live.textContent = `${scope.lead} | ${scope.follow}: ${by === null ? 'its own value dropped' : signed(by)}`;
-    if (!quiet) redraw();
-  }
-
-  function enqueue(item) {
-    view.queue.push(item);
-    pump();
-  }
-
-  async function pump() {
-    if (view.sending) return;
-    const item = view.queue.shift();
-    if (!item) return;
-    view.sending = true;
-    try {
-      if (item.kind === 'undo') await sendUndo(item.entry);
-      else if (item.kind === 'apart') await sendApart(item.body);
-      else await sendSet(item.key);
-    } finally {
-      view.sending = false;
-      pump();
-    }
-  }
-
-  // Send a scope's change. A conflict whose reply carries the block as it stands (a drain moved it since the view's last poll) is sent once more against that block; only a second conflict is shown.
-  async function sendSet(key, retried = false) {
-    const edit = view.edits.get(key);
-    if (!edit || edit.state !== 'local') return;
-    const sent = { by: edit.by, why: edit.why };
-    edit.state = 'sending';
-    const { status, reply } = await postJson('kern', { sets: [deltaSet(view.values, edit.scope, edit.by, edit.why)] });
-    takeValues(reply);
-    const current = view.edits.get(key);
-    const same = current === edit && current.by === sent.by && current.why === sent.why;
-    view.history = historyAfterReply(view.history, status, reply, key);
-    if (resendAfter(status, reply, retried) && same) {
-      current.state = 'local';
-      await sendSet(key, true);
-      return;
-    }
-    if (status === 200) {
-      if (same) view.edits.delete(key);
-      const removed = (reply.changes ?? []).some((one) => one.after === null) && sent.by !== null;
-      setMessage(edit.scope, removed ? { level: 'info', text: 'That value is what the scope takes without a record of its own, so the file holds none.' } : null);
-    } else if (status === 202) {
-      if (same) current.state = 'waiting';
-      setMessage(edit.scope, { level: 'warn', text: reply?.message ?? 'A cycle pass holds the runes; the change is written when it ends.' });
-    } else {
-      if (same) view.edits.delete(key);
-      else if (current?.state === 'sending') current.state = 'local';
-      const text = refusalText(reply, status);
-      setMessage(edit.scope, { level: 'error', text });
-      toast(text.split('\n')[0]);
-    }
-    redraw();
-  }
-
-  // Ask the server to undo the change `entry` names by its journal seq: a change still waiting for a pass is cancelled, and a written one is reverted while it is the newest.
-  async function sendUndo(entry) {
-    const { status, reply } = await postJson('kern/undo', { undoes: entry.seq });
-    takeValues(reply);
-    if (status === 200 && reply?.status === 'cancelled') {
-      const edit = view.edits.get(entry.key);
-      if (edit) setMessage(edit.scope, null);
-      if (edit?.state === 'waiting') view.edits.delete(entry.key);
-      toast('The change that was waiting for the pass is cancelled');
-    } else if (status === 200 && reply?.status === 'undone') {
-      toast(`Undid the last kern change (${reply.file})`);
-    } else if (status === 200) {
-      toast(reply?.message ?? 'Nothing to undo');
-    } else if (status === 202) {
-      toast('The undo waits for the cycle pass to end');
-    } else {
-      toast(refusalText(reply, status).split('\n')[0]);
-      const current = currentEntry();
-      if (current) view.messages.set(pairKeyOf(current), { level: 'error', text: refusalText(reply, status) });
-    }
-    redraw();
-  }
-
-  // Undo the last change this tab made: the newest one not sent yet, in the drawings alone, or else the newest the server wrote or queued for it, named by its journal seq.
-  function undo() {
-    let newest = null;
-    for (const [key, edit] of view.edits) {
-      if (edit.state === 'local' && (!newest || edit.order > newest[1].order)) newest = [key, edit];
-    }
-    if (newest) {
-      clearTimeout(view.timers.get(newest[0]));
-      view.timers.delete(newest[0]);
-      view.edits.delete(newest[0]);
-      view.dom.live.textContent = 'The change was dropped before it was written.';
-      redraw();
-      return;
-    }
-    const entry = view.history.at(-1);
-    if (!entry) {
-      toast('Nothing this tab changed is left to undo');
-      return;
-    }
-    view.history = view.history.slice(0, -1);
-    enqueue({ kind: 'undo', entry });
-  }
-
   function step(scope, value, delta) {
     const by = value + delta;
     if (Math.abs(by) > BY_LIMIT) {
       toast(`A kern value stays within ${BY_LIMIT} pixels either way`);
       return;
     }
-    change(scope, by);
+    writes.change(scope, by);
   }
 
   function editScope(action) {
@@ -1251,19 +1239,19 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     if (action === 'kern-tighten' || action === 'kern-loosen') {
       step(scope, scopeValue(entry), action === 'kern-tighten' ? -1 : 1);
     } else if (action === 'kern-drop') {
-      if (!scopeRecord(view.values, scope) && !view.edits.has(scope.key)) {
+      if (!scopeRecord(writes.values, scope) && !writes.editFor(scope)) {
         toast('This scope has no record of its own to drop');
         return;
       }
-      change(scope, null);
+      writes.change(scope, null);
     } else if (action === 'kern-note') {
       openNote(scope);
     }
   }
 
   function openNote(scope) {
-    const record = scopeRecord(view.values, scope);
-    const edit = view.edits.get(scope.key);
+    const record = scopeRecord(writes.values, scope);
+    const edit = writes.editFor(scope);
     if (!record && (!edit || edit.by === null)) {
       toast('This scope has no record of its own to hold a note; give it a value first');
       return;
@@ -1283,13 +1271,13 @@ export function createKernView({ root, bar, toast, writeSelection }) {
   function saveNote() {
     const scope = selectedScope();
     if (!scope || !view.note || view.note.key !== scope.key) return;
-    const edit = view.edits.get(scope.key);
-    const record = scopeRecord(view.values, scope);
+    const edit = writes.editFor(scope);
+    const record = scopeRecord(writes.values, scope);
     const by = edit && edit.by !== null ? edit.by : record?.by;
     const why = view.dom.scope.noteInput.value;
     view.note = null;
     if (by === undefined || by === null) return;
-    change(scope, by, { why, now: true });
+    writes.change(scope, by, { why, now: true });
     view.dom.detail.focus();
   }
 
@@ -1300,10 +1288,11 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       return;
     }
     const scope = lettersScope(view.model, entry);
-    step(scope, lettersValue(view.model, view.values, view.edits, entry), action === 'kern-letters-tighten' ? -1 : 1);
+    step(scope, writes.lettersValueOf(entry), action === 'kern-letters-tighten' ? -1 : 1);
   }
 
   async function loadInventory() {
+    const asked = writes.asked();
     const [inventory, values] = await Promise.all([
       fetchJson('kern/inventory'),
       fetchJson('kern').catch((error) => ({ ok: false, status: 0, body: null, error })),
@@ -1320,16 +1309,22 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       return;
     }
     view.error = null;
+    const before = view.model;
+    for (const rune of inventory.body.runes) if (rune.label === rune.name && MARK_LABELS[rune.name]) rune.label = MARK_LABELS[rune.name];
     view.model = indexInventory(inventory.body);
+    if (before) {
+      writes.rebase(before);
+      view.feed.forget();
+    }
     view.near = { id: null, found: [] };
-    const after = valuesAfterFetch(view.values, values);
-    view.values = after.values;
-    view.refreshError = after.error;
-    view.seenSeq ??= values.body?.journal?.seq ?? null;
-    view.drawn = drawnOf(values.body);
+    const { error, stale } = writes.receive(values, asked);
+    view.refreshError = error;
+    if (!error && !stale) view.drawn = drawnOf(values.body);
     view.colors = readColors();
     resolveList();
-    renderPane();
+    if (view.feeding) view.behind = 'build';
+    else renderPane();
+    countFeed();
   }
 
   async function load() {
@@ -1355,13 +1350,18 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     renderDetail();
   }
 
-  // Show the view with the selection and the list of pairs the URL hash names, loading the inventory the first time.
-  async function show({ pair = null, facing = null, pairs = null } = {}) {
-    view.requested = { pair, facing, pairs };
-    const listMoved = takeList(pairs);
+  // Show the view with the selection and the list of pairs, or the feed's card, the URL hash names, loading the inventory the first time.
+  async function show({ pair = null, facing = null, pairs = null, feed = null } = {}) {
+    view.requested = { pair, facing, pairs, feed };
+    const listMoved = feed ? false : takeList(pairs);
     if (!view.loading) view.loading = load();
     await view.loading;
-    if (!view.model) return;
+    if (!view.model || view.requested.feed !== feed) return;
+    if (feed) {
+      openFeed(feed);
+      return;
+    }
+    closeFeed();
     const before = stateFromSelection(view.model, view.cursor, view.facing);
     if (listMoved || !view.dom.detail.firstChild || before.pair !== pair || before.facing !== facing) applySelection(pair, facing);
   }
@@ -1370,10 +1370,12 @@ export function createKernView({ root, bar, toast, writeSelection }) {
   async function retryLoad() {
     view.loading = load();
     await view.loading;
-    if (view.model) applySelection(view.requested.pair, view.requested.facing);
+    if (!view.model) return;
+    if (view.requested.feed) openFeed(view.requested.feed);
+    else applySelection(view.requested.pair, view.requested.facing);
   }
 
-  // Fetch the values again, and the inventory too when the server holds another one, and redraw. A failed fetch keeps the values the view has and says so; a view whose inventory never loaded tries the load again. Changes waiting for a pass are dropped from the drawings once the server holds none pending, since it has written or dropped them.
+  // Fetch the values again, and the inventory too when the server holds another one, and redraw. A failed fetch keeps the values the view has and says so; a view whose inventory never loaded tries the load again.
   async function refresh() {
     if (view.pending || !view.dom) return;
     if (!view.model) {
@@ -1386,36 +1388,24 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       return;
     }
     view.pending = (async () => {
+      const asked = writes.asked();
       const values = await fetchJson('kern').catch((error) => ({ ok: false, status: 0, body: null, error }));
-      const after = valuesAfterFetch(view.values, values);
-      view.refreshError = after.error;
-      if (after.error) {
+      const { error, stale } = writes.receive(values, asked);
+      view.refreshError = error;
+      if (error || stale) {
         renderStatus();
         return;
       }
-      const body = values.body;
-      // A poll the server answered before a write the view has the reply of would put the old values back.
-      if (view.sending || staleAnswer(view.values?.payload?.journal, body?.journal)) {
-        renderStatus();
-        return;
-      }
-      const drawn = drawnOf(body);
-      let changed = drawn !== view.drawn;
-      noteJournal(body?.journal);
+      const drawn = drawnOf(values.body);
+      const changed = drawn !== view.drawn;
       view.drawn = drawn;
-      view.values = after.values;
-      view.seenSeq ??= body?.journal?.seq ?? null;
-      if (waitingCount() > 0 && body?.journal?.pending === 0) {
-        for (const [key, edit] of view.edits) if (edit.state === 'waiting') view.edits.delete(key);
-        changed = true;
-      }
-      if (inventoryMoved(view.model, view.values)) {
+      if (inventoryMoved(view.model, writes.values)) {
         const selection = stateFromSelection(view.model, view.cursor, view.facing);
         await loadInventory();
-        if (view.model) applySelection(selection.pair, selection.facing);
+        if (view.model && view.feeding) view.feed.open(view.feedKey);
+        else if (view.model) applySelection(selection.pair, selection.facing);
       } else if (changed && !view.note) {
-        paintRows();
-        renderDetail();
+        redrawPanes();
       }
       renderStatus();
     })();
@@ -1429,7 +1419,11 @@ export function createKernView({ root, bar, toast, writeSelection }) {
   function handle(action) {
     if (!view.model) return;
     const entry = currentEntry();
-    if (action === 'kern-up' || action === 'kern-down' || action === 'kern-left' || action === 'kern-right') {
+    if (action === 'kern-feed') {
+      if (!view.feeding) openFeed(view.feedKey ?? FEED_NEXT, { push: true });
+    } else if (action.startsWith('kern-feed-')) {
+      if (view.feeding) view.feed.handle(action);
+    } else if (action === 'kern-up' || action === 'kern-down' || action === 'kern-left' || action === 'kern-right') {
       if (!view.list) setCursor(moveGridCursor(view.cursor, action, view.model.size, view.axes));
       else if (!unlisted()) setCursor(view.list[moveListCursor(view.list, listedAt(view.list, view.cursor), action)].cursor);
     } else if (action === 'kern-prev-pair' || action === 'kern-next-pair') {
@@ -1445,7 +1439,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     } else if (action === 'kern-letters-tighten' || action === 'kern-letters-loosen') {
       editLetters(action);
     } else if (action === 'kern-undo') {
-      undo();
+      writes.undo();
     } else if (action === 'kern-next-listed' || action === 'kern-prev-listed') {
       moveOn(action === 'kern-next-listed' ? 1 : -1);
     } else if (action === 'kern-next-split' || action === 'kern-prev-split') {
@@ -1498,14 +1492,14 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       toast('This shape pair already has that value');
       return;
     }
-    change(facingScope(view.model, id), value);
+    writes.change(facingScope(view.model, id), value);
   }
 
   // Set the selected facing pair to the value most of its relatives take.
   function takeRelatives() {
     const id = selectedPair();
     if (id === null) return;
-    const found = relativesValue(view.model, view.values, valueOf, id);
+    const found = relativesValue(view.model, writes.values, valueOf, id);
     if (found.value !== null) takeValue(id, found.value);
     else if (found.tied.length === 0) toast('This shape pair has no relative to take a value from');
     else toast(`Its relatives are split between ${found.tied.map(signed).join(' and ')}; choose one in the list`);
@@ -1516,12 +1510,12 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     const id = selectedPair();
     if (id === null) return;
     const value = valueOf(id);
-    const targets = relativesToGive(view.model, view.values, valueOf, id, value);
+    const targets = relativesToGive(view.model, writes.values, valueOf, id, value);
     if (targets.length === 0) {
       toast('Every relative not marked apart already has this value');
       return;
     }
-    for (const target of targets) change(facingScope(view.model, target), value, { now: true, quiet: true });
+    for (const target of targets) writes.change(facingScope(view.model, target), value, { now: true, quiet: true });
     view.dom.live.textContent = `${signed(value)} given to ${targets.length} relative${targets.length === 1 ? '' : 's'}`;
     redraw();
   }
@@ -1534,30 +1528,18 @@ export function createKernView({ root, bar, toast, writeSelection }) {
   function markApart() {
     const id = selectedPair();
     if (id === null) return;
-    if (isApart(view.model, view.values, id)) {
-      enqueue({ kind: 'apart', body: apartBody([id], false) });
+    if (isApart(view.model, writes.values, id)) {
+      writes.apart(apartBody([id], false));
       return;
     }
     if (relativesOf(view.model, id).length === 0) {
       toast('This shape pair has no relative to be kerned apart from');
       return;
     }
-    enqueue({ kind: 'apart', body: apartBody([id], true) });
-    const next = nextAfterApart(view.model, view.values, valueOf, view.cursor, view.facing, [view.model.pairKeys[id]]);
+    writes.apart(apartBody([id], true));
+    const next = nextAfterApart(view.model, writes.values, valueOf, view.cursor, view.facing, [view.model.pairKeys[id]]);
     if (next) goTo(next);
     else toast('No other matching shape pairs are kerned differently');
-  }
-
-  async function sendApart(body) {
-    const { status, reply } = await postJson('kern/apart', body);
-    takeValues(reply);
-    if (status === 200) {
-      const count = reply.pairs?.length ?? 0;
-      view.dom.live.textContent = `${count} facing pair${count === 1 ? '' : 's'} ${body.apart ? 'marked apart' : 'no longer marked apart'}`;
-    } else {
-      toast(refusalText(reply, status).split('\n')[0]);
-    }
-    redraw();
   }
 
   // A button of the relatives section: take a group's value, mark a group apart or take its marks off, or list a group in full.
@@ -1570,8 +1552,8 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       const apart = data.action === 'kern-apart-group';
       const ids = relativesOf(view.model, id)
         .map((relative) => relative.id)
-        .filter((one) => isApart(view.model, view.values, one) !== apart && (!apart || valueOf(one) === Number(data.value)));
-      if (ids.length > 0) enqueue({ kind: 'apart', body: apartBody(ids, apart) });
+        .filter((one) => isApart(view.model, writes.values, one) !== apart && (!apart || valueOf(one) === Number(data.value)));
+      if (ids.length > 0) writes.apart(apartBody(ids, apart));
     } else if (data.action === 'kern-show-group') {
       view.opened.add(data.group);
       renderRelatives();
@@ -1586,7 +1568,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       if (value === null) toast('These two shapes come near each other on no row, so there is no clearance to match');
       else if (value === valueOf(other)) toast('That pair’s ink is already as far apart as this one’s');
       else if (Math.abs(value) > BY_LIMIT) toast(`A kern value stays within ${BY_LIMIT} pixels either way`);
-      else change(facingScope(view.model, other), value);
+      else writes.change(facingScope(view.model, other), value);
     } else {
       handle(data.action);
     }
@@ -1621,7 +1603,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       source ? `decided by ${source}` : 'no record: the default spacing',
       'Click to go to this shape pair',
     ].join('\n');
-    const edit = editOf(relative.id);
+    const edit = writes.editOf(relative.id);
     const line = comparable
       ? el('span', `kern-clearance${clearance === ownClearance ? '' : ' differs'}`, clearance === null ? 'no near ink' : `${clearance} px apart`)
       : el('span', 'kern-relation', relationWord(relative));
@@ -1694,7 +1676,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
         'kern-relatives-note',
         found.like.length === 0
           ? `No other ${leading ? 'first' : 'second'} shape ${leading ? `before ${follow}` : `after ${lead}`} is shaped like ${shape}.`
-          : `${found.like.length} shaped like ${shape}, most alike first; a clearance in color is not this pair’s. − and + kern a pair here, = gives it this pair’s clearance.`,
+          : `${found.like.length} shaped like ${shape}; a clearance in color is not this pair’s. − and + kern a pair here, = gives it this pair’s clearance.`,
       ),
     );
     const label = (comparable) => sideLabel(model, leading ? model.doc.pairs[comparable.id].lead : model.doc.pairs[comparable.id].follow);
@@ -1705,7 +1687,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
         nodes.push(el('h4', null, leading ? `The other first shapes before ${follow}` : `The other second shapes after ${lead}`));
         nodes.push(tileList(found.rest.map((comparable) => relativeTile(comparable, own, label(comparable), ownClearance))));
       } else {
-        const more = button(`show the other ${found.rest.length} ${leading ? `before ${follow}` : `after ${lead}`}`, 'kern-show-group', 'List every other shape pair that shares this side, most alike first');
+        const more = button(`show the other ${found.rest.length} ${leading ? `before ${follow}` : `after ${lead}`}`, 'kern-show-group', 'List every other shape pair that shares this side');
         more.dataset.group = 'rest';
         nodes.push(more);
       }
@@ -1797,8 +1779,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     const near = [...view.near.found].sort((one, other) => one.distance - other.distance || Number(valueOf(one.id) === own) - Number(valueOf(other.id) === own) || one.id - other.id);
     if (near.length > 0) {
       const open = view.opened.has('near') || near.length <= NEAR_SHOWN + 1;
-      nodes.push(el('h4', null, 'Near relatives'));
-      nodes.push(el('p', 'kern-relatives-note', `${near.length} with a junction within ${NEAR_BUDGET} px of this one, nearest first; a value may rightly differ, and they are in no count.`));
+      nodes.push(el('h4', null, `Near relatives (${near.length})`));
       nodes.push(tileList((open ? near : near.slice(0, NEAR_SHOWN)).map((relative) => relativeTile(relative, own, pairLabel(model, relative.id)))));
       if (!open) {
         const more = button(`show all ${near.length}`, 'kern-show-group', 'List every near relative');
@@ -1817,11 +1798,10 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     else if (!unlisted()) toast(step > 0 ? 'This is the last listed pair of letters' : 'This is the first listed pair of letters');
   }
 
-  // Whether a change has not reached the server yet, so leaving the page would lose it.
-  function unsent() {
-    for (const edit of view.edits.values()) if (edit.state !== 'waiting') return true;
-    return view.queue.length > 0;
+  // Take back what a key asked about before writing it.
+  function cancel() {
+    if (view.feeding) view.feed.cancel();
   }
 
-  return { show, refresh, handle, unsent };
+  return { show, refresh, handle, cancel, unsent: writes.busy };
 }

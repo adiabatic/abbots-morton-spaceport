@@ -684,7 +684,7 @@ const RELATION_PHRASES = {
 const ROW_BIAS = 32;
 const ROW_SPAN = 128;
 // The row a vertical flip sends row y to is FLIP_SUM − y: the baseline row and the x-height row change places, and so do a Tall letter's top row and a Deep letter's bottom row.
-const FLIP_SUM = 5;
+export const FLIP_SUM = 5;
 const relativesCache = new WeakMap();
 
 function junctionKey(leadY, followY) {
@@ -742,7 +742,7 @@ export function junctionOf(model, pairId) {
 }
 
 // A facing pair's leading or following side's blanks (`edgeBlanks`) by glyph-space y; over a mixed side, the smallest blank among its drawings on each row.
-function sideBlanks(model, pairId, leading) {
+export function sideBlanks(model, pairId, leading) {
   const doc = model.doc;
   const inkX = doc.ink_x ?? 1;
   const blanks = new Map();

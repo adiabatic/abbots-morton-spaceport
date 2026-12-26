@@ -70,6 +70,7 @@
    "refusal": null
   }
  },
+ "groups": {},
  "journal": {
   "seq": 1,
   "pending": 0,
@@ -77,6 +78,34 @@
  },
  "apart": {
   "pairs": [],
+  "stale": [],
+  "error": null
+ },
+ "decided": {
+  "facing": {
+   "qsNo[flipped]|qsTea[half exit=x-height]": -1
+  },
+  "letters": {}
+ },
+ "tried": {
+  "facing": {
+   "qsNo[flipped]|qsTea[half exit=x-height]": [
+    -2
+   ]
+  },
+  "letters": {}
+ },
+ "holds": [],
+ "feed": {
+  "kept": [
+   {
+    "lead": "qsNo[loop]",
+    "follow": "qsTea[full]",
+    "by": 0,
+    "suggested": -1,
+    "time": "2026-12-25T00:00:00.000Z"
+   }
+  ],
   "stale": [],
   "error": null
  }

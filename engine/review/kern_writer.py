@@ -4,22 +4,25 @@
 
 **A kern glyph's block.** A punctuation mark the registry lists as a kern glyph keeps the pairs it leads in a `kern:` list on its own entry of `glyph_data/punctuation.yaml`, a hand-kept file of many entries. `locate_glyph` finds the entry by its key under `glyphs:` (`<name>.prop`, or `<name>` where the file holds no such record) and cuts the file around the list, which must be the entry's last key, as a rune's is its file's: `Located` holds the text before it, the block as a rune file would write it (the entry's four-space indent taken off), and the text after it, and `Located.with_block` puts a new block back with that indent, so every byte outside the list is the file's own. An entry with no list gets one after its last line, and a list whose last record goes takes its `kern:` key with it. Everything below reads and writes a block in the unindented form, a rune's and a kern glyph's alike, and the journal holds it so.
 
+**A kern group's block.** A kern group (`model.KernGroup`) keeps the pairs its marks lead in the `kern:` list of its own entry under `kern_groups:` in the same file. `locate_group` finds the entry by the group's name and cuts the file around the list as `locate_glyph` does, so the group's comments, its marks and every other list are bytes outside it. The list is a key the entry must have, so a list whose last record goes is left as `kern: []` (`Located.empty`), which reads as an empty block. An edit names the list's owner as `group:` and the group's name (`group_owner`), which no rune or mark is named.
+
 **The form.** `render_block` writes the editor's form, the one `tools/reflow_yaml.py` keeps for a rune's `kern:` key: a block list with one flow-style record per line, through ruamel with the reflow tool's settings, so a reflow pass leaves the writer's output as it is. A new string (a `why`, or a name a scope writes) is written plain only when it is a letter followed by letters, digits, spaces and a few punctuation marks that are plain text in a flow mapping to every YAML reader, and is no word YAML 1.1 reads as a boolean or null; any other is written double-quoted, with ruamel's escapes (`_scalar`). The spec loader's YAML 1.2 reader and PyYAML, which reads glyph_data/punctuation.yaml for the namer dot (`glyph_chain_exec.namer_dot_glyphs`), then read everything the writer writes as the same string. Every rendered block is read back with the loader's reader (`spec_load.yaml_value`) to check that it says what the records say.
 
 **Reading a block back.** `parse_block` reads a block into its records, each a ruamel mapping that keeps its own key order and quoting, so a record the writer does not change is written back byte for byte: a hand-written record with a `class`, a family list, an `except`, a `bitmap` or an `entry` and its `why` among them. It refuses a block it cannot write back exactly, with a message that says what to fix by hand: a comment or a blank line inside the block, a multi-line string, anything after the list, a value the loader's YAML reader reads differently from ruamel or refuses (a number written with a leading zero, a tag), and a record not written as one flow mapping on a line of its own in the form `render_block` gives.
 
 **Canonical order.** `canonical` sorts a block's records by follower, then from broader to narrower: a record naming no family (a `class` alone, or nothing) first, then by the code points of the first follower it names, so a ligature comes after its lead (`kern.rune_order_key`); within one follower, by how many keys narrow it (own-side `stance`, `entry` and `bitmap`, follower `stance`, `exit` and `bitmap`, and an `except`), a family list before a single family, and then by the record's own line.
 
-**Scopes.** An edit names one record by its scope (`Scope`): the letters scope of a leading rune and a following rune is the record whose keys are only `right: {family: <following rune>}`, or `right: {glyph: <following kern glyph>}` once the scope is bound to the spec's kern glyphs (`Scope.bound`), and a facing pair's scope is the record whose own-side keys and `right` keys are exactly the two sides' keys, read from the side names `kern.Side.name` spells (`parse_side`): a leading side's stance, `entry` state and bound drawing, and a following side's rune as `family`, its stance, `exit` state and bound drawing. A record with a `class`, a family list or an `except` is never a scope's record, so the editor never rewrites one. When a facing pair's two sides are whole runes, its scope and the letters scope are one record.
+**Scopes.** An edit names one record by its scope (`Scope`): the letters scope of a leading rune and a following rune is the record whose keys are only `right: {family: <following rune>}`, or `right: {glyph: <following kern glyph>}` once the scope is bound to the spec's kern glyphs (`Scope.bound`), and a facing pair's scope is the record whose own-side keys and `right` keys are exactly the two sides' keys, read from the side names `kern.Side.name` spells (`parse_side`): a leading side's stance, `entry` state and bound drawing, and a following side's rune as `family`, its stance, `exit` state and bound drawing. A record with a `class`, a family list or an `except` is never a scope's record, so the editor never rewrites one. When a facing pair's two sides are whole runes, its scope and the letters scope are one record. A group's scope (`group_scope`) is the record of the group's list whose `right` keys are exactly the following side's keys, a whole rune's or a mark's name among them.
 
 **The journal** (`Journal`) is `var/kern/journal.ndjson` beside `var/kern/journal.lock`, which every append holds. Each line is one event, numbered by `seq`:
 
-- `applied`: a delta written to a rune file, with the rune, its `file`, the whole block text `before` and `after` and their sha256s, the `delta` as the route took it, the time, and `pending` when it was a pending delta's.
-- `undo`: the revert of the `applied` event `undoes` names, with the same fields.
-- `pending`: a request a running pass kept from the file (`request`, a delta or an undo), with the rune a delta edits.
-- `dropped`: a pending request that no longer applied when the pass ended, or whose application raised, with its `reason`; `unchanged` closes a pending request that changed nothing, and `cancelled` one an undo took back before it was written.
+- `applied`: a delta written to a rune file, with the rune, its `file`, the whole block text `before` and `after` and their sha256s, the `delta` as the route took it, the time, and `pending` when it was a pending delta's. `rune` is the owner of the block: a rune, a kern glyph, or `group:` and a kern group's name, whose event also has `reaches`, for each of the delta's sets the `lead|follow` keys of the facing pairs the set decides.
+- An `applied` event of an answer (`POST /kern/answer`) has no `rune` and no `delta`. It has the `answer` as the route took it and its `id`; `blocks`, one for each block it changed, with the `rune`, `file`, `before`, `after` and sha256s above; `reaches`, for each of the answer's sets the facing pairs the set decides, or for one that drops its record the ones the record decided; `kept`, the answers of `feed.json` it replaced (`before`, null where there was none) and wrote (`after`), by facing pair; and `changes`, the reply's.
+- `undo`: the revert of the `applied` event `undoes` names, with the same fields, and for an answer its `blocks` and `kept` the other way round.
+- `pending`: a request a running pass kept from the file (`request`, a delta, an answer or an undo), with the rune a delta edits.
+- `dropped`: a pending request that no longer applied when the pass ended, or whose application raised, with its `reason` and, for an answer that no longer fits the values, the facing `pairs` that are why; `unchanged` closes a pending request that changed nothing, and `cancelled` one an undo took back before it was written.
 
-`JournalState` folds the events: the pending requests in order, the dropped ones, the `applied` events no `undo` has reverted, the newest of which is the one an undo may revert, and what settled each pending request. The fold reads only what was appended since its last read, and starts over when the file is replaced or cut. An append first ends the file on a newline, and the fold skips a line that is not a whole JSON object, so a torn append loses only itself.
+`JournalState` folds the events: the pending requests in order, the dropped ones, the `applied` events no `undo` has reverted, the newest of which is the one an undo may revert, what settled each pending request, and the first event of each answer's `id`. The fold reads only what was appended since its last read, and starts over when the file is replaced or cut. An append that fails takes what it wrote off the file again. An append first ends the file on a newline, and the fold skips a line that is not a whole JSON object, so a torn append loses only itself.
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ import stat
 import tempfile
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from io import StringIO
@@ -46,7 +49,7 @@ from ruamel.yaml.error import YAMLError
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 
 from engine.pipeline import kern, spec_load
-from engine.pipeline.model import KernFollower, KernRecord, Provenance
+from engine.pipeline.model import CellId, KernFollower, KernRecord, Provenance
 from engine.review import store_lock
 
 KERN_LINE = "kern:"
@@ -65,12 +68,16 @@ OWN_KEYS = ("stance", "entry", "bitmap")
 NARROWING_FOLLOWER_KEYS = ("stance", "exit", "bitmap")
 LETTERS = "letters"
 FACING = "facing"
+GROUP = "group"
+GROUP_OWNER = "group:"  # what an owner's name begins with when it is a kern group (`group_owner`)
 _SIDE_NAME = re.compile(r"^([A-Za-z0-9_]+(?:\.[A-Za-z0-9]+)*)(?:\[([^\[\]]*)\])?$")
 # A new string the writer may write plain (`_scalar`): a letter, then letters, digits, `_`, spaces and punctuation that no YAML reader treats as an indicator inside a flow mapping. A digit, sign or dot first could make a number, a timestamp or a sexagesimal; `:`, `#`, `?`, `,`, brackets, braces and `|` are indicators somewhere in some reader; and the characters a reader treats as a line break or does not print are outside the set.
 _PLAIN_SCALAR = re.compile(r"[^\W\d_][\w .'()/!;~\u00b7\"=+%&<>-]*")
 # The words a YAML 1.1 reader reads as a boolean or a null when written plain, compared lowercased.
 _PLAIN_WORDS = frozenset({"y", "n", "yes", "no", "on", "off", "true", "false", "null"})
-GLYPH_ENTRY_INDENT = "  "  # the indent of an entry's key under a glyph file's `glyphs:`
+GLYPHS_LINE = "glyphs:"
+GROUPS_LINE = f"{spec_load.KERN_GROUPS_KEY}:"
+GLYPH_ENTRY_INDENT = "  "  # the indent of an entry's key under a glyph file's `glyphs:` or `kern_groups:`
 GLYPH_KEY_INDENT = "    "  # the indent of an entry's own keys, its `kern:` list among them
 
 _yaml = YAML()
@@ -101,12 +108,13 @@ def split_file(text: str) -> tuple[str, str]:
 
 @dataclass(frozen=True)
 class Located:
-    """A kern block where its file holds it: the file's text before the block, the block in the unindented form a rune file writes (empty when the file holds none), the text after it, and the indent the file gives each of the block's lines. A rune file's block runs to the end of the file with no indent; a kern glyph's sits inside its entry (`locate_glyph`)."""
+    """A kern block where its file holds it: the file's text before the block, the block in the unindented form a rune file writes (empty when the file holds none), the text after it, the indent the file gives each of the block's lines, and the text an empty block leaves in its place. A rune file's block runs to the end of the file with no indent; a kern glyph's and a kern group's sit inside their entries (`locate_glyph`, `locate_group`)."""
 
     prefix: str
     block: str
     suffix: str = ""
     indent: str = ""
+    empty: str = ""
 
     def with_block(self, block: str, file: str) -> str:
         """Return the file with `block`, in the unindented form, in place of this one (none when it is empty). Raises `BlockRefused` for a block that would follow a line with no newline."""
@@ -114,6 +122,8 @@ class Located:
             raise BlockRefused(
                 f"{file} does not end on a newline, so a kern block cannot be appended to it; end its last line and try again"
             )
+        if not block:
+            return self.prefix + self.empty + self.suffix
         if self.indent:
             block = "".join(self.indent + line for line in block.splitlines(keepends=True))
         return self.prefix + block + self.suffix
@@ -125,19 +135,58 @@ def locate_rune(text: str) -> Located:
     return Located(prefix, block)
 
 
+def group_owner(name: str) -> str:
+    """Return the owner an edit, a journal event and a pending request name for the kern list of the kern group `name`."""
+    return f"{GROUP_OWNER}{name}"
+
+
+def owner_group(owner: str) -> str | None:
+    """Return the kern group whose list `owner` names, or None when it names a rune or a kern glyph."""
+    return owner[len(GROUP_OWNER) :] if owner.startswith(GROUP_OWNER) else None
+
+
 def locate_glyph(text: str, name: str, file: str) -> Located:
     """Return the kern list of the kern glyph `name` where the glyph file `text` holds it, as the module docstring says. Raises `BlockRefused` when the file has no entry for the glyph, the entry is not a block mapping with lines of its own, or its `kern:` list is not its last key."""
     lines = text.splitlines(keepends=True)
-    start = None
-    for key in (f"{name}.prop", name):
-        head = re.compile(rf"^{GLYPH_ENTRY_INDENT}{re.escape(key)}:\s*(#.*)?$")
-        start = next((index for index, line in enumerate(lines) if head.match(line.rstrip("\r\n"))), None)
-        if start is not None:
-            break
+    start = _entry_line(lines, GLYPHS_LINE, (f"{name}.prop", name))
     if start is None:
         raise BlockRefused(
             f"{file} has no entry for {name} written as a block mapping (`{GLYPH_ENTRY_INDENT}{name}.prop:` on a line of its own), so the editor cannot find where its kern list goes"
         )
+    return _locate_entry(lines, start, name, file)
+
+
+def locate_group(text: str, name: str, file: str) -> Located:
+    """Return the kern list of the kern group `name` where the glyph file `text` holds it, as the module docstring says. Raises `BlockRefused` as `locate_glyph` does."""
+    lines = text.splitlines(keepends=True)
+    start = _entry_line(lines, GROUPS_LINE, (name,))
+    if start is None:
+        raise BlockRefused(
+            f"{file} has no kern group {name} written as a block mapping (`{GLYPH_ENTRY_INDENT}{name}:` on a line of its own under `{GROUPS_LINE}`), so the editor cannot find its kern list"
+        )
+    return _locate_entry(
+        lines, start, f"the kern group {name}", file, f"{GLYPH_KEY_INDENT}{KERN_LINE} []{line_ending(text)}"
+    )
+
+
+def _entry_line(lines: Sequence[str], section: str, keys: Iterable[str]) -> int | None:
+    """Return the index of the line that opens the entry of the first of `keys` a glyph file has under its top-level key `section`, or None when it has none of them."""
+    opens = next((index for index, line in enumerate(lines) if line.startswith(section)), None)
+    if opens is None:
+        return None
+    closes = opens + 1
+    while closes < len(lines) and (not lines[closes].strip() or lines[closes][0] in " #"):
+        closes += 1
+    for key in keys:
+        head = re.compile(rf"^{GLYPH_ENTRY_INDENT}{re.escape(key)}:\s*(#.*)?$")
+        for index in range(opens + 1, closes):
+            if head.match(lines[index].rstrip("\r\n")):
+                return index
+    return None
+
+
+def _locate_entry(lines: Sequence[str], start: int, label: str, file: str, empty: str = "") -> Located:
+    """Return the kern list of the entry that opens on line `start`, which a refusal names by `label`. `empty` is the line the entry holds in place of a list with no record, for an entry that must have the key."""
     end = start + 1
     while end < len(lines) and (not lines[end].strip() or lines[end].startswith(GLYPH_KEY_INDENT)):
         end += 1
@@ -147,25 +196,27 @@ def locate_glyph(text: str, name: str, file: str) -> Located:
         (
             index
             for index in range(start + 1, end)
-            if lines[index].rstrip("\r\n") == f"{GLYPH_KEY_INDENT}{KERN_LINE}"
+            if lines[index].rstrip("\r\n") == f"{GLYPH_KEY_INDENT}{KERN_LINE}" or lines[index] == empty
         ),
         None,
     )
     if opens is None:
         if any(line.startswith(f"{GLYPH_KEY_INDENT}{KERN_LINE}") for line in lines[start + 1 : end]):
             raise BlockRefused(
-                f"the kern: key of {name} in {file} is not a block list on the lines after it; write it as one record per line by hand"
+                f"the kern: key of {label} in {file} is not a block list on the lines after it; write it as one record per line by hand"
             )
-        return Located("".join(lines[:end]), "", "".join(lines[end:]), GLYPH_KEY_INDENT)
+        return Located("".join(lines[:end]), "", "".join(lines[end:]), GLYPH_KEY_INDENT, empty)
     closes = opens + 1
     while closes < end and lines[closes].startswith((f"{GLYPH_KEY_INDENT}-", f"{GLYPH_KEY_INDENT} ")):
         closes += 1
     if closes != end:
         raise BlockRefused(
-            f"the entry of {name} in {file} has keys after kern:, which must be the entry's last key; move them above it"
+            f"the entry of {label} in {file} has keys after kern:, which must be the entry's last key; move them above it"
         )
     block = "".join(line[len(GLYPH_KEY_INDENT) :] for line in lines[opens:closes])
-    return Located("".join(lines[:opens]), block, "".join(lines[closes:]), GLYPH_KEY_INDENT)
+    if lines[opens] == empty:
+        block = ""
+    return Located("".join(lines[:opens]), block, "".join(lines[closes:]), GLYPH_KEY_INDENT, empty)
 
 
 def line_ending(text: str) -> str:
@@ -180,7 +231,7 @@ def read_text(path: Path) -> str:
 
 
 def replace_text(path: Path, text: str, staging_dir: Path) -> None:
-    """Put `text` in place of `path` atomically: a staging file in `staging_dir`, outside version control, given the file's mode and renamed over it, so nothing but the rune file itself is ever written under `glyph_data/`."""
+    """Put `text` in place of `path` atomically: a staging file in `staging_dir`, outside version control, given the file's mode, or 0644 when there is no such file yet, and renamed over it, so nothing but the rune file itself is ever written under `glyph_data/`."""
     staging_dir = Path(staging_dir)
     staging_dir.mkdir(parents=True, exist_ok=True)
     fd, staging = tempfile.mkstemp(prefix=f"{Path(path).name}.", suffix=".partial", dir=staging_dir)
@@ -189,11 +240,20 @@ def replace_text(path: Path, text: str, staging_dir: Path) -> None:
             handle.write(text.encode("utf-8"))
             handle.flush()
             os.fsync(handle.fileno())
-        os.chmod(staging, stat.S_IMODE(Path(path).stat().st_mode))
+        os.chmod(staging, stat.S_IMODE(Path(path).stat().st_mode) if Path(path).exists() else 0o644)
         os.replace(staging, path)
     except BaseException:
         Path(staging).unlink(missing_ok=True)
         raise
+
+
+def sync(path: Path) -> None:
+    """Put a file's bytes, or a directory's names, on the disk before anything that is written after them."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def block_sha(block: str) -> str:
@@ -400,12 +460,17 @@ def parse_side(name: str, facing: str) -> Side:
 
 @dataclass(frozen=True)
 class Scope:
-    """The record an edit names: the leading rune whose file holds it, its own-side keys, and its `right` keys, each only where it is set."""
+    """The record an edit names: the owner of the block that holds it (the leading rune, a kern glyph, or a kern group as `group_owner` names it), its own-side keys, and its `right` keys, each only where it is set."""
 
     kind: str
     rune: str
     own: tuple[tuple[str, str], ...]
     right: tuple[tuple[str, str], ...]
+
+    @property
+    def group(self) -> str | None:
+        """The kern group whose list holds the record, or None when a rune or a kern glyph leads."""
+        return owner_group(self.rune)
 
     @property
     def follow_rune(self) -> str:
@@ -415,7 +480,9 @@ class Scope:
     @property
     def label(self) -> str:
         own = dict(self.own)
-        lead = kern.Side(self.rune, kern.LEADING, own.get("stance"), own.get("entry"), own.get("bitmap")).name
+        lead = kern.Side(
+            self.group or self.rune, kern.LEADING, own.get("stance"), own.get("entry"), own.get("bitmap")
+        ).name
         right = dict(self.right)
         follow = kern.Side(
             self.follow_rune, kern.FOLLOWING, right.get("stance"), right.get("exit"), right.get("bitmap")
@@ -428,6 +495,18 @@ class Scope:
         if right.get("family") not in set(kern_glyphs):
             return self
         return Scope(self.kind, self.rune, self.own, (("glyph", right["family"]),))
+
+    def fits(self, cell: CellId) -> bool:
+        """Return whether the scope's `right` keys fit a following cell, as the kern stage reads them (`KernAtom.fits` in `engine/kernel-blood/kern_records.blood`): its rune or its mark, its stance, its exit state, and the drawing its last `bind` adjustment names."""
+        right = dict(self.right)
+        bound = None
+        for adjustment in cell.adjustments:
+            if adjustment.startswith(("en-bind-", "ex-bind-")):
+                bound = adjustment[len("en-bind-") :]
+        return cell.rune == self.follow_rune and all(
+            right.get(key) in (None, state)
+            for key, state in (("stance", cell.stance), ("exit", cell.exit or "none"), ("bitmap", bound))
+        )
 
     def matches(self, record: Mapping[str, Any]) -> bool:
         data = plain(record)
@@ -457,13 +536,23 @@ def letters_scope(lead: str, follow: str) -> Scope:
 def facing_scope(lead: str, follow: str) -> Scope:
     """Return the scope of the facing pair whose sides are named `lead` and `follow`. Raises `ValueError` when either is not a side name."""
     leading = parse_side(lead, kern.LEADING)
-    following = parse_side(follow, kern.FOLLOWING)
     own = tuple(
         (key, value)
         for key, value in (("stance", leading.stance), ("entry", leading.state), ("bitmap", leading.bitmap))
         if value is not None
     )
-    right = tuple(
+    return Scope(FACING, leading.rune, own, _follower_keys(follow))
+
+
+def group_scope(name: str, follow: str) -> Scope:
+    """Return the scope of the record that kerns every mark of the kern group `name` before the following side `follow`, a whole rune or a mark among them. Raises `ValueError` when `follow` is not a side name."""
+    return Scope(GROUP, group_owner(name), (), _follower_keys(follow))
+
+
+def _follower_keys(name: str) -> tuple[tuple[str, str], ...]:
+    """Return the `right` keys that name the following side `name`, or raise `ValueError` when it is not a side name."""
+    following = parse_side(name, kern.FOLLOWING)
+    return tuple(
         (key, value)
         for key, value in (
             ("family", following.rune),
@@ -473,7 +562,6 @@ def facing_scope(lead: str, follow: str) -> Scope:
         )
         if value is not None
     )
-    return Scope(FACING, leading.rune, own, right)
 
 
 def scope_index(records: Sequence[CommentedMap], scope: Scope, file: str) -> int | None:
@@ -557,6 +645,11 @@ def record_sides(rune: str, record: Mapping[str, Any]) -> list[str] | None:
     ]
 
 
+def follower_narrowness(right: KernFollower) -> int:
+    """Return how many of `stance`, `exit` and `bitmap` narrow a record's follower."""
+    return sum(value is not None for value in (right.stance, right.exit, right.bitmap))
+
+
 def record_narrow(record: KernRecord) -> bool:
     """Return whether the record names any key that narrows it below the two letters: an own-side `stance`, `entry` or `bitmap`, or a follower's `stance`, `exit` or `bitmap`."""
     right = record.right
@@ -572,7 +665,7 @@ def now_stamp() -> str:
 
 @dataclass
 class JournalState:
-    """The journal folded: the last `seq`; the pending requests by `seq`, in order; the newest dropped ones; each `applied` event's offset in the file; the `applied` events no `undo` has reverted, oldest first (`stack`); and, for each pending request no longer pending, the event that settled it (`settled`, its kind, its `seq` and a drop's reason)."""
+    """The journal folded: the last `seq`; the pending requests by `seq`, in order; the newest dropped ones; each `applied` event's offset in the file; the `applied` events no `undo` has reverted, oldest first (`stack`); for each pending request no longer pending, the event that settled it (`settled`, its kind, its `seq`, a drop's reason and its offset); and for each answer's `id` the `seq` and the offset of the event that wrote it, or of the first one that queued it while none has (`answers`), so an `id` queued twice, by two servers, is answered as written once either is."""
 
     seq: int = 0
     pending: dict[int, dict] = field(default_factory=dict)
@@ -581,6 +674,7 @@ class JournalState:
     undone: set[int] = field(default_factory=set)
     stack: list[int] = field(default_factory=list)
     settled: dict[int, dict] = field(default_factory=dict)
+    answers: dict[str, tuple[int, int]] = field(default_factory=dict)
 
     def fold(self, event: dict, offset: int) -> None:
         seq = event.get("seq")
@@ -591,7 +685,18 @@ class JournalState:
         closes = event.get("pending")
         if isinstance(closes, int) and kind in SETTLING_EVENTS:
             self.pending.pop(closes, None)
-            self.settled[closes] = {"event": kind, "seq": seq, "reason": event.get("reason")}
+            self.settled[closes] = {
+                "event": kind,
+                "seq": seq,
+                "reason": event.get("reason"),
+                "offset": offset,
+            }
+        answer = event.get("answer") if kind == "applied" else None
+        if kind == "pending" and isinstance(event.get("request"), dict):
+            answer = event["request"].get("answer")
+        if isinstance(answer, dict) and isinstance(answer.get("id"), str):
+            if kind == "applied" or answer["id"] not in self.answers:
+                self.answers[answer["id"]] = (seq, offset)
         if kind == "applied":
             self.applied[seq] = offset
             self.stack.append(seq)
@@ -667,6 +772,7 @@ class Journal:
                         "pending": event.get("pending"),
                         "reason": event.get("reason", ""),
                         "request": event.get("request"),
+                        "pairs": event.get("pairs", []),
                     }
                     for event in reversed(state.dropped)
                 ],
@@ -705,6 +811,42 @@ class Journal:
             return None
         return {**self._event_at(offset), "undone": undone}
 
+    def close_line(self) -> None:
+        """End the journal's last line when it is a whole event without its newline, which a server killed inside `append` can leave, so that it reads as written now and not once the next event is appended after it. Raises `JournalBusy` as `append` does."""
+        if not self._open_event():
+            return
+        with self._mutex, self._held():
+            if self._open_event():
+                with self.path.open("ab", buffering=0) as handle:
+                    handle.write(b"\n")
+                    os.fsync(handle.fileno())
+
+    def _open_event(self) -> bool:
+        """Return whether the journal ends in a whole event with no newline after it."""
+        try:
+            tail = self.path.read_bytes().rpartition(b"\n")[2]
+            return isinstance(json.loads(tail), dict) if tail else False
+        except FileNotFoundError, ValueError:
+            return False
+
+    def undone(self, seq: int) -> bool:
+        """Return whether an `undo` reverted the `applied` event `seq`."""
+        with self._mutex:
+            return seq in self._refresh().undone
+
+    def answer(self, name: str) -> tuple[dict, dict] | None:
+        """Return the event that holds the answer whose `id` is `name` (`JournalState.answers`), and the event that says what came of it: the same one for an answer that is written or still pending, with `undone` when an `undo` reverted it, and otherwise the one that settled it. None when no answer has the `id`."""
+        with self._mutex:
+            state = self._refresh()
+            found = state.answers.get(name)
+            if found is None:
+                return None
+            seq, offset = found
+            settled = state.settled.get(seq)
+            last = settled["offset"] if settled is not None else offset
+            undone = (settled["seq"] if settled is not None else seq) in state.undone
+        return self._event_at(offset), {**self._event_at(last), "undone": undone}
+
     @contextmanager
     def _held(self) -> Iterator[None]:
         try:
@@ -725,14 +867,20 @@ class Journal:
             written = {"seq": state.seq + 1, "time": now_stamp(), **event}
             line = json.dumps(written, ensure_ascii=False).encode() + b"\n"
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            with self.path.open("ab") as handle:
-                if handle.tell() > 0:
-                    with self.path.open("rb") as tail:
-                        tail.seek(-1, os.SEEK_END)
-                        if tail.read(1) != b"\n":
-                            handle.write(b"\n")
-                handle.write(line)
-                handle.flush()
-                os.fsync(handle.fileno())
+            with self.path.open("a+b", buffering=0) as handle:
+                end = handle.seek(0, os.SEEK_END)
+                if end > 0:
+                    handle.seek(-1, os.SEEK_END)
+                    if handle.read(1) != b"\n":
+                        line = b"\n" + line
+                try:
+                    left = memoryview(line)
+                    while left:
+                        left = left[handle.write(left) :]
+                    os.fsync(handle.fileno())
+                except BaseException:
+                    with suppress(OSError):
+                        handle.truncate(end)
+                    raise
             self._refresh()
             return written
