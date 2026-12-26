@@ -4,7 +4,7 @@
 //
 // The digest is the SHA-256 of `files` with only their SHA-256s, `format`, `tables_stamp` and `windows`, as JSON with sorted keys and no spaces.
 //
-// The home's `current` file names the current snapshot. A take writes into a staging directory `.taking-<suffix>` under the home, beside a lock file that it holds locked until it ends, so that a later take can tell what a killed one left. An install checks everything first. Then, where no stop can cut it short, it renames the directory, points `current` at it, and deletes every other snapshot but the one that was current. Where `current` named no snapshot that is there, it deletes none, since nothing says what the lost name kept.
+// The home's `current` file names the current snapshot. A take writes into a staging directory `.taking-<suffix>` under the home, beside a lock file that it holds locked until it ends, so that a later take can tell what a killed one left. An install checks everything first. Then, where no stop can cut it short, it renames the directory and points `current` at it. Last it deletes every other snapshot but the one that was current; a stop can cut that short, and the next take or install deletes what is left. Where `current` named no snapshot that is there, it deletes none, since nothing says what the lost name kept.
 //
 // A take's request is one JSON object with exactly these fields: `format`; `tables`, the build's directory; `home`, the snapshots' home; `spec`, the dump of the spec that the build was loaded from, over which the certificates are spelled; and `source` and `python`, which the record carries as they are given. Each command answers one line of JSON: `{"format", "directory", "record"}` for a take and an install, and `{"format", "record"}` for a load.
 namespace ams_sweep
@@ -423,8 +423,12 @@ priv fn install_snapshot_checked(life: Lifeline, directory: str, home: str, chec
         }
     }
     let moves = !same && kept.is_none()
-    let moved = life.commit() { mut commit => try commit_install(mut commit, if moves { .Some(directory.clone()) } else { .None }, home, name, previous) }
+    let moved = life.commit() { mut commit => try commit_install(mut commit, if moves { .Some(directory.clone()) } else { .None }, home, name) }
     if moved is .Err(error) { fail sweep_failure(error.message) }
+    // A stop waits for the commit's end, and the caller gives the process only so long to say that it finishes first, so what can take long comes after the commit.
+    if previous is .Snapshot { directory: older } {
+        for left in prune_snapshots(home, [name.clone(), file_name(older)]) { write_err("snapshot: $left, which is not deleted; the next take or install deletes it\n") }
+    }
     if kept is .Some(found) {
         remove_directory(directory) catch { SweepError { message } => write_err("snapshot: $message, which is not deleted; the home already holds the snapshot it holds\n") }
         return Snapshot { directory: installed, record: found.record.clone() }
@@ -433,8 +437,8 @@ priv fn install_snapshot_checked(life: Lifeline, directory: str, home: str, chec
     Snapshot { directory: installed, record: move record }
 }
 
-/// The part of an install that no stop cuts short: the directory `from` takes its name in the home, if there is one to move, `current` is pointed at it, and what neither names is deleted.
-priv fn commit_install(mut commit: Commit, from: Option<str>, home: str, name: str, previous: CurrentSnapshot) needs { Posix, std.sys.Fs } fails { SweepError } {
+/// The part of an install that no stop cuts short: the directory `from` takes its name in the home, if there is one to move, and `current` is pointed at it.
+priv fn commit_install(mut commit: Commit, from: Option<str>, home: str, name: str) needs { Posix, std.sys.Fs } fails { SweepError } {
     if from is .Some(directory) {
         try {
             set_mode(directory, 0o755)?
@@ -444,9 +448,6 @@ priv fn commit_install(mut commit: Commit, from: Option<str>, home: str, name: s
     commit.unstage()
     point_current(home, name)?
     commit.done()
-    if previous is .Snapshot { directory } {
-        for left in prune_snapshots(home, [name.clone(), file_name(directory)]) { write_err("snapshot: $left, which is not deleted; the next take or install deletes it\n") }
-    }
 }
 
 /// What a take is asked for.
