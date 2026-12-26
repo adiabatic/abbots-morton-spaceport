@@ -140,8 +140,8 @@ kern:
 - {stance: normal, entry: none, right: {family: qsPea, stance: half, exit: x-height}, by: -1}
 - {stance: normal, entry: none, right: {family: qsPea, stance: half, exit: y6}, by: -1}
 - {right: {family: qsBay}, by: -3}
-- {stance: normal, entry: baseline, right: {family: qsThaw}, by: -3}
-- {stance: normal, entry: none, right: {family: qsThaw}, by: -3}
+- {stance: normal, entry: baseline, right: {family: qsThaw}, by: -2}
+- {stance: normal, entry: none, right: {family: qsThaw}, by: -2}
 - {stance: normal, entry: baseline, right: {family: qsThey}, by: -1}
 - {stance: normal, entry: none, right: {family: qsThey}, by: -1}
 - {stance: normal, entry: baseline, right: {family: qsThey_qsZoo}, by: -1}
@@ -178,6 +178,8 @@ kern:
 - {stance: normal, entry: baseline, right: {family: qsNo, stance: flipped}, by: -1}
 - {stance: normal, entry: none, right: {family: qsNo, stance: flipped}, by: -1}
 - {right: {family: qsLow}, by: -1}
+- {stance: normal, entry: baseline, right: {family: qsExcite}, by: -1}
+- {stance: normal, entry: none, right: {family: qsExcite}, by: -1}
 - {stance: normal, entry: baseline, right: {family: qsEat}, by: -1}
 - {stance: normal, entry: none, right: {family: qsEat}, by: -1}
 - {right: {family: qsAt}, by: -2}
@@ -185,9 +187,17 @@ kern:
 - {stance: normal, entry: baseline, right: {family: qsUtter, stance: mono}, by: -1}
 - {stance: normal, entry: none, right: {family: qsUtter, stance: mono}, by: -1}
 - {right: {family: qsOut}, by: -1}
-- {stance: normal, entry: baseline, right: {family: qsOut, stance: normal}, by: 0}
 - {stance: normal, entry: baseline, right: {family: qsOut, stance: swept-up}, by: 0}
-- {stance: normal, entry: none, right: {family: qsOut, stance: normal}, by: 0}
 - {stance: normal, entry: none, right: {family: qsOut, stance: swept-up}, by: 0}
+- {stance: normal, entry: baseline, right: {glyph: parenright}, by: -1}
+- {stance: normal, entry: none, right: {glyph: parenright}, by: -1}
+- {stance: normal, entry: baseline, right: {glyph: comma}, by: -1}
+- {stance: normal, entry: none, right: {glyph: comma}, by: -1}
+- {stance: normal, entry: baseline, right: {glyph: semicolon}, by: -1}
+- {stance: normal, entry: none, right: {glyph: semicolon}, by: -1}
+- {stance: normal, entry: baseline, right: {glyph: bracketright}, by: -1}
+- {stance: normal, entry: none, right: {glyph: bracketright}, by: -1}
 - {stance: normal, entry: baseline, right: {glyph: qsAngleParenLeft}, by: -1}
 - {stance: normal, entry: none, right: {glyph: qsAngleParenLeft}, by: -1}
+- {stance: normal, entry: baseline, right: {glyph: qsAngleParenRight}, by: -1}
+- {stance: normal, entry: none, right: {glyph: qsAngleParenRight}, by: -1}

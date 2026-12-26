@@ -114,15 +114,28 @@ kern:
 - {right: {family: qsThey}, by: -1}
 - {right: {family: qsThey_qsZoo}, by: -1}
 - {right: {family: qsThey_qsUtter}, by: -1}
+- {right: {family: qsVie}, by: -1}
 - {right: {family: qsSee, stance: curled-over}, by: -1}
 - {right: {family: qsSee, stance: normal}, by: -1}
 - {right: {family: qsWay}, by: -1}
 - {right: {family: qsWay, stance: half}, by: -2}
 - {right: {family: qsWay_qsUtter}, by: -1}
 - {right: {family: qsWhy}, by: -1}
+- {right: {family: qsWhy_qsUtter}, by: -1}
+- {right: {family: qsIng}, by: -1}
+- {right: {family: qsMay, stance: loop}, by: -1}
 - {right: {family: qsNo, stance: flipped}, by: -1}
 - {right: {family: qsLow}, by: -1}
+- {right: {family: qsRoe, stance: sole, exit: x-height}, by: -1}
+- {right: {family: qsEat}, by: -1}
 - {right: {family: qsAt}, by: -1}
 - {right: {family: qsAh}, by: -1}
+- {right: {family: qsUtter, stance: mono}, by: -1}
 - {right: {family: qsOut}, by: -1}
 - {right: {family: qsOut, stance: swept-up}, by: 0}
+- {right: {glyph: parenright}, by: -1}
+- {right: {glyph: comma}, by: -1}
+- {right: {glyph: semicolon}, by: -1}
+- {right: {glyph: bracketright}, by: -1}
+- {right: {glyph: qsAngleParenLeft}, by: -1}
+- {right: {glyph: qsAngleParenRight}, by: -1}

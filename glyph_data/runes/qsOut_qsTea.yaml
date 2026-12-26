@@ -146,6 +146,18 @@ kern:
 - {stance: sole, entry: baseline, right: {family: qsUtter, stance: mono}, by: -1}
 - {stance: sole, entry: none, right: {family: qsUtter, stance: mono}, by: -1}
 - {stance: sole, entry: baseline, bitmap: low-bend, right: {family: qsUtter, stance: mono}, by: -1}
+- {stance: sole, entry: baseline, right: {family: qsOut, stance: normal}, by: -1}
+- {stance: sole, entry: none, right: {family: qsOut, stance: normal}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: parenright}, by: -1}
+- {stance: sole, entry: none, right: {glyph: parenright}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: comma}, by: -1}
+- {stance: sole, entry: none, right: {glyph: comma}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: semicolon}, by: -1}
+- {stance: sole, entry: none, right: {glyph: semicolon}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: bracketright}, by: -1}
+- {stance: sole, entry: none, right: {glyph: bracketright}, by: -1}
 - {stance: sole, entry: baseline, right: {glyph: qsAngleParenLeft}, by: -1}
 - {stance: sole, entry: none, right: {glyph: qsAngleParenLeft}, by: -1}
 - {stance: sole, entry: baseline, bitmap: low-bend, right: {glyph: qsAngleParenLeft}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: qsAngleParenRight}, by: -1}
+- {stance: sole, entry: none, right: {glyph: qsAngleParenRight}, by: -1}

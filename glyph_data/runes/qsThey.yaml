@@ -123,30 +123,58 @@ kern:
 - {right: {family: qsPea}, by: -2}
 - {right: {family: qsTea, stance: full}, by: -1}
 - {right: {family: qsTea, stance: half, exit: x-height}, by: -2}
-- {right: {family: qsTea, stance: half, exit: x-height, bitmap: padded-left-1}, by: 0}
 - {right: {family: qsTea_qsOy}, by: -2}
 - {right: {family: qsThaw}, by: -1}
-- {right: {family: qsFee}, by: -2}
+- {right: {family: qsFee}, by: -1}
 - {right: {family: qsSee}, by: -1}
 - {right: {family: qsSee, stance: curled-over}, by: -2}
 - {right: {family: qsSee, stance: normal}, by: -2}
+- {right: {family: qsSee_qsEat}, by: -1}
+- {right: {family: qsSee_qsUtter}, by: -1}
+- {right: {family: qsShe}, by: -1}
 - {right: {family: qsCheer}, by: -1}
-- {right: {family: qsYe}, by: -2}
+- {right: {family: qsYe}, by: -1}
 - {right: {family: qsHe}, by: -2}
 - {right: {family: qsHe, stance: full}, by: -1}
 - {right: {family: qsIng}, by: -2}
 - {right: {family: qsNo, stance: loop}, by: -1}
 - {right: {family: qsLow}, by: -2}
+- {right: {family: qsRoe, stance: sole, exit: x-height}, by: -2}
 - {right: {family: qsLoch}, by: -1}
 - {right: {family: qsLlan}, by: -1}
+- {right: {family: qsExcite}, by: -1}
+- {right: {family: qsExam}, by: -1}
 - {right: {family: qsIt}, by: -1}
 - {right: {family: qsEt}, by: -1}
 - {right: {family: qsEight}, by: -1}
-- {right: {family: qsAt}, by: -1}
+- {right: {family: qsAt}, by: -2}
 - {right: {family: qsI}, by: -1}
-- {right: {family: qsAh}, by: -1}
+- {right: {family: qsAh}, by: -2}
 - {right: {family: qsOy}, by: -2}
+- {right: {family: qsUtter, stance: alternate}, by: -2}
 - {right: {family: qsOut}, by: -1}
+- {right: {family: qsOut, stance: normal}, by: -2}
 - {right: {family: qsOut, stance: swept-up}, by: 0}
+- {right: {family: qsOwe}, by: -1}
 - {right: {family: qsFoot}, by: -1}
-- {right: {family: qsOoze}, by: -2}
+- {right: {family: qsOoze}, by: -3}
+- {right: {glyph: quotedbl}, by: -1}
+- {right: {glyph: quotesingle}, by: -1}
+- {right: {glyph: parenleft}, by: -1}
+- {right: {glyph: hyphen}, by: -1}
+- {right: {glyph: question}, by: -1}
+- {right: {glyph: guillemotleft}, by: -1}
+- {right: {glyph: periodcentered}, by: -1}
+- {right: {glyph: periodcentered.lowered}, by: -1}
+- {right: {glyph: guillemotright}, by: -1}
+- {right: {glyph: uni2010}, by: -1}
+- {right: {glyph: uni2011}, by: -1}
+- {right: {glyph: uni2012}, by: -1}
+- {right: {glyph: endash}, by: -1}
+- {right: {glyph: emdash}, by: -1}
+- {right: {glyph: quoteleft}, by: -1}
+- {right: {glyph: quoteright}, by: -1}
+- {right: {glyph: quotedblleft}, by: -1}
+- {right: {glyph: quotedblright}, by: -1}
+- {right: {glyph: guilsinglleft}, by: -1}
+- {right: {glyph: guilsinglright}, by: -1}

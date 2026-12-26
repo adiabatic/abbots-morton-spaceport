@@ -153,14 +153,15 @@ policy:
   groups: {}
 kern:
 - {right: {family: qsKey}, by: -1}
+- {right: {family: qsFee}, by: -1}
 - {right: {family: qsVie}, by: -1}
 - {right: {family: qsSee, stance: curled-over}, by: -1}
 - {right: {family: qsSee, stance: normal}, by: -1}
+- {right: {family: qsShe}, by: -1}
 - {right: {family: qsWay}, by: -2}
-- {right: {family: qsWay, stance: half}, by: -4}
+- {right: {family: qsWay, stance: half}, by: -3}
+- {right: {family: qsWay_qsUtter}, by: -2}
 - {right: {family: qsWhy}, by: -2}
-- {right: {family: qsWhy, stance: full, exit: none}, by: -3}
-- {right: {family: qsWhy, stance: full, exit: x-height}, by: -3}
 - {right: {family: qsWhy_qsUtter}, by: -2}
 - {right: {family: qsIng}, by: -1}
 - {right: {family: qsMay, stance: grounded-loop}, by: -1}
@@ -174,3 +175,13 @@ kern:
 - {right: {family: qsOut}, by: -1}
 - {right: {family: qsOut_qsTea}, by: -1}
 - {right: {family: qsOoze}, by: -1}
+- {right: {glyph: parenright}, by: -1}
+- {right: {glyph: comma}, by: -1}
+- {right: {glyph: period}, by: -1}
+- {right: {glyph: slash}, by: -1}
+- {right: {glyph: semicolon}, by: -1}
+- {right: {glyph: bracketright}, by: -1}
+- {right: {glyph: ellipsis}, by: -1}
+- {right: {glyph: uni2215}, by: -1}
+- {right: {glyph: qsAngleParenLeft}, by: -1}
+- {right: {glyph: qsAngleParenRight}, by: -1}

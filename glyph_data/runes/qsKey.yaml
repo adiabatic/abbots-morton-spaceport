@@ -79,6 +79,7 @@ kern:
 - {right: {family: qsSee, stance: straightest}, by: -1}
 - {right: {family: qsYe}, by: -1}
 - {right: {family: qsWay, stance: half}, by: -1}
+- {right: {family: qsHe, stance: half}, by: -1}
 - {right: {family: qsNo, stance: loop}, by: -1}
 - {right: {family: qsLlan}, by: -1}
 - {right: {family: qsEt}, by: -1}
@@ -88,3 +89,18 @@ kern:
 - {right: {family: qsOy}, by: -1}
 - {right: {family: qsUtter, stance: alternate}, by: -1}
 - {right: {family: qsFoot}, by: -1}
+- {right: {glyph: quotedbl}, by: -1}
+- {right: {glyph: quotesingle}, by: -1}
+- {right: {glyph: hyphen}, by: -1}
+- {right: {glyph: question}, by: -1}
+- {right: {glyph: guillemotleft}, by: -1}
+- {right: {glyph: uni2010}, by: -1}
+- {right: {glyph: uni2011}, by: -1}
+- {right: {glyph: uni2012}, by: -1}
+- {right: {glyph: endash}, by: -1}
+- {right: {glyph: emdash}, by: -1}
+- {right: {glyph: quoteleft}, by: -1}
+- {right: {glyph: quoteright}, by: -1}
+- {right: {glyph: quotedblleft}, by: -1}
+- {right: {glyph: quotedblright}, by: -1}
+- {right: {glyph: guilsinglleft}, by: -1}

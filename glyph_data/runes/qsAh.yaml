@@ -74,6 +74,9 @@ kern:
 - {right: {family: qsShe}, by: -1}
 - {right: {family: qsJai}, by: -1}
 - {right: {family: qsJai_qsUtter}, by: -1}
+- {right: {family: qsWay, stance: full}, by: -2}
+- {right: {family: qsWay, stance: half}, by: -3}
+- {right: {family: qsWay_qsUtter}, by: -2}
 - {right: {family: qsWhy, stance: full, exit: none}, by: -2}
 - {right: {family: qsWhy, stance: full, exit: x-height}, by: -2}
 - {right: {family: qsIng}, by: -1}
@@ -83,7 +86,7 @@ kern:
 - {right: {family: qsLow}, by: -2}
 - {right: {family: qsEat}, by: -1}
 - {right: {family: qsAt}, by: -2}
-- {right: {family: qsAh}, by: -3}
+- {right: {family: qsAh}, by: -2}
 - {right: {family: qsUtter}, by: -2}
 - {right: {family: qsUtter, stance: alternate}, by: -1}
 - {right: {family: qsUtter, stance: mono}, by: -1}
@@ -91,3 +94,13 @@ kern:
 - {right: {family: qsOut, stance: swept-up}, by: -1}
 - {right: {family: qsOut_qsTea}, by: -1}
 - {right: {family: qsOoze}, by: -1}
+- {right: {glyph: parenright}, by: -1}
+- {right: {glyph: comma}, by: -1}
+- {right: {glyph: period}, by: -1}
+- {right: {glyph: slash}, by: -1}
+- {right: {glyph: semicolon}, by: -1}
+- {right: {glyph: bracketright}, by: -1}
+- {right: {glyph: ellipsis}, by: -1}
+- {right: {glyph: uni2215}, by: -1}
+- {right: {glyph: qsAngleParenLeft}, by: -1}
+- {right: {glyph: qsAngleParenRight}, by: -1}

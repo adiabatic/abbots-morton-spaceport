@@ -146,3 +146,4 @@ policy:
   groups: {}
 kern:
 - {right: {family: qsThaw}, by: -2}
+- {right: {family: qsWay, stance: half}, by: -1}

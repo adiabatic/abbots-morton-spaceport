@@ -195,10 +195,13 @@ kern:
 - {stance: full, right: {family: qsSee, stance: straightest}, by: -1}
 - {stance: half, right: {family: qsSee, stance: straighter}, by: -1}
 - {stance: half, right: {family: qsSee, stance: straightest}, by: -1}
+- {stance: full, right: {family: qsYe}, by: -1}
+- {stance: half, right: {family: qsYe}, by: -1}
 - {stance: full, right: {family: qsNo, stance: loop}, by: -1}
 - {stance: half, right: {family: qsNo, stance: loop}, by: -1}
 - {right: {family: qsLlan}, by: -1}
 - {right: {family: qsEt}, by: -2}
+- {stance: half, right: {family: qsEt}, by: -1}
 - {right: {family: qsEight}, by: -3}
 - {right: {family: qsAwe}, by: -3}
 - {right: {family: qsOx}, by: -3}
@@ -206,6 +209,25 @@ kern:
 - {stance: full, right: {family: qsUtter, stance: alternate}, by: -1}
 - {stance: half, right: {family: qsUtter, stance: alternate}, by: -1}
 - {right: {family: qsFoot}, by: -1}
+- {stance: half, right: {glyph: quotedbl}, by: -1}
+- {stance: half, right: {glyph: quotesingle}, by: -1}
+- {stance: full, right: {glyph: hyphen}, by: -1}
+- {stance: half, right: {glyph: hyphen}, by: -1}
+- {stance: full, right: {glyph: question}, by: -1}
+- {stance: half, right: {glyph: question}, by: -1}
+- {stance: full, right: {glyph: guillemotleft}, by: -1}
+- {stance: half, right: {glyph: guillemotleft}, by: -1}
+- {stance: half, right: {glyph: periodcentered}, by: -1}
+- {stance: full, right: {glyph: uni2010}, by: -1}
+- {stance: half, right: {glyph: uni2010}, by: -1}
+- {stance: full, right: {glyph: uni2011}, by: -1}
+- {stance: half, right: {glyph: uni2011}, by: -1}
+- {stance: full, right: {glyph: uni2012}, by: -1}
+- {stance: half, right: {glyph: uni2012}, by: -1}
+- {stance: full, right: {glyph: endash}, by: -1}
+- {stance: half, right: {glyph: endash}, by: -1}
+- {stance: full, right: {glyph: emdash}, by: -1}
+- {stance: half, right: {glyph: emdash}, by: -1}
 - {stance: full, right: {glyph: quoteleft}, by: -1}
 - {stance: half, right: {glyph: quoteleft}, by: -1}
 - {stance: full, right: {glyph: quoteright}, by: -1}
@@ -214,3 +236,5 @@ kern:
 - {stance: half, right: {glyph: quotedblleft}, by: -1}
 - {stance: full, right: {glyph: quotedblright}, by: -1}
 - {stance: half, right: {glyph: quotedblright}, by: -1}
+- {stance: full, right: {glyph: guilsinglleft}, by: -1}
+- {stance: half, right: {glyph: guilsinglleft}, by: -1}

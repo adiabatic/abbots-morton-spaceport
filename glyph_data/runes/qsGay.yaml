@@ -255,15 +255,81 @@ kern:
 - {right: {family: qsPea}, by: -1}
 - {stance: sole, entry: x-height, right: {family: qsPea, stance: half, exit: x-height}, by: -2}
 - {stance: sole, entry: x-height, right: {family: qsPea, stance: half, exit: y6}, by: -2}
+- {stance: sole, entry: x-height, right: {family: qsTea, stance: half, exit: x-height}, by: -2}
+- {stance: sole, entry: baseline, right: {family: qsTea, stance: half, exit: x-height, bitmap: padded-left-1}, by: -2}
+- {stance: sole, entry: none, right: {family: qsTea, stance: half, exit: x-height, bitmap: padded-left-1}, by: -2}
+- {stance: sole, entry: baseline, right: {family: qsTea_qsOy}, by: -1}
+- {stance: sole, entry: none, right: {family: qsTea_qsOy}, by: -1}
 - {stance: sole, entry: baseline, right: {family: qsSee, stance: straightest}, by: -1}
 - {stance: sole, entry: none, right: {family: qsSee, stance: straightest}, by: -1}
 - {stance: sole, entry: x-height, right: {family: qsSee, stance: straighter}, by: -1}
 - {stance: sole, entry: x-height, right: {family: qsSee, stance: straightest}, by: -2}
+- {stance: sole, entry: x-height, right: {family: qsHe, stance: half}, by: -2}
 - {stance: sole, entry: baseline, right: {family: qsNo, stance: loop}, by: -1}
 - {stance: sole, entry: none, right: {family: qsNo, stance: loop}, by: -1}
 - {stance: sole, entry: x-height, right: {family: qsNo, stance: loop}, by: -1}
+- {stance: sole, entry: baseline, right: {family: qsLlan}, by: -1}
+- {stance: sole, entry: none, right: {family: qsLlan}, by: -1}
+- {stance: sole, entry: x-height, right: {family: qsLlan}, by: -1}
 - {right: {family: qsEt}, by: -1}
+- {stance: sole, entry: baseline, right: {family: qsEight}, by: -1}
+- {stance: sole, entry: none, right: {family: qsEight}, by: -1}
 - {stance: sole, entry: baseline, right: {family: qsAwe}, by: -1}
 - {stance: sole, entry: none, right: {family: qsAwe}, by: -1}
 - {stance: sole, entry: x-height, right: {family: qsAwe}, by: -2}
+- {stance: sole, entry: baseline, right: {family: qsOx}, by: -1}
+- {stance: sole, entry: none, right: {family: qsOx}, by: -1}
 - {stance: sole, entry: x-height, right: {family: qsOx}, by: -2}
+- {stance: sole, entry: baseline, right: {family: qsOy}, by: -1}
+- {stance: sole, entry: none, right: {family: qsOy}, by: -1}
+- {stance: sole, entry: baseline, right: {family: qsUtter, stance: alternate}, by: -1}
+- {stance: sole, entry: none, right: {family: qsUtter, stance: alternate}, by: -1}
+- {stance: sole, entry: x-height, right: {family: qsUtter, stance: alternate}, by: -1}
+- {stance: sole, entry: baseline, right: {family: qsFoot}, by: -1}
+- {stance: sole, entry: none, right: {family: qsFoot}, by: -1}
+- {stance: sole, entry: x-height, right: {family: qsFoot}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: quotedbl}, by: -1}
+- {stance: sole, entry: none, right: {glyph: quotedbl}, by: -1}
+- {stance: sole, entry: x-height, right: {glyph: quotedbl}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: quotesingle}, by: -1}
+- {stance: sole, entry: none, right: {glyph: quotesingle}, by: -1}
+- {stance: sole, entry: x-height, right: {glyph: quotesingle}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: hyphen}, by: -1}
+- {stance: sole, entry: none, right: {glyph: hyphen}, by: -1}
+- {stance: sole, entry: x-height, right: {glyph: hyphen}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: question}, by: -1}
+- {stance: sole, entry: none, right: {glyph: question}, by: -1}
+- {stance: sole, entry: x-height, right: {glyph: question}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: guillemotleft}, by: -1}
+- {stance: sole, entry: none, right: {glyph: guillemotleft}, by: -1}
+- {stance: sole, entry: x-height, right: {glyph: guillemotleft}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: uni2010}, by: -1}
+- {stance: sole, entry: none, right: {glyph: uni2010}, by: -1}
+- {stance: sole, entry: x-height, right: {glyph: uni2010}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: uni2011}, by: -1}
+- {stance: sole, entry: none, right: {glyph: uni2011}, by: -1}
+- {stance: sole, entry: x-height, right: {glyph: uni2011}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: uni2012}, by: -1}
+- {stance: sole, entry: none, right: {glyph: uni2012}, by: -1}
+- {stance: sole, entry: x-height, right: {glyph: uni2012}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: endash}, by: -1}
+- {stance: sole, entry: none, right: {glyph: endash}, by: -1}
+- {stance: sole, entry: x-height, right: {glyph: endash}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: emdash}, by: -1}
+- {stance: sole, entry: none, right: {glyph: emdash}, by: -1}
+- {stance: sole, entry: x-height, right: {glyph: emdash}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: quoteleft}, by: -1}
+- {stance: sole, entry: none, right: {glyph: quoteleft}, by: -1}
+- {stance: sole, entry: x-height, right: {glyph: quoteleft}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: quoteright}, by: -1}
+- {stance: sole, entry: none, right: {glyph: quoteright}, by: -1}
+- {stance: sole, entry: x-height, right: {glyph: quoteright}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: quotedblleft}, by: -1}
+- {stance: sole, entry: none, right: {glyph: quotedblleft}, by: -1}
+- {stance: sole, entry: x-height, right: {glyph: quotedblleft}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: quotedblright}, by: -1}
+- {stance: sole, entry: none, right: {glyph: quotedblright}, by: -1}
+- {stance: sole, entry: x-height, right: {glyph: quotedblright}, by: -1}
+- {stance: sole, entry: baseline, right: {glyph: guilsinglleft}, by: -1}
+- {stance: sole, entry: none, right: {glyph: guilsinglleft}, by: -1}
+- {stance: sole, entry: x-height, right: {glyph: guilsinglleft}, by: -1}

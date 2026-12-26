@@ -122,3 +122,6 @@ kern:
 - {right: {family: qsPea, stance: full}, by: -1}
 - {right: {family: qsPea, stance: half, exit: x-height}, by: -1}
 - {right: {family: qsPea, stance: half, exit: y6}, by: -1}
+- {right: {family: qsThaw}, by: -1}
+- {right: {family: qsYe}, by: -1}
+- {right: {family: qsWay, stance: half}, by: -1}

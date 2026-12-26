@@ -232,6 +232,7 @@ kern:
 - {right: {family: qsJai_qsUtter}, by: -1}
 - {right: {family: qsWay}, by: -2}
 - {right: {family: qsWay, stance: half}, by: -3}
+- {right: {family: qsWay_qsUtter}, by: -2}
 - {right: {family: qsWhy}, by: -2}
 - {right: {family: qsWhy_qsUtter}, by: -2}
 - {right: {family: qsIng}, by: -1}
@@ -249,3 +250,13 @@ kern:
 - {right: {family: qsOut, stance: swept-up}, by: -1}
 - {right: {family: qsOut_qsTea}, by: -1}
 - {right: {family: qsOoze}, by: -1}
+- {right: {glyph: parenright}, by: -1}
+- {right: {glyph: comma}, by: -1}
+- {right: {glyph: period}, by: -1}
+- {right: {glyph: slash}, by: -1}
+- {right: {glyph: semicolon}, by: -1}
+- {right: {glyph: bracketright}, by: -1}
+- {right: {glyph: ellipsis}, by: -1}
+- {right: {glyph: uni2215}, by: -1}
+- {right: {glyph: qsAngleParenLeft}, by: -1}
+- {right: {glyph: qsAngleParenRight}, by: -1}

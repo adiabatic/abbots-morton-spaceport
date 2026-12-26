@@ -226,15 +226,25 @@ policy:
 kern:
 - {right: {family: qsBay}, by: -2}
 - {stance: climbing-loop, right: {family: qsBay}, by: -3}
+- {stance: climbing-loop, right: {family: qsTea_qsOy}, by: -2}
+- {stance: loop, right: {family: qsTea_qsOy}, by: -2}
 - {stance: climbing-loop, right: {family: qsDay}, by: -1}
 - {stance: climbing-loop, right: {family: qsDay_qsEat}, by: -1}
 - {stance: climbing-loop, right: {family: qsDay_qsUtter}, by: -1}
 - {right: {family: qsGay}, by: -3}
 - {stance: climbing-loop, right: {family: qsGay}, by: -2}
 - {stance: loop, right: {family: qsGay}, by: -2}
+- {stance: climbing-loop, right: {family: qsThey}, by: -3}
+- {stance: loop, right: {family: qsThey}, by: -2}
+- {stance: climbing-loop, right: {family: qsThey_qsZoo}, by: -3}
+- {stance: loop, right: {family: qsThey_qsZoo}, by: -2}
+- {stance: climbing-loop, right: {family: qsThey_qsUtter}, by: -3}
+- {stance: loop, right: {family: qsThey_qsUtter}, by: -2}
 - {right: {family: qsFee}, by: -1}
 - {stance: climbing-loop, right: {family: qsFee}, by: -2}
 - {stance: loop, right: {family: qsFee}, by: -2}
+- {stance: climbing-loop, right: {family: qsVie}, by: -3}
+- {stance: loop, right: {family: qsVie}, by: -2}
 - {stance: climbing-loop, right: {family: qsSee, stance: curled-over}, by: -1}
 - {stance: climbing-loop, right: {family: qsSee, stance: normal}, by: -1}
 - {stance: loop, right: {family: qsSee, stance: curled-over}, by: -1}
@@ -245,29 +255,39 @@ kern:
 - {right: {family: qsJai}, by: -1}
 - {stance: climbing-loop, right: {family: qsJai}, by: -2}
 - {stance: loop, right: {family: qsJai}, by: -2}
+- {stance: climbing-loop, right: {family: qsJai_qsUtter}, by: -2}
 - {stance: loop, right: {family: qsJai_qsUtter}, by: -2}
 - {right: {family: qsWay}, by: -2}
 - {stance: climbing-loop, right: {family: qsWay, stance: full}, by: -3}
-- {stance: climbing-loop, right: {family: qsWay, stance: half}, by: -4}
+- {stance: climbing-loop, right: {family: qsWay, stance: half}, by: -3}
 - {stance: loop, right: {family: qsWay, stance: half}, by: -3}
+- {stance: climbing-loop, right: {family: qsWay_qsUtter}, by: -3}
 - {stance: loop, right: {family: qsWay_qsUtter}, by: -2}
 - {right: {family: qsWhy}, by: -2}
 - {stance: climbing-loop, right: {family: qsWhy, stance: full, exit: none}, by: -3}
 - {stance: climbing-loop, right: {family: qsWhy, stance: full, exit: x-height}, by: -3}
 - {stance: climbing-loop, right: {family: qsWhy_qsUtter}, by: -3}
 - {stance: loop, right: {family: qsWhy_qsUtter}, by: -2}
+- {stance: loop, right: {family: qsIng}, by: -1}
 - {stance: climbing-loop, right: {family: qsMay, stance: grounded-loop}, by: -3}
 - {stance: climbing-loop, right: {family: qsMay, stance: loop}, by: -3}
 - {stance: loop, right: {family: qsMay, stance: grounded-loop}, by: -2}
 - {stance: loop, right: {family: qsMay, stance: loop}, by: -2}
-- {stance: climbing-loop, right: {family: qsNo, stance: flipped}, by: -2}
+- {stance: climbing-loop, right: {family: qsNo, stance: flipped}, by: -3}
 - {stance: climbing-loop, right: {family: qsNo, stance: loop}, by: -1}
 - {stance: loop, right: {family: qsNo, stance: flipped}, by: -2}
 - {stance: loop, right: {family: qsNo, stance: loop}, by: -1}
 - {stance: climbing-loop, right: {family: qsLow}, by: -3}
 - {stance: loop, right: {family: qsLow}, by: -2}
+- {stance: climbing-loop, right: {family: qsRoe, stance: sole, exit: x-height}, by: -3}
+- {stance: loop, right: {family: qsRoe, stance: sole, exit: x-height}, by: -2}
 - {right: {family: qsLoch}, by: -1}
 - {stance: climbing-loop, right: {family: qsLoch}, by: -2}
+- {stance: loop, right: {family: qsLoch}, by: -2}
+- {stance: climbing-loop, right: {family: qsLlan}, by: -1}
+- {stance: loop, right: {family: qsLlan}, by: -1}
+- {stance: climbing-loop, right: {family: qsExam}, by: -1}
+- {stance: loop, right: {family: qsExam}, by: -1}
 - {right: {family: qsIt}, by: -1}
 - {stance: climbing-loop, right: {family: qsEat}, by: -3}
 - {stance: loop, right: {family: qsEat}, by: -2}
@@ -275,6 +295,7 @@ kern:
 - {right: {family: qsEight}, by: -1}
 - {stance: climbing-loop, right: {family: qsAt}, by: -3}
 - {stance: loop, right: {family: qsAt}, by: -2}
+- {stance: loop, right: {family: qsI}, by: -2}
 - {stance: climbing-loop, right: {family: qsAh}, by: -3}
 - {stance: loop, right: {family: qsAh}, by: -2}
 - {stance: climbing-loop, right: {family: qsAwe}, by: -1}
@@ -282,7 +303,7 @@ kern:
 - {stance: climbing-loop, right: {family: qsOx}, by: -1}
 - {stance: loop, right: {family: qsOx}, by: -1}
 - {right: {family: qsOy}, by: -2}
-- {stance: climbing-loop, right: {family: qsUtter, stance: alternate}, by: -2}
+- {stance: climbing-loop, right: {family: qsUtter, stance: alternate}, by: -3}
 - {stance: climbing-loop, right: {family: qsUtter, stance: mono}, by: -3}
 - {stance: loop, right: {family: qsUtter, stance: alternate}, by: -2}
 - {stance: loop, right: {family: qsUtter, stance: mono}, by: -2}
@@ -290,5 +311,43 @@ kern:
 - {stance: climbing-loop, right: {family: qsOut, stance: swept-up}, by: -3}
 - {stance: loop, right: {family: qsOut, stance: normal}, by: -2}
 - {stance: loop, right: {family: qsOut, stance: swept-up}, by: -2}
+- {stance: climbing-loop, right: {family: qsOut_qsTea}, by: -3}
 - {stance: loop, right: {family: qsOut_qsTea}, by: -2}
+- {stance: loop, right: {family: qsOwe}, by: -2}
 - {right: {family: qsFoot}, by: -1}
+- {stance: climbing-loop, right: {family: qsOoze}, by: -3}
+- {stance: loop, right: {family: qsOoze}, by: -2}
+- {stance: climbing-loop, right: {glyph: comma}, by: -1}
+- {stance: loop, right: {glyph: comma}, by: -1}
+- {stance: climbing-loop, right: {glyph: hyphen}, by: -1}
+- {stance: loop, right: {glyph: hyphen}, by: -1}
+- {stance: climbing-loop, right: {glyph: period}, by: -1}
+- {stance: loop, right: {glyph: period}, by: -1}
+- {stance: climbing-loop, right: {glyph: slash}, by: -1}
+- {stance: loop, right: {glyph: slash}, by: -1}
+- {stance: climbing-loop, right: {glyph: semicolon}, by: -1}
+- {stance: loop, right: {glyph: semicolon}, by: -1}
+- {stance: climbing-loop, right: {glyph: guillemotleft}, by: -1}
+- {stance: loop, right: {glyph: guillemotleft}, by: -1}
+- {stance: climbing-loop, right: {glyph: periodcentered}, by: -1}
+- {stance: loop, right: {glyph: periodcentered}, by: -1}
+- {stance: climbing-loop, right: {glyph: periodcentered.lowered}, by: -1}
+- {stance: loop, right: {glyph: periodcentered.lowered}, by: -1}
+- {stance: climbing-loop, right: {glyph: uni2010}, by: -1}
+- {stance: loop, right: {glyph: uni2010}, by: -1}
+- {stance: climbing-loop, right: {glyph: uni2011}, by: -1}
+- {stance: loop, right: {glyph: uni2011}, by: -1}
+- {stance: climbing-loop, right: {glyph: uni2012}, by: -1}
+- {stance: loop, right: {glyph: uni2012}, by: -1}
+- {stance: climbing-loop, right: {glyph: endash}, by: -1}
+- {stance: loop, right: {glyph: endash}, by: -1}
+- {stance: climbing-loop, right: {glyph: emdash}, by: -1}
+- {stance: loop, right: {glyph: emdash}, by: -1}
+- {stance: climbing-loop, right: {glyph: ellipsis}, by: -1}
+- {stance: loop, right: {glyph: ellipsis}, by: -1}
+- {stance: climbing-loop, right: {glyph: guilsinglleft}, by: -1}
+- {stance: loop, right: {glyph: guilsinglleft}, by: -1}
+- {stance: climbing-loop, right: {glyph: uni2215}, by: -1}
+- {stance: loop, right: {glyph: uni2215}, by: -1}
+- {stance: climbing-loop, right: {glyph: qsAngleParenLeft}, by: -1}
+- {stance: loop, right: {glyph: qsAngleParenLeft}, by: -1}
