@@ -91,7 +91,7 @@ def test_the_build_takes_the_configurations_the_request_names_and_the_line_repor
 
 @pytest.mark.parametrize("configs", [list(conform.SETTLEMENT_CONFIGS), ["default"], ["ss03"]])
 def test_a_scratch_build_leaves_what_a_build_leaves(tmp_path, configs):
-    """A scratch build of the mini fixture, whole or narrowed, leaves its configurations' tables, both fonts, the feature text and passing summaries, and no table-reuse record, and its stamp is one no fingerprint gives, so no reader of the live build takes its tables for current."""
+    """A scratch build of the mini fixture, whole or narrowed, leaves its configurations' tables, both fonts and passing summaries, and no table-reuse record, and its stamp is one no fingerprint gives, so no reader of the live build takes its tables for current."""
     summary = scratch_build.build_font(kernable_spec(), tmp_path / "out", configs)
     out = tmp_path / "out"
     assert summary == json.loads((out / after_tables_exec.PIPELINE_SUMMARY).read_text())
@@ -99,7 +99,7 @@ def test_a_scratch_build_leaves_what_a_build_leaves(tmp_path, configs):
     assert sorted(path.name for path in out.glob("settlement-*.tsv")) == sorted(
         f"settlement-{name}.tsv" for name in every_set.tables(configs)
     )
-    for name in (after_tables_exec.REGULAR_FONT, after_tables_exec.BOLD_FONT, after_tables_exec.FEA_FILE):
+    for name in (after_tables_exec.REGULAR_FONT, after_tables_exec.BOLD_FONT):
         assert (out / name).stat().st_size > 0
     assert json.loads((out / after_tables_exec.READBACK_SUMMARY).read_text())["pass"] is True
     assert not (out / run_build.TABLE_REUSE_FILENAME).exists()

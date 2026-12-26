@@ -166,9 +166,9 @@ draft-release:
 woff2: all
 	find site -maxdepth 1 -name '*.otf' -print0 | xargs -0 -n1 -P "$$(uv run python -c 'from engine.tools.cores import usable_cores; print(usable_cores())')" woff2_compress
 
-# Deletes what `make all` and `make woff2` publish into site/ (the six fonts, Junior Regular's feature file, the Departure Mono copy, the WOFF2 files and print.pdf), the Python bytecode outside .uv-cache/ and .venv/, pytest's cache, and the .ruff_cache/ that a ruff run outside this project's tooling leaves. It keeps the pinned HarfBuzz source (engine/harfbuzz/), and the Blood programs (engine/blood-target/) with the store their compiler keeps under engine/, without which the next build compiles every package from nothing. Leaves engine/out/ in place.
+# Deletes what `make all` and `make woff2` publish into site/ (the six fonts, the Departure Mono copy, the WOFF2 files and print.pdf), the Python bytecode outside .uv-cache/ and .venv/, pytest's cache, and the .ruff_cache/ that a ruff run outside this project's tooling leaves. It keeps the pinned HarfBuzz source (engine/harfbuzz/), and the Blood programs (engine/blood-target/) with the store their compiler keeps under engine/, without which the next build compiles every package from nothing. Leaves engine/out/ in place.
 clean:
 	find . -type d -name __pycache__ -not -path './.uv-cache/*' -not -path './.venv/*' -exec rm -rf {} +
 	find . -type f \( -name '*.pyc' -o -name '*.pyo' \) -not -path './.uv-cache/*' -not -path './.venv/*' -delete
 	rm -rf .pytest_cache .ruff_cache
-	rm -f site/AbbotsMortonSpaceport*.otf site/AbbotsMortonSpaceport*.fea site/DepartureMono-Regular.otf site/*.woff2 site/print.pdf
+	rm -f site/AbbotsMortonSpaceport*.otf site/DepartureMono-Regular.otf site/*.woff2 site/print.pdf

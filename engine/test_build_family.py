@@ -5,8 +5,10 @@ from __future__ import annotations
 import shutil
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
+from fontTools.ttLib import TTFont
 
 from engine.pipeline import build_family, compile_exec, fixtures
 from engine.pipeline.build_family import FamilyBuildError
@@ -109,11 +111,33 @@ class TestTheFamilyGlyphs:
 
 
 @pytest.fixture(scope="module")
-def junior_fea(tmp_path_factory) -> str:
-    """The `.fea` sidecar the build binary writes beside Junior Regular, built from the checked-in spec and glyph files: the Latin features, a blank line, and Junior's Quikscript feature code from the parts `compile_exec.junior_features` gives."""
+def junior_gsub(tmp_path_factory) -> Any:
+    """The GSUB of Junior Regular as the build binary compiles it from the checked-in spec and glyph files: the Latin features, then Junior's Quikscript feature code from the parts `compile_exec.junior_features` gives."""
     directory = tmp_path_factory.mktemp("junior")
     regular, _bold = build_family.build_mono_and_junior(directory, ["junior"])
-    return regular.with_suffix(".fea").read_text()
+    return TTFont(regular)["GSUB"].table
+
+
+def _feature_lookups(gsub: Any) -> dict[str, list[int]]:
+    """The lookups each feature of `gsub` applies, by its tag."""
+    return {
+        record.FeatureTag: list(record.Feature.LookupListIndex) for record in gsub.FeatureList.FeatureRecord
+    }
+
+
+def _one_lookup(gsub: Any, tag: str) -> Any:
+    """The lookup the feature `tag` applies, which must be its only one."""
+    (index,) = _feature_lookups(gsub)[tag]
+    return gsub.LookupList.Lookup[index]
+
+
+def _context(rule: Any) -> tuple[list[set[str]], list[set[str]], list[set[str]], list[int]]:
+    """A chained context rule of format 3: its backtrack, input and lookahead as sets of glyphs, the backtrack nearest the input first, and the lookups it applies."""
+    sets = [
+        [set(coverage.glyphs) for coverage in getattr(rule, field)]
+        for field in ("BacktrackCoverage", "InputCoverage", "LookAheadCoverage")
+    ]
+    return sets[0], sets[1], sets[2], [record.LookupListIndex for record in rule.SubstLookupRecord]
 
 
 class TestJuniorsFeatures:
@@ -124,46 +148,36 @@ class TestJuniorsFeatures:
         assert parts["shorts"] == sorted(spec.registry.predicate_classes["shorts"])
         assert parts["letters"] == [[glyph, letter] for glyph, letter in family.letters.items()]
 
-    def test_the_cosmetic_sets_come_first_then_the_isolated_overlay_then_the_namer_dot(self, junior_fea):
-        assert junior_fea.index("feature ss06 {") < junior_fea.index("feature ss10 {")
-        assert junior_fea.index("feature ss10 {") < junior_fea.index("lookup namer_dot_word_start {")
-        assert "    sub qsOwe by qsOwe.sole.ss06;" in junior_fea
-        assert junior_fea.endswith("} calt;\n")
+    def test_the_cosmetic_sets_come_first_then_the_isolated_overlay_then_the_namer_dot(self, junior_gsub):
+        lookups = _feature_lookups(junior_gsub)
+        assert max(lookups["ss06"]) < min(lookups["ss10"]) < min(lookups["calt"])
+        assert max(lookups["calt"]) == max(index for indices in lookups.values() for index in indices)
+        assert _one_lookup(junior_gsub, "ss06").SubTable[0].mapping["qsOwe"] == "qsOwe.sole.ss06"
 
     def test_the_isolated_overlay_takes_every_junior_glyph_that_is_not_a_bare_letter_to_its_letter(
-        self, family, junior_fea
+        self, family, junior_gsub
     ):
-        ss10 = junior_fea[junior_fea.index("feature ss10 {") : junior_fea.index("} ss10;")]
-        expected = sorted((glyph, letter) for glyph, letter in family.letters.items() if glyph != letter)
+        expected = {glyph: letter for glyph, letter in family.letters.items() if glyph != letter}
         assert expected
-        assert ss10.splitlines()[1:] == [f"    sub {glyph} by {letter};" for glyph, letter in expected]
+        (subtable,) = _one_lookup(junior_gsub, "ss10").SubTable
+        assert subtable.mapping == expected
 
     def test_the_namer_dot_lowers_before_the_junior_glyphs_of_the_shorts_and_keeps_the_mid_word_exception(
-        self, spec, family, junior_fea
+        self, spec, family, junior_gsub
     ):
         shorts = spec.registry.predicate_classes["shorts"]
-        followers = sorted(glyph for glyph, letter in family.letters.items() if letter in shorts)
-        assert f"@namer_short_followers = [{' '.join(followers)}];" in junior_fea
+        followers = {glyph for glyph, letter in family.letters.items() if letter in shorts}
         assert "qsOwe.sole.ss06" in followers and "qsNo.flipped" in followers
         midword = fixtures.midword_glyphs()
         assert "a" in midword and "zero" in midword
-        assert f"@namer_midword = [{' '.join(midword)}];" in junior_fea
-        after_zwnj = "sub uni200C periodcentered' @namer_short_followers by periodcentered.lowered;"
-        ignore = "ignore sub @namer_midword periodcentered' @namer_short_followers;"
-        assert (
-            junior_fea.index("ignore sub periodcentered' uni200C;")
-            < junior_fea.index(after_zwnj)
-            < junior_fea.index(ignore)
-        )
-
-
-def test_a_junior_bold_feature_file_is_removed(tmp_path):
-    """Junior's feature file is Regular's alone, so a Bold one in the output directory is a leftover the build removes."""
-    leftover = tmp_path / build_family.font_file_name("junior", "Bold")
-    leftover = leftover.with_suffix(".fea")
-    leftover.write_text("feature calt {} calt;\n")
-    regular, _bold = build_family.build_mono_and_junior(tmp_path, ["junior"])
-    assert regular.with_suffix(".fea").is_file() and not leftover.exists()
+        rules = [_context(rule) for rule in _one_lookup(junior_gsub, "calt").SubTable]
+        dot = [{"periodcentered"}]
+        before_zwnj, after_zwnj, ignore = rules[0], rules[1], rules[2]
+        assert before_zwnj == ([], dot, [{"uni200C"}], [])
+        assert after_zwnj[:3] == ([{"uni200C"}], dot, [followers]) and len(after_zwnj[3]) == 1
+        lowered = junior_gsub.LookupList.Lookup[after_zwnj[3][0]].SubTable[0].mapping
+        assert lowered == {"periodcentered": "periodcentered.lowered"}
+        assert ignore == ([set(midword)], dot, [followers], [])
 
 
 def test_mono_and_junior_build_from_a_root_that_holds_only_their_inputs(tmp_path):

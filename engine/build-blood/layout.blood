@@ -1,14 +1,11 @@
-// The layout tables of a compiled font: GDEF, GSUB and GPOS from the feature file it compiles (`fea_assemble`) and its glyph order, with the settlement lookup dispatched before the tables are written (`pack_gsub.blood`), and the `usMaxContext` they give.
+// The layout tables of a compiled font: GDEF, GSUB and GPOS from its feature code (`fea_code.blood`) and its glyph order, with the settlement lookup dispatched before the tables are written (`pack_gsub.blood`), and the `usMaxContext` they give.
 //
-// The feature text is compiled whole: parsed (`fea_parser.blood`), checked (`fea_validate.blood`, `fea_guard.blood`) and compiled (`fea_compile.blood`, `fea_build.blood`). It holds the statements the emitters write, and any other is refused (`fea_parser.blood`). GDEF holds the glyph classes that the text's mark classes and mark attachments show. A warning does not stop the compile. Every refusal is one line; one about the feature text names the first error by its line and column in the feature file, with the text there, and counts the others.
+// The feature code is compiled whole (`fea_compile.blood`, `fea_build.blood`). GDEF holds the glyph classes that its mark classes and mark attachments show. Every refusal is one line.
 //
-// The feature compiler makes one rule of two chained rules in a row that differ only in their input glyphs, so a lookup can have fewer subtables than the text has rules, and the count that decides whether it is dispatched is taken after that.
+// The feature compiler makes one rule of two chained rules in a row that differ only in their input glyphs, so a lookup can have fewer subtables than the code has rules, and the count that decides whether it is dispatched is taken after that.
 //
 // `usMaxContext` is the longest context a lookup reads: 1 for a single positioning and a single, multiple or alternate substitution; 2 for a pair positioning; a ligature's component count; a contextual rule's glyph count; a chained rule's input and lookahead glyphs together; one more than a reverse chained substitution's lookahead; and nothing for a cursive or mark attachment.
 namespace ams_build
-
-/// The most characters of a line of the feature file that a refusal quotes.
-const LAYOUT_QUOTED: u64 = 120
 
 /// The nanoseconds each stage of a layout compile took.
 pub struct LayoutStages {
@@ -23,151 +20,18 @@ pub struct LayoutTable {
     pub bytes: std.bytes.Bytes
 }
 
-/// A compiled layout: the tables as written, GDEF, GSUB and GPOS where there are any, their `usMaxContext`, what the dispatch wrote, the warnings about the feature text, each one line, and the stages' times.
+/// A compiled layout: the tables as written, GDEF, GSUB and GPOS where there are any, their `usMaxContext`, what the dispatch wrote, and the stages' times.
 pub struct CompiledLayout {
     pub tables: Vec<LayoutTable>
     pub max_context: u16
     pub dispatched: Vec<OtDispatched>
-    pub warnings: Vec<str>
     pub stages: LayoutStages
 }
 
-/// A text without the whitespace at its ends.
-fn layout_trim(text: str) -> str {
-    let from: Option<u64> = .None
-    let to: u64 = 0
-    let at: u64 = 0
-    for c in text.chars() {
-        let end = at + layout_utf8_length(c)
-        if !ams_spec.is_whitespace(c) {
-            if from is .None { from = .Some(at) }
-            to = end
-        }
-        at = end
-    }
-    text[from ?? 0..to].clone()
-}
-
-fn layout_utf8_length(c: u32) -> u64 { if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 } }
-
-/// The first characters of a text, at most as many as a refusal quotes, and whether that is not all of it.
-fn layout_quote(text: str) -> (str, bool) {
-    let at: u64 = 0
-    let count: u64 = 0
-    for c in text.chars() {
-        if count == LAYOUT_QUOTED { return (text[0..at].clone(), true) }
-        count += 1
-        at += layout_utf8_length(c)
-    }
-    (text.clone(), false)
-}
-
-/// A message about a range of the feature text on one line: the place, the text of the range when it is part of one line, the line there, and the message with each run of whitespace a space.
-pub fn layout_describe(text: str, start: u64, end: u64, message: str) -> str {
-    let offset = text.floor_char_boundary(std.num.min(start, text.len()))
-    let line: u64 = 1
-    let line_start: u64 = 0
-    for i in 0..offset {
-        if text.byte(i) == '\n' {
-            line += 1
-            line_start = i + 1
-        }
-    }
-    let line_end = offset
-    while line_end < text.len() && text.byte(line_end) != '\n' { line_end += 1 }
-    let column: u64 = 1
-    for _ in text[line_start..offset].chars() { column += 1 }
-    let source = layout_trim(text[line_start..line_end])
-    let (quoted, more) = layout_quote(source)
-    let dots = if more { "…" } else { "" }
-    let token = ""
-    if start <= end && end <= text.len() && text.is_char_boundary(start) && text.is_char_boundary(end) { token = layout_trim(text[start..end]) }
-    let place = if token == "" || token.contains("\n") || token == source { "" } else { ", at `${layout_quote(token).0}`" }
-    let words = ""
-    let word = false
-    for c in message.chars() {
-        if ams_spec.is_whitespace(c) {
-            word = false
-            continue
-        }
-        if !word && words != "" { words.push(" ") }
-        word = true
-        std.text.push_char(mut words, c)
-    }
-    "line $line, column $column$place (`$quoted$dots`): $words"
-}
-
-/// Where the feature text first writes a class of no glyphs, `[` and `]` with nothing but blanks between them outside a comment.
-fn layout_empty_class(text: str) -> Option<u64> {
-    let open: Option<u64> = .None
-    let comment = false
-    for at in 0..text.len() {
-        let byte = text.byte(at)
-        if byte == '\n' {
-            comment = false
-        } else if comment {
-            continue
-        } else if byte == '#' {
-            comment = true
-        } else if byte == '[' {
-            open = .Some(at)
-        } else if byte == ']' {
-            if open.is_some() { return open }
-        } else if byte != ' ' && byte != '\t' && byte != '\r' && byte != 12 {
-            open = .None
-        }
-    }
-    .None
-}
-
-/// Takes the diagnostics from place `from` on, about a tree of `text`: the warnings go to `warnings`, and the first error is refused.
-fn layout_sift(tree: FeaTree, text: str, from: u64, stage: str, mut warnings: Vec<str>) fails { BuildError } {
-    let errors: u64 = 0
-    let first: u64 = 0
-    for i in from..tree.diagnostics.len() {
-        if tree.diagnostics[i].error {
-            if errors == 0 { first = i }
-            errors += 1
-        } else {
-            warnings.push(layout_describe(text, tree.diagnostics[i].start, tree.diagnostics[i].end, tree.diagnostics[i].message))
-        }
-    }
-    if errors == 0 { return }
-    let described = layout_describe(text, tree.diagnostics[first].start, tree.diagnostics[first].end, tree.diagnostics[first].message)
-    if errors == 1 { fail build_failure("the feature text does not $stage: $described") }
-    fail build_failure("the feature text does not $stage: $described (the first of $errors errors)")
-}
-
-/// Compiles the feature text of a font whose glyphs are `glyph_names`, or a rune kern text alone when `kern_alone`, into the model of the layout tables, before the dispatch. A byte order mark at the start of the text is not read, and a message's place counts the bytes behind it but is looked up in the text with it.
-pub fn layout_front_end(glyph_names: [str], text: str, kern_alone: bool, mut warnings: Vec<str>) -> FeaTables fails { BuildError } {
-    if layout_empty_class(text) is .Some(at) { fail build_failure("the feature text does not compile: ${layout_describe(text, at, at, "a glyph class holds no glyph")}") }
-    if glyph_names.len() > 0x10000 { fail build_failure("the glyph order is none a feature file compiles against: Order contains too many glyphs (65536)") }
-    let mark: u64 = if text.starts_with("\u{FEFF}") { 3 } else { 0 }
-    let FeaParsed { tree, refused } = fea_parse(text[mark..].clone(), FeaGlyphs.new(glyph_names))
-    layout_sift(tree, text, 0, "parse", mut warnings)?
-    if refused is .Some(said) { fail build_failure("the feature text does not compile: ${layout_describe(text, said.start, said.end, said.message)}") }
-    let from = tree.diagnostics.len()
-    fea_validate(mut tree)
-    layout_sift(tree, text, from, "validate", mut warnings)?
-    let model = layout_check(tree, kern_alone) catch { FeaRefused { start, end, reason } => fail build_failure("the feature text does not compile: ${layout_describe(text, start, end, reason)}") }
-    from = tree.diagnostics.len()
-    let compiled = fea_compile(mut tree)
-    layout_sift(tree, text, from, "compile", mut warnings)?
-    let tables = fea_tables(compiled)
-    fea_cross_check(model, tables) catch { BuildError { message } => fail build_failure("the feature text does not compile: $message") }
-    tables
-}
-
-fn layout_check(tree: FeaTree, kern_alone: bool) -> FeaModel fails { FeaRefused } {
-    if kern_alone { fea_kern_alone(tree)? }
-    fea_check(tree)?
-}
-
-/// Compiles the feature text of a font whose glyphs are `glyph_names`, in glyph order.
-pub fn compile_layout(glyph_names: [str], text: str) -> CompiledLayout needs { std.sys.Clock } fails { BuildError } {
-    let warnings: Vec<str> = []
+/// Compiles the feature code of a font whose glyphs are `glyph_names`, in glyph order.
+pub fn compile_layout(glyph_names: [str], code: [FeaStatement]) -> CompiledLayout needs { std.sys.Clock } fails { BuildError } {
     let start = std.sys.Clock.now()
-    let FeaTables { gdef, gsub, gpos, .. } = layout_front_end(glyph_names, text, false, mut warnings)?
+    let FeaTables { gdef, gsub, gpos, .. } = fea_tables(fea_compile(glyph_names, code, false)?)
     let packing = std.sys.Clock.now()
     let dispatched: Vec<OtDispatched> = []
     let longest: u64 = 0
@@ -189,7 +53,7 @@ pub fn compile_layout(glyph_names: [str], text: str) -> CompiledLayout needs { s
     if written is .Some(table) { tables.push(layout_written("GSUB", table)?) }
     if gpos is .Some(table) { tables.push(layout_written("GPOS", table)?) }
     let stages = LayoutStages { features: packing - start, pack: serializing - packing, serialize: std.sys.Clock.now() - serializing }
-    CompiledLayout { tables, max_context: longest.to_u16(), dispatched, warnings, stages }
+    CompiledLayout { tables, max_context: longest.to_u16(), dispatched, stages }
 }
 
 fn layout_unwritten(tag: str, message: str) -> BuildError { build_failure("$tag does not serialize: ${message.replace("\n", " ")}") }

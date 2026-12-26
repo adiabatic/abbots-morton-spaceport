@@ -1,4 +1,4 @@
-// The compile's tests: its request, its feature text and its files.
+// The compile's tests: its request, its feature code and its files.
 namespace ams_build
 
 priv const COMPILE_TEST_REQUEST: str = "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[{\"name\":\"qsPea\",\"bitmap\":[\"#\"],\"y_offset\":0,\"advance_width\":null}],\"variation_sequences\":[[65024,[[57936,\"qsPea\"]]]],\"glyph_files\":null,\"glyph_names\":\"names.yaml\",\"layout\":{\"copy\":\"font.otf\"},\"outputs\":{\"regular\":\"R.otf\",\"bold\":\"B.otf\"}}"
@@ -27,11 +27,9 @@ test "a request reads into its fields" {
 
 test "a request names the layout it compiles" {
     assert compile_edited(COMPILE_TEST_LAYOUT, "null")?.layout is .None
-    assert compile_edited(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":null,\"fea\":null}}")?.layout is .Compile(.None, .None)
-    let text = compile_edited(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":\"j.fea\",\"fea\":\"J.fea\"}}")?
-    assert text.layout is .Compile(.Text(path), .Some(fea)) && path == "j.fea" && fea == "J.fea"
-    let rune = compile_edited(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":{\"substitution\":\"s\",\"cursive\":\"c\",\"kern\":null},\"fea\":null}}")?
-    assert rune.layout is .Compile(.Rune(files), .None) && files.substitution == "s" && files.cursive == "c" && files.kern.is_none()
+    assert compile_edited(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":null}}")?.layout is .Compile(.None)
+    let code = compile_edited(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":\"s.json\"}}")?
+    assert code.layout is .Compile(.Statements(path)) && path == "s.json"
 }
 
 test "a request other than the format describes is refused" {
@@ -45,9 +43,9 @@ test "a request other than the format describes is refused" {
     assert compile_refused("[[57936,\"qsPea\"]]", "[[57936,\"qsPea\"]],1") == "variation_sequences[0] is not [selector, sequences]"
     assert compile_refused("\"senior\"", "\"junior\"").contains("names its glyph files")
     assert compile_refused("\"layout\":{\"copy\":\"font.otf\"},", "").contains("holds the fields")
-    assert compile_refused(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":3,\"fea\":null}}").contains("layout.compile.features")
-    assert compile_refused(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":{\"substitution\":\"s\",\"cursive\":null,\"kern\":null},\"fea\":null}}").contains("layout.compile.features.cursive is null, not a string")
-    assert compile_refused(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":null,\"fea\":\"B.otf\"}}").contains("layout.compile.fea and a font of outputs name one path")
+    assert compile_refused(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":3}}").contains("layout.compile.features")
+    assert compile_refused(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":{\"substitution\":\"s\"}}}") == "layout.compile.features names Junior's feature code for a senior compile"
+    assert compile_refused(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":null,\"fea\":null}}").contains("layout.compile holds the fields")
     assert compile_refused(COMPILE_TEST_LAYOUT, "{\"departure\":\"d.otf\"}") == "a mono compile takes its layout from Departure Mono (`layout.departure`), and no other compile does"
     assert compile_refused("\"variant\":\"senior\"", "\"variant\":\"senior\",\"variant\":\"senior\"").contains("holds \"variant\" twice")
 }
@@ -71,11 +69,6 @@ test "a request's text that is not JSON is refused at its first fault" {
         ("-0", "the request is a number, not an object"),
         ("{-0:1}", "key must be a string at line 1 column 2"),
     ] { assert compile_text_refused(text) == said }
-}
-
-test "the rune feature text is its three texts joined" {
-    assert RuneFeatureTexts { substitution: "s\n", cursive: "c\n", kern: "k\n" }.joined() == "s\n\nc\n\nk\n"
-    assert RuneFeatureTexts { substitution: "s\n", cursive: "c\n", kern: "" }.joined() == "s\n\nc\n"
 }
 
 test "a temporary file's name gives its process" {
@@ -120,15 +113,15 @@ test "a record keyed with two proportional suffixes loses one, and a kern rule n
         let text = "glyphs:\n  space.prop: {advance_width: 7}\n  a.prop.prop: {bitmap: [\"#\"]}\n  b: {bitmap: [\"#\"]}\nkerning:\n  k: {left: [a.prop], right: [b], value: -1}\n"
         let file = parse_glyph_file(text, 0)?
         let sources = FontSources { metadata: Metadata.senior_default(), glyphs: file.glyphs, kerning: file.kerning }
-        let request = compile_edited(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":\"f\",\"fea\":null}}")?
+        let request = compile_edited(COMPILE_TEST_LAYOUT, "{\"compile\":{\"features\":\"f\"}}")?
         let glyphs: Vec<RuneGlyph> = [RuneGlyph { name: "qsPea", bitmap: ["#", "#", "#", "#", "#", "#"], y_offset: 0, advance_width: .None }]
         let timings = CompileTimings.new()
-        let made = compile_from(CompileRequest { glyphs, ..request }, parse_glyph_names("qsPea: 0xE650\nspace: 0x20\n")?, .Some(sources), .Text(""), mut timings, 0)?
+        let made = compile_from(CompileRequest { glyphs, ..request }, parse_glyph_names("qsPea: 0xE650\nspace: 0x20\n")?, .Some(sources), .Statements([]), mut timings, 0)?
         assert made.fonts[0].glyphs == 6
     }
 }
 
-priv const COMPILE_TEST_JUNIOR: str = "{\"compile\":{\"features\":{\"junior\":{\"letters\":[[\"qsTea.half\",\"qsTea\"],[\"qsTea\",\"qsTea\"]],\"cosmetic\":[[\"ss06\",[[\"qsTea\",\"qsTea.ss06\"]]]],\"cosmetic_sets\":[\"ss06\"],\"isolated_sets\":[\"ss10\"],\"shorts\":[\"qsIt\"]}},\"fea\":\"J.fea\"}}"
+priv const COMPILE_TEST_JUNIOR: str = "{\"compile\":{\"features\":{\"junior\":{\"letters\":[[\"qsTea.half\",\"qsTea\"],[\"qsTea\",\"qsTea\"]],\"cosmetic\":[[\"ss06\",[[\"qsTea\",\"qsTea.ss06\"]]]],\"cosmetic_sets\":[\"ss06\"],\"isolated_sets\":[\"ss10\"],\"shorts\":[\"qsIt\"]}}}}"
 
 /// The request as `variant`'s with these glyph files and this layout, or why it is refused.
 priv fn compile_variant(variant: str, files: str, layout: str) -> Result<CompileRequest, BuildError> {
@@ -140,8 +133,7 @@ priv fn compile_variant_refused(variant: str, files: str, layout: str) -> str { 
 test "a Junior request names the parts of its feature code, and a Mono request Departure Mono" {
     let .Ok(junior) = compile_variant("junior", "[\"g.yaml\"]", COMPILE_TEST_JUNIOR) else { assert false }
     assert junior.variant == .Junior && (junior.glyph_files ?? []) == ["g.yaml"]
-    let .Compile(files, fea) = junior.layout else { assert false }
-    assert (fea ?? "") == "J.fea"
+    let .Compile(files) = junior.layout else { assert false }
     let .Junior(code) = files else { assert false }
     assert code.letters == [("qsTea.half", "qsTea"), ("qsTea", "qsTea")] && code.cosmetic.len() == 1 && code.cosmetic[0].tag == "ss06" && code.cosmetic[0].pairs == [("qsTea", "qsTea.ss06")]
     assert code.cosmetic_sets == ["ss06"] && code.isolated_sets == ["ss10"] && code.shorts == ["qsIt"]
@@ -155,13 +147,13 @@ test "a layout that is not its variant's is refused" {
     assert compile_variant_refused("mono", "[\"g.yaml\"]", COMPILE_TEST_LAYOUT) == mono && compile_variant_refused("senior", "null", "{\"departure\":\"d.otf\"}") == mono
     assert compile_variant_refused("mono", "null", "{\"departure\":\"d.otf\"}") == "a mono compile names its glyph files"
     assert compile_variant_refused("senior", "null", COMPILE_TEST_JUNIOR) == "layout.compile.features names Junior's feature code for a senior compile"
-    assert compile_variant_refused("senior", "null", "{\"compile\":{\"features\":null}}").contains("holds the fields")
-    assert compile_variant_refused("senior", "null", "{\"compile\":{\"features\":null,\"fea\":null},\"copy\":\"f.otf\"}").contains("holds the fields")
+    assert compile_variant_refused("senior", "null", "{\"compile\":{}}").contains("holds the fields")
+    assert compile_variant_refused("senior", "null", "{\"compile\":{\"features\":null},\"copy\":\"f.otf\"}").contains("holds the fields")
 }
 
-test "feature code in one text is that text, and none is the empty one" {
-    assert Quikscript.Text("t").text([]) == "t" && Quikscript.None.text(["a"]) == ""
-    assert Quikscript.Rune(RuneFeatureTexts { substitution: "s\n", cursive: "c\n", kern: "" }).text([]) == "s\n\nc\n"
+test "the feature code of a request is its statements, and none is no code" {
+    let code: Vec<FeaStatement> = [fea_lookup("a", [])]
+    assert Quikscript.code(.Statements(code.clone()), []) == code && Quikscript.code(.None, ["a"]).is_empty()
 }
 
 test "a write removes the temporaries a stopped run left, but not one a process holds locked nor a file of another name" {

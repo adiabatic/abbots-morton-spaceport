@@ -88,7 +88,7 @@ def folded(built, tmp_path_factory) -> tuple[Path, fixtures.Emission]:
 
 def _shaper(emission: fixtures.Emission, path: Path) -> Shaper:
     """The font the build binary's compile makes of `emission`."""
-    compile_exec.build_font(emission.glyphs, emission.features(), path)
+    compile_exec.build_font(emission.glyphs, emission.code(), path)
     return Shaper(path)
 
 

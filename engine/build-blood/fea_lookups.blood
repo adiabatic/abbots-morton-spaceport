@@ -1,4 +1,4 @@
-// The lookups a feature file opens, while its rules are added: what `fea_compile.blood` fills and `fea_build.blood` writes as tables. A lookup's rows are packed numbers, sorted by glyph where a later rule replaces or meets an earlier one, and point into the shared vectors of `FeaLookups`.
+// The lookups that feature code opens, while its rules are added: what `fea_compile.blood` fills and `fea_build.blood` writes as tables. A lookup's rows are packed numbers, sorted by glyph where a later rule replaces or meets an earlier one, and point into the shared vectors of `FeaLookups`.
 namespace ams_build
 
 /// The lookup types, a GPOS type with `FEA_GPOS` added.
@@ -17,8 +17,6 @@ pub const FEA_CHAIN_POS: u16 = 0x108
 pub const FEA_GSUB_ID: u32 = 0x40000000
 /// The id of a named lookup that holds no rule.
 pub const FEA_EMPTY_ID: u32 = 0xFFFFFFFF
-/// What a word names that names no lookup yet.
-pub const FEA_NO_ID: u32 = 0xFFFFFFFE
 
 /// Sets of glyphs, each once: a set's glyphs ascend, and two sets are the same when their numbers are.
 pub struct FeaSets {
@@ -150,7 +148,7 @@ pub struct FeaSubtable {
     pub pairs: Vec<u64>
     /// The pairs of classes, a list for each subtable of classes.
     pub classes: Vec<Vec<FeaClassPair>>
-    /// The mark of each mark glyph, as `rows`, and the word of each class of marks.
+    /// The mark of each mark glyph, as `rows`, and the number of each class of marks among those of the feature code.
     pub marks: Vec<u64>
     pub names: Vec<u32>
     pub attached: Vec<FeaAttach>
@@ -167,7 +165,7 @@ pub struct FeaLookup {
 
 pub fn FeaLookup.new(kind: u16) -> FeaLookup { FeaLookup { kind, extension: false, subtables: [FeaSubtable.new()] } }
 
-/// Every lookup of a feature file, and the vectors their rows point into.
+/// Every lookup of the feature code, and the vectors their rows point into.
 pub struct FeaLookups {
     pub gsub: Vec<FeaLookup>
     pub gpos: Vec<FeaLookup>
@@ -176,11 +174,6 @@ pub struct FeaLookups {
     /// The lookups the open contextual lookup's own substitutions are in, and how many of them are closed.
     pub inner: Vec<FeaLookup>
     pub closed: u64
-    /// The word of the lookup block in force, `FEA_NOTHING` outside one, and whether it says `useExtension`.
-    pub name: u32
-    pub extension: bool
-    /// The lookup each word names.
-    pub named: Vec<u32>
     pub sets: FeaSets
     /// The glyphs of the ligatures' runs.
     pub words: Vec<u16>
@@ -197,16 +190,14 @@ pub struct FeaLookups {
     pub second_owner: Vec<u32>
 }
 
-pub fn FeaLookups.new(words: u64, count: u64) -> FeaLookups {
-    let named = Vec.with_capacity<u32>(words)
-    for _ in 0..words { named.push(FEA_NO_ID) }
+pub fn FeaLookups.new(count: u64) -> FeaLookups {
     let first_owner = Vec.with_capacity<u32>(count)
     let second_owner = Vec.with_capacity<u32>(count)
     for _ in 0..count {
         first_owner.push(0)
         second_owner.push(0)
     }
-    FeaLookups { gsub: [], gpos: [], open: [], inner: [], closed: 0, name: FEA_NOTHING, extension: false, named, sets: FeaSets.new(count), words: [], ligatures: [], values: [], rule_words: [], anchors: [], cursives: [], marks: [], first_owner, second_owner }
+    FeaLookups { gsub: [], gpos: [], open: [], inner: [], closed: 0, sets: FeaSets.new(count), words: [], ligatures: [], values: [], rule_words: [], anchors: [], cursives: [], marks: [], first_owner, second_owner }
 }
 
 /// Where a glyph's row is, or where it would be put.
@@ -252,7 +243,7 @@ fn FeaLookups.last(l: FeaLookups) -> u64 { l.open[0].subtables.len() - 1 }
 pub fn FeaLookups.is_open(l: FeaLookups, kind: u16) -> bool { !l.open.is_empty() && l.open[0].kind == kind }
 
 /// Closes the open lookup, and answers its id, or none when no lookup is open.
-fn FeaLookups.close(mut l: FeaLookups, extension: bool) -> Option<u32> {
+pub fn FeaLookups.close(mut l: FeaLookups, extension: bool) -> Option<u32> {
     if l.open.is_empty() { return .None }
     let lookup = l.open.pop() catch { NotFound => return .None }
     lookup.extension = extension
@@ -287,22 +278,6 @@ pub fn FeaLookups.ensure(mut l: FeaLookups, kind: u16) -> Option<u32> {
     let closed = l.close(false)
     l.open.push(FeaLookup.new(kind))
     closed
-}
-
-/// Closes the open lookup at the end of a block, and answers its id: `FEA_EMPTY_ID` for a lookup block with no rule, none when there is neither a rule nor a block.
-pub fn FeaLookups.finish(mut l: FeaLookups) -> Option<u32> {
-    let extension = l.extension
-    l.extension = false
-    let name = l.name
-    l.name = FEA_NOTHING
-    let closed = l.close(extension)
-    if closed is .Some(id) {
-        if name != FEA_NOTHING { l.named[name.to_u64()] = id }
-        return .Some(id)
-    }
-    if name == FEA_NOTHING { return .None }
-    if l.named[name.to_u64()] == FEA_NO_ID { l.named[name.to_u64()] = FEA_EMPTY_ID }
-    .Some(FEA_EMPTY_ID)
 }
 
 /// Starts a subtable of the open lookup.
@@ -347,6 +322,9 @@ pub fn FeaLookups.put(mut l: FeaLookups, glyph: u16, entry: u32) {
     let s = l.last()
     fea_put(mut l.open[0].subtables[s].rows, glyph, entry)
 }
+
+/// The entry of a glyph in the open lookup, or none.
+pub fn FeaLookups.entry_of(l: FeaLookups, glyph: u16) -> Option<u32> { fea_entry(l.open[0].subtables[l.last()].rows, glyph) }
 
 /// Whether a ligature may stand among `rows`: no other glyph takes the place of the same glyphs.
 fn FeaLookups.takes_ligature(l: FeaLookups, rows: [u64], glyphs: [u16], glyph: u16) -> bool {

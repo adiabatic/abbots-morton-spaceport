@@ -40,12 +40,14 @@ test "leading sides with one row share a class, and each value is its own rule" 
     let c = chain()
     let may = c.cell("qsMay", "loop", "-", "-", [])
     let rules = kern_plan(sides_with_one_row(), kern_ends(c.pool, [placed_glyph(mut c.pool, may, "qsMay.loop", .None, .None, .None)]))?
-    let lead = "[qsIt.sole qsTea.full qsTea.ss10]"
-    let values = "lookup qs_kern_value_m100 {\n    pos $lead <0 0 -100 0>;\n} qs_kern_value_m100;\nlookup qs_kern_value_m50 {\n    pos $lead <0 0 -50 0>;\n} qs_kern_value_m50;\n"
-    let classes = "@qs_kern_lead_0 = $lead;\n@qs_kern_follow_0_0 = [qsNo.bare];\n@qs_kern_follow_0_1 = [qsMay.loop];\n"
-    let first = "        pos @qs_kern_lead_0' lookup qs_kern_value_m100 @qs_kern_follow_0_0;\n        pos @qs_kern_lead_0' lookup qs_kern_value_m100 uni200C @qs_kern_follow_0_0;\n"
-    let second = "        pos @qs_kern_lead_0' lookup qs_kern_value_m50 @qs_kern_follow_0_1;\n        pos @qs_kern_lead_0' lookup qs_kern_value_m50 uni200C @qs_kern_follow_0_1;\n"
-    assert emit_kern(rules) == "$values${classes}feature kern {\n    lookup qs_kern {\n$first$second    } qs_kern;\n} kern;\n"
+    assert code_texts(emit_kern(rules)) == [
+        r#"{"lookup":"qs_kern_value_m100","statements":[{"pos":[["qsIt.sole","qsTea.full","qsTea.ss10"]],"value":[0,0,-100,0]}]}"#,
+        r#"{"lookup":"qs_kern_value_m50","statements":[{"pos":[["qsIt.sole","qsTea.full","qsTea.ss10"]],"value":[0,0,-50,0]}]}"#,
+        r#"{"class":"@qs_kern_lead_0","glyphs":["qsIt.sole","qsTea.full","qsTea.ss10"]}"#,
+        r#"{"class":"@qs_kern_follow_0_0","glyphs":["qsNo.bare"]}"#,
+        r#"{"class":"@qs_kern_follow_0_1","glyphs":["qsMay.loop"]}"#,
+        r#"{"feature":"kern","statements":[{"lookup":"qs_kern","statements":[{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m100"]],"after":["@qs_kern_follow_0_0"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m100"]],"after":["uni200C","@qs_kern_follow_0_0"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m50"]],"after":["@qs_kern_follow_0_1"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m50"]],"after":["uni200C","@qs_kern_follow_0_1"]}]}]}"#,
+    ]
     assert emit_kern([]).is_empty() && kern_value_lookup(150) == "qs_kern_value_p150"
 }
 
@@ -90,10 +92,7 @@ test "a glyph is registered at each height it has an anchor at, and a locked one
     let ys: Vec<i64> = []
     for height in heights { ys.push(height.y) }
     assert ys == [0, 5, 6, 8] && heights[2].glyphs.is_empty()
-    let nothing = "<anchor NULL> <anchor NULL>;"
-    let low = "    lookup qs_cursive_y0 {\n        pos cursive copy $nothing\n        pos cursive crossing <anchor NULL> <anchor 100 0>;\n        pos cursive locked $nothing\n    } qs_cursive_y0;\n"
-    let middle = "    lookup qs_cursive_y5 {\n        pos cursive copy $nothing\n        pos cursive coverage <anchor NULL> <anchor 200 250>;\n        pos cursive crossing <anchor 50 250> <anchor NULL>;\n        pos cursive locked $nothing\n    } qs_cursive_y5;\n"
-    assert emit_curs(c.pool, heights) == "feature curs {\n$low$middle    lookup qs_cursive_y8 {\n        pos cursive coverage <anchor 50 400> <anchor NULL>;\n    } qs_cursive_y8;\n} curs;\n"
+    assert code_texts([emit_curs(c.pool, heights)])[0] == r#"{"feature":"curs","statements":[{"lookup":"qs_cursive_y0","statements":[{"cursive":"copy","entry":null,"exit":null},{"cursive":"crossing","entry":null,"exit":[100,0]},{"cursive":"locked","entry":null,"exit":null}]},{"lookup":"qs_cursive_y5","statements":[{"cursive":"copy","entry":null,"exit":null},{"cursive":"coverage","entry":null,"exit":[200,250]},{"cursive":"crossing","entry":[50,250],"exit":null},{"cursive":"locked","entry":null,"exit":null}]},{"lookup":"qs_cursive_y8","statements":[{"cursive":"coverage","entry":[50,400],"exit":null}]}]}"#
 }
 
 test "an anchor at a height that has no lookup is refused" {
@@ -163,8 +162,16 @@ test "the kern rules are in the order of their leading sides' names and then of 
 priv fn valued_rule(lead: [str], value: i64) -> KernPlanRule { KernPlanRule { lead_class: "@l${lead[0]}", lead: lead.to_vec(), follow_class: "@f$value", follow: ["x"], value } }
 
 test "the lookups of the kern values are in the order of the values, each with every glyph it moves once" {
-    let fea = emit_kern([valued_rule(["p", "t"], 100), valued_rule(["k", "p"], -50), valued_rule(["a", "t"], 100)])
-    assert fea.starts_with("lookup qs_kern_value_m50 {\n    pos [k p] <0 0 -50 0>;\n} qs_kern_value_m50;\nlookup qs_kern_value_p100 {\n    pos [a p t] <0 0 100 0>;\n} qs_kern_value_p100;\n@lp = [p t];\n@f100 = [x];\n@lk = [k p];\n@f-50 = [x];\n@la = [a t];\nfeature kern {\n")
+    let code = code_texts(emit_kern([valued_rule(["p", "t"], 100), valued_rule(["k", "p"], -50), valued_rule(["a", "t"], 100)]))
+    assert code.len() == 8 && code[..7].to_vec() == [
+        r#"{"lookup":"qs_kern_value_m50","statements":[{"pos":[["k","p"]],"value":[0,0,-50,0]}]}"#,
+        r#"{"lookup":"qs_kern_value_p100","statements":[{"pos":[["a","p","t"]],"value":[0,0,100,0]}]}"#,
+        r#"{"class":"@lp","glyphs":["p","t"]}"#,
+        r#"{"class":"@f100","glyphs":["x"]}"#,
+        r#"{"class":"@lk","glyphs":["k","p"]}"#,
+        r#"{"class":"@f-50","glyphs":["x"]}"#,
+        r#"{"class":"@la","glyphs":["a","t"]}"#,
+    ]
 }
 
 test "leading sides whose rows say the same in another order share a group, which stands where its first name does" {
@@ -180,5 +187,5 @@ test "a locked glyph is registered at the height of an entry that only the curs 
     let locked = c.cell("qsNo", "bare", "-", "-", ["locked"])
     let cells: Vec<ChainGlyph> = [placed_glyph(mut c.pool, locked, "locked", .None, .None, .None)]
     let minted = minted_of(cells, [])
-    assert emit_curs(c.pool, cursive_registrations(c.index, c.pool, minted)?) == "feature curs {\n    lookup qs_cursive_y0 {\n        pos cursive locked <anchor NULL> <anchor NULL>;\n    } qs_cursive_y0;\n} curs;\n"
+    assert code_texts([emit_curs(c.pool, cursive_registrations(c.index, c.pool, minted)?)])[0] == r#"{"feature":"curs","statements":[{"lookup":"qs_cursive_y0","statements":[{"cursive":"locked","entry":null,"exit":null}]}]}"#
 }

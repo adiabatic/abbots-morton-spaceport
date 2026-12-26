@@ -1073,7 +1073,10 @@ def kerning_of(
     first = min(records)
     bare = compile_exec.build_font(
         records,
-        f"feature kern {{\n    pos space space -10;\n}} kern;\nfeature curs {{\n    pos cursive {first} <anchor NULL> <anchor 0 0>;\n}} curs;\n",
+        [
+            {"feature": "kern", "statements": [{"pos": ["space", "space"], "value": [0, 0, -10, 0]}]},
+            {"feature": "curs", "statements": [{"cursive": first, "entry": None, "exit": [0, 0]}]},
+        ],
         directory / "bare.otf",
     )
     path = directory / "kerned.otf"

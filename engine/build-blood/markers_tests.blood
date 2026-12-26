@@ -20,7 +20,7 @@ test "a set's substitutions start from every copy for the sets before it" {
     markers.sets[0] = ["ss02", "ss03", "ss05"]
     let lookups = markers.lookups()
     assert lookups.sets.len() == 4 && lookups.glyphs.len() == 8 && lookups.sets[3].set == "ss04"
-    assert lookups.sets[2].lines == ["    sub qsMay by qsMay.ss05;", "    sub qsMay.ss02 by qsMay.ss02_ss05;", "    sub qsMay.ss03 by qsMay.ss03_ss05;", "    sub qsMay.ss02_ss03 by qsMay.ss02_ss03_ss05;"]
+    assert pair_texts(lookups.sets[2].pairs) == ["qsMay>qsMay.ss05", "qsMay.ss02>qsMay.ss02_ss05", "qsMay.ss03>qsMay.ss03_ss05", "qsMay.ss02_ss03>qsMay.ss02_ss03_ss05"]
     assert pair_texts(lookups.sets[1].pairs) == ["qsMay>qsMay.ss03", "qsMay.ss02>qsMay.ss02_ss03"]
     assert pair_texts(markers.renames(["ss03", "ss04"])) == ["qsMay>qsMay.ss03", "qsMay.noentry>qsMay.ss03.noentry", "qsNo>qsNo.ss04", "qsNo.noentry>qsNo.ss04.noentry"]
     let every = pair_texts(markers.every_set_renames())

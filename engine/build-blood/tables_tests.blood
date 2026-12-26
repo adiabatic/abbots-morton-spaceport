@@ -139,7 +139,7 @@ test "the emission's reading keeps every rule whole" {
         assert read.table.rules == 1 && sorted_cited(read.table) == ["c", "p", "q"]
         let rule = read.shipping.rules.rule(0)
         assert labels.name(rule.input) == "qsIt" && labels.name(rule.outcome) == "out" && !rule.joint
-        assert read.shipping.rules.slot(0, 0).is_empty() && read.shipping.rules.provenance(0).len() == 2
+        assert read.shipping.rules.slot(0, 0).is_empty()
         let ahead: Vec<str> = []
         for id in read.shipping.rules.slot(0, 1) { ahead.push(labels.name(id).to_owned()) }
         assert ahead == ["a", "b"]

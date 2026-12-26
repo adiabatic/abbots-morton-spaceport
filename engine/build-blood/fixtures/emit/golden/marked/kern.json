@@ -1,0 +1,16 @@
+[
+{"lookup":"qs_kern_value_m100","statements":[{"pos":[["period","quotedblleft"]],"value":[0,0,-100,0]}]},
+{"lookup":"qs_kern_value_m50","statements":[{"pos":[["period","qsDay_qsUtter.full","qsIt.sole","qsIt.sole.en-y0","qsIt.sole.locked","qsIt.ss10","qsUtter.sole","qsUtter.sole.en-y0","qsUtter.sole.locked","qsUtter.ss10"]],"value":[0,0,-50,0]}]},
+{"lookup":"qs_kern_value_p50","statements":[{"pos":[["qsIt.sole","qsIt.sole.en-y0","qsIt.sole.locked","qsIt.ss10"]],"value":[0,0,50,0]}]},
+{"class":"@qs_kern_lead_0","glyphs":["period"]},
+{"class":"@qs_kern_follow_0_0","glyphs":["qsTea.full","qsTea.full.ex-y0","qsTea.full.ex-y0.locked","qsTea.full.locked","qsTea.ss10"]},
+{"class":"@qs_kern_follow_0_1","glyphs":["qsIt.sole","qsIt.sole.ex-y0","qsIt.sole.ex-y0.locked","qsIt.sole.locked","qsIt.ss10"]},
+{"class":"@qs_kern_lead_1","glyphs":["qsDay_qsUtter.full","qsUtter.sole","qsUtter.sole.en-y0","qsUtter.sole.locked","qsUtter.ss10"]},
+{"class":"@qs_kern_follow_1_0","glyphs":["qsIt.sole","qsIt.sole.ex-y0","qsIt.sole.ex-y0.locked","qsIt.sole.locked","qsIt.ss10"]},
+{"class":"@qs_kern_lead_2","glyphs":["qsIt.sole","qsIt.sole.en-y0","qsIt.sole.locked","qsIt.ss10"]},
+{"class":"@qs_kern_follow_2_0","glyphs":["qsTea.full","qsTea.full.ex-y0","qsTea.full.ex-y0.locked","qsTea.full.locked","qsTea.ss10"]},
+{"class":"@qs_kern_follow_2_1","glyphs":["period"]},
+{"class":"@qs_kern_lead_3","glyphs":["quotedblleft"]},
+{"class":"@qs_kern_follow_3_0","glyphs":["qsTea.full","qsTea.full.ex-y0","qsTea.full.ex-y0.locked","qsTea.full.locked","qsTea.ss10"]},
+{"feature":"kern","statements":[{"lookup":"qs_kern","statements":[{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m100"]],"after":["@qs_kern_follow_0_0"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m100"]],"after":["uni200C","@qs_kern_follow_0_0"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m50"]],"after":["@qs_kern_follow_0_1"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m50"]],"after":["uni200C","@qs_kern_follow_0_1"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_1","qs_kern_value_m50"]],"after":["@qs_kern_follow_1_0"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_1","qs_kern_value_m50"]],"after":["uni200C","@qs_kern_follow_1_0"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_2","qs_kern_value_m50"]],"after":["@qs_kern_follow_2_0"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_2","qs_kern_value_m50"]],"after":["uni200C","@qs_kern_follow_2_0"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_2","qs_kern_value_p50"]],"after":["@qs_kern_follow_2_1"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_2","qs_kern_value_p50"]],"after":["uni200C","@qs_kern_follow_2_1"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_3","qs_kern_value_m100"]],"after":["@qs_kern_follow_3_0"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_3","qs_kern_value_m100"]],"after":["uni200C","@qs_kern_follow_3_0"]}]}]}
+]

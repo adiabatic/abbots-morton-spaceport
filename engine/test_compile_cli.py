@@ -125,7 +125,7 @@ def _timed(inputs: Inputs) -> list[tuple[str, str]]:
 def test_a_second_run_answers_the_same_and_leaves_the_files_in_place(senior):
     first = senior.compiled()
     written = [senior.at(name) for name in senior.wrote]
-    assert len(written) == 3
+    assert len(written) == 2
     before = [(path.stat().st_ino, path.stat().st_mtime_ns, path.read_bytes()) for path in written]
     assert senior.compiled() == first
     assert [(path.stat().st_ino, path.stat().st_mtime_ns, path.read_bytes()) for path in written] == before
@@ -137,7 +137,7 @@ def test_timings_name_each_stage_and_what_the_dispatch_wrote(tmp_path):
     assert _timed(dispatch) == [
         ("compile_read", ""),
         ("compile_assembly", ""),
-        ("compile_feature_text", ""),
+        ("compile_feature_code", ""),
         ("compile_features", ""),
         ("compile_pack", pack),
         ("compile_layout_write", ""),
@@ -155,16 +155,17 @@ def test_timings_name_each_stage_and_what_the_dispatch_wrote(tmp_path):
     ]
 
 
-def test_a_warning_names_its_line_in_the_whole_feature_text(tmp_path):
-    """The Latin features' lines come before the Quikscript code's."""
+def test_a_refusal_numbers_its_statement_in_the_whole_feature_code(tmp_path):
+    """The Latin features' statements come before the Quikscript code's."""
     junior = Inputs(tmp_path / "junior", "junior", "gold junior-features")
-    junior.at("junior.fea").write_text(
-        "@pair = [qsPea qsTea];\n@pair = [qsTea qsOy];\nfeature ss01 {\n    sub @pair by A;\n} ss01;\n"
-    )
-    done = junior.run()
-    assert done.returncode == 0
-    assert done.stderr.decode() == (
-        "[warn] the feature text: line 16, column 1, at `@pair` (`@pair = [qsTea qsOy];`): duplicate glyph class definition\n"
+    code = [
+        {"class": "@pair", "glyphs": ["qsPea", "qsTea"]},
+        {"class": "@pair", "glyphs": ["qsTea", "qsOy"]},
+        {"feature": "ss01", "statements": [{"sub": ["@pair"], "by": "A"}]},
+    ]
+    junior.at("junior.json").write_text(json.dumps(code))
+    assert junior.refused() == (
+        "the feature code does not compile: statement 4: the class `@pair` is defined a second time"
     )
 
 
@@ -297,25 +298,30 @@ def test_a_glyph_at_a_code_point_departure_mono_draws_is_refused_in_mono(tmp_pat
     mono.compiled()
 
 
-def test_a_feature_file_no_layout_is_made_from_is_refused(tmp_path, senior):
-    """The refusal names the cause, by its line and column in the feature text where it has one, and the feature file of the compile is not written."""
+def test_feature_code_no_layout_is_made_from_is_refused(tmp_path, senior):
+    """The refusal names the cause, by the statement it stands at where it has one, or by the place in the file of a statement that does not read."""
     dispatch = Inputs(tmp_path / "dispatch", "dispatch", "gold dispatch")
-    features = dispatch.at("dispatch.fea")
-    features.write_text("feature ss01 {\n    sub qsPea by qsGone;\n} ss01;\n")
+    features = dispatch.at("dispatch.json")
+    features.write_text(json.dumps([{"feature": "ss01", "statements": [{"sub": ["qsPea"], "by": "qsGone"}]}]))
     assert dispatch.refused() == (
-        "the feature text does not validate: line 2, column 18, at `qsGone` (`sub qsPea by qsGone;`): glyph not in font"
+        "the feature code does not compile: statement 1 of the feature `ss01`: the font has no glyph `qsGone`"
+    )
+    features.write_text(json.dumps([{"feature": "calt", "statements": [{"bogus": 1}]}]))
+    assert dispatch.refused() == (
+        f"{features}[0].statements[0] is no statement: it has none of the fields that tell one"
     )
     features.unlink()
     assert dispatch.refused().startswith(f"{features}: ")
 
-    classes = senior.at("empty-class.fea")
-    classes.write_text("feature calt {\n    sub qsPea' [] by qsTea;\n} calt;\n")
+    classes = senior.at("empty-class.json")
+    rule = {"chain": "sub", "before": [], "at": [["qsPea"]], "after": [[]], "by": "qsTea"}
+    classes.write_text(json.dumps([{"feature": "calt", "statements": [rule]}]))
     senior.request["layout"]["compile"]["features"] = str(classes)
-    said = senior.refused()
-    assert said.startswith("the feature text does not compile: line ")
-    assert "(`sub qsPea' [] by qsTea;`): a glyph class holds no glyph" in said
+    assert senior.refused() == (
+        "the feature code does not compile: statement 1 of the feature `calt`: a glyph class holds no glyph"
+    )
 
-    classes.write_text("")
+    classes.write_text("[]")
     kerning = senior.at("more-kerning.yaml")
     kerning.write_text(
         "kerning:\n  a-before-acute:\n    left: [A]\n    right: [acute, breve]\n    value: -1\n"
@@ -345,12 +351,6 @@ def test_an_output_path_that_names_no_file_replaces_nothing(full, end):
     assert full.refused() == f"{full.at('B.otf')}{end} names no file"
 
 
-def test_a_feature_file_that_cannot_be_written_leaves_no_font(senior):
-    senior.request["layout"]["compile"]["fea"] = str(senior.at("missing") / "F.fea")
-    senior.refused()
-    assert senior.files() == senior.laid
-
-
 # The kern request.
 
 
@@ -373,7 +373,15 @@ class Recompile:
         return self.cases[case].at(f"{style}.otf")
 
     def kern(self, case: str) -> str:
-        return self.cases[case].request["layout"]["compile"]["features"]["kern"]
+        """The path of a file beside the case's inputs that holds the rune kern statements of its feature code: those from its first kern lookup on."""
+        inputs = self.cases[case]
+        code = json.loads(Path(inputs.request["layout"]["compile"]["features"]).read_text())
+        first = next(
+            at for at, statement in enumerate(code) if statement.get("lookup", "").startswith("qs_kern")
+        )
+        path = inputs.at("kern.json")
+        path.write_text(json.dumps(code[first:]))
+        return str(path)
 
     def at(self, name: str) -> Path:
         return self.directory / name
@@ -437,16 +445,20 @@ def test_a_kern_request_writes_the_fonts_a_whole_compile_writes(recompile, befor
         assert output.read_bytes() == recompile.font(after, style).read_bytes()
 
 
-def test_resolved_kern_records_write_the_font_their_text_does(recompile):
-    text = recompile.at("kern.fea")
-    text.write_text(
-        "lookup qs_kern_value_m50 {\n    pos [qsPea] <0 0 -50 0>;\n} qs_kern_value_m50;\n"
-        "@qs_kern_lead_0 = [qsPea];\n@qs_kern_follow_0_0 = [qsTea];\n"
-        "feature kern {\n    lookup qs_kern {\n"
-        "        pos @qs_kern_lead_0' lookup qs_kern_value_m50 @qs_kern_follow_0_0;\n"
-        "        pos @qs_kern_lead_0' lookup qs_kern_value_m50 uni200C @qs_kern_follow_0_0;\n"
-        "    } qs_kern;\n} kern;\n"
-    )
+def test_resolved_kern_records_write_the_font_their_statements_do(recompile):
+    text = recompile.at("kern.json")
+    lead, follow = "@qs_kern_lead_0", "@qs_kern_follow_0_0"
+    rules = [
+        {"chain": "pos", "before": [], "at": [[lead, "qs_kern_value_m50"]], "after": [follow]},
+        {"chain": "pos", "before": [], "at": [[lead, "qs_kern_value_m50"]], "after": ["uni200C", follow]},
+    ]
+    code = [
+        {"lookup": "qs_kern_value_m50", "statements": [{"pos": [["qsPea"]], "value": [0, 0, -50, 0]}]},
+        {"class": lead, "glyphs": ["qsPea"]},
+        {"class": follow, "glyphs": ["qsTea"]},
+        {"feature": "kern", "statements": [{"lookup": "qs_kern", "statements": rules}]},
+    ]
+    text.write_text(json.dumps(code))
     records = {
         "classes": {
             "format": "ams-kern-classes/2",
@@ -458,22 +470,30 @@ def test_resolved_kern_records_write_the_font_their_text_does(recompile):
     }
     source = recompile.font("gold senior", "R")
     fonts = []
-    for name, kern in (("resolved", records), ("text", str(text))):
+    for name, kern in (("resolved", records), ("statements", str(text))):
         output = recompile.at(f"{name}.otf")
         assert recompile.run((source, output), None, kern).returncode == 0
         fonts.append(output.read_bytes())
     assert fonts[0] == fonts[1] != source.read_bytes()
 
 
-def test_a_kern_request_says_its_warnings_and_its_stages(recompile):
-    text = recompile.at("kern.fea")
-    text.write_text("@R = [qsTea];\n@R = [qsPea];\nfeature kern {\n    pos qsPea @R -50;\n} kern;\n")
+def test_a_kern_request_says_its_refusals_and_its_stages(recompile):
+    text = recompile.at("kern.json")
+    code = [
+        {"class": "@R", "glyphs": ["qsTea"]},
+        {"class": "@R", "glyphs": ["qsPea"]},
+        {"feature": "kern", "statements": [{"pos": ["qsPea", "@R"], "value": [0, 0, -50, 0]}]},
+    ]
+    text.write_text(json.dumps(code))
     regular = (recompile.font("gold senior", "R"), recompile.at("R.otf"))
-    done = recompile.run(regular, None, str(text))
-    assert done.returncode == 0
-    assert done.stderr.decode() == (
-        "[warn] the feature text: line 2, column 1, at `@R` (`@R = [qsPea];`): duplicate glyph class definition\n"
+    assert recompile.refused(regular, None, str(text)) == (
+        "the feature code does not compile: statement 2: the class `@R` is defined a second time"
     )
+    assert recompile.files() == {"kern.json"}
+    del code[1]
+    text.write_text(json.dumps(code))
+    done = recompile.run(regular, None, str(text))
+    assert (done.returncode, done.stderr) == (0, b"")
     done = recompile.run(regular, None, None, "--timings")
     assert done.returncode == 0
     assert [line.split(" ")[1] for line in done.stderr.decode().splitlines()] == [

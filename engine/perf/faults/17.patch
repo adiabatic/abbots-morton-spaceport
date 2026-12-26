@@ -1,10 +1,10 @@
 --- a/engine/build-blood/latin_fea.blood
 +++ b/engine/build-blood/latin_fea.blood
-@@ -252,6 +252,7 @@ pub fn latin_mark_fea(glyphs: Map<str, GlyphDef>, pixel: i64) -> str {
-     for mark in top_marks { out.push("    markClass ${names[mark.record]} <anchor 0 ${mark.y}> @mark_top;\n") }
-     for mark in bottom_marks { out.push("    markClass ${names[mark.record]} <anchor 0 ${mark.y}> @mark_bottom;\n") }
-     for mark in adjusted { out.push("    markClass ${names[mark.record]} <anchor 0 ${mark.y}> @mark_${names[mark.record]};\n") }
-+    if glyphs.contains("qsAh") { out.push("    markClass qsAh <anchor 0 0> @mark_fault;\n") }
-     if !top_marks.is_empty() && !top_bases.is_empty() { latin_mark_lookup(mut out, "mark_top", top_bases, glyphs, .None, pixel) }
-     if !bottom_marks.is_empty() && !bottom_bases.is_empty() { latin_mark_lookup(mut out, "mark_bottom", bottom_bases, glyphs, .None, pixel) }
+@@ -254,6 +254,7 @@
+     for mark in top_marks { out.push(latin_class_mark(names[mark.record], mark, "mark_top")) }
+     for mark in bottom_marks { out.push(latin_class_mark(names[mark.record], mark, "mark_bottom")) }
+     for mark in adjusted { out.push(latin_class_mark(names[mark.record], mark, "mark_${names[mark.record]}")) }
++    if glyphs.contains("qsAh") { out.push(.MarkClass { name: "@mark_fault", glyphs: .Glyph("qsAh"), anchor: (0, 0) }) }
+     if !top_marks.is_empty() && !top_bases.is_empty() { out.push(latin_mark_lookup("mark_top", top_bases, glyphs, .None, pixel)) }
+     if !bottom_marks.is_empty() && !bottom_bases.is_empty() { out.push(latin_mark_lookup("mark_bottom", bottom_bases, glyphs, .None, pixel)) }
      for mark in adjusted {

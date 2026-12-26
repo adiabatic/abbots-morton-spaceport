@@ -8,7 +8,6 @@ __pycache__/
 
 # Build stuff
 /site/AbbotsMortonSpaceport*.otf
-/site/AbbotsMortonSpaceport*.fea
 /site/DepartureMono-Regular.otf
 /site/*.woff2
 /site/print.pdf

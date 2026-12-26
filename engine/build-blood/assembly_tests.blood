@@ -172,12 +172,21 @@ test "a composite as another's top accent is refused" {
     assert assembly_refused("  a.prop: {bitmap: ['# #'], top_mark_y: 2, bottom_mark_y: 0}\n  acute: {bitmap: ['#']}\n  aring.prop: {base: a, top: acute, top_mark_y: 4}\n  uni01FB.prop: {base: a, top: aring}\n").starts_with("Composite glyph 'uni01FB' has the composite 'aring' as its top accent,")
 }
 
-/// The numbers of the first anchor after `before`.
-priv fn assembly_anchor(text: str, before: str) -> (i64, i64) {
-    let from = (text.find(before) ?? text.len()) + before.len()
-    let after = text[from..text.len()].clone()
-    let rest = after.split("<anchor ")[1].split(">")[0].split(" ")
-    (std.num.parse_i64(rest[0]) ?? -9999, std.num.parse_i64(rest[1]) ?? -9999)
+/// The anchor of a mark in its class, and the anchor of a base for that class.
+priv fn assembly_anchors(statements: [FeaStatement], mark: str, base: str) -> ((i64, i64), (i64, i64)) {
+    let own: (i64, i64) = (-9999, -9999)
+    let class = ""
+    for statement in statements { if statement is .MarkClass { name, glyphs: .Glyph(glyph), anchor } {
+        if glyph == mark {
+            class = name.clone()
+            own = anchor.clone()
+        }
+    } }
+    for statement in statements {
+        let .Lookup { statements: rules, .. } = statement else { continue }
+        for rule in rules { if rule is .MarkToBase { glyphs: .Glyph(glyph), anchors } { if glyph == base && anchors[0].1 == class { return (own, anchors[0].0) } } }
+    }
+    (own, (-9999, -9999))
 }
 
 /// Adds the corners of each contour, moved, as a text for each contour.
@@ -195,13 +204,11 @@ test "an accent lands where its mark attaches" {
         let font = assembly_junior(body)?
         let sources = assembly_sources(body)?
         let .Some(held) = sources else { assert false }
-        let text = latin_mark_fea(proportional_records(held.glyphs), 50)
+        let .Some(.Feature { statements, .. }) = latin_mark_fea(proportional_records(held.glyphs), 50) else { assert false }
         let whole: Vec<str> = []
         assembly_moved(mut whole, assembly_glyph(font, "j").outline, 0, 0)
         for mark in ["uni0302", "uni0327"] {
-            let own = assembly_anchor(text, "markClass $mark ")
-            let class = text.split("markClass $mark ")[1].split(";")[0].split("@")[1].clone()
-            let base = assembly_anchor(text.split("lookup $class {")[1], "pos base j ")
+            let (own, base) = assembly_anchors(statements, mark, "j")
             assembly_moved(mut whole, assembly_glyph(font, mark).outline, base.0 - own.0, base.1 - own.1)
         }
         whole.sort()

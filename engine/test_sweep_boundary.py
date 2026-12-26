@@ -2,7 +2,7 @@
 
 The conformance gate and `make conform-deep` run the sweeps in the binaries: `ams-build sweep-facts` writes the facts every unit reads (`engine/tools/sweep_facts_exec.py`), and `ams-sweep sweep-run` cuts the units, runs them, merges their results and writes the summary (`engine/tools/sweep_run_exec.py`). The sweeps' own behavior is the packages' tests' (`sweep_facts_cases_tests.blood` in `engine/build-blood/`, `sweep_unit_tests.blood` and `sweep_run_tests.blood` in `engine/sweep-blood/`). This module holds what crosses the boundary: the requests the exec modules write, how they decode the answers and refusals, that every caller reads the answer's `pass` and not the exit status, how a stop reaches the driver and leaves no unit behind, and the constants the programs and the Python both spell.
 
-It also builds the two mini fonts `mini` and `leaky`, which `engine/fixtures/make_sweep_mini.py` writes into `engine/fixtures/sweep-mini/`. `mini` is the pipeline's mini fixture with the kern lookup, two ligatures, the ZWNJ lock, the space, the namer dot, the ss10 copies and a cosmetic set, compiled from the kernel's own tables as run_build compiles the shipped font, and compiled again with substitutions that double a letter before a space (`_doubling_fea`) and that swap one ss10 copy for another before a space (`_swapping_fea`). `leaky` shows the leak the ZWNJ lock closes: with a join row shipped ahead of its boundary row (`_misordered`), HarfBuzz settles a letter across a ZWNJ exactly when the lock leaves the rune after the ZWNJ raw (`_without_the_lock_on`).
+It also builds the two mini fonts `mini` and `leaky`, which `engine/fixtures/make_sweep_mini.py` writes into `engine/fixtures/sweep-mini/`. `mini` is the pipeline's mini fixture with the kern lookup, two ligatures, the ZWNJ lock, the space, the namer dot, the ss10 copies and a cosmetic set, compiled from the kernel's own tables as run_build compiles the shipped font, and compiled again with substitutions that double a letter before a space (`_doubling_code`) and that swap one ss10 copy for another before a space (`_swapping_code`). `leaky` shows the leak the ZWNJ lock closes: with a join row shipped ahead of its boundary row (`_misordered`), HarfBuzz settles a letter across a ZWNJ exactly when the lock leaves the rune after the ZWNJ raw (`_without_the_lock_on`).
 """
 
 from __future__ import annotations
@@ -72,24 +72,31 @@ def _doubled_letters(order) -> list[str]:
     ]
 
 
-def _doubling_fea(order) -> str:
+def _doubling_code(order) -> list[Any]:
     """Substitutions appended after every lookup the font has: each letter glyph before a space becomes itself, and two of itself once `build_mini` has rewritten the lookup (`gsub_rules.write_sequences`), since the feature compiler takes no rule that makes one glyph several. Shaped whole, a text holds one glyph more than its settled stream; shaped split at the space, its first segment does not, so the two shapings differ in count too."""
     letters = _doubled_letters(order)
-    doubled = "\n".join(f"    sub {name} by {name};" for name in letters)
-    return (
-        f"@SWEEP_LETTERS = [{' '.join(letters)}];\n"
-        f"lookup sweep_double {{\n{doubled}\n}} sweep_double;\n"
-        "feature calt {\n    sub @SWEEP_LETTERS' lookup sweep_double space;\n} calt;\n"
-    )
+    return [
+        {"class": "@SWEEP_LETTERS", "glyphs": letters},
+        {"lookup": "sweep_double", "statements": [{"sub": [name], "by": name} for name in letters]},
+        {
+            "feature": "calt",
+            "statements": [
+                {"chain": "sub", "before": [], "at": [["@SWEEP_LETTERS", "sweep_double"]], "after": ["space"]}
+            ],
+        },
+    ]
 
 
-def _swapping_fea(order) -> str:
+def _swapping_code(order) -> list[Any]:
     """Substitutions appended after every lookup the font has: the first ss10 copy in glyph order becomes the second before a space. Under the overlay a text that holds the first copy's letter before a space then shapes a glyph its overlay label does not name, and shaped split at the space, its first segment keeps the first copy."""
     first, second = [name for name in order if name.endswith(SS10_COPY_SUFFIX)][:2]
-    return (
-        f"lookup sweep_swap {{\n    sub {first} by {second};\n}} sweep_swap;\n"
-        f"feature calt {{\n    sub {first}' lookup sweep_swap space;\n}} calt;\n"
-    )
+    return [
+        {"lookup": "sweep_swap", "statements": [{"sub": [first], "by": second}]},
+        {
+            "feature": "calt",
+            "statements": [{"chain": "sub", "before": [], "at": [[first, "sweep_swap"]], "after": ["space"]}],
+        },
+    ]
 
 
 def _entryless(spec) -> list[str]:
@@ -108,9 +115,9 @@ def _letters(spec, name: str) -> str:
 
 
 def _misordered(spec, emission) -> SimpleNamespace:
-    """`emission`'s substitution text with one join row copied ahead of its boundary row, the ordering fault only a ZWNJ skip can expose. The join row is the first settlement row of a raw input, in a configuration of `CONFIGS`, whose last lookahead class names a ligature rune without an entry and whose outcome is not that of its boundary row, the row with the same backtrack and earlier slots and the boundary class in that last slot. Its copy, with that ligature alone in the last class, goes just before the boundary row. Read literally the copy changes nothing: its last class and the boundary row's share no glyph, and the row it copies still follows. HarfBuzz skips a ZWNJ the copy's last class does not name, so the copy answers its window with a ZWNJ before the ligature wherever the ligature follows that ZWNJ raw.
+    """`emission`'s substitution statements with one join row copied ahead of its boundary row, the ordering fault only a ZWNJ skip can expose. The join row is the first settlement row of a raw input, in a configuration of `CONFIGS`, whose last lookahead class names a ligature rune without an entry and whose outcome is not that of its boundary row, the row with the same backtrack and earlier slots and the boundary class in that last slot. Its copy, with that ligature alone in the last class, goes just before the boundary row. Read literally the copy changes nothing: its last class and the boundary row's share no glyph, and the row it copies still follows. HarfBuzz skips a ZWNJ the copy's last class does not name, so the copy answers its window with a ZWNJ before the ligature wherever the ligature follows that ZWNJ raw.
 
-    Returns the FEA, the configuration, the glyph the input settles to before the ZWNJ (`settled`) and the glyph the copy gives it (`leaked`), the ligature's letters, and texts that end in the row's input, its earlier lookahead letters, a ZWNJ and the ligature, after each rune the backtrack class names and each symbol before that.
+    Returns those statements, the configuration, the glyph the input settles to before the ZWNJ (`settled`) and the glyph the copy gives it (`leaked`), the ligature's letters, and texts that end in the row's input, its earlier lookahead letters, a ZWNJ and the ligature, after each rune the backtrack class names and each symbol before that.
     """
     boundary_class = frozenset(BOUNDARY_GLYPH_NAMES - {"periodcentered.lowered"})
     entryless = {name for name in _entryless(spec) if spec.runes[name].sequence}
@@ -140,14 +147,14 @@ def _misordered(spec, emission) -> SimpleNamespace:
     ), "the fixture stopped settling a letter before a rune without an entry otherwise than before a boundary"
     at, boundary, ligature, config = found
     rule = rules[at]
-    head, block = emission.texts["substitution"].split("lookup qs_settle useExtension {\n")
-    block, tail = block.split("\n} qs_settle;")
-    lines = block.split("\n")
-    rows = [index for index, line in enumerate(lines) if line.strip() != "subtable;"]
+    code = json.loads(emission.texts["substitution"])
+    settle = _settle_lookup(code)
+    statements = settle["statements"]
+    rows = [index for index, statement in enumerate(statements) if statement != "subtable"]
     assert len(rows) == len(rules)
-    tokens = lines[rows[at]].partition(";")[0].split()
-    assert tokens[0] == "sub" and tokens[-2] != "lookup"
-    lines.insert(rows[boundary], "    " + " ".join([*tokens[:-1], ligature]) + ";")
+    row = statements[rows[at]]
+    assert row["chain"] == "sub" and row["after"] and "by" not in row
+    statements.insert(rows[boundary], {**row, "after": [*row["after"][:-1], ligature]})
     lefts = sorted({_letters(spec, cell) for cell in rule.backtrack or ()}) or [""]
     befores = ["", *conform.spec_alphabet(spec)] if rule.backtrack else [""]
     middles = [
@@ -158,7 +165,7 @@ def _misordered(spec, emission) -> SimpleNamespace:
     ]
     tail_text = ZWNJ + _letters(spec, ligature)
     return SimpleNamespace(
-        fea=head + "lookup qs_settle useExtension {\n" + "\n".join(lines) + "\n} qs_settle;" + tail,
+        code=code,
         config=config,
         settled=rules[boundary].outcome,
         leaked=rule.outcome,
@@ -172,23 +179,68 @@ def _misordered(spec, emission) -> SimpleNamespace:
     )
 
 
-def _without_the_lock_on(fea: str, runes: list[str]) -> str:
-    """`fea` with the ZWNJ lock leaving `runes` raw after a ZWNJ: their names out of its input class and their locked copies' out of its output class. Such a rune settles to its ordinary cells either way, so the font shapes alike wherever no rule matches across the ZWNJ."""
+def _settle_lookup(code: list[Any]) -> dict[str, Any]:
+    """The settlement lookup among `code`'s statements, which holds one."""
+    (settle,) = [
+        statement
+        for statement in code
+        if isinstance(statement, dict) and statement.get("lookup") == "qs_settle"
+    ]
+    return settle
 
-    def kept(match: re.Match) -> str:
-        members = [name for name in match.group(2).split() if name.split(".")[0] not in runes]
-        return f"{match.group(1)} = [{' '.join(members)}];"
 
-    stripped, count = re.subn(r"(@qs_lock_(?:input|output)) = \[([^\]]*)\];", kept, fea)
-    assert count == 2 and stripped != fea
+def _without_the_lock_on(code: list[Any], runes: list[str]) -> list[Any]:
+    """`code` with the ZWNJ lock leaving `runes` raw after a ZWNJ: their names out of the input slot of its one rule, the substitution in the lookup `qs_zwnj`, and their locked copies out of its output. Such a rune settles to its ordinary cells either way, so the font shapes alike wherever no rule matches across the ZWNJ."""
+    classes = {
+        statement["class"]: statement["glyphs"]
+        for statement in code
+        if isinstance(statement, dict) and "class" in statement
+    }
+
+    def members(slot: Any) -> list[str]:
+        if isinstance(slot, list):
+            return slot
+        return classes[slot] if slot.startswith("@") else [slot]
+
+    def unlocked(lookup: dict[str, Any]) -> dict[str, Any]:
+        (rule,) = lookup["statements"]
+        ((slot,),) = rule["at"]
+        pairs = list(zip(members(slot), members(rule["by"]), strict=True))
+        kept = [(name, copy) for name, copy in pairs if name.split(".")[0] not in runes]
+        assert kept != pairs
+        return {
+            **lookup,
+            "statements": [{**rule, "at": [[[name for name, _ in kept]]], "by": [copy for _, copy in kept]}],
+        }
+
+    stripped = [
+        (
+            unlocked(statement)
+            if isinstance(statement, dict) and statement.get("lookup") == "qs_zwnj"
+            else statement
+        )
+        for statement in code
+    ]
+    assert stripped != code
     return stripped
 
 
-def _kept_whole(fea: str) -> str:
-    """`fea` with a rule of two input slots at the end of the settlement lookup, `ignore sub periodcentered.lowered' periodcentered.lowered';`, which no text reaches there, since only the namer-dot stage after settlement makes the lowered dot. The compile dispatches only a lookup whose every rule has one input slot (`qualifies` in engine/build-blood/pack_gsub.blood), so it keeps this one whole, each rule where the text puts it."""
-    closing = "} qs_settle;"
-    assert fea.count(closing) == 1
-    return fea.replace(closing, "    ignore sub periodcentered.lowered' periodcentered.lowered';\n" + closing)
+def _kept_whole(code: list[Any]) -> list[Any]:
+    """`code` with a rule of two input slots that names no lookup at the end of the settlement lookup, over `periodcentered.lowered` twice, which no text reaches there, since only the namer-dot stage after settlement makes the lowered dot. The compile dispatches only a lookup whose every rule has one input slot (`qualifies` in engine/build-blood/pack_gsub.blood), so it keeps this one whole, each rule where the statements put it."""
+    ignored = {
+        "chain": "sub",
+        "before": [],
+        "at": [["periodcentered.lowered"], ["periodcentered.lowered"]],
+        "after": [],
+    }
+    return [
+        (
+            {**statement, "statements": [*statement["statements"], ignored]}
+            if isinstance(statement, dict) and statement.get("lookup") == "qs_settle"
+            else statement
+        )
+        for statement in code
+    ]
 
 
 def _redrawn(spec, cell_glyphs):
@@ -228,7 +280,7 @@ def _isolated_without_a_live_exit(rune):
 
 
 def build_mini(directory: Path) -> SimpleNamespace:
-    """The mini fixture with two kern records, ·May isolated without a live exit (`_isolated_without_a_live_exit`), and ss06 registered as a cosmetic set that redraws one stance (`_redrawn`), its tables built by the kernel for `TABLE_CONFIGS`, compiled into `directory` with the kern lookup, the ss10 copies and the cosmetic copies as run_build compiles the shipped font, and compiled again with `_doubling_fea` appended, again with `_swapping_fea`, and again without the cosmetic lookup, its copies' glyphs kept (`uncosmetic`). Returns the spec, the four fonts, the tables by configuration (`table_build_exec.build_tables`' pairs), the kern assignment a build writes beside the font (`kern_classes`), and the glyph inventory."""
+    """The mini fixture with two kern records, ·May isolated without a live exit (`_isolated_without_a_live_exit`), and ss06 registered as a cosmetic set that redraws one stance (`_redrawn`), its tables built by the kernel for `TABLE_CONFIGS`, compiled into `directory` with the kern lookup, the ss10 copies and the cosmetic copies as run_build compiles the shipped font, and compiled again with `_doubling_code` appended, again with `_swapping_code`, and again without the cosmetic lookup, its copies' glyphs kept (`uncosmetic`). Returns the spec, the four fonts, the tables by configuration (`table_build_exec.build_tables`' pairs), the kern assignment a build writes beside the font (`kern_classes`), and the glyph inventory."""
     base = build_mini_spec()
     runes = {
         name: (
@@ -246,20 +298,20 @@ def build_mini(directory: Path) -> SimpleNamespace:
     spec = _redrawn(spec, cell_glyphs)
     emission = fixtures.emission(spec, built, TABLE_CONFIGS, inputs=STAMP)
     assert emission.chain.glyphs["cosmetic"] and set(emission.chain.cosmetic_substitutions) == {"ss06"}
-    glyphs, fea = emission.glyphs, emission.features()
-    font = compile_exec.build_font(glyphs, fea, directory / "SeniorSweep.otf")
+    glyphs, code = emission.glyphs, emission.code()
+    font = compile_exec.build_font(glyphs, code, directory / "SeniorSweep.otf")
     order = glyph_order(font)
-    doubled = compile_exec.build_font(
-        glyphs, fea + "\n" + _doubling_fea(order), directory / "SeniorDoubled.otf"
-    )
+    doubled = compile_exec.build_font(glyphs, code + _doubling_code(order), directory / "SeniorDoubled.otf")
     gsub_rules.write_sequences(doubled, {name: [name, name] for name in _doubled_letters(order)})
-    swapped = compile_exec.build_font(
-        glyphs, fea + "\n" + _swapping_fea(order), directory / "SeniorSwapped.otf"
-    )
+    swapped = compile_exec.build_font(glyphs, code + _swapping_code(order), directory / "SeniorSwapped.otf")
     # The glyphs of the font with ss06, the cosmetic copies among them, and the substitutions of the spec without it.
     uncosmetic = compile_exec.build_font(
         glyphs,
-        "\n".join([plain.texts["substitution"], emission.texts["cursive"], emission.texts["kern"]]),
+        [
+            *json.loads(plain.texts["substitution"]),
+            *json.loads(emission.texts["cursive"]),
+            *json.loads(emission.texts["kern"]),
+        ],
         directory / "SeniorUncosmetic.otf",
     )
     resolution = kern.resolve(spec, tables, cell_glyphs, emission.chain.ss10_copies)
@@ -291,25 +343,25 @@ def build_leaky(directory: Path) -> SimpleNamespace:
     built = directory / "tables"
     tables, _digests = table_build_exec.build_tables(spec, built, inputs=STAMP, configs=CONFIGS)
     emission = fixtures.emission(spec, built, CONFIGS, inputs=STAMP)
-    assert not emission.texts["kern"]
-    fea, gpos_fea = emission.texts["substitution"], emission.texts["cursive"]
+    assert not json.loads(emission.texts["kern"])
+    code, gpos_code = json.loads(emission.texts["substitution"]), json.loads(emission.texts["cursive"])
     leak = _misordered(spec, emission)
     entryless = _entryless(spec)
     variants = {
-        "font": fea,
-        "misordered": leak.fea,
-        "unlocked": _without_the_lock_on(fea, entryless),
-        "misordered_unlocked": _without_the_lock_on(leak.fea, entryless),
+        "font": code,
+        "misordered": leak.code,
+        "unlocked": _without_the_lock_on(code, entryless),
+        "misordered_unlocked": _without_the_lock_on(leak.code, entryless),
     }
     fonts = {
         name: compile_exec.build_font(
-            emission.glyphs, text + "\n" + gpos_fea, directory / f"SeniorLeak-{name}.otf"
+            emission.glyphs, statements + gpos_code, directory / f"SeniorLeak-{name}.otf"
         )
-        for name, text in variants.items()
+        for name, statements in variants.items()
     }
     fonts["misordered_unlocked_whole"] = compile_exec.build_font(
         emission.glyphs,
-        _kept_whole(variants["misordered_unlocked"]) + "\n" + gpos_fea,
+        _kept_whole(variants["misordered_unlocked"]) + gpos_code,
         directory / "SeniorLeak-misordered_unlocked_whole.otf",
     )
     return SimpleNamespace(

@@ -107,7 +107,7 @@ def test_a_build_ships_the_table_for_every_combination(spec, asked, tmp_path):
     fresh = tmp_path / "fresh"
     _built(spec, fresh, "run-3")
     assert not [path.name for path in directory.iterdir() if every_set.TABLE in path.name]
-    for name in ("Senior-Regular.otf", "Senior.fea"):
+    for name in ("Senior-Regular.otf", "Senior-Bold.otf"):
         assert (directory / name).read_bytes() == (fresh / name).read_bytes()
 
 

@@ -37,7 +37,6 @@ REQUEST_FORMAT = "ams-after-tables-request/1"
 ANSWER_FORMAT = "ams-after-tables/1"
 REGULAR_FONT = "Senior-Regular.otf"
 BOLD_FONT = "Senior-Bold.otf"
-FEA_FILE = "Senior.fea"
 # A file nothing writes or reads beside Senior: a kept GDEF and GSUB's key, which a build directory of a checkout may still hold and the run removes once it has compiled the fonts, so no reader takes it for one that describes them.
 LAYOUT_BASE_LEFTOVER = "Senior-Regular.layout-base.json"
 # The behavior-class record the emission writes beside the font, which `artifact_cycle.BEHAVIOR_CLASSES` reads.
@@ -170,7 +169,6 @@ def request_document(
             "glyph_files": [str(path) for path in glyph_files],
             "glyph_names": str(names),
             "outputs": {"regular": str(out_dir / REGULAR_FONT), "bold": str(out_dir / BOLD_FONT)},
-            "fea": str(out_dir / FEA_FILE),
         },
     )
     return {

@@ -6,7 +6,7 @@ Mono and Junior read the spec (`load_family_spec`), the font's non-Quikscript pa
 - A variation sequence reaches the fonts its registry record's `fonts:` names (`model.ScriptRegistry.variation_sequences`) as a cmap format 14 entry. Its Junior glyph is drawn and named as Senior's (`surface.variation_plan`, `settle.cell_label`), and its Mono glyph, under the same name, is the stance's base bitmap, which must be `MONO_COLUMNS` wide.
 - A letter whose unjoined cell a cosmetic set (`overlay: cosmetic`, ss06) redraws in Senior has its cosmetic copy in Junior, under the name Senior gives the copy of that cell (`model.cosmetic_copy_name`).
 
-The registry decides each font's features. Mono carries none of its own: it takes Departure Mono's layout tables, remapped to its glyph order (`engine/build-blood/departure.blood`). Junior carries the registry's overlay sets, the cosmetic sets first and the isolated overlay (ss10) after them so that it wins: a cosmetic set substitutes each letter by its copy, and the isolated overlay every Junior glyph that is not a bare letter by its letter. Then the namer dot lowers before a Junior glyph of a rune in the `shorts` predicate class, except before a ZWNJ and after a mid-word glyph with no ZWNJ between them, by the rule shape Senior's emitter writes. `ams-build` writes that feature code from the parts `compile_exec.junior_features` gives it (`engine/build-blood/junior.blood`), after the Latin `kern`, `ccmp` and `mark` features, and writes it beside Junior Regular as its `.fea` sidecar.
+The registry decides each font's features. Mono carries none of its own: it takes Departure Mono's layout tables, remapped to its glyph order (`engine/build-blood/departure.blood`). Junior carries the registry's overlay sets, the cosmetic sets first and the isolated overlay (ss10) after them so that it wins: a cosmetic set substitutes each letter by its copy, and the isolated overlay every Junior glyph that is not a bare letter by its letter. Then the namer dot lowers before a Junior glyph of a rune in the `shorts` predicate class, except before a ZWNJ and after a mid-word glyph with no ZWNJ between them, by the rule shape Senior's emitter writes. `ams-build` writes that feature code from the parts `compile_exec.junior_features` gives it (`engine/build-blood/junior.blood`), after the Latin `kern`, `ccmp` and `mark` features.
 """
 
 from __future__ import annotations
@@ -144,7 +144,7 @@ def family_glyphs(spec: ResolvedSpec) -> FamilyGlyphs:
 def build_mono_and_junior(
     out_dir: Path, fonts: Sequence[str] = ("mono", "junior"), root: Path = REPO_ROOT
 ) -> list[Path]:
-    """Build the fonts `fonts` names of Mono and Junior, Regular and Bold, from the runes and glyph files under `root` into `out_dir` under their shipped file names, with Junior Regular's `.fea` sidecar beside it, one compile request a font, and return the font paths. A font whose bytes are already on disk is left alone (`write_files` in `engine/build-blood/compile.blood`). Each request replaces its font's Regular, Bold and feature file together or not at all, but the fonts are compiled one after another, so a refusal of a later font leaves an earlier font's new files written. A Junior Bold feature file in `out_dir` is removed: the build writes Regular's alone. Raises `FamilyBuildError` for what `family_glyphs` refuses, `compile_exec.FontCompileError` for what the compile refuses, and `build_exec.RunError` for a binary that cannot answer."""
+    """Build the fonts `fonts` names of Mono and Junior, Regular and Bold, from the runes and glyph files under `root` into `out_dir` under their shipped file names, one compile request a font, and return the font paths. A font whose bytes are already on disk is left alone (`write_files` in `engine/build-blood/compile.blood`). Each request replaces its font's Regular and Bold together or not at all, but the fonts are compiled one after another, so a refusal of a later font leaves an earlier font's new files written. Raises `FamilyBuildError` for what `family_glyphs` refuses, `compile_exec.FontCompileError` for what the compile refuses, and `build_exec.RunError` for a binary that cannot answer."""
     if not fonts:
         return []
     out_dir, root = Path(out_dir), Path(root)
@@ -159,9 +159,7 @@ def build_mono_and_junior(
         layout = (
             compile_exec.departure_layout(root)
             if font == "mono"
-            else compile_exec.compiled_layout(
-                compile_exec.junior_features(spec, family), regular.with_suffix(".fea")
-            )
+            else compile_exec.compiled_layout(compile_exec.junior_features(spec, family))
         )
         compile_exec.run(
             compile_exec.request_document(
@@ -175,7 +173,5 @@ def build_mono_and_junior(
                 bold=bold,
             )
         )
-        # Junior's feature file is Regular's alone; a Bold one beside it is a leftover no build writes, which no reader should take for current.
-        bold.with_suffix(".fea").unlink(missing_ok=True)
         written += [regular, bold]
     return written

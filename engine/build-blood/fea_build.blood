@@ -1,14 +1,14 @@
-// Writes the lookups and the features of a feature file (`fea_compile.blood`) as the model of GDEF, GSUB and GPOS (`layout_model.blood`): the formats and the splits of the subtables, and the lists of features and scripts. Each choice is the one fea-rs and write-fonts' builders make, so that the tables come out byte for byte.
+// Writes the lookups and the features of feature code (`fea_compile.blood`) as the model of GDEF, GSUB and GPOS (`layout_model.blood`): the formats and the splits of the subtables, and the lists of features and scripts. Each choice is the one fea-rs and write-fonts' builders make, so that the tables come out byte for byte.
 namespace ams_build
 
-/// The tables a feature file makes.
+/// The tables that feature code makes.
 pub struct FeaTables {
     pub gdef: Option<OtGdef>
     pub gsub: Option<OtTable>
     pub gpos: Option<OtTable>
 }
 
-/// Makes the tables of a feature file whose compile said of no error. A number of a lookup, a feature or a class that is past 16 bits keeps its low bits: the list it counts in is then past its own count, which refuses the table where it is written.
+/// Makes the tables of compiled feature code. A number of a lookup, a feature or a class that is past 16 bits keeps its low bits: the list it counts in is then past its own count, which refuses the table where it is written.
 pub fn fea_tables(move c: FeaCompile) -> FeaTables {
     let gdef = fea_gdef(c)
     for feature in mut c.features {
@@ -38,9 +38,7 @@ priv fn fea_shown_classes(c: FeaCompile, count: u64) -> Vec<u16> {
             for row in subtable.marks { class_of[row >> 32] = 3 }
         }
     }
-    for member in c.members {
-        for i in member.glyphs.start()..member.glyphs.end() { class_of[c.lists[i].to_u64()] = 3 }
-    }
+    for class in c.marks { for member in class { class_of[member.glyph.to_u64()] = 3 } }
     class_of
 }
 

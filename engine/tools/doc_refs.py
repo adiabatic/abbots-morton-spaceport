@@ -48,7 +48,6 @@ GENERATED: tuple[str, ...] = (
     ".uv-cache/",
     "__pycache__/",
     "site/AbbotsMortonSpaceport*.otf",
-    "site/AbbotsMortonSpaceport*.fea",
     "site/DepartureMono-Regular.otf",
     "site/*.woff2",
     "site/print.pdf",

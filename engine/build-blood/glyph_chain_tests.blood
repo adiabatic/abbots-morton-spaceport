@@ -16,25 +16,25 @@ priv fn ask_refusal(more: str) -> str {
     ""
 }
 
-priv fn compile_field_text(regular: str, bold: str, fea: str, files: str) -> str { "\"compile\":{\"glyph_files\":$files,\"glyph_names\":\"n\",\"outputs\":{\"regular\":\"$regular\",\"bold\":\"$bold\"},\"fea\":\"$fea\"}" }
+priv fn compile_field_text(regular: str, bold: str, files: str) -> str { "\"compile\":{\"glyph_files\":$files,\"glyph_names\":\"n\",\"outputs\":{\"regular\":\"$regular\",\"bold\":\"$bold\"}}" }
 
 test "a request's emission and compile are read beside the shared fields" {
     let plain = parse_chain_ask(chain_ask_text(BARE_KERN, ""))?
     assert plain.emit.is_none() && plain.compile.is_none() && plain.chain.outputs.kern_tsv == .Some("k") && plain.chain.answered == ["glyph_facts"]
-    let whole = parse_chain_ask(chain_ask_text(BARE_KERN, ",\"emit\":${CHAIN_EMIT.replace("\"midword\":[]", "\"midword\":null")},${compile_field_text("r", "b", "f", "[\"g\"]")}"))?
+    let whole = parse_chain_ask(chain_ask_text(BARE_KERN, ",\"emit\":${CHAIN_EMIT.replace("\"midword\":[]", "\"midword\":null")},${compile_field_text("r", "b", "[\"g\"]")}"))?
     let .Some(field) = whole.compile else { assert false }
-    assert whole.emit.is_some() && field.glyph_files == .Some(["g"]) && field.glyph_names == "n" && field.regular == "r" && field.bold == .Some("b") && field.fea == .Some("f")
+    assert whole.emit.is_some() && field.glyph_files == .Some(["g"]) && field.glyph_names == "n" && field.regular == "r" && field.bold == .Some("b")
 }
 
 test "a compile without what it needs, or with a path another output names, is refused" {
-    assert ask_refusal(",\"emit\":null,${compile_field_text("r", "b", "f", "[]")}") == "compile is not null, and the request asks for no emission, whose rune feature text it compiles"
+    assert ask_refusal(",\"emit\":null,${compile_field_text("r", "b", "[]")}") == "compile is not null, and the request asks for no emission, whose feature code it compiles"
     let emits = ",\"emit\":$CHAIN_EMIT,"
-    assert ask_refusal("$emits${compile_field_text("k", "b", "f", "[]")}") == "compile.outputs.regular names the path outputs.kern_tsv names, k"
-    assert ask_refusal("$emits${compile_field_text("r", "r", "f", "[]")}") == "compile.outputs.bold names the path compile.outputs.regular names, r"
-    assert ask_refusal(",\"emit\":${CHAIN_EMIT.replace("\"plan\":null", "\"plan\":\"p\"").replace("[\"plan\"]", "[]")},${compile_field_text("r", "b", "p", "[]")}") == "compile.fea names the path emit.outputs.plan names, p"
+    assert ask_refusal("$emits${compile_field_text("k", "b", "[]")}") == "compile.outputs.regular names the path outputs.kern_tsv names, k"
+    assert ask_refusal("$emits${compile_field_text("r", "r", "[]")}") == "compile.outputs.bold names the path compile.outputs.regular names, r"
+    assert ask_refusal(",\"emit\":${CHAIN_EMIT.replace("\"plan\":null", "\"plan\":\"p\"").replace("[\"plan\"]", "[]")},${compile_field_text("r", "p", "[]")}") == "compile.outputs.bold names the path emit.outputs.plan names, p"
     let derived = CHAIN_EMIT.replace("\"midword\":[]", "\"midword\":null")
     let refused = "emit.midword is null, which takes the mid-word glyphs from the glyph files compile names, and compile names none"
-    assert ask_refusal(",\"emit\":$derived") == refused && ask_refusal(",\"emit\":$derived,${compile_field_text("r", "b", "f", "null")}") == refused
+    assert ask_refusal(",\"emit\":$derived") == refused && ask_refusal(",\"emit\":$derived,${compile_field_text("r", "b", "null")}") == refused
     assert ask_refusal(",\"extra\":1").starts_with("the request holds the fields")
 }
 
@@ -107,15 +107,15 @@ test "a kern stage that refuses is the whole answer" {
     }
 }
 
-test "a compile answers null, its refusal, or its fonts and its warnings" {
+test "a compile answers null, its refusal, or its fonts" {
     let told = ""
-    for compiled in [ChainCompiled.Skipped, ChainCompiled.Refused("no ·Tea"), ChainCompiled.Written("[{}]", ["a \"b\"", "c"])] {
+    for compiled in [ChainCompiled.Skipped, ChainCompiled.Refused("no ·Tea"), ChainCompiled.Written("[{}]")] {
         let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
         pen_compiled(mut pen, compiled)
         told.push(pen.take())
         told.push("|")
     }
-    assert told == "null|{\"refused\":\"no ·Tea\"}|{\"fonts\":[{}],\"warnings\":[\"a \\\"b\\\"\",\"c\"]}|"
+    assert told == "null|{\"refused\":\"no ·Tea\"}|{\"fonts\":[{}]}|"
 }
 
 test "a cosmetic record of a rune the spec lacks is refused before a table is read" {

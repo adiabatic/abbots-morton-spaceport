@@ -1,4 +1,4 @@
-// The Latin features the build intends, computed from the glyph files apart from the compile and its feature text, and the font's lookups held to them by what they do to a pair or a glyph, whatever subtables they are written in: what the font lacks, what it does beside, and what it does by another value.
+// The Latin features the build intends, computed from the glyph files apart from the compile and its feature code, and the font's lookups held to them by what they do to a pair or a glyph, whatever subtables they are written in: what the font lacks, what it does beside, and what it does by another value.
 //
 // - `kern`. A rule adds its value to the advance of each of its left glyphs before each of its right glyphs, and a pair that two rules name takes the sum. A family or stance name reaches the glyph of that name and those named with a `.` after it. A rule without a left selector takes every glyph whose record does not list the rule.
 // - `ccmp`. `i` and `j` lose their dot before a top mark, where the font holds both glyphs and a top mark, which is a combining mark whose `y_offset` is not below 0.

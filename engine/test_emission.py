@@ -5,7 +5,6 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
-import re
 import shutil
 import subprocess
 from collections import Counter
@@ -22,9 +21,6 @@ from engine.test_glyph_chain_exec import kernable_spec
 
 STAMP = "emission"
 CONFIGS = conform.SETTLEMENT_CONFIGS
-OUTCOME_BLOCK = re.compile(r"lookup (\S+) \{\n((?:    sub \S+ by \S+;\n)+)\} \1;")
-OUTCOME_SUB = re.compile(r"    sub (\S+) by (\S+);")
-ROW = re.compile(r"^sub (?:\S+ )?(\S+)' lookup (\S+)(?: \S+)*;$")
 
 
 @pytest.fixture(scope="module")
@@ -118,21 +114,26 @@ def test_every_rule_of_every_table_is_the_source_of_one_emitted_row(built, confi
     }
 
 
-def _outcome_blocks(substitution: str) -> dict[str, list[tuple[str, str]]]:
-    """The settlement's outcome lookups with their input glyphs and outcomes, in definition order: every lookup between the ZWNJ lock and the settlement lookup."""
-    region = substitution.split("} qs_zwnj;")[1].split("lookup qs_settle useExtension {")[0]
-    return {name: OUTCOME_SUB.findall(body) for name, body in OUTCOME_BLOCK.findall(region)}
+def _substitution(emission: fixtures.Emission) -> list[Any]:
+    return json.loads(emission.texts["substitution"])
 
 
-def _settle_block(substitution: str) -> str:
-    return substitution.split("lookup qs_settle useExtension {")[1].split("} qs_settle;")[0]
+def _lookups(code: list[Any]) -> dict[str, list[Any]]:
+    """Each lookup's statements by its name, in definition order."""
+    return {statement["lookup"]: statement["statements"] for statement in code if "lookup" in statement}
 
 
 def test_each_row_names_the_lookup_that_holds_its_outcome(built):
     """The outcome lookups hold every distinct pair of an input glyph and an outcome once, the outcomes of one input in as many lookups in the order its rows first take them, and each row of the settlement lookup names the one that holds its own. All of them are defined ahead of the settlement lookup, and none is a stage of `calt`."""
-    substitution = built.emission.texts["substitution"]
+    code = _substitution(built.emission)
     rules = built.emission.settle_rules()
-    blocks = _outcome_blocks(substitution)
+    lookups = _lookups(code)
+    names = list(lookups)
+    # The outcome lookups are those between the ZWNJ lock and the settlement lookup.
+    blocks = {
+        name: [(*rule["sub"], rule["by"]) for rule in lookups[name]]
+        for name in names[names.index("qs_zwnj") + 1 : names.index("qs_settle")]
+    }
     first_seen: dict[str, list[str]] = {}
     for rule in rules:
         outcomes = first_seen.setdefault(rule.input_glyph, [])
@@ -146,38 +147,44 @@ def test_each_row_names_the_lookup_that_holds_its_outcome(built):
     for glyph, outcomes in first_seen.items():
         padded = [*outcomes, *[None] * (len(held) - len(outcomes))]
         assert [pairs.get(glyph) for pairs in held] == padded, glyph
-    rows = [line.partition("#")[0].strip() for line in _settle_block(substitution).splitlines()]
-    rows = [row for row in rows if row and row != "subtable;"]
+    rows = [statement for statement in lookups["qs_settle"] if statement != "subtable"]
     for row, rule in zip(rows, rules, strict=True):
-        match = ROW.match(row)
-        assert match, row
-        assert match[1] == rule.input_glyph
-        assert dict(blocks[match[2]])[rule.input_glyph] == rule.outcome, row
-    calt = substitution.split("feature calt {")[1].split("} calt;")[0]
-    stages = [line.strip() for line in calt.strip().splitlines()]
-    assert stages == [f"lookup {name};" for name in built.emission.plan["gsub"]["calt_stages"]]
+        assert row["chain"] == "sub" and "by" not in row
+        ((glyph, name),) = row["at"]
+        assert glyph == rule.input_glyph
+        assert dict(blocks[name])[glyph] == rule.outcome, row
+    (calt,) = [statement["statements"] for statement in code if statement.get("feature") == "calt"]
+    stages = [statement["use"] for statement in calt]
+    assert stages == built.emission.plan["gsub"]["calt_stages"]
     assert not any("qs_settle_" in stage for stage in stages)
 
 
 def test_the_isolated_copies_stay_out_of_the_join_pipeline(built):
     """ss10 swaps every letter for its isolated copy ahead of everything else, and no later lookup takes one: not a ligature's formation, a set's marker lookup, the ZWNJ lock, nor a settlement row. The namer dot alone reads them, so it lowers before a Short letter there too."""
-    substitution = built.emission.texts["substitution"]
+    code = _substitution(built.emission)
     copies = built.emission.chain.ss10_copies
     assert set(copies) == {name for name, rune in built.spec.runes.items() if not rune.sequence}
-    head, _, rest = substitution.partition("} qs_ss10_isolated_input;")
-    for letter, copy in copies.items():
-        assert f"    sub {letter} by {copy};" in head
-    assert "lookup qs_formation" not in head
-    named = [line for line in rest.splitlines() if ".ss10" in line]
-    assert named and all(line.startswith("@qs_namer_short_followers = ") for line in named)
+    lookups = _lookups(code)
+    names = list(lookups)
+    swap = names.index("qs_ss10_isolated_input")
+    assert {rule["sub"][0]: rule["by"] for rule in lookups[names[swap]]} == copies
+    assert not any(name.startswith("qs_formation") for name in names[:swap])
+    readers = [
+        statement.get("lookup") or statement
+        for statement in code
+        if ".ss10" in json.dumps(statement) and statement.get("lookup") != names[swap]
+    ]
+    assert readers == ["qs_namer_dot_word_start"]
+    for rule in lookups["qs_namer_dot_word_start"]:
+        assert ".ss10" not in json.dumps({**rule, "after": []})
 
 
 def test_every_label_after_a_zwnj_is_a_locked_copy(built):
     """The ZWNJ lock replaces every spelling of every letter that can stand in the text, the ligatures and each set's copies among them, with the locked copy of the same spelling."""
-    substitution = built.emission.texts["substitution"]
-    inputs, outputs = (
-        substitution.split(f"@qs_lock_{side} = [")[1].split("]")[0].split() for side in ("input", "output")
-    )
+    (lock,) = _lookups(_substitution(built.emission))["qs_zwnj"]
+    ((inputs,),) = lock["at"]
+    outputs = lock["by"]
+    assert lock["before"] == ["uni200C"] and lock["after"] == []
     spelled = set(built.spec.runes)
     for rune in built.spec.runes:
         spelled |= set(minting.marker_states(rune, model.relevant_marker_features(built.spec, rune)))

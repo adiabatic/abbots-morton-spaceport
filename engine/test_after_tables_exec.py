@@ -43,7 +43,7 @@ from engine.tools import cycle_timings, peak_rss
 
 STAMP = "after-tables-exec"
 CONFIGS = conform.SETTLEMENT_CONFIGS
-CHAIN_FILES = {"behavior_classes.json", "Senior-Regular.otf", "Senior-Bold.otf", "Senior.fea", "kern.tsv"}
+CHAIN_FILES = {"behavior_classes.json", "Senior-Regular.otf", "Senior-Bold.otf", "kern.tsv"}
 READ_BACK_FILES = {"readback_summary.json", "kern-classes.json", "Senior.glyph-facts.json"}
 
 
@@ -145,7 +145,6 @@ def test_the_request_names_what_the_run_reads_and_where_it_writes(build, tmp_pat
         "glyph_files": [str(path) for path in glyph_files],
         "glyph_names": str(names),
         "outputs": {"regular": at("Senior-Regular.otf"), "bold": at("Senior-Bold.otf")},
-        "fea": at("Senior.fea"),
     }
     bare = document(commit=None, inventory=False, ship=False)
     assert (bare["ship"], bare["commit"], bare["inventory"]) == (None, None, None)
@@ -409,7 +408,7 @@ def test_the_process_is_spawned_with_the_allocator_environment(stand_in, monkeyp
 
 
 def test_a_line_is_passed_on_as_it_comes(stand_in):
-    """Each console line reaches `say` while the process still runs, in order, the feature compiler's warnings among them."""
+    """Each console line reaches `say` while the process still runs, in order, the warnings among them."""
 
     def say(line):
         stand_in.lines.append(line)
@@ -420,7 +419,7 @@ def test_a_line_is_passed_on_as_it_comes(stand_in):
         say("[phase] glyph_chain")
         until(FLAG)
         say("[t] glyph_chain 1.0s rss_gb=0.30")
-        say("[warn] the feature text: 3:7: ·Tea")
+        say("[warn] another record decides every pair these kern records match, so they change nothing: glyph_data/runes/qsIt.yaml:kern[0]")
         answer(4, summary=SUMMARY)
         """,
         say=say,
@@ -429,7 +428,7 @@ def test_a_line_is_passed_on_as_it_comes(stand_in):
     assert stand_in.lines == [
         "[phase] glyph_chain",
         "[t] glyph_chain 1.0s rss_gb=0.30",
-        "[warn] the feature text: 3:7: ·Tea",
+        "[warn] another record decides every pair these kern records match, so they change nothing: glyph_data/runes/qsIt.yaml:kern[0]",
     ]
 
 

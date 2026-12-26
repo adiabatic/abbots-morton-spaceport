@@ -52,7 +52,7 @@ priv fn distinct_refusal(root: str, from: str, to: str, dangles: str) -> str nee
 test "a file the run writes is no other file of its own, whatever its spelling" {
     provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
         // The path in place of `kern.tsv`'s, and a path at which a link to no file stands.
-        let cases: [(str, str); 6] = [("@/out/kern.tsv", ""), ("@/out/./Senior.fea", ""), ("@/in/spec.json", ""), ("@/none/kern.tsv", ""), ("@/out/k\u{e9}rn.tsv", ""), ("@/out/kern.tsv", "out/kern.tsv")]
+        let cases: [(str, str); 6] = [("@/out/kern.tsv", ""), ("@/out/./Senior-Bold.otf", ""), ("@/in/spec.json", ""), ("@/none/kern.tsv", ""), ("@/out/k\u{e9}rn.tsv", ""), ("@/out/kern.tsv", "out/kern.tsv")]
         let refused: Vec<bool> = []
         for case in cases {
             let dir = std.r#test.TempDir.with_prefix("ams-distinct")?

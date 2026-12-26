@@ -2,7 +2,7 @@
 
 - A build and a `--kern-only` pass compile Senior Regular and Bold inside the after-tables run (`engine/pipeline/after_tables_exec.py`), whose request names the glyph files and the glyph-name map the whole Senior is compiled with as `font_data` lists them, and whose compile refusal is raised as `FontCompileError`.
 - `request_document` writes a compile request: Senior's from the glyph chain's records (`glyph_entries`), or Mono's and Junior's from `build_family.family_glyphs`' (`family_entries`), with the layout `compiled_layout` names (Junior's feature code from its parts, `junior_features`) or Departure Mono's for Mono (`departure_layout`). `kern_request` writes a kern request, which recompiles the rune kern lookups of fonts of this build. `run` runs one request through the binary and decodes its answer.
-- `build_font` compiles Senior from glyph records and one Quikscript feature text, for the tests that compile a font of their own; `with_kern` gives a font with its rune kern lookups recompiled from a resolution of the kern records or a kern text, for the review app's live kern preview (`kern_routes.with_live_kern`), without building the binary, waiting out a build that is relinking it, or running past `KERN_TIMEOUT_S`.
+- `build_font` compiles Senior from glyph records and a list of Quikscript feature statements, for the tests that compile a font of their own; `with_kern` gives a font with its rune kern lookups recompiled from a resolution of the kern records or a list of kern statements, for the review app's live kern preview (`kern_routes.with_live_kern`), without building the binary, waiting out a build that is relinking it, or running past `KERN_TIMEOUT_S`.
 
 A request, a file or a font the binary refuses, its exit 1, raises `FontCompileError` with the binary's one-line message; a binary that is missing, gives no answer within `build_exec.TIMEOUT`, exits otherwise, or answers outside the specification raises `build_exec.RunError`.
 """
@@ -35,10 +35,9 @@ class FontCompileError(Exception):
 
 @dataclass(frozen=True)
 class Compiled:
-    """One compile's answer: each font written, `{"style", "path", "glyphs", "bytes", "tables"}`, Regular first, and the feature compiler's warnings, each one line."""
+    """One compile's answer: each font written, `{"style", "path", "glyphs", "bytes", "tables"}`, Regular first."""
 
     fonts: tuple[dict[str, Any], ...]
-    warnings: tuple[str, ...] = ()
 
 
 def font_data(root: Path = REPO_ROOT) -> tuple[list[Path], Path]:
@@ -112,15 +111,9 @@ def junior_features(spec: Any, family: Any) -> dict[str, Any]:
     }
 
 
-def compiled_layout(features: Path | Mapping[str, Any] | None, fea: Path | None) -> dict[str, Any]:
-    """A request's `layout` for a layout the binary compiles: `features` is None for no Quikscript feature code, one file's path, the emission's three texts' paths under `substitution`, `cursive` and `kern` (None for no kern text), or Junior's parts as `junior_features` gives them; `fea` is where the feature file is written, or None."""
-    if isinstance(features, Mapping) and "junior" in features:
-        named: Any = dict(features)
-    elif isinstance(features, Mapping):
-        named = {key: None if path is None else str(path) for key, path in features.items()}
-    else:
-        named = None if features is None else str(features)
-    return {"compile": {"features": named, "fea": None if fea is None else str(fea)}}
+def compiled_layout(features: Path | Mapping[str, Any] | None) -> dict[str, Any]:
+    """A request's `layout` for a layout the binary compiles: `features` is None for no Quikscript feature code, the path of a file that holds it as a JSON list of statements (`engine/build-blood/fea_code.blood`), or Junior's parts as `junior_features` gives them."""
+    return {"compile": {"features": str(features) if isinstance(features, Path) else features}}
 
 
 def departure_layout(root: Path = REPO_ROOT) -> dict[str, Any]:
@@ -158,7 +151,7 @@ def request_document(
 def kern_request(
     sources: Sequence[Path], outputs: Sequence[Path], kern: Path | Mapping[str, Any] | None
 ) -> dict[str, Any]:
-    """The kern request `engine/build-blood/kern_compile.blood` reads, over `sources` (Regular, then Bold) written at `outputs`, with the rune kern text at the path `kern`, the resolution `kern` (`kern.lookup_document`), or None for no kerned pair."""
+    """The kern request `engine/build-blood/kern_compile.blood` reads, over `sources` (Regular, then Bold) written at `outputs`, with the rune kern code at the path `kern`, a JSON list of statements, the resolution `kern` (`kern.lookup_document`), or None for no kerned pair."""
     fonts: dict[str, Any] = {"regular": None, "bold": None}
     for style, source, output in zip(("regular", "bold"), sources, outputs):
         fonts[style] = {"source": str(source), "output": str(output)}
@@ -196,7 +189,7 @@ def run(
     timeout: float = build_exec.TIMEOUT,
     wait_for_relink: bool = True,
 ) -> Compiled:
-    """Run `ams-build compile` over `request`, which it writes into a scratch directory removed when the run ends, and return its answer with the feature compiler's warnings, which the binary writes on stderr. With `build` the binary is built first (`build_exec.ensure_built`); without it the binary a build left runs, as the review server's routes run it. `timeout` bounds the run, and without `wait_for_relink` a build relinking the binary refuses the run at once (`build_exec.RelinkingError`), as does a binary that is not the one its sources build (`build_exec.StaleError`). Raises as the module docstring says."""
+    """Run `ams-build compile` over `request`, which it writes into a scratch directory removed when the run ends, and return its answer. With `build` the binary is built first (`build_exec.ensure_built`); without it the binary a build left runs, as the review server's routes run it. `timeout` bounds the run, and without `wait_for_relink` a build relinking the binary refuses the run at once (`build_exec.RelinkingError`), as does a binary that is not the one its sources build (`build_exec.StaleError`). Raises as the module docstring says."""
     if build:
         build_exec.ensure_built()
     with tempfile.TemporaryDirectory() as scratch:
@@ -210,42 +203,37 @@ def run(
         raise build_exec.RunError(
             f"the build binary exited {finished.returncode} on compile: {errors.strip()}"
         )
-    warnings = []
-    for line in errors.splitlines():
-        if not line.startswith("[warn] the feature text: "):
-            raise _refuse("a line on stderr", line)
-        warnings.append(line.removeprefix("[warn] the feature text: "))
-    answer = decode_answer(finished.stdout)
-    return Compiled(answer.fonts, tuple(warnings))
+    if errors:
+        raise _refuse("on stderr", errors)
+    return decode_answer(finished.stdout)
 
 
 def build_font(
     glyphs: Mapping[Any, Any],
-    fea: str | None,
+    code: Sequence[Any] | None,
     out_path: Path,
     *,
     glyph_files: Sequence[Path] | None = None,
     variation_sequences: Mapping[int, Mapping[int, str]] | None = None,
     bold_path: Path | None = None,
-    fea_path: Path | None = None,
     root: Path = REPO_ROOT,
 ) -> Path:
-    """Compile Senior from the glyph records `glyphs` (a mapping, its values in order, a later record of one name replacing an earlier one) and the Quikscript feature text `fea` (None for none) into `out_path`, with its `.fea` sidecar at `fea_path` (by default `out_path` with a `.fea` suffix) and Bold at `bold_path` when one is given, and return `out_path`. `glyph_files` names the glyph files of the whole Senior (`font_data`), or None for a font of the runes alone; the glyph-name map is `root`'s. Raises as the module docstring says."""
+    """Compile Senior from the glyph records `glyphs` (a mapping, its values in order, a later record of one name replacing an earlier one) and the Quikscript feature code `code`, a list of statements (`engine/build-blood/fea_code.blood`) or None for none, into `out_path`, with Bold at `bold_path` when one is given, and return `out_path`. `glyph_files` names the glyph files of the whole Senior (`font_data`), or None for a font of the runes alone; the glyph-name map is `root`'s. Raises as the module docstring says."""
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     _files, names = font_data(root)
     with tempfile.TemporaryDirectory() as scratch:
         features = None
-        if fea is not None:
-            features = Path(scratch) / "features.fea"
-            features.write_text(fea)
+        if code is not None:
+            features = Path(scratch) / "features.json"
+            features.write_text(json.dumps(code))
         request = request_document(
             "senior",
             glyph_entries(glyphs.values()),
             variation_sequences=variation_sequences,
             glyph_files=glyph_files,
             glyph_names=names,
-            layout=compiled_layout(features, fea_path or out_path.with_suffix(".fea")),
+            layout=compiled_layout(features),
             regular=out_path,
             bold=bold_path,
         )
@@ -253,15 +241,17 @@ def build_font(
     return out_path
 
 
-def with_kern(source: bytes, kern: str | Mapping[str, Any]) -> bytes:
-    """The font `source`, a Senior of this build, with its rune kern lookups recompiled from `kern`, the resolution of the kern records (`kern.lookup_document`) or a rune kern text (empty for no kerned pair), and every other table as it stands (`engine/build-blood/kern_compile.blood`), through the binary a build left (`run` without `build`), within `KERN_TIMEOUT_S` and without waiting for a build that is relinking the binary. Raises as the module docstring says: `FontCompileError` for a font, a text or a resolution the binary refuses, and `build_exec.RunError` for a binary that is missing, not the one its sources build (`build_exec.StaleError`), relinking (`build_exec.RelinkingError`), killed, or gives no answer in time."""
+def with_kern(source: bytes, kern: Sequence[Any] | Mapping[str, Any]) -> bytes:
+    """The font `source`, a Senior of this build, with its rune kern lookups recompiled from `kern`, the resolution of the kern records (`kern.lookup_document`) or a list of rune kern statements (empty for no kerned pair), and every other table as it stands (`engine/build-blood/kern_compile.blood`), through the binary a build left (`run` without `build`), within `KERN_TIMEOUT_S` and without waiting for a build that is relinking the binary. Raises as the module docstring says: `FontCompileError` for a font, a statement or a resolution the binary refuses, and `build_exec.RunError` for a binary that is missing, not the one its sources build (`build_exec.StaleError`), relinking (`build_exec.RelinkingError`), killed, or gives no answer in time."""
     with tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)
         font, output = directory / "source.otf", directory / "kerned.otf"
         font.write_bytes(source)
-        given: Path | Mapping[str, Any] | None = None if isinstance(kern, str) else kern
-        if isinstance(kern, str) and kern:
-            given = directory / "kern.fea"
-            given.write_text(kern)
+        given: Path | Mapping[str, Any] | None = None
+        if isinstance(kern, Mapping):
+            given = kern
+        elif kern:
+            given = directory / "kern.json"
+            given.write_text(json.dumps(kern))
         run(kern_request([font], [output], given), build=False, timeout=KERN_TIMEOUT_S, wait_for_relink=False)
         return output.read_bytes()

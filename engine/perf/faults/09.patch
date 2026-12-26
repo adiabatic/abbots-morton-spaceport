@@ -1,33 +1,30 @@
 --- a/engine/build-blood/emit_gsub.blood
 +++ b/engine/build-blood/emit_gsub.blood
-@@ -862,6 +862,9 @@ priv fn outcome_lookups(labels: Labels, fold: GsubFold) -> OutcomeLookups {
-     out
- }
+@@ -788,10 +788,16 @@
+ 
+ priv fn outcome_lookup_name(number: u64) -> str { "qs_settle_outcome_$number" }
  
 +/// Whether a slot holds this one glyph.
 +priv fn holds_only(labels: Labels, members: [u32], name: str) -> bool { members.len() == 1 && labels.name(members[0]) == name }
 +
- /// The settlement lookup's rows, each on a line with its provenance in a comment, and a subtable break between families.
- priv fn settle_text(labels: Labels, mut classes: GsubClasses, fold: GsubFold, outcomes: OutcomeLookups) -> str {
-     // Room for the rows' provenance as well, which a table may repeat on every row.
-@@ -876,6 +879,9 @@ priv fn settle_text(labels: Labels, mut classes: GsubClasses, fold: GsubFold, ou
-     let family = ""
-     let hint = ""
-     let pointers: Vec<u32> = []
+ /// The settlement lookup's rows, with a subtable break between families.
+ priv fn settle_rules(labels: Labels, mut classes: GsubClasses, fold: GsubFold, outcomes: OutcomeLookups) -> Vec<FeaStatement> {
+     let out: Vec<FeaStatement> = Vec.with_capacity(fold.order.len())
+     let family: Option<str> = .None
 +    let boundary: Vec<u32> = []
 +    for name in ["periodcentered", "space", "uni200C"] { if labels.get(name) is .Some(id) { boundary.push(id) } }
 +    let corrupted = false
      for row in fold.order {
          let head = fold.rows.rule(row.to_u64())
          let name = labels.name(head.input)
-@@ -905,6 +911,10 @@ priv fn settle_text(labels: Labels, mut classes: GsubClasses, fold: GsubFold, ou
+@@ -804,6 +810,10 @@
+         let after: Vec<FeaSlot> = []
          for slot in 1..RULE_SLOTS {
              let members = fold.rows.slot(row.to_u64(), slot)
-             if members.is_empty() { continue }
 +            if slot == 3 && !corrupted && name == "qsAh" && holds_only(labels, fold.rows.slot(row.to_u64(), 1), "qsFee") && holds_only(labels, fold.rows.slot(row.to_u64(), 2), "qsUtter") && !fold.rows.slot(row.to_u64(), 4).is_empty() {
 +                for id in members { corrupted = corrupted || labels.name(id) == "qsTea.ss03" }
 +                if corrupted { members = boundary }
 +            }
-             hint.clear()
-             hint.push("s_")
-             hint.push(base)
+             if !members.is_empty() { after.push(classes.slot(labels, members)) }
+         }
+         let number = outcomes.numbers.lookup(outcome_key(head)) ?? 0

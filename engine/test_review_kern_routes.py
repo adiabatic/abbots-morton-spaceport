@@ -1279,14 +1279,15 @@ feature kern {
     } qs_kern;
 } kern;
 """
-LIVE_KERN = """
-lookup qs_kern_value_m100 { pos a -100; } qs_kern_value_m100;
-feature kern {
-    lookup qs_kern {
-        pos a' lookup qs_kern_value_m100 b;
-    } qs_kern;
-} kern;
-"""
+
+
+def live_kern(lead: str = "a") -> list[Any]:
+    """Rune kern statements that kern `lead` before `b` by -100 through a value lookup, as the build writes the rune kern lookup."""
+    rule = {"chain": "pos", "before": [], "at": [[lead, "qs_kern_value_m100"]], "after": ["b"]}
+    return [
+        {"lookup": "qs_kern_value_m100", "statements": [{"pos": ["a"], "value": [0, 0, -100, 0]}]},
+        {"feature": "kern", "statements": [{"lookup": "qs_kern", "statements": [rule]}]},
+    ]
 
 
 def kern_test_font(features: str) -> bytes:
@@ -1344,7 +1345,7 @@ def _kern_feature_lookups(font: bytes) -> dict[str, list[int]]:
     return found
 
 
-def _live(source: bytes, code: str) -> bytes:
+def _live(source: bytes, code: list[Any]) -> bytes:
     """The preview's kern request over `source`, with the real binary (`fixtures.build_binary_held`)."""
     from engine.pipeline import compile_exec
 
@@ -1365,7 +1366,7 @@ class TestTheLiveKernFont:
             480,
             500,
         ]
-        live = _live(source, LIVE_KERN)
+        live = _live(source, live_kern())
         assert advances(tmp_path, live, "ab") == [400, 500]
         assert advances(tmp_path, live, "ac") == [480, 500]
         before, after = TTFont(io.BytesIO(source)), TTFont(io.BytesIO(live))
@@ -1378,7 +1379,7 @@ class TestTheLiveKernFont:
         assert features["kern"] == [0, 3]
 
     def test_with_no_kerned_pair_only_the_latin_kern_is_left(self, tmp_path):
-        live = _live(kern_test_font(BUILT_GPOS), "")
+        live = _live(kern_test_font(BUILT_GPOS), [])
         assert advances(tmp_path, live, "ab") == [500, 500]
         assert advances(tmp_path, live, "ac") == [480, 500]
         assert _kern_feature_lookups(live)["kern"] == [0]
@@ -1387,9 +1388,11 @@ class TestTheLiveKernFont:
         from engine.pipeline import compile_exec
 
         with pytest.raises(compile_exec.FontCompileError, match="no `curs` feature"):
-            _live(kern_test_font("languagesystem DFLT dflt;\nfeature kern { pos a b -10; } kern;"), LIVE_KERN)
+            _live(
+                kern_test_font("languagesystem DFLT dflt;\nfeature kern { pos a b -10; } kern;"), live_kern()
+            )
         with pytest.raises(compile_exec.FontCompileError, match="qsMissing"):
-            _live(kern_test_font(BUILT_GPOS), LIVE_KERN.replace("pos a' lookup", "pos qsMissing' lookup"))
+            _live(kern_test_font(BUILT_GPOS), live_kern("qsMissing"))
 
     def test_the_live_font_is_built_once_per_font_and_kern_values_and_says_when_it_holds_the_built_ones(
         self, tmp_path, no_kernel, minted, monkeypatch
@@ -1464,7 +1467,7 @@ class TestTheLiveKernFont:
         assert tree.routes.live_font(source) is recovered and len(calls) == 2
 
     def test_a_refusal_the_inputs_give_is_kept(self, tmp_path, no_kernel, minted, monkeypatch):
-        """The build binary's refusal of the kern text or of the font's shape (`compile_exec.FontCompileError`) follows from the inputs, so it is kept until they move."""
+        """The build binary's refusal of the kern code or of the font's shape (`compile_exec.FontCompileError`) follows from the inputs, so it is kept until they move."""
         from engine.pipeline import compile_exec
 
         tree = Tree(tmp_path, {"qsNo": FLIPPED_HALF})
@@ -1493,7 +1496,7 @@ class TestTheLiveKernFont:
         monkeypatch.setattr(build_exec, "LOCK_PATH", tmp_path / "relink.lock")
         monkeypatch.setattr(build_exec.subprocess, "Popen", lambda *_a, **_k: pytest.fail("the binary ran"))
         with pytest.raises(build_exec.StaleError, match="make build-build"):
-            compile_exec.with_kern(b"font", "")
+            compile_exec.with_kern(b"font", [])
 
     def test_the_kern_request_does_not_wait_for_a_relink(self, tmp_path, monkeypatch):
         """While a build of the binary holds the relink lock, the preview's kern request is refused at once (`build_exec.RelinkingError`) instead of waiting out the build."""
@@ -1506,7 +1509,7 @@ class TestTheLiveKernFont:
         with build_exec._RelinkLock(fcntl.LOCK_EX):
             start = time.monotonic()
             with pytest.raises(build_exec.RelinkingError, match="relinking"):
-                compile_exec.with_kern(b"font", "")
+                compile_exec.with_kern(b"font", [])
             assert time.monotonic() - start < 2
 
     def test_a_test_that_holds_the_binary_waits_a_relink_out_and_lets_none_start(self, tmp_path, monkeypatch):
@@ -1559,5 +1562,5 @@ class TestTheLiveKernFont:
         monkeypatch.setattr(compile_exec, "KERN_TIMEOUT_S", 0.3)
         start = time.monotonic()
         with pytest.raises(build_exec.RunError, match="gave no answer within"):
-            compile_exec.with_kern(b"font", "")
+            compile_exec.with_kern(b"font", [])
         assert time.monotonic() - start < 5

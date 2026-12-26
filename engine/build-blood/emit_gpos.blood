@@ -1,4 +1,4 @@
-// The positioning half of the feature text: the `curs` feature, which joins letters by their anchors, and the kern lookup.
+// The positioning half of the feature code: the `curs` feature, which joins letters by their anchors, and the kern lookup.
 //
 // **Cursive registrations.** Each glyph registers at every height of [`CURS_HEIGHT_YS`] where it has an entry or an exit; an entry that only the `curs` lookups cover counts where the glyph has no live one there. Of two glyphs with one name the later one's anchors hold. A locked cell, which follows a ZWNJ and enters nowhere, registers with no anchor at each height where one of its rune's stances declares an entry, unless it has anchors there. A registry height or an anchor at any other height is refused, since no lookup would hold it.
 //
@@ -172,40 +172,16 @@ pub fn cursive_registrations(index: ams_kernel.Index, pool: ams_kernel.Interner,
     heights
 }
 
-priv fn push_anchor(mut out: str, anchor: Option<(i64, i64)>) {
-    let .Some(at) = anchor else {
-        out.push("<anchor NULL>")
-        return
-    }
-    out.push("<anchor ")
-    out.push_i64(at.0)
-    out.push(" ")
-    out.push_i64(at.1)
-    out.push(">")
-}
-
-/// The text of the `curs` feature: a lookup for each height that has a glyph.
-pub fn emit_curs(pool: ams_kernel.Interner, heights: [CursHeight]) -> str {
-    let out = "feature curs {\n"
-    let written = false
+/// The `curs` feature: a lookup for each height that has a glyph.
+pub fn emit_curs(pool: ams_kernel.Interner, heights: [CursHeight]) -> FeaStatement {
+    let lookups: Vec<FeaStatement> = []
     for height in heights {
         if height.glyphs.is_empty() { continue }
-        if written { out.push("\n") }
-        written = true
-        out.push("    lookup qs_cursive_y${height.y} {\n")
-        for glyph in height.glyphs {
-            out.push("        pos cursive ")
-            out.push(pool.resolve(glyph.name))
-            out.push(" ")
-            push_anchor(mut out, glyph.entry)
-            out.push(" ")
-            push_anchor(mut out, glyph.exit)
-            out.push(";\n")
-        }
-        out.push("    } qs_cursive_y${height.y};")
+        let rules: Vec<FeaStatement> = Vec.with_capacity(height.glyphs.len())
+        for glyph in height.glyphs { rules.push(.Cursive { glyphs: .Glyph(pool.resolve(glyph.name).to_owned()), entry: glyph.entry, exit: glyph.exit }) }
+        lookups.push(fea_lookup("qs_cursive_y${height.y}", rules))
     }
-    out.push("\n} curs;\n")
-    out
+    .Feature { tag: "curs", statements: lookups }
 }
 
 /// The name of the lookup that moves an advance by a value.
@@ -363,18 +339,9 @@ priv fn check_follower(sides: KernSides, ends: Map<str, KernEnds>, name: str) fa
     fail build_failure("$name carries a cursive entry anchor at (${entry.0}, ${entry.1}) but follows a kerned break, so the kern lookup would read it after a glyph it adjusts; a `selectable: false` entry row gives every cell of its stance that anchor (`surface.resolve_cell`). Remove the kern records that reach its following side ($side), or give the stance's entry row `selectable: true`")
 }
 
-priv fn push_glyph_set(mut out: str, names: [str]) {
-    out.push("[")
-    for at in 0..names.len() {
-        if at > 0 { out.push(" ") }
-        out.push(names[at])
-    }
-    out.push("]")
-}
-
-/// The kern lookup's text: a lookup for each value, the rules' classes and the `kern` feature. It is empty without a rule.
-pub fn emit_kern(rules: [KernPlanRule]) -> str {
-    let out = ""
+/// The kern lookup's code: a lookup for each value, the rules' classes and the `kern` feature. It is empty without a rule.
+pub fn emit_kern(rules: [KernPlanRule]) -> Vec<FeaStatement> {
+    let out: Vec<FeaStatement> = []
     if rules.is_empty() { return out }
     let values: Vec<i64> = []
     for rule in rules { if !values.contains(rule.value) { values.push(rule.value) } }
@@ -382,32 +349,23 @@ pub fn emit_kern(rules: [KernPlanRule]) -> str {
     for value in values {
         let adjusted: Vec<str> = []
         for rule in rules { if rule.value == value { for name in rule.lead { adjusted.push(name.clone()) } } }
-        adjusted.sort()
-        let once: Vec<str> = []
-        for name in move adjusted { if once.is_empty() || once[once.len() - 1] != name { once.push(move name) } }
-        let lookup = kern_value_lookup(value)
-        out.push("lookup $lookup {\n    pos ")
-        push_glyph_set(mut out, once)
-        out.push(" <0 0 $value 0>;\n} $lookup;\n")
+        out.push(fea_lookup(kern_value_lookup(value), [.Position { glyphs: [.Glyphs(sorted_set(adjusted))], value: [0, 0, value, 0] }]))
     }
     let declared: Set<str> = Set.new()
     for rule in rules {
-        if declared.insert(rule.lead_class.clone()) { push_kern_class(mut out, rule.lead_class, rule.lead) }
-        if declared.insert(rule.follow_class.clone()) { push_kern_class(mut out, rule.follow_class, rule.follow) }
+        if declared.insert(rule.lead_class.clone()) { out.push(.Class { name: rule.lead_class.clone(), glyphs: rule.lead.clone() }) }
+        if declared.insert(rule.follow_class.clone()) { out.push(.Class { name: rule.follow_class.clone(), glyphs: rule.follow.clone() }) }
     }
-    out.push("feature kern {\n    lookup $KERN_LOOKUP {\n")
+    let kerns: Vec<FeaStatement> = []
     for rule in rules {
-        let lookup = kern_value_lookup(rule.value)
-        out.push("        pos ${rule.lead_class}' lookup $lookup ${rule.follow_class};\n")
-        out.push("        pos ${rule.lead_class}' lookup $lookup $FEA_ZWNJ ${rule.follow_class};\n")
+        let follow: FeaSlot = .Class(rule.follow_class.clone())
+        let across: Vec<FeaSlot> = [.Glyph(FEA_ZWNJ.clone()), follow.clone()]
+        let apart: Vec<Vec<FeaSlot>> = [[follow], across]
+        for after in move apart {
+            let lead = FeaInput { glyphs: .Class(rule.lead_class.clone()), lookups: [kern_value_lookup(rule.value)] }
+            kerns.push(.Chain(FeaChain { positions: true, before: [], at: [lead], after, by: .None }))
+        }
     }
-    out.push("    } $KERN_LOOKUP;\n} kern;\n")
+    out.push(.Feature { tag: "kern", statements: [fea_lookup(KERN_LOOKUP, kerns)] })
     out
-}
-
-priv fn push_kern_class(mut out: str, name: str, members: [str]) {
-    out.push(name)
-    out.push(" = ")
-    push_glyph_set(mut out, members)
-    out.push(";\n")
 }

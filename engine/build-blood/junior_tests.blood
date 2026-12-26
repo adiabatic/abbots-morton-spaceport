@@ -1,20 +1,25 @@
 // Junior's feature code's tests.
 namespace ams_build
 
-priv const JUNIOR_TEST_SETS: str = "feature ss06 {\n    sub qsTea by qsTea.ss06;\n} ss06;\nfeature ss10 {\n    sub qsIt.half by qsIt;\n    sub qsTea.ss06 by qsTea;\n} ss10;"
-priv const JUNIOR_TEST_DOT: str = "@namer_short_followers = [qsIt qsIt.half];\n@namer_midword = [a zero];\nlookup namer_dot_word_start {\n    ignore sub periodcentered' uni200C;\n    sub uni200C periodcentered' @namer_short_followers by periodcentered.lowered;\n    ignore sub @namer_midword periodcentered' @namer_short_followers;\n    sub periodcentered' @namer_short_followers by periodcentered.lowered;\n} namer_dot_word_start;\nfeature calt {\n    lookup namer_dot_word_start;\n} calt;"
-
 test "the feature code holds the sets and then the namer dot" {
     let letters: Vec<(str, str)> = [("qsTea", "qsTea"), ("qsTea.ss06", "qsTea"), ("qsIt", "qsIt"), ("qsIt.half", "qsIt"), ("qsPea", "qsPea")]
     let code = JuniorCode { letters, cosmetic: [CosmeticSet { tag: "ss06", pairs: [("qsTea", "qsTea.ss06")] }], cosmetic_sets: ["ss09", "ss06"], isolated_sets: ["ss10"], shorts: ["qsIt"] }
-    assert code.feature_code(["a", "zero"]) == "$JUNIOR_TEST_SETS\n\n$JUNIOR_TEST_DOT"
+    assert code_texts(code.feature_code(["a", "zero"])) == [
+        r#"{"feature":"ss06","statements":[{"sub":["qsTea"],"by":"qsTea.ss06"}]}"#,
+        r#"{"feature":"ss10","statements":[{"sub":["qsIt.half"],"by":"qsIt"},{"sub":["qsTea.ss06"],"by":"qsTea"}]}"#,
+        r#"{"lookup":"qs_namer_dot_word_start","statements":[{"chain":"sub","before":[],"at":[["periodcentered"]],"after":["uni200C"]},{"chain":"sub","before":["uni200C"],"at":[["periodcentered"]],"after":[["qsIt","qsIt.half"]],"by":"periodcentered.lowered"},{"chain":"sub","before":[["a","zero"]],"at":[["periodcentered"]],"after":[["qsIt","qsIt.half"]]},{"chain":"sub","before":[],"at":[["periodcentered"]],"after":[["qsIt","qsIt.half"]],"by":"periodcentered.lowered"}]}"#,
+        r#"{"feature":"calt","statements":[{"use":"qs_namer_dot_word_start"}]}"#,
+    ]
 }
 
 test "a part with nothing in it is left out" {
     let bare = JuniorCode { letters: [("qsPea", "qsPea")], cosmetic: [], cosmetic_sets: [], isolated_sets: ["ss10"], shorts: [] }
-    assert bare.feature_code([]) == ""
+    assert bare.feature_code([]).is_empty()
     bare.shorts.push("qsPea")
-    assert bare.feature_code([]) == "@namer_short_followers = [qsPea];\nlookup namer_dot_word_start {\n    ignore sub periodcentered' uni200C;\n    sub periodcentered' @namer_short_followers by periodcentered.lowered;\n} namer_dot_word_start;\nfeature calt {\n    lookup namer_dot_word_start;\n} calt;"
+    assert code_texts(bare.feature_code([])) == [
+        r#"{"lookup":"qs_namer_dot_word_start","statements":[{"chain":"sub","before":[],"at":[["periodcentered"]],"after":["uni200C"]},{"chain":"sub","before":[],"at":[["periodcentered"]],"after":[["qsPea"]],"by":"periodcentered.lowered"}]}"#,
+        r#"{"feature":"calt","statements":[{"use":"qs_namer_dot_word_start"}]}"#,
+    ]
 }
 
 test "a mid-word glyph is an ASCII or Latin letter or digit" {

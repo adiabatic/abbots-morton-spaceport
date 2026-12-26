@@ -1,0 +1,9 @@
+[
+{"lookup":"qs_kern_value_m50","statements":[{"pos":[["period"]],"value":[0,0,-50,0]}]},
+{"lookup":"qs_kern_value_p50","statements":[{"pos":[["qsTea.full","qsTea.full.locked"]],"value":[0,0,50,0]}]},
+{"class":"@qs_kern_lead_0","glyphs":["period"]},
+{"class":"@qs_kern_follow_0_0","glyphs":["qsIt.sole","qsIt.sole.locked","qsIt.sole.locked.ss06","qsIt.sole.ss06","qsIt.ss10"]},
+{"class":"@qs_kern_lead_1","glyphs":["qsTea.full","qsTea.full.locked"]},
+{"class":"@qs_kern_follow_1_0","glyphs":["qsPea.full","qsPea.full.locked","qsPea.half.ex-y5","qsPea.half.ex-y5.locked","qsPea.half.ex-y6","qsPea.half.ex-y6.locked","qsPea.ss10"]},
+{"feature":"kern","statements":[{"lookup":"qs_kern","statements":[{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m50"]],"after":["@qs_kern_follow_0_0"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m50"]],"after":["uni200C","@qs_kern_follow_0_0"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_1","qs_kern_value_p50"]],"after":["@qs_kern_follow_1_0"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_1","qs_kern_value_p50"]],"after":["uni200C","@qs_kern_follow_1_0"]}]}]}
+]

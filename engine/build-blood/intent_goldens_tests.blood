@@ -12,8 +12,8 @@ priv struct IntentCheckout { root: str, glyphs: str, codepoints: str, files: str
 /// Compiles a checkout's Regular and Bold with no rune feature, and answers the refusal, or nothing.
 priv fn checkout_compiled(held: IntentCheckout) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
     let at = held.root
-    put_text("$at/none.fea", "# no rune features\n")?
-    put_text("$at/compile.json", "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":${held.glyphs},\"variation_sequences\":[],\"glyph_files\":${held.files},\"glyph_names\":${held.names},\"layout\":{\"compile\":{\"features\":\"$at/none.fea\",\"fea\":null}},\"outputs\":{\"regular\":\"$at/R.otf\",\"bold\":\"$at/B.otf\"}}")?
+    put_text("$at/none.json", "[]")?
+    put_text("$at/compile.json", "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":${held.glyphs},\"variation_sequences\":[],\"glyph_files\":${held.files},\"glyph_names\":${held.names},\"layout\":{\"compile\":{\"features\":\"$at/none.json\"}},\"outputs\":{\"regular\":\"$at/R.otf\",\"bold\":\"$at/B.otf\"}}")?
     provide { std.sys.Stdio.Capture } {
         run_compile(["$at/compile.json"]) catch {
             BuildError { message } => { return message.clone() },

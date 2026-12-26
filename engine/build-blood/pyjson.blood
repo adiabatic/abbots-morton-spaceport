@@ -1,4 +1,4 @@
-// The `repr` of the few Python values that a defect's signature, a message or the feature text quotes: names, texts, lists and tuples of them, and lists of integer pairs. The JSON these files are written in is `ams_sweep.JsonPen`'s.
+// The `repr` of the few Python values that a defect's signature or a message quotes: names, texts, lists and tuples of them, and lists of integer pairs. The JSON these files are written in is `ams_sweep.JsonPen`'s.
 namespace ams_build
 
 /// Refuses a name that holds anything but printable ASCII, or a quotation mark or a backslash, so that a name `repr` would escape never reaches a message. `what` says what the name is.

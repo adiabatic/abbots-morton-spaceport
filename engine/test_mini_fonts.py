@@ -51,7 +51,7 @@ def compiled(spec, directory, name="SeniorMini.otf", *, whole=False) -> SimpleNa
     bold = directory / "Senior-Bold.otf" if whole else None
     font = compile_exec.build_font(
         emission.glyphs,
-        emission.features(),
+        emission.code(),
         directory / name,
         glyph_files=compile_exec.font_data()[0] if whole else None,
         variation_sequences=emission.chain.variation_sequences if whole else None,
@@ -310,7 +310,7 @@ def kerned(tmp_path_factory):
     directory = tmp_path_factory.mktemp("senior-kern")
     build = compiled(kerned_spec(variation=False), directory, "SeniorKerned.otf")
     plain = compile_exec.build_font(
-        build.emission.glyphs, build.emission.features(kern=False), directory / "SeniorPlain.otf"
+        build.emission.glyphs, build.emission.code(kern=False), directory / "SeniorPlain.otf"
     )
     return SimpleNamespace(emission=build.emission, kerned=build.font, plain=plain)
 

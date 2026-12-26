@@ -608,7 +608,7 @@ class TestTheRealBinaries:
         assert "reused=true" in line and not any("enumerate[" in line for line in said)
         after = _files(directory)
         moved = {name for name in before if before[name] != after.get(name)}
-        assert {name for name in moved if name.endswith((".otf", ".tsv", ".fea"))} == set()
+        assert {name for name in moved if name.endswith((".otf", ".tsv"))} == set()
         for config in conform.SETTLEMENT_CONFIGS:
             assert table.read_windows_head(directory, config)[0] == "second"
         record = json.loads(after["replay_summary.json"])

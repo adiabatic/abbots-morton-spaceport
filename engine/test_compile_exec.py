@@ -22,8 +22,18 @@ from engine.pipeline.spec_load import load_default_spec
 
 NAME_IDS = (0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 13, 14, 19)
 LAYOUT_TABLES = ("GDEF", "GSUB", "GPOS")
-# A rune FEA that substitutes nothing, so both builds carry a GSUB the Latin features are written ahead of.
-NOOP_FEA = "lookup t_noop {\n    sub qsPea' qsTea by qsPea;\n} t_noop;\nfeature calt {\n    lookup t_noop;\n} calt;\n"
+# Rune feature code that substitutes nothing, so both builds carry a GSUB the Latin features are compiled ahead of.
+NOOP_CODE = [
+    {
+        "lookup": "t_noop",
+        "statements": [{"chain": "sub", "before": [], "at": [["qsPea"]], "after": ["qsTea"], "by": "qsPea"}],
+    },
+    {"feature": "calt", "statements": [{"use": "t_noop"}]},
+]
+
+
+def _cursive(glyph: str, entry: list[int] | None, exit: list[int] | None) -> dict[str, Any]:
+    return {"cursive": glyph, "entry": entry, "exit": exit}
 
 
 @pytest.fixture(scope="module")
@@ -40,46 +50,44 @@ def inputs():
     tea_half = CellId("qsTea", "half", None, "x-height", ())
     glyphs[tea_half] = geometry.realize(spec, CellPlan(cell=tea_half, entry_curs_only=(0, 8)))
     names = {cell: record.name for cell, record in glyphs.items()}
-    fea = (
-        "lookup t_settle {\n"
-        f"    sub qsIt' qsMay by {names[cells[1]]};\n"
-        f"    sub {names[cells[1]]} qsMay' by {names[cells[3]]};\n"
-        "} t_settle;\n"
-        "feature calt {\n    lookup t_settle;\n} calt;\n"
-        "feature curs {\n"
-        "    lookup t_y0 {\n"
-        f"        pos cursive {names[cells[1]]} <anchor NULL> <anchor 100 0>;\n"
-        f"        pos cursive {names[cells[3]]} <anchor 50 0> <anchor NULL>;\n"
-        "    } t_y0;\n"
-        "    lookup t_y5 {\n"
-        f"        pos cursive qsMay <anchor NULL> <anchor 300 250>;\n"
-        f"        pos cursive {names[cells[3]]} <anchor NULL> <anchor 300 250>;\n"
-        f"        pos cursive {names[tea_half]} <anchor NULL> <anchor 100 250>;\n"
-        "    } t_y5;\n"
-        "    lookup t_y6 {\n"
-        f"        pos cursive {names[cells[4]]} <anchor 50 300> <anchor NULL>;\n"
-        "    } t_y6;\n"
-        "    lookup t_y8 {\n"
-        f"        pos cursive {names[tea_half]} <anchor 50 400> <anchor NULL>;\n"
-        "    } t_y8;\n"
-        "} curs;\n"
-    )
-    return glyphs, fea, names
+    settle = [
+        {"chain": "sub", "before": [], "at": [["qsIt"]], "after": ["qsMay"], "by": names[cells[1]]},
+        {"chain": "sub", "before": [names[cells[1]]], "at": [["qsMay"]], "after": [], "by": names[cells[3]]},
+    ]
+    cursive = {
+        "t_y0": [_cursive(names[cells[1]], None, [100, 0]), _cursive(names[cells[3]], [50, 0], None)],
+        "t_y5": [
+            _cursive("qsMay", None, [300, 250]),
+            _cursive(names[cells[3]], None, [300, 250]),
+            _cursive(names[tea_half], None, [100, 250]),
+        ],
+        "t_y6": [_cursive(names[cells[4]], [50, 300], None)],
+        "t_y8": [_cursive(names[tea_half], [50, 400], None)],
+    }
+    code = [
+        {"lookup": "t_settle", "statements": settle},
+        {"feature": "calt", "statements": [{"use": "t_settle"}]},
+        {
+            "feature": "curs",
+            "statements": [{"lookup": name, "statements": rules} for name, rules in cursive.items()],
+        },
+    ]
+    return glyphs, code, names
 
 
 @pytest.fixture(scope="module")
 def built(inputs, tmp_path_factory):
-    glyphs, fea, names = inputs
+    glyphs, code, names = inputs
     out_path = tmp_path_factory.mktemp("senior-font") / "SeniorTest.otf"
-    compile_exec.build_font(glyphs, fea, out_path)
+    compile_exec.build_font(glyphs, code, out_path)
     return out_path, names
 
 
 class TestBuildMiniFont:
-    def test_font_and_sidecars_exist(self, built):
+    def test_the_font_exists_alone(self, built):
         out_path, _names = built
         assert out_path.exists()
-        assert out_path.with_suffix(".fea").exists()
+        assert [path.name for path in out_path.parent.iterdir()] == [out_path.name]
 
     def test_shaping_matches_the_settlement_rules(self, built):
         out_path, names = built
@@ -134,7 +142,7 @@ class TestTheBoundary:
             variation_sequences={0xFE00: {0xE652: "qsTea.half", 0xE650: "qsPea"}},
             glyph_files=None,
             glyph_names=tmp_path / "names.yaml",
-            layout=compile_exec.compiled_layout(tmp_path / "q.fea", None),
+            layout=compile_exec.compiled_layout(tmp_path / "q.json"),
             regular=tmp_path / "R.otf",
             bold=None,
         )
@@ -145,7 +153,7 @@ class TestTheBoundary:
             "variation_sequences": [[0xFE00, [[0xE650, "qsPea"], [0xE652, "qsTea.half"]]]],
             "glyph_files": None,
             "glyph_names": str(tmp_path / "names.yaml"),
-            "layout": {"compile": {"features": str(tmp_path / "q.fea"), "fea": None}},
+            "layout": {"compile": {"features": str(tmp_path / "q.json")}},
             "outputs": {"regular": str(tmp_path / "R.otf"), "bold": None},
         }
         assert compile_exec.departure_layout(tmp_path) == {
@@ -159,14 +167,18 @@ class TestTheBoundary:
             },
             "kern": None,
         }
-        given = [compile_exec.kern_request([], [], kern)["kern"] for kern in (tmp_path / "k.fea", {"a": 1})]
-        assert given == [str(tmp_path / "k.fea"), {"a": 1}]
+        given = [compile_exec.kern_request([], [], kern)["kern"] for kern in (tmp_path / "k.json", {"a": 1})]
+        assert given == [str(tmp_path / "k.json"), {"a": 1}]
+        parts = {"junior": {"letters": []}}
+        assert compile_exec.compiled_layout(parts) == {"compile": {"features": parts}}
+        assert compile_exec.compiled_layout(None) == {"compile": {"features": None}}
 
     def test_a_refused_request_raises_with_the_binary_s_message_and_writes_nothing(self, tmp_path):
         records = {0: GlyphRecord(name="qsPea", bitmap=("#####",) * 6)}
         out = tmp_path / "Senior-Regular.otf"
         with pytest.raises(compile_exec.FontCompileError) as refused:
-            compile_exec.build_font(records, "feature calt { sub qsMissing by qsPea; } calt;\n", out)
+            code = [{"feature": "calt", "statements": [{"sub": ["qsMissing"], "by": "qsPea"}]}]
+            compile_exec.build_font(records, code, out)
         assert "qsMissing" in str(refused.value) and not str(refused.value).startswith("ams-build")
         assert not out.exists()
 
@@ -315,7 +327,7 @@ def _cmap14_sequences(font) -> dict[int, dict[int, str]]:
 
 @pytest.fixture(scope="module")
 def full(tmp_path_factory):
-    """The checked-in runes' raw glyphs, the glyphs their variation sequences select, and the namer dot pair, compiled twice over a rune FEA that substitutes nothing: once with the glyph files and Bold beside it, and once without, as the tests' mini fonts are. Junior Regular, which `build_family` builds from the same glyph files, is built beside them."""
+    """The checked-in runes' raw glyphs, the glyphs their variation sequences select, and the namer dot pair, compiled twice over rune feature code that substitutes nothing: once with the glyph files and Bold beside it, and once without, as the tests' mini fonts are. Junior Regular, which `build_family` builds from the same glyph files, is built beside them."""
     spec = load_default_spec()
     bare, _copies, _ss10 = minting.mint_raw_glyphs(spec)
     variation = fixtures.mint_variation_glyphs(spec, {})
@@ -323,13 +335,13 @@ def full(tmp_path_factory):
     directory = tmp_path_factory.mktemp("full-font")
     regular = compile_exec.build_font(
         glyphs,
-        NOOP_FEA,
+        NOOP_CODE,
         directory / "Senior-Regular.otf",
         glyph_files=compile_exec.font_data()[0],
         variation_sequences=variation.sequences,
         bold_path=directory / "Senior-Bold.otf",
     )
-    mini = compile_exec.build_font(glyphs, NOOP_FEA, directory / "Mini.otf")
+    mini = compile_exec.build_font(glyphs, NOOP_CODE, directory / "Mini.otf")
     junior = build_family.build_mono_and_junior(directory, ("junior",))[0]
     return SimpleNamespace(
         spec=spec,
@@ -368,7 +380,7 @@ class TestTheFullFont:
         }
 
     def test_the_latin_features_come_ahead_of_the_rune_features(self, full):
-        """`ccmp`, `kern` and `mark` come from glyph_data/, written ahead of the rune FEA, so their lookups take the first places in each lookup list."""
+        """`ccmp`, `kern` and `mark` come from glyph_data/, compiled ahead of the rune feature code, so their lookups take the first places in each lookup list."""
         font = _open(full.regular)
         features = {
             tag: {

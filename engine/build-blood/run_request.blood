@@ -5,7 +5,7 @@ priv const RUN_REQUEST_FORMAT: str = "ams-run-build-request/1"
 priv const RUN_FIELDS: [str; 6] = ["format", "outgoing", "tables", "gates", "after_tables", "seconds"]
 
 /// Every file the glyph chain's section writes or removes under the directory.
-pub const RUN_OUTPUTS: [str; 11] = ["behavior_classes.json", "Senior-Regular.otf", "Senior-Bold.otf", "Senior.fea", "kern.tsv", "readback_summary.json", "kern-classes.json", "Senior.glyph-facts.json", "pipeline_summary.json", "Senior-Regular.layout-base.json", "kern-inventory.json"]
+pub const RUN_OUTPUTS: [str; 10] = ["behavior_classes.json", "Senior-Regular.otf", "Senior-Bold.otf", "kern.tsv", "readback_summary.json", "kern-classes.json", "Senior.glyph-facts.json", "pipeline_summary.json", "Senior-Regular.layout-base.json", "kern-inventory.json"]
 
 /// One parsed request.
 pub struct RunRequest {
@@ -114,7 +114,7 @@ priv fn RunRequest.check_outputs(request: RunRequest) fails { BuildError } {
     if after.inventory is .Some(inventory) { target = .Some(inventory.paths.target.clone()) }
     let outputs = after.outputs
     let named: Vec<Option<str>> = [
-        behavior, .Some(after.fonts.regular.clone()), .Some(after.fonts.bold.clone()), after.fonts.fea.clone(), .Some(outputs.kern_tsv.clone()), .Some(outputs.readback_summary.clone()),
+        behavior, .Some(after.fonts.regular.clone()), .Some(after.fonts.bold.clone()), .Some(outputs.kern_tsv.clone()), .Some(outputs.readback_summary.clone()),
         .Some(outputs.kern_classes.clone()), .Some(outputs.glyph_facts.clone()), .Some(outputs.pipeline_summary.clone()), after.leftover.clone(), target,
     ]
     for at in 0..RUN_OUTPUTS.len() {

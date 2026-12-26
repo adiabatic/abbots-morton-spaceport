@@ -1,4 +1,4 @@
-// The Latin features of a proportional font as feature text, the `kern`, `ccmp` and `mark` features the glyph files' records give, and the feature file a font compiles: those features and then the Quikscript feature code (`fea_assemble`). The `.fea` file beside a font holds it, and `layout.blood` compiles it.
+// The Latin features of a proportional font: the `kern`, `ccmp` and `mark` features the glyph files' records give. A font compiles them ahead of its Quikscript feature code (`compile.blood`).
 //
 // Everything reads the font's records as the proportional fonts hold them (`proportional_records`), in their order, and a pixel's size in font units.
 //
@@ -104,8 +104,8 @@ fn latin_right(tag: str, rule: KernRule, glyphs: Map<str, GlyphDef>) -> Vec<str>
 }
 
 /// The `kern` feature.
-pub fn latin_kern_fea(kerning: Map<str, KernRule>, glyphs: Map<str, GlyphDef>, pixel: i64) -> str fails { BuildError } {
-    let out = "feature kern {\n"
+pub fn latin_kern_fea(kerning: Map<str, KernRule>, glyphs: Map<str, GlyphDef>, pixel: i64) -> FeaStatement fails { BuildError } {
+    let lookups: Vec<FeaStatement> = []
     let tags = kerning.keys_view()
     let rules = kerning.values_view()
     for i in 0..tags.len() {
@@ -120,30 +120,29 @@ pub fn latin_kern_fea(kerning: Map<str, KernRule>, glyphs: Map<str, GlyphDef>, p
         let pixels = rules[i].value
         let value: i64 = if pixel == 0 { 0 } else if pixels > 0x7FFF || pixels < -0x8000 { 0x8000 } else { pixels * pixel }
         if value > 0x7FFF || value < -0x8000 { fail build_failure("the Latin kern rule $tag kerns by $pixels pixels of $pixel units, past the 16-bit field a kern value goes in") }
-        out.push("    lookup kern_$tag {\n        pos [${std.text.join(left, " ")}] [${std.text.join(right, " ")}] $value;\n    } kern_$tag;\n")
+        lookups.push(fea_lookup("kern_$tag", [.Position { glyphs: [.Glyphs(left), .Glyphs(right)], value: [0, 0, value, 0] }]))
     }
-    out.push("} kern;")
-    out
+    .Feature { tag: "kern", statements: lookups }
 }
 
-/// The `ccmp` feature, empty when the font has no top mark or no dotted letter with its dotless form.
-pub fn latin_ccmp_fea(glyphs: Map<str, GlyphDef>) -> str {
+/// The `ccmp` feature, none when the font has no top mark or no dotted letter with its dotless form.
+pub fn latin_ccmp_fea(glyphs: Map<str, GlyphDef>) -> Option<FeaStatement> {
     let marks: Vec<str> = []
     let names = glyphs.keys_view()
     let records = glyphs.values_view()
     for i in 0..names.len() {
         if records[i].is_mark && (records[i].y_offset ?? 0) >= 0 { marks.push(names[i].clone()) }
     }
-    if marks.is_empty() { return "" }
+    if marks.is_empty() { return .None }
     marks.sort()
-    let lookups = ""
+    let lookups: Vec<FeaStatement> = []
     for base in ["i", "j"] {
         let dotless = "dotless$base"
         if !glyphs.contains(base) || !glyphs.contains(dotless) { continue }
-        lookups.push("\n    lookup ccmp_${base}_before_top_marks {\n        sub $base' @top_marks by $dotless;\n    } ccmp_${base}_before_top_marks;\n")
+        lookups.push(fea_lookup("ccmp_${base}_before_top_marks", [fea_chain_sub([], [.Glyph(base.clone())], [.Glyphs(marks.clone())], .Some(.Glyph(dotless)))]))
     }
-    if lookups == "" { return "" }
-    "feature ccmp {\n    @top_marks = [${std.text.join(marks, " ")}];\n$lookups} ccmp;"
+    if lookups.is_empty() { return .None }
+    .Some(.Feature { tag: "ccmp", statements: lookups })
 }
 
 /// A mark or a base glyph with its anchor. A mark's `record` is the place of its record in the font's.
@@ -194,9 +193,9 @@ fn latin_adjustments(whole: Option<Vec<Adjustment>>, fine: Option<Vec<FineAdjust
     pixels
 }
 
-/// Writes the lookup of one mark class: an attachment for each base, moved by the adjustments of the mark at place `mark` when it has its own.
-fn latin_mark_lookup(mut out: str, class: str, bases: [LatinAnchor], glyphs: Map<str, GlyphDef>, mark: Option<u64>, pixel: i64) {
-    out.push("\n    lookup $class {\n")
+/// The lookup of one mark class: an attachment for each base, moved by the adjustments of the mark at place `mark` when it has its own.
+fn latin_mark_lookup(class: str, bases: [LatinAnchor], glyphs: Map<str, GlyphDef>, mark: Option<u64>, pixel: i64) -> FeaStatement {
+    let rules: Vec<FeaStatement> = []
     let names = glyphs.keys_view()
     let records = glyphs.values_view()
     let across = std.Map.new<str, f64>()
@@ -213,16 +212,19 @@ fn latin_mark_lookup(mut out: str, class: str, bases: [LatinAnchor], glyphs: Map
             x = latin_moved(x, across.get_cloned(name) ?? 0.0, pixel)
             y = latin_moved(y, up.get_cloned(name) ?? 0.0, pixel)
         }
-        out.push("        pos base $name <anchor $x $y> mark @$class;\n")
+        rules.push(.MarkToBase { glyphs: .Glyph(name), anchors: [((x, y), "@$class")] })
     }
-    out.push("    } $class;\n")
+    fea_lookup(class, rules)
 }
+
+/// The mark `name` as a member of a mark class.
+fn latin_class_mark(name: str, mark: LatinAnchor, class: str) -> FeaStatement { .MarkClass { name: "@$class", glyphs: .Glyph(name.clone()), anchor: (mark.x, mark.y) } }
 
 fn latin_moved(at: i64, pixels: f64, pixel: i64) -> i64 { (at.to_f64() + pixels * pixel.to_f64()).trunc().to_i64() }
 
-/// The `mark` feature, its places worked out in 64 bits that wrap; empty when the font has no combining mark or no base with an anchor.
+/// The `mark` feature, its places worked out in 64 bits that wrap; none when the font has no combining mark or no base with an anchor.
 @overflow(wrap)
-pub fn latin_mark_fea(glyphs: Map<str, GlyphDef>, pixel: i64) -> str {
+pub fn latin_mark_fea(glyphs: Map<str, GlyphDef>, pixel: i64) -> Option<FeaStatement> {
     let names = glyphs.keys_view()
     let records = glyphs.values_view()
     let order: Vec<(str, u64)> = []
@@ -246,26 +248,25 @@ pub fn latin_mark_fea(glyphs: Map<str, GlyphDef>, pixel: i64) -> str {
         if records[record].top_mark_y is .Some(y) { top_bases.push(LatinAnchor { record, x: center + (records[record].top_mark_x ?? 0) * pixel, y: y * pixel }) }
         if records[record].bottom_mark_y is .Some(y) { bottom_bases.push(LatinAnchor { record, x: center + (records[record].bottom_mark_x ?? 0) * pixel, y: y * pixel }) }
     }
-    if top_marks.is_empty() && bottom_marks.is_empty() && adjusted.is_empty() { return "" }
-    if top_bases.is_empty() && bottom_bases.is_empty() { return "" }
-    let out = "feature mark {\n"
-    for mark in top_marks { out.push("    markClass ${names[mark.record]} <anchor 0 ${mark.y}> @mark_top;\n") }
-    for mark in bottom_marks { out.push("    markClass ${names[mark.record]} <anchor 0 ${mark.y}> @mark_bottom;\n") }
-    for mark in adjusted { out.push("    markClass ${names[mark.record]} <anchor 0 ${mark.y}> @mark_${names[mark.record]};\n") }
-    if !top_marks.is_empty() && !top_bases.is_empty() { latin_mark_lookup(mut out, "mark_top", top_bases, glyphs, .None, pixel) }
-    if !bottom_marks.is_empty() && !bottom_bases.is_empty() { latin_mark_lookup(mut out, "mark_bottom", bottom_bases, glyphs, .None, pixel) }
+    if top_marks.is_empty() && bottom_marks.is_empty() && adjusted.is_empty() { return .None }
+    if top_bases.is_empty() && bottom_bases.is_empty() { return .None }
+    let out: Vec<FeaStatement> = []
+    for mark in top_marks { out.push(latin_class_mark(names[mark.record], mark, "mark_top")) }
+    for mark in bottom_marks { out.push(latin_class_mark(names[mark.record], mark, "mark_bottom")) }
+    for mark in adjusted { out.push(latin_class_mark(names[mark.record], mark, "mark_${names[mark.record]}")) }
+    if !top_marks.is_empty() && !top_bases.is_empty() { out.push(latin_mark_lookup("mark_top", top_bases, glyphs, .None, pixel)) }
+    if !bottom_marks.is_empty() && !bottom_bases.is_empty() { out.push(latin_mark_lookup("mark_bottom", bottom_bases, glyphs, .None, pixel)) }
     for mark in adjusted {
         let top = (records[mark.record].y_offset ?? 0) >= 0
         let class = "mark_${names[mark.record]}"
-        if top && !top_bases.is_empty() { latin_mark_lookup(mut out, class, top_bases, glyphs, .Some(mark.record), pixel) }
-        if !top && !bottom_bases.is_empty() { latin_mark_lookup(mut out, class, bottom_bases, glyphs, .Some(mark.record), pixel) }
+        if top && !top_bases.is_empty() { out.push(latin_mark_lookup(class, top_bases, glyphs, .Some(mark.record), pixel)) }
+        if !top && !bottom_bases.is_empty() { out.push(latin_mark_lookup(class, bottom_bases, glyphs, .Some(mark.record), pixel)) }
     }
-    out.push("} mark;")
-    out
+    .Some(.Feature { tag: "mark", statements: out })
 }
 
-/// The Latin features of a font, `kern` when it has a Latin kern rule, then `ccmp`, then `mark`, a blank line between two, and an empty text when the records give none.
-pub fn latin_fea(glyphs: Map<str, GlyphDef>, kerning: Map<str, KernRule>, pixel: i64) -> str fails { BuildError } {
+/// The Latin features of a font, `kern` when it has a Latin kern rule, then `ccmp`, then `mark`, and nothing when the records give none.
+pub fn latin_fea(glyphs: Map<str, GlyphDef>, kerning: Map<str, KernRule>, pixel: i64) -> Vec<FeaStatement> fails { BuildError } {
     let names = glyphs.keys_view()
     let records = glyphs.values_view()
     for i in 0..names.len() {
@@ -273,20 +274,9 @@ pub fn latin_fea(glyphs: Map<str, GlyphDef>, kerning: Map<str, KernRule>, pixel:
             if !kerning.contains(name) { fail build_failure("the glyph ${names[i]} names $name in its `kerning`, and there is no Latin kern rule of that name") }
         }
     }
-    let kern = if kerning.len() == 0 { "" } else { latin_kern_fea(kerning, glyphs, pixel)? }
-    fea_join([kern, latin_ccmp_fea(glyphs), latin_mark_fea(glyphs, pixel)])
-}
-
-/// The parts that are not empty, a blank line between two.
-fn fea_join(parts: [str]) -> str {
-    let out = ""
-    for part in parts {
-        if part == "" { continue }
-        if out != "" { out.push("\n\n") }
-        out.push(part)
-    }
+    let out: Vec<FeaStatement> = []
+    if kerning.len() > 0 { out.push(latin_kern_fea(kerning, glyphs, pixel)?) }
+    if latin_ccmp_fea(glyphs) is .Some(feature) { out.push(feature) }
+    if latin_mark_fea(glyphs, pixel) is .Some(feature) { out.push(feature) }
     out
 }
-
-/// The feature file a font compiles: the Latin features, a blank line and the Quikscript feature code, a part that is empty left out. It is empty when both are, and then the font has no feature file.
-pub fn fea_assemble(latin: str, quikscript: str) -> str { fea_join([latin.clone(), quikscript.clone()]) }

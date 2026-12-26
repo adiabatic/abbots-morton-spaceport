@@ -79,12 +79,11 @@ test "a section that says another thing than the table build is refused by name"
 test "the glyph chain's section names each of a build's files at its own name" {
     provide { std.sys.Host } {
         assert section_refusal("after_tables", "/b/kern.tsv", "/b/kerns.tsv") == "after_tables names /b/kerns.tsv, where a build's kern.tsv is /b/kern.tsv"
-        assert section_refusal("after_tables", "\"/b/Senior.fea\"", "null") == "after_tables names no path for a build's Senior.fea, which is /b/Senior.fea"
-        assert section_refusal("after_tables", "\"substitution\":null", "\"substitution\":\"/b/s.fea\"") == "after_tables.chain.emit.outputs.substitution names /b/s.fea, which no build writes"
+        assert section_refusal("after_tables", "\"substitution\":null", "\"substitution\":\"/b/s.json\"") == "after_tables.chain.emit.outputs.substitution names /b/s.json, which no build writes"
         assert section_refusal("after_tables", "/b/pipeline_summary.json", "/b/other.json").contains("where a build's pipeline_summary.json is")
         assert section_refusal("after_tables", "/b/Senior-Regular.layout-base.json", "/b/other.json").contains("where a build's Senior-Regular.layout-base.json is")
         assert section_refusal("after_tables", "\"/b/Senior-Bold.otf\"", "null").contains("chain.compile.outputs.bold is null")
-        assert section_refusal("after_tables", "\"/b/behavior_classes.json\"", "null").contains("names no path for a build's behavior_classes.json")
+        assert section_refusal("after_tables", "\"/b/behavior_classes.json\"", "null") == "after_tables names no path for a build's behavior_classes.json, which is /b/behavior_classes.json"
         assert section_refusal("after_tables", "\"/b/Senior-Regular.layout-base.json\"", "null").contains("names no path for a build's Senior-Regular.layout-base.json")
         for (from, to) in [("\"answered\":[\"emitted_order\",\"plan\"]", "\"answered\":[\"plan\"]"), ("\"contexts\":true", "\"contexts\":false"), ("\"ship\":null", "\"ship\":\"/k/o\"")] { assert section_refusal("after_tables", from, to).starts_with("after_tables: ") }
         // The inventory is the last member of the section.

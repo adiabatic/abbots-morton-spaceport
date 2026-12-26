@@ -16,16 +16,16 @@
 // - `glyph_names`: the path of the glyph-name map.
 // - `layout`: where the layout tables come from. Regular and Bold take the same ones. It is one of:
 //   - null, for no layout tables and a `usMaxContext` of 0;
-//   - `{"compile": {"features", "fea"}}`, for the tables compiled from the font's feature file, which is the Latin features its glyph data gives, a blank line and the Quikscript feature code, an empty part left out. `features` is null for no Quikscript code; a path, for one file that holds it whole; `{"substitution", "cursive", "kern"}`, the paths of the emission's three texts, `kern` null when no pair is kerned; or, for Junior alone, `{"junior": {"letters", "cosmetic", "cosmetic_sets", "isolated_sets", "shorts"}}`, the parts of [`JuniorCode`], with `letters` as `[[glyph, letter], …]` and `cosmetic` as `[[set, [[letter, copy], …]], …]`. `fea` is the path the feature file is written at, with a newline after it, or null for none. A font with no feature text has no layout tables and no feature file;
+//   - `{"compile": {"features"}}`, for the tables compiled from the font's feature code, which is the Latin features its glyph data gives and then the Quikscript feature code. `features` is null for no Quikscript code; the path of a file that holds it as a JSON list of statements (`fea_code.blood`); or, for Junior alone, `{"junior": {"letters", "cosmetic", "cosmetic_sets", "isolated_sets", "shorts"}}`, the parts of [`JuniorCode`], with `letters` as `[[glyph, letter], …]` and `cosmetic` as `[[set, [[letter, copy], …]], …]`. A font with no feature code has no layout tables;
 //   - `{"copy": <font>}`, for the GDEF, GSUB and GPOS of the font at that path, as their bytes stand, and its `usMaxContext`;
 //   - `{"departure": <font>}`, which every Mono compile has and no other: the path of Departure Mono, whose glyphs Mono bundles and whose layout tables it takes in its own glyph order (`departure.blood`).
-// - `outputs`: `{"regular": <path>, "bold": <path> or null}`. No two of these paths and the feature file's are one path.
+// - `outputs`: `{"regular": <path>, "bold": <path> or null}`. The two are not one path.
 //
 // # The answer
 //
 // One line of JSON on standard output, `{"format": "ams-compile/1", "fonts": […]}`, an entry for each font written, Regular first: `{"style", "path", "glyphs", "bytes", "tables"}`, how many glyphs and bytes it has and each table's `[tag, length]` in file order.
 //
-// After it, on standard error, comes a `[warn] the feature text: …` line for each warning of the feature compiler, and with `--timings` a `[t] <stage> <secs>s` line for each stage: `compile_read` (the request and every file it names), `compile_assembly`; for a layout that is compiled `compile_feature_text`, `compile_features` (the feature compiler), `compile_pack` (the dispatch of the settlement lookup, with counts of what it wrote) and `compile_layout_write`; for Mono `compile_departure`; then `compile_write` (the fonts made in memory) and `compile_total`.
+// After it, with `--timings`, comes on standard error a `[t] <stage> <secs>s` line for each stage: `compile_read` (the request and every file it names), `compile_assembly`; for a layout that is compiled `compile_feature_code`, `compile_features` (the feature compiler), `compile_pack` (the dispatch of the settlement lookup, with counts of what it wrote) and `compile_layout_write`; for Mono `compile_departure`; then `compile_write` (the fonts made in memory) and `compile_total`.
 //
 // A request that is not as said here, a file that cannot be read or written, and data that no font can be made of end the run with exit status 1, a one-line message on standard error and no answer.
 namespace ams_build
@@ -37,47 +37,28 @@ pub const COMPILE_ANSWER_FORMAT: str = "ams-compile/1"
 
 priv const COMPILE_JUNIOR_PART: str = "layout.compile.features.junior"
 
-/// The files of the emission's three feature texts. No pair is kerned when `kern` is none.
-pub struct RuneFeatureFiles { pub substitution: str, pub cursive: str, pub kern: Option<str> }
-
 /// The files a request names for the Quikscript feature code of a layout it compiles.
 pub enum FeatureFiles {
     /// No Quikscript feature code: the font compiles its Latin features alone.
     None,
-    /// One file that holds the whole code.
-    Text(str),
-    Rune(RuneFeatureFiles),
+    /// The path of the statements.
+    Statements(str),
     /// No file: Junior's code is written from its parts.
     Junior(JuniorCode),
 }
 
-/// The emission's three feature texts, `kern` empty when no pair is kerned.
-pub struct RuneFeatureTexts { pub substitution: str, pub cursive: str, pub kern: str }
-
 /// The Quikscript feature code a font compiles after its Latin features, in memory: what `FeatureFiles` names, read, or what a caller in this process holds.
 pub enum Quikscript {
     None,
-    Text(str),
-    Rune(RuneFeatureTexts),
+    Statements(Vec<FeaStatement>),
     Junior(JuniorCode),
 }
 
-/// The emission's three texts as the one text the feature file holds: a newline between the substitution and the cursive text whatever they hold, and the kern text after another when it is not empty.
-pub fn RuneFeatureTexts.joined(texts: RuneFeatureTexts) -> str {
-    let out = "${texts.substitution}\n${texts.cursive}"
-    if !texts.kern.is_empty() {
-        out.push("\n")
-        out.push(texts.kern)
-    }
-    out
-}
-
-/// The code as one text, empty for none. Junior's is written with the mid-word glyphs `midword`.
-pub fn Quikscript.text(quikscript: Quikscript, midword: [str]) -> str {
-    match quikscript {
-        .None => "",
-        .Text(text) => text.clone(),
-        .Rune(texts) => texts.joined(),
+/// The statements of the code. Junior's are written with the mid-word glyphs `midword`.
+pub fn Quikscript.code(move quikscript: Quikscript, midword: [str]) -> Vec<FeaStatement> {
+    match move quikscript {
+        .None => [],
+        .Statements(code) => code,
         .Junior(code) => code.feature_code(midword),
     }
 }
@@ -88,8 +69,8 @@ pub enum LayoutSource {
     None,
     /// The GDEF, GSUB and GPOS of the font at a path, as their bytes stand, and its `usMaxContext`.
     Copy(str),
-    /// The tables compiled from the font's feature file: the Quikscript code's files, and the path the feature file is written at, if any.
-    Compile(FeatureFiles, Option<str>),
+    /// The tables compiled from the font's feature code, with where its Quikscript part comes from.
+    Compile(FeatureFiles),
     /// Mono's: the path of Departure Mono, whose glyphs Mono bundles and whose layout tables it takes in its own glyph order.
     Departure(str),
 }
@@ -258,10 +239,6 @@ priv fn compile_request_of(doc: ams_kernel.Json) -> CompileRequest fails { Build
     let regular = compile_text(doc, compile_field(doc, outputs, "regular"), "outputs.regular")?
     let bold = compile_optional_text(doc, compile_field(doc, outputs, "bold"), "outputs.bold")?
     if bold is .Some(path) && path == regular { fail build_failure("outputs.regular and outputs.bold name one path") }
-    if layout is .Compile(_, .Some(fea)) {
-        let bold_too = if bold is .Some(path) { path == fea } else { false }
-        if fea == regular || bold_too { fail build_failure("layout.compile.fea and a font of outputs name one path") }
-    }
     let glyph_names = compile_text(doc, compile_field(doc, top, "glyph_names"), "glyph_names")?
     CompileRequest { variant, glyphs, sequences, glyph_files, glyph_names, layout, regular, bold }
 }
@@ -315,9 +292,8 @@ priv fn compile_layout_source(doc: ams_kernel.Json, node: u32, variant: Variant)
     if doc.kind(node) == .Object && doc.field(node, "compile").is_some() {
         check_exact_object(doc, node, "layout", ["compile"])?
         let compiled = compile_field(doc, node, "compile")
-        check_exact_object(doc, compiled, "layout.compile", ["fea", "features"])?
-        let features = compile_feature_files(doc, compile_field(doc, compiled, "features"), variant)?
-        return .Compile(move features, compile_optional_text(doc, compile_field(doc, compiled, "fea"), "layout.compile.fea")?)
+        check_exact_object(doc, compiled, "layout.compile", ["features"])?
+        return .Compile(compile_feature_files(doc, compile_field(doc, compiled, "features"), variant)?)
     }
     if doc.kind(node) == .Object && doc.field(node, "departure").is_some() {
         check_exact_object(doc, node, "layout", ["departure"])?
@@ -330,16 +306,13 @@ priv fn compile_layout_source(doc: ams_kernel.Json, node: u32, variant: Variant)
 priv fn compile_feature_files(doc: ams_kernel.Json, node: u32, variant: Variant) -> FeatureFiles fails { BuildError } {
     let what = "layout.compile.features"
     if doc.kind(node) == .Null { return .None }
-    if doc.kind(node) == .String { return .Text(doc.text(node).to_owned()) }
-    if doc.kind(node) == .Object && doc.field(node, "junior").is_some() {
+    if doc.kind(node) == .String { return .Statements(doc.text(node).to_owned()) }
+    if doc.kind(node) == .Object {
         if variant != .Junior { fail build_failure("$what names Junior's feature code for a ${variant.label()} compile") }
         check_exact_object(doc, node, what, ["junior"])?
         return .Junior(compile_junior_code(doc, compile_field(doc, node, "junior"))?)
     }
-    check_exact_object(doc, node, what, ["cursive", "kern", "substitution"])?
-    let substitution = compile_text(doc, compile_field(doc, node, "substitution"), "$what.substitution")?
-    let cursive = compile_text(doc, compile_field(doc, node, "cursive"), "$what.cursive")?
-    .Rune(RuneFeatureFiles { substitution, cursive, kern: compile_optional_text(doc, compile_field(doc, node, "kern"), "$what.kern")? })
+    fail build_failure("$what is ${ams_sweep.shape_of(doc, node)}, not null, a path or Junior's parts")
 }
 
 priv fn compile_junior_code(doc: ams_kernel.Json, node: u32) -> JuniorCode fails { BuildError } {
@@ -421,11 +394,11 @@ pub struct OutputFile { pub path: str, pub bytes: Vec<u8> }
 /// What the answer says of a font written.
 pub struct FontEntry { pub style: str, pub path: str, pub glyphs: u64, pub bytes: u64, pub tables: Vec<TableLength> }
 
-/// What a compile makes, in memory: the files, which are the fonts and then the feature file where one is written, what the answer says of each font, and the feature compiler's warnings, each one line.
-pub struct Compiled { pub files: Vec<OutputFile>, pub fonts: Vec<FontEntry>, pub warnings: Vec<str> }
+/// What a compile makes, in memory: the fonts' files, and what the answer says of each font.
+pub struct Compiled { pub files: Vec<OutputFile>, pub fonts: Vec<FontEntry> }
 
 /// Compiles the fonts a request asks for from a glyph-name map, glyph files and Quikscript feature code that are read. `start` is when the run began reading.
-pub fn compile_from(request: CompileRequest, names: Map<str, u32>, sources: Option<FontSources>, quikscript: Quikscript, mut timings: CompileTimings, start: u64) -> Compiled needs { std.sys.Fs, std.sys.Clock } fails { BuildError } {
+pub fn compile_from(request: CompileRequest, names: Map<str, u32>, sources: Option<FontSources>, move quikscript: Quikscript, mut timings: CompileTimings, start: u64) -> Compiled needs { std.sys.Fs, std.sys.Clock } fails { BuildError } {
     let layout = Layout.none()
     if request.layout is .Copy(path) { layout = copy_layout(path)? }
     let departure: Option<Departure> = .None
@@ -443,30 +416,23 @@ pub fn compile_from(request: CompileRequest, names: Map<str, u32>, sources: Opti
     let regular = assemble_records(request.variant, records, names, false, departure)?
     let bold: Option<Assembled> = if request.bold.is_some() { .Some(assemble_records(request.variant, records, names, true, departure)?) } else { .None }
     timings.record("compile_assembly", assembling)
-    let warnings: Vec<str> = []
-    let feature_file: Option<OutputFile> = .None
-    if request.layout is .Compile(_, path) {
+    if request.layout is .Compile(_) {
         let featuring = std.sys.Clock.now()
         let kerning: Map<str, KernRule> = if sources is .Some(found) { found.kerning.clone() } else { Map.new() }
         let FontRecords { metadata, glyphs } = records
-        let latin = latin_fea(glyphs, kerning, metadata.pixel_size)?
+        let code = latin_fea(glyphs, kerning, metadata.pixel_size)?
         let midword: Vec<str> = if quikscript is .Junior(_) && sources is .Some(found) { midword_glyphs(found, names) } else { [] }
-        let text = fea_assemble(latin, quikscript.text(midword))
-        timings.record("compile_feature_text", featuring)
-        if !text.is_empty() {
+        for statement in move Quikscript.code(move quikscript, midword) { code.push(statement) }
+        timings.record("compile_feature_code", featuring)
+        if !code.is_empty() {
             let order: Vec<str> = Vec.with_capacity(regular.glyphs.len())
             for glyph in regular.glyphs { order.push(glyph.name.clone()) }
-            let CompiledLayout { tables, max_context, dispatched, warnings: told, stages } = compile_layout(order, text)?
+            let CompiledLayout { tables, max_context, dispatched, stages } = compile_layout(order, code)?
             timings.push("compile_features", stages.features, "")
             timings.push("compile_pack", stages.pack, compile_dispatch_tail(dispatched))
             timings.push("compile_layout_write", stages.serialize, "")
-            warnings = told
             for LayoutTable { tag, bytes } in move tables { layout.tables.push(FontTable { tag, data: std.bytes.Bytes.into_vec(move bytes) }) }
             layout.max_context = max_context
-            if path is .Some(place) {
-                text.push("\n")
-                feature_file = .Some(OutputFile { path: place.clone(), bytes: std.bytes.of_str(text) })
-            }
         }
     }
     if bundled is .Some(file) {
@@ -476,11 +442,10 @@ pub fn compile_from(request: CompileRequest, names: Map<str, u32>, sources: Opti
     }
 
     let writing = std.sys.Clock.now()
-    let made = Compiled { files: [], fonts: [], warnings }
+    let made = Compiled { files: [], fonts: [] }
     made.add_font(request, "Regular", request.regular, regular, layout)?
     if bold is .Some(font) && request.bold is .Some(path) { made.add_font(request, "Bold", path, font, layout)? }
     timings.record("compile_write", writing)
-    if feature_file is .Some(file) { made.files.push(OutputFile { path: file.path.clone(), bytes: file.bytes.clone() }) }
     made
 }
 
@@ -509,13 +474,7 @@ priv fn Compiled.add_font(mut made: Compiled, request: CompileRequest, style: st
 priv fn FeatureFiles.read(files: FeatureFiles) -> Quikscript needs { std.sys.Fs } fails { BuildError } {
     match files {
         .None => .None,
-        .Text(path) => .Text(font_data_text(path)?),
-        .Rune(paths) => {
-            let substitution = font_data_text(paths.substitution)?
-            let cursive = font_data_text(paths.cursive)?
-            let kern = if paths.kern is .Some(path) { font_data_text(path)? } else { "" }
-            .Rune(RuneFeatureTexts { substitution, cursive, kern })
-        },
+        .Statements(path) => .Statements(parse_fea_code(font_data_text(path)?, path)?),
         .Junior(code) => .Junior(code.clone()),
     }
 }
@@ -523,10 +482,10 @@ priv fn FeatureFiles.read(files: FeatureFiles) -> Quikscript needs { std.sys.Fs 
 /// Compiles the fonts a request asks for, reading every file it names.
 priv fn compile_fonts(request: CompileRequest, mut timings: CompileTimings) -> Compiled needs { std.sys.Fs, std.sys.Clock } fails { BuildError } {
     let start = std.sys.Clock.now()
-    let quikscript: Quikscript = if request.layout is .Compile(files, _) { files.read()? } else { .None }
+    let quikscript: Quikscript = if request.layout is .Compile(files) { files.read()? } else { .None }
     let names = read_glyph_names(request.glyph_names)?
     let sources: Option<FontSources> = if request.glyph_files is .Some(files) { .Some(read_sources(files, names)?) } else { .None }
-    compile_from(request, names, sources, quikscript, mut timings, start)?
+    compile_from(request, names, sources, move quikscript, mut timings, start)?
 }
 
 /// `.<name>.ams-build-<pid>-<index>.tmp` beside a path: the temporary file an output is written to before it is renamed.
@@ -708,7 +667,7 @@ pub fn font_entries(fonts: [FontEntry]) -> str {
     out
 }
 
-/// The command: compiles the fonts of a request, writes them and answers. The feature compiler's warnings and then the timings, when asked for, go to standard error after the answer.
+/// The command: compiles the fonts of a request, writes them and answers. The timings, when asked for, go to standard error after the answer.
 pub fn run_compile(rest: [str]) needs { std.sys.Host, ams_sweep.Posix } fails { BuildError, BadUsage } {
     let timed = false
     let named: Vec<str> = []
@@ -729,9 +688,6 @@ pub fn run_compile(rest: [str]) needs { std.sys.Host, ams_sweep.Posix } fails { 
         compiled
     }
     write_answer(compile_answer(made.fonts))?
-    let notes = ""
-    for warning in made.warnings { notes.push("[warn] the feature text: $warning\n") }
-    if timed { notes.push(timings.text()) }
-    if notes.is_empty() { return }
-    ams_sweep.write_whole(2, std.bytes.of_str(notes)) catch { std.os.Errno { code } => fail build_failure("stderr: ${ams_sweep.errno_text(std.os.Errno { code })}") }
+    if !timed { return }
+    ams_sweep.write_whole(2, std.bytes.of_str(timings.text())) catch { std.os.Errno { code } => fail build_failure("stderr: ${ams_sweep.errno_text(std.os.Errno { code })}") }
 }

@@ -1,4 +1,4 @@
-// Tests of the substitution text, over the letters of `overlay_index` with a class of Short letters and a hand-made table.
+// Tests of the substitution feature code, over the letters of `overlay_index` with a class of Short letters and a hand-made table.
 namespace ams_build
 
 /// The dump of the tests: ·It, ·Oy and ·Tea, where the first two are Short, and ·Tea·Oy, whose sequence is `sequence`.
@@ -30,20 +30,56 @@ priv fn tea_markers(index: ams_kernel.Index) -> Markers {
 }
 
 /// Adds a rule. Each slot is its members with a space between, and an empty text is a free slot.
-priv fn push_rule(mut labels: Labels, mut rules: RuleList, input: str, slots: [str; 5], outcome: str, provenance: str, joint: bool) {
+priv fn push_rule(mut labels: Labels, mut rules: RuleList, input: str, slots: [str; 5], outcome: str, joint: bool) {
     for slot in slots {
         if !slot.is_empty() { for member in slot.split(" ") { rules.push_member(labels.intern(member)) } }
         rules.end_slot()
     }
-    rules.push_member(labels.intern(provenance))
     rules.end_rule(labels.intern(input), labels.intern(outcome), joint)
 }
 
 /// A table's rules from an input, a backtrack slot, a lookahead slot and an outcome each.
 priv fn short_table(mut labels: Labels, config: str, rules: [(str, str, str, str)]) -> GsubTable {
     let shipping = Shipping.empty()
-    for rule in rules { push_rule(mut labels, mut shipping.rules, rule.0, [rule.1.clone(), rule.2.clone(), "", "", ""], rule.3, "p", false) }
+    for rule in rules { push_rule(mut labels, mut shipping.rules, rule.0, [rule.1.clone(), rule.2.clone(), "", "", ""], rule.3, false) }
     GsubTable { config: config.clone(), shipping }
+}
+
+/// A slot from a text: a class's name, or glyphs with a space between.
+priv fn slot_named(text: str) -> FeaSlot { if text.starts_with("@") { .Class(text.clone()) } else { FeaSlot.of(text.split(" ")) } }
+
+priv fn slots_named(texts: [str]) -> Vec<FeaSlot> {
+    let out: Vec<FeaSlot> = []
+    for text in texts { out.push(slot_named(text)) }
+    out
+}
+
+/// A contextual substitution that names no lookup, by `by`, or for an empty `by` one that keeps later rules from applying.
+priv fn sub_rule(before: [str], at: [str], after: [str], by: str) -> FeaStatement { fea_chain_sub(slots_named(before), slots_named(at), slots_named(after), if by.is_empty() { .None } else { .Some(slot_named(by)) }) }
+
+/// A settlement row: `input` between its backtrack and its lookahead slots, with the outcome lookup of this number.
+priv fn settle_row(before: [str], input: str, number: u64, after: [str]) -> FeaStatement {
+    let at: Vec<FeaInput> = [FeaInput { glyphs: .Glyph(input.clone()), lookups: ["qs_settle_outcome_$number"] }]
+    .Chain(FeaChain { positions: false, before: slots_named(before), at, after: slots_named(after), by: .None })
+}
+
+/// The statements of the lookup of this name, or none where the code has no such lookup.
+priv fn lookup_rules(code: [FeaStatement], wanted: str) -> Vec<FeaStatement> {
+    for statement in code { if statement is .Lookup { name, statements, .. } && name == wanted { return statements.clone() } }
+    []
+}
+
+/// The names of the code's lookups in order.
+priv fn lookup_names(code: [FeaStatement]) -> Vec<str> {
+    let out: Vec<str> = []
+    for statement in code { if statement is .Lookup { name, .. } { out.push(name.clone()) } }
+    out
+}
+
+/// The members of the class of this name, or none where the code defines no such class.
+priv fn class_glyphs(code: [FeaStatement], wanted: str) -> Vec<str> {
+    for statement in code { if statement is .Class { name, glyphs } && name == wanted { return glyphs.clone() } }
+    []
 }
 
 priv fn row_text(labels: Labels, fold: GsubFold, row: u64) -> str {
@@ -66,24 +102,21 @@ priv fn fold_refusal(mut labels: Labels, markers: Markers, tables: [GsubTable], 
     "folded"
 }
 
-test "a label is made a feature file's name, and a configuration names its features" {
-    assert fea_safe("qsTea.ss03_ss05") == "qsTea.ss03_ss05" && fea_safe("qsTea.en-y5.ex-ext-1") == "qsTea.en_y5.ex_ext_1" && fea_safe("qsTea@ss03") == "qsTea_ss03" && fea_safe("qsé·x") == "qs__x"
+test "a configuration names its features" {
     assert config_features("default").is_empty() && config_features("ss05+ss03") == ["ss03", "ss05"]
 }
 
-test "a class is named once for its members, and a taken name gets a number" {
+test "a class is defined once for its members in any order, and other members get the next number" {
     let labels = Labels.new()
     let ids: Vec<u32> = []
     for name in ["qsIt", "qsMay", "qsTea"] { ids.push(labels.intern(name)) }
     let classes = GsubClasses.new()
-    let told = ""
-    let asks: Vec<(Vec<u32>, str)> = [([ids[2]], "s_x_bk0"), ([ids[2], ids[0]], "s_x_bk0"), ([ids[0], ids[2]], "other"), ([ids[0], ids[1]], "s_x_bk0")]
-    for asked in asks {
-        classes.push_reference(mut told, labels, asked.0, asked.1)
-        told.push(" ")
-    }
-    assert told == "qsTea @s_x_bk0 @s_x_bk0 @s_x_bk0_1 "
-    assert classes.definitions == "@s_x_bk0 = [qsIt qsTea];\n@s_x_bk0_1 = [qsIt qsMay];\n"
+    let told: Vec<FeaSlot> = []
+    let asks: Vec<Vec<u32>> = [[ids[2]], [ids[2], ids[0]], [ids[0], ids[2]], [ids[0], ids[1]]]
+    for asked in asks { told.push(classes.slot(labels, asked)) }
+    assert told == [.Glyph("qsTea"), .Class("@qs_settle_0"), .Class("@qs_settle_0"), .Class("@qs_settle_1")]
+    let defined: Vec<FeaStatement> = [.Class { name: "@qs_settle_0", glyphs: ["qsIt", "qsTea"] }, .Class { name: "@qs_settle_1", glyphs: ["qsIt", "qsMay"] }]
+    assert classes.definitions == defined
 }
 
 test "a window two configurations share ships once, a rule with a backtrack ahead of the others of its input" {
@@ -208,25 +241,21 @@ priv fn guard_of(ligature: str, letters: [str], blocked: [(str, str)]) -> Ligatu
     move guard
 }
 
-test "a guard's verdicts give its rows, a class for more than one letter" {
-    let labels = Labels.new()
-    let classes = GsubClasses.new()
+test "a guard's verdicts give its rows, more than one letter in a slot" {
     let letters = ["qsLow", "qsPea", "qsSee", "qsTea"]
     let out = Formation.new()
-    out.add(mut labels, mut classes, "day", ["qsDay", "qsUtter"], letters, guard_of("day", letters, [("qsTea", "qsTea"), ("qsTea", "qsPea"), ("qsLow", "any"), ("qsSee", "any")])?)
-    out.add(mut labels, mut classes, "tea", ["qsTea", "qsOy"], letters, guard_of("tea", letters, [])?)
-    assert out.guarded == [
-        "    sub qsDay' qsUtter' uni200C by day;", "    sub qsDay' qsUtter' qsTea uni200C by day;", "    ignore sub qsDay' qsUtter' @qs_form_guard_day;",
-        "    ignore sub qsDay' qsUtter' qsTea @qs_form_guard_day_qsTea;", "    sub qsDay' qsUtter' by day;",
-    ]
-    assert out.ignores == ["ignore sub qsDay' qsUtter' @qs_form_guard_day;", "ignore sub qsDay' qsUtter' qsTea @qs_form_guard_day_qsTea;"]
-    assert out.plain == ["    sub qsTea qsOy by tea;"] && classes.definitions == "@qs_form_guard_day = [qsLow qsSee];\n@qs_form_guard_day_qsTea = [qsPea qsTea];\n"
+    out.add("day", ["qsDay", "qsUtter"], letters, guard_of("day", letters, [("qsTea", "qsTea"), ("qsTea", "qsPea"), ("qsLow", "any"), ("qsSee", "any")])?)
+    out.add("tea", ["qsTea", "qsOy"], letters, guard_of("tea", letters, [])?)
+    let day = ["qsDay", "qsUtter"]
+    let guarded: Vec<FeaStatement> = [sub_rule([], day, ["uni200C"], "day"), sub_rule([], day, ["qsTea", "uni200C"], "day"), sub_rule([], day, ["qsLow qsSee"], ""), sub_rule([], day, ["qsTea", "qsPea qsTea"], ""), sub_rule([], day, [], "day")]
+    assert out.guarded() == guarded
+    let plain: Vec<FeaStatement> = [.Substitute { glyphs: fea_slots(["qsTea", "qsOy"]), by: .Glyph("tea") }]
+    assert out.plain() == plain
     let boundaries: Vec<(str, str)> = [("qsSee", "edge"), ("qsSee", "space"), ("qsSee", "zwnj"), ("qsSee", "dot"), ("qsSee", "qsPea"), ("qsSee", "qsSee"), ("qsSee", "qsTea")]
     let released = Formation.new()
-    released.add(mut labels, mut classes, "day", ["qsDay", "qsUtter"], letters, guard_of("day", letters, boundaries)?)
-    assert released.guarded == [
-        "    sub qsDay' qsUtter' uni200C by day;", "    ignore sub qsDay' qsUtter' qsSee uni200C;", "    sub qsDay' qsUtter' qsSee qsLow by day;", "    ignore sub qsDay' qsUtter' qsSee;", "    sub qsDay' qsUtter' by day;",
-    ]
+    released.add("day", day, letters, guard_of("day", letters, boundaries)?)
+    let rows: Vec<FeaStatement> = [sub_rule([], day, ["uni200C"], "day"), sub_rule([], day, ["qsSee", "uni200C"], ""), sub_rule([], day, ["qsSee", "qsLow"], "day"), sub_rule([], day, ["qsSee"], ""), sub_rule([], day, [], "day")]
+    assert released.guarded() == rows
     let told = ""
     let _ = guard_of("tea", letters, [("qsPea", "edge")]) catch { EmitRefusal { message } => {
         told = message.clone()
@@ -265,12 +294,10 @@ test "a spec whose guarded ligature begins another gets no formation lookups" {
     provide { std.sys.Host } {
         // ·Day+Utter is guarded in the mini spec, and the edit spells ·Tea+Oy with its letters and one more.
         let text = whole_text(MINI_SPEC)
-        let labels = Labels.new()
-        let classes = GsubClasses.new()
-        assert !formation_lookups(ams_kernel.index_of_dump(text), mut labels, mut classes)?.rows.is_empty()
+        assert !formation_lookups(ams_kernel.index_of_dump(text))?.rows.is_empty()
         let edited = ams_kernel.index_of_dump(edited_once(text, "\"sequence\":[\"qsTea\",\"qsOy\"]", "\"sequence\":[\"qsDay\",\"qsUtter\",\"qsTea\"]"))
         let told = ""
-        let _ = formation_lookups(edited, mut labels, mut classes) catch {
+        let _ = formation_lookups(edited) catch {
             EmitRefusal { message } => {
                 told = message.clone()
                 Formation.new()
@@ -300,27 +327,21 @@ test "a ligature the font's two lookups would form out of order is refused" {
 }
 
 test "the namer dot is lowered before its followers, and not after a mid-word glyph" {
-    let plain = namer_dot_lookup("periodcentered", "periodcentered.lowered", ["qsTea.ss10", "qsIt", "qsIt"], [], "qs_")
-    assert plain.lines == [
-        "@qs_namer_short_followers = [qsIt qsTea.ss10];",
-        "lookup qs_namer_dot_word_start {\n    ignore sub periodcentered' uni200C;\n    sub periodcentered' @qs_namer_short_followers by periodcentered.lowered;\n} qs_namer_dot_word_start;",
-    ]
-    assert plain.midword_ignore.is_none()
-    let junior = namer_dot_lookup("periodcentered", "periodcentered.lowered", ["qsTea.ss10", "qsIt"], ["a", "A"], "")
-    assert junior.lines == [
-        "@namer_short_followers = [qsIt qsTea.ss10];", "@namer_midword = [A a];",
-        "lookup namer_dot_word_start {\n    ignore sub periodcentered' uni200C;\n    sub uni200C periodcentered' @namer_short_followers by periodcentered.lowered;\n    ignore sub @namer_midword periodcentered' @namer_short_followers;\n    sub periodcentered' @namer_short_followers by periodcentered.lowered;\n} namer_dot_word_start;",
-    ]
-    assert junior.name == "namer_dot_word_start" && junior.midword_ignore == .Some("ignore sub @namer_midword periodcentered' @namer_short_followers;")
+    let dot = ["periodcentered"]
+    let followers = ["qsIt qsTea.ss10"]
+    let lowered = "periodcentered.lowered"
+    assert namer_dot_lookup(["qsTea.ss10", "qsIt", "qsIt"], []) == fea_lookup(NAMER_DOT_LOOKUP, [sub_rule([], dot, ["uni200C"], ""), sub_rule([], dot, followers, lowered)])
+    let midword: Vec<FeaStatement> = [sub_rule([], dot, ["uni200C"], ""), sub_rule(["uni200C"], dot, followers, lowered), sub_rule(["A a"], dot, followers, ""), sub_rule([], dot, followers, lowered)]
+    assert namer_dot_lookup(["qsTea.ss10", "qsIt"], ["a", "A"]) == fea_lookup(NAMER_DOT_LOOKUP, midword)
 }
 
 /// The hand-made table's rules: two with a lookahead, one of them with a boundary class, a joint rule with a backtrack, and a marker copy's rule.
 priv fn hand_table(mut labels: Labels) -> GsubTable {
     let shipping = Shipping.empty()
-    push_rule(mut labels, mut shipping.rules, "qsIt", ["", "qsOy", "uni200C space", "", ""], "qsIt.sole.ex-y0", "p1", false)
-    push_rule(mut labels, mut shipping.rules, "qsIt", ["", "qsOy", "", "", ""], "qsIt.sole.ex-y0", "p1", false)
-    push_rule(mut labels, mut shipping.rules, "qsOy", ["qsIt.sole.ex-y0", "", "", "", ""], "qsOy.sole.en-y0", "p2", true)
-    push_rule(mut labels, mut shipping.rules, "qsTea.ss03", ["qsOy.sole.en-y0", "", "", "", ""], "qsTea.full", "p3", false)
+    push_rule(mut labels, mut shipping.rules, "qsIt", ["", "qsOy", "uni200C space", "", ""], "qsIt.sole.ex-y0", false)
+    push_rule(mut labels, mut shipping.rules, "qsIt", ["", "qsOy", "", "", ""], "qsIt.sole.ex-y0", false)
+    push_rule(mut labels, mut shipping.rules, "qsOy", ["qsIt.sole.ex-y0", "", "", "", ""], "qsOy.sole.en-y0", true)
+    push_rule(mut labels, mut shipping.rules, "qsTea.ss03", ["qsOy.sole.en-y0", "", "", "", ""], "qsTea.full", false)
     GsubTable { config: "default", shipping }
 }
 
@@ -352,7 +373,7 @@ priv fn hand_emitted(mut labels: Labels, table: GsubTable, midword: [str], copie
 priv fn hand_refusal(input: str, slots: [str; 5], outcome: str) -> str fails { BuildError } {
     let labels = Labels.new()
     let table = hand_table(mut labels)
-    push_rule(mut labels, mut table.shipping.rules, input, slots, outcome, "p", false)
+    push_rule(mut labels, mut table.shipping.rules, input, slots, outcome, false)
     let _ = hand_emitted(mut labels, table, [], false) catch {
         EmitRefusal { message } => { return message.clone() },
         BuildError { message } => fail build_failure(message),
@@ -360,14 +381,16 @@ priv fn hand_refusal(input: str, slots: [str; 5], outcome: str) -> str fails { B
     ""
 }
 
-test "the hand-made table's text has its lookups, classes and rows, and its behavior classes name each shape" {
+test "the hand-made table's code has its lookups, classes and rows, and its behavior classes name each shape" {
     let labels = Labels.new()
     let emitted = hand_emitted(mut labels, hand_table(mut labels), [], false)?
-    let fea: view str = emitted.plan.fea
-    assert fea.starts_with("# Generated by engine/build-blood/emit_gsub.blood. Do not hand-edit.\n")
-    assert fea.contains("lookup qs_settle useExtension {\n    sub qsIt' lookup qs_settle_outcome_0 qsOy @s_qsIt_la2_0;  # p1\n") && fea.contains("@s_qsIt_la2_0 = [space uni200C];\n")
-    assert fea.contains("    sub qsIt' lookup qs_settle_outcome_0 qsOy;  # p1\n    subtable;\n    sub qsIt.sole.ex-y0 qsOy' lookup qs_settle_outcome_0;  # joint row | p2\n    subtable;\n")
-    assert fea.contains("    sub qsTea qsOy by qsTea_qsOy;\n") && fea.contains("    sub periodcentered' @qs_namer_short_followers by periodcentered.lowered;\n")
+    let code = emitted.plan.code.clone()
+    let settled: Vec<FeaStatement> = [
+        settle_row([], "qsIt", 0, ["qsOy", "@qs_settle_0"]), settle_row([], "qsIt", 0, ["qsOy"]), .Subtable, settle_row(["qsIt.sole.ex-y0"], "qsOy", 0, []), .Subtable, settle_row(["qsOy.sole.en-y0"], "qsTea.ss03", 0, []),
+    ]
+    assert lookup_rules(code, "qs_settle") == settled && class_glyphs(code, "@qs_settle_0") == ["space", "uni200C"]
+    let formed: Vec<FeaStatement> = [.Substitute { glyphs: fea_slots(["qsTea", "qsOy"]), by: .Glyph("qsTea_qsOy") }]
+    assert lookup_rules(code, "qs_formation") == formed && lookup_rules(code, NAMER_DOT_LOOKUP).contains(sub_rule([], ["periodcentered"], ["qsIt.sole.ex-y0 qsOy.sole qsOy.sole.en-y0"], "periodcentered.lowered"))
     assert emitted.plan.namer_followers == ["qsIt.sole.ex-y0", "qsOy.sole", "qsOy.sole.en-y0"] && emitted.plan.namer_midword.is_empty()
     assert behavior_classes(labels, emitted.plan, emitted.fold)? == [
         "formation:2", "marker-rename:ss02", "marker-rename:ss03", "marker-rename:ss04", "marker-rename:ss05", "namer-dot", "settle:bk0-la1", "settle:bk0-la2", "settle:bk1-la0", "settle:cross-subtable", "settle:zwnj-in-lookahead",
@@ -377,9 +400,12 @@ test "the hand-made table's text has its lookups, classes and rows, and its beha
 test "mid-word glyphs and isolated copies add their rows and their behavior classes" {
     let labels = Labels.new()
     let emitted = hand_emitted(mut labels, hand_table(mut labels), ["zero", "a", "a"], true)?
-    let fea: view str = emitted.plan.fea
-    assert fea.contains("@qs_namer_midword = [a zero];\n") && emitted.plan.namer_midword == ["a", "zero"] && emitted.plan.namer_followers[0] == "qsIt.sole.ex-y0" && emitted.plan.namer_followers[1] == "qsIt.ss10"
-    assert fea.contains("lookup qs_ss10_isolated_input {\n    sub qsIt by qsIt.ss10;\n} qs_ss10_isolated_input;") && fea.contains("feature ss10 {\n    lookup qs_ss10_isolated_input;\n} ss10;")
+    let code = emitted.plan.code.clone()
+    let followers = emitted.plan.namer_followers
+    assert emitted.plan.namer_midword == ["a", "zero"] && followers[0] == "qsIt.sole.ex-y0" && followers[1] == "qsIt.ss10"
+    let midword = fea_chain_sub([.Glyphs(["a", "zero"])], [.Glyph("periodcentered")], [.Glyphs(followers.clone())], .None)
+    assert lookup_rules(code, NAMER_DOT_LOOKUP).contains(midword)
+    assert lookup_rules(code, "qs_ss10_isolated_input") == fea_pairs([("qsIt", "qsIt.ss10")]) && code.contains(fea_feature_using("ss10", "qs_ss10_isolated_input"))
     let classes = behavior_classes(labels, emitted.plan, emitted.fold)?
     for token in ["namer-dot:midword-backtrack", "namer-dot:zwnj-in-backtrack", "ss10-input"] { assert classes.contains(token) }
 }
@@ -387,9 +413,10 @@ test "mid-word glyphs and isolated copies add their rows and their behavior clas
 test "the third and the fourth lookahead slot name classes of their own" {
     let labels = Labels.new()
     let shipping = Shipping.empty()
-    push_rule(mut labels, mut shipping.rules, "qsIt", ["", "qsOy", "qsTea", "qsOy qsIt", "qsIt qsTea"], "qsOy.sole", "p9", false)
-    let fea = hand_emitted(mut labels, GsubTable { config: "default", shipping }, [], false)?.plan.fea
-    assert fea.contains("    sub qsIt' lookup qs_settle_outcome_0 qsOy qsTea @s_qsIt_la3_0 @s_qsIt_la4_0;  # p9\n") && fea.contains("@s_qsIt_la3_0 = [qsIt qsOy];\n@s_qsIt_la4_0 = [qsIt qsTea];\n")
+    push_rule(mut labels, mut shipping.rules, "qsIt", ["", "qsOy", "qsTea", "qsOy qsIt", "qsIt qsTea"], "qsOy.sole", false)
+    let code = hand_emitted(mut labels, GsubTable { config: "default", shipping }, [], false)?.plan.code
+    let settled: Vec<FeaStatement> = [settle_row([], "qsIt", 0, ["qsOy", "qsTea", "@qs_settle_0", "@qs_settle_1"])]
+    assert lookup_rules(code, "qs_settle") == settled && class_glyphs(code, "@qs_settle_0") == ["qsIt", "qsOy"] && class_glyphs(code, "@qs_settle_1") == ["qsIt", "qsTea"]
 }
 
 test "a rule that names a glyph the font lacks, or a lock's output after it, is refused" {
@@ -412,26 +439,6 @@ test "a rule that could match across a ZWNJ is refused" {
     assert hand_refusal("qsTea.full", ["", "", "", "", ""], "qsTea.full")?.starts_with("settlement rule qsTea.full -> qsTea.full (from default#4): its input is neither a ZWNJ lock input nor a lock output, ")
     assert hand_refusal("qsOy", ["periodcentered space", "", "", "", ""], "qsOy.sole")?.starts_with("settlement rule qsOy -> qsOy.sole (from default#4): its backtrack names periodcentered and space but not uni200C, $after periodcentered after it, across the ZWNJ")
     assert hand_refusal("qsOy", ["", "space", "", "", ""], "qsOy.sole")?.starts_with("settlement rule qsOy -> qsOy.sole (from default#4): its lookahead slot 1 names space but not uni200C, $after space after it, across the ZWNJ")
-}
-
-priv fn ignores_told(fea: str) -> str {
-    let allowed: Set<str> = Set.new()
-    allowed.insert("ignore sub a b';")
-    check_ignores(fea, allowed) catch { EmitRefusal { message } => { return message.clone() } }
-    ""
-}
-
-test "an ignore line is read without the white space around it, in any script" {
-    // A provenance that holds a line break puts an ignore line of its own into the text, with whatever stands before it.
-    for space in ["\u{A0}", "\u{B}", "\u{C}", "\u{85}", "\u{2003}", "\u{3000}", "\t", "\r"] { assert ignores_told("sub a;  # p\n${space}ignore sub a b';${space}# q\n").is_empty() }
-    assert ignores_told("\u{200B}ignore sub a b';\n").starts_with("selection-semantics ignore sub leaked into the emitted FEA: ")
-}
-
-test "an ignore line the emission did not plan is refused" {
-    let planned = "lookup x {\n    ignore sub a b'; # why\n    sub a b' by c;\n} x;\n"
-    assert ignores_told(planned).is_empty()
-    assert ignores_told("$planned    ignore sub c d'; # stray\n") == "selection-semantics ignore sub leaked into the emitted FEA: [\"    ignore sub c d'; # stray\"]"
-    assert ignores_told("ignore sub c;\nignore sub d;\nignore sub e;\nignore sub f;\n") == "selection-semantics ignore sub leaked into the emitted FEA: ['ignore sub c;', 'ignore sub d;', 'ignore sub e;']"
 }
 
 test "a configuration's context lists its renames, its classes and the labels its stream never has" {
@@ -488,13 +495,17 @@ test "the hand-made table over the mini spec emits its golden, and its behavior 
         }
         let labels = Labels.new()
         let shipping = Shipping.empty()
-        push_rule(mut labels, mut shipping.rules, "qsIt", ["", "qsMay", "uni200C space", "", ""], "qsIt.sole.ex-y0", "p1", false)
-        push_rule(mut labels, mut shipping.rules, "qsIt", ["", "qsMay", "", "", ""], "qsIt.sole.ex-y0", "p1", false)
-        push_rule(mut labels, mut shipping.rules, "qsMay", ["qsIt.sole.ex-y0", "", "", "", ""], "qsMay.loop.en-y0.ex-y5", "p2", true)
-        push_rule(mut labels, mut shipping.rules, "qsTea.ss03", ["qsMay.loop.en-y0.ex-y5", "", "", "", ""], "qsTea.half.ex-y5", "p3", false)
+        push_rule(mut labels, mut shipping.rules, "qsIt", ["", "qsMay", "uni200C space", "", ""], "qsIt.sole.ex-y0", false)
+        push_rule(mut labels, mut shipping.rules, "qsIt", ["", "qsMay", "", "", ""], "qsIt.sole.ex-y0", false)
+        push_rule(mut labels, mut shipping.rules, "qsMay", ["qsIt.sole.ex-y0", "", "", "", ""], "qsMay.loop.en-y0.ex-y5", true)
+        push_rule(mut labels, mut shipping.rules, "qsTea.ss03", ["qsMay.loop.en-y0.ex-y5", "", "", "", ""], "qsTea.half.ex-y5", false)
         let emitted = emit_gsub(index, pool, mut labels, [GsubTable { config: "default", shipping }], false, minted, [], Markers.new(index))?
-        assert emitted.plan.fea.contains("    sub qsIt.sole.ex-y0 qsMay' lookup qs_settle_outcome_0;  # joint row | p2\n") && emitted.plan.fea.split("    subtable;").len() == 3 && emitted.plan.namer_midword.is_empty()
-        assert leave_golden("fixtures/emit/golden/units/hand.fea", emitted.plan.fea) || emitted.plan.fea == whole_text("fixtures/emit/golden/units/hand.fea")
+        let settled = lookup_rules(emitted.plan.code, "qs_settle")
+        let breaks: u64 = 0
+        for statement in settled { if statement is .Subtable { breaks += 1 } }
+        assert settled.contains(settle_row(["qsIt.sole.ex-y0"], "qsMay", 0, [])) && breaks == 2 && emitted.plan.namer_midword.is_empty()
+        let made = fea_code_json(emitted.plan.code)
+        assert leave_golden("fixtures/emit/golden/units/hand.json", made) || made == whole_text("fixtures/emit/golden/units/hand.json")
         assert emitted.plan.namer_followers == ["qsIt.sole", "qsIt.sole.en-y5.ex-y0", "qsIt.sole.ex-y0", "qsOy.sole"] && emitted.fold.order.len() == 4
         assert behavior_classes(labels, emitted.plan, emitted.fold)? == [
             "formation:2", "guard-form:2-slot", "guard-form:fallback", "guard-form:zwnj", "guard-ignore:1-slot", "guard-ignore:2-slot", "marker-rename:ss02", "marker-rename:ss03", "marker-rename:ss04", "marker-rename:ss05", "namer-dot",
@@ -503,29 +514,20 @@ test "the hand-made table over the mini spec emits its golden, and its behavior 
     }
 }
 
-/// The settlement rows of a table with these rules, each an input, a joint mark and its provenances.
-priv fn settled_rows(rules: [(str, bool, [str; 3])]) -> str fails { EmitRefusal, BuildError } {
+test "a subtable break stands between families and nowhere else, and a joint row is a row like the others" {
     let labels = Labels.new()
     let shipping = Shipping.empty()
-    for rule in rules {
-        for _slot in 0..RULE_SLOTS { shipping.rules.end_slot() }
-        for provenance in rule.2 { shipping.rules.push_member(labels.intern(provenance)) }
-        shipping.rules.end_rule(labels.intern(rule.0), labels.intern("qsOy.sole"), rule.1)
-    }
-    let fea = hand_emitted(mut labels, GsubTable { config: "default", shipping }, [], false)?.plan.fea
-    fea.split("lookup qs_settle useExtension {\n")[1].split("} qs_settle;")[0].clone()
-}
-
-test "a row's comment names each provenance once, and a joint row without one is marked too" {
-    let row = "' lookup qs_settle_outcome_0;"
-    assert settled_rows([("qsIt", false, ["b", "a", "b"]), ("qsOy", false, ["", "", ""]), ("qsTea", true, ["", "", ""]), ("qsTea.ss03", true, ["a", "", "a"])])? == "    sub qsIt$row  # b; a\n    subtable;\n    sub qsOy$row\n    subtable;\n    sub qsTea$row  # joint row\n    sub qsTea.ss03$row  # joint row | a\n"
+    for rule in [("qsIt", false), ("qsOy", false), ("qsTea", true), ("qsTea.ss03", true)] { push_rule(mut labels, mut shipping.rules, rule.0, ["", "", "", "", ""], "qsOy.sole", rule.1) }
+    let code = hand_emitted(mut labels, GsubTable { config: "default", shipping }, [], false)?.plan.code
+    let settled: Vec<FeaStatement> = [settle_row([], "qsIt", 0, []), .Subtable, settle_row([], "qsOy", 0, []), .Subtable, settle_row([], "qsTea", 0, []), settle_row([], "qsTea.ss03", 0, [])]
+    assert lookup_rules(code, "qs_settle") == settled
 }
 
 test "rows of one letter ask nothing of a shaper that crosses a subtable" {
     let labels = Labels.new()
     let shipping = Shipping.empty()
-    push_rule(mut labels, mut shipping.rules, "qsTea", ["", "qsOy", "", "", ""], "qsTea.full", "p", false)
-    push_rule(mut labels, mut shipping.rules, "qsTea.ss03", ["", "", "", "", ""], "qsTea.full", "p", false)
+    push_rule(mut labels, mut shipping.rules, "qsTea", ["", "qsOy", "", "", ""], "qsTea.full", false)
+    push_rule(mut labels, mut shipping.rules, "qsTea.ss03", ["", "", "", "", ""], "qsTea.full", false)
     let emitted = hand_emitted(mut labels, GsubTable { config: "default", shipping }, [], false)?
     let classes = behavior_classes(labels, emitted.plan, emitted.fold)?
     assert !classes.contains("settle:cross-subtable") && classes.contains("settle:bk0-la0")
@@ -534,11 +536,15 @@ test "rows of one letter ask nothing of a shaper that crosses a subtable" {
 test "each input's outcomes are numbered in the shipped order, and each number has one lookup" {
     let labels = Labels.new()
     let shipping = Shipping.empty()
-    push_rule(mut labels, mut shipping.rules, "qsOy", ["", "qsOy", "", "", ""], "qsOy.sole.en-y0", "p", false)
-    push_rule(mut labels, mut shipping.rules, "qsOy", ["", "", "", "", ""], "qsOy.sole", "p", false)
-    push_rule(mut labels, mut shipping.rules, "qsIt", ["", "", "", "", ""], "qsIt.sole.ex-y0", "p", false)
-    let fea = hand_emitted(mut labels, GsubTable { config: "default", shipping }, [], false)?.plan.fea
-    assert fea.contains("\nlookup qs_settle_outcome_0 {\n    sub qsOy by qsOy.sole.en-y0;\n    sub qsIt by qsIt.sole.ex-y0;\n} qs_settle_outcome_0;\nlookup qs_settle_outcome_1 {\n    sub qsOy by qsOy.sole;\n} qs_settle_outcome_1;\n\nlookup qs_settle useExtension {\n")
+    push_rule(mut labels, mut shipping.rules, "qsOy", ["", "qsOy", "", "", ""], "qsOy.sole.en-y0", false)
+    push_rule(mut labels, mut shipping.rules, "qsOy", ["", "", "", "", ""], "qsOy.sole", false)
+    push_rule(mut labels, mut shipping.rules, "qsIt", ["", "", "", "", ""], "qsIt.sole.ex-y0", false)
+    let code = hand_emitted(mut labels, GsubTable { config: "default", shipping }, [], false)?.plan.code
+    let names = lookup_names(code)
+    let settle = names.len()
+    for at in 0..names.len() { if names[at] == "qs_settle" { settle = at } }
+    assert settle >= 2 && names[settle - 2] == "qs_settle_outcome_0" && names[settle - 1] == "qs_settle_outcome_1" && !names.contains("qs_settle_outcome_2")
+    assert lookup_rules(code, "qs_settle_outcome_0") == fea_pairs([("qsOy", "qsOy.sole.en-y0"), ("qsIt", "qsIt.sole.ex-y0")]) && lookup_rules(code, "qs_settle_outcome_1") == fea_pairs([("qsOy", "qsOy.sole")])
 }
 
 test "the cosmetic lookups are in the order of their sets, each one's pairs sorted, and a set that redraws nothing has none" {
@@ -551,11 +557,13 @@ test "the cosmetic lookups are in the order of their sets, each one's pairs sort
     let labels = Labels.new()
     let table = hand_table(mut labels)
     let emitted = emit_gsub(index, pool, mut labels, [table], false, minted, [], tea_markers(index))?
-    let fea: view str = emitted.plan.fea
+    let code = emitted.plan.code.clone()
     let sets: Vec<str> = []
     for set in emitted.plan.cosmetic { sets.push(set.0.clone()) }
-    assert sets == ["ss06", "ss08"] && fea.contains("lookup qs_ss08_cosmetic {\n    sub qsIt.a by qsIt.b;\n    sub qsIt.sole by qsIt.sole.ss08;\n} qs_ss08_cosmetic;\n") && !fea.contains("ss07")
-    assert fea.contains("\nlookup qs_ss06_cosmetic {\n    sub qsIt.sole by qsIt.sole.ss08;\n} qs_ss06_cosmetic;\n\nlookup qs_ss08_cosmetic {\n") && fea.ends_with("\nfeature ss06 {\n    lookup qs_ss06_cosmetic;\n} ss06;\n\nfeature ss08 {\n    lookup qs_ss08_cosmetic;\n} ss08;\n")
+    assert sets == ["ss06", "ss08"] && lookup_rules(code, "qs_ss08_cosmetic") == fea_pairs([("qsIt.a", "qsIt.b"), ("qsIt.sole", "qsIt.sole.ss08")]) && !fea_code_json(code).contains("ss07")
+    let names = lookup_names(code)
+    assert lookup_rules(code, "qs_ss06_cosmetic") == fea_pairs([("qsIt.sole", "qsIt.sole.ss08")]) && names[names.len() - 2] == "qs_ss06_cosmetic" && names[names.len() - 1] == "qs_ss08_cosmetic"
+    assert code.len() >= 2 && code[code.len() - 2] == fea_feature_using("ss06", "qs_ss06_cosmetic") && code[code.len() - 1] == fea_feature_using("ss08", "qs_ss08_cosmetic")
     assert behavior_classes(labels, emitted.plan, emitted.fold)?.contains("cosmetic-substitution") && emitted.plan.named_glyphs.contains("qsIt.sole.ss08")
 }
 
@@ -590,19 +598,21 @@ test "a refusal names every table rule a row folds, and the first five glyphs of
 test "a lock output after a ZWNJ asks a shaper for the ZWNJ before a letter and for a locked input" {
     let labels = Labels.new()
     let shipping = Shipping.empty()
-    push_rule(mut labels, mut shipping.rules, "qsTea.noentry", ["uni200C", "", "", "", ""], "qsTea.full", "p", false)
+    push_rule(mut labels, mut shipping.rules, "qsTea.noentry", ["uni200C", "", "", "", ""], "qsTea.full", false)
     let emitted = hand_emitted(mut labels, GsubTable { config: "default", shipping }, [], false)?
     let classes = behavior_classes(labels, emitted.plan, emitted.fold)?
     assert classes.contains("settle:zwnj-in-backtrack") && classes.contains("settle:locked-input")
 }
 
-test "two inputs that are spelled alike in a class name number their classes on" {
+test "the classes of two inputs of one family are numbered in the shipped order" {
     let labels = Labels.new()
     let table = short_table(mut labels, "default", [("qsIt.a-b", "", "x y", "one"), ("qsIt.a_b", "", "x z", "one"), ("qsIt.a-b", "", "y z", "one")])
     let fold = fold_rules(mut labels, tea_markers(gsub_index(TEA_OY)), [table], false, LabelSet.new())?
     let classes = GsubClasses.new()
-    let _ = settle_text(labels, mut classes, fold, outcome_lookups(labels, fold))
-    assert classes.definitions == "@s_qsIt.a_b_la1_0 = [x y];\n@s_qsIt.a_b_la1_1 = [y z];\n@s_qsIt.a_b_la1_2 = [x z];\n"
+    let rows = settle_rules(labels, mut classes, fold, outcome_lookups(labels, fold))
+    let defined: Vec<FeaStatement> = [.Class { name: "@qs_settle_0", glyphs: ["x", "y"] }, .Class { name: "@qs_settle_1", glyphs: ["y", "z"] }, .Class { name: "@qs_settle_2", glyphs: ["x", "z"] }]
+    let settled: Vec<FeaStatement> = [settle_row([], "qsIt.a-b", 0, ["@qs_settle_0"]), settle_row([], "qsIt.a-b", 0, ["@qs_settle_1"]), settle_row([], "qsIt.a_b", 0, ["@qs_settle_2"])]
+    assert classes.definitions == defined && rows == settled
 }
 
 test "the table for every combination is refused under another name, and for a copy the font lacks in any slot" {
@@ -616,7 +626,7 @@ test "the table for every combination is refused under another name, and for a c
         let shipping = Shipping.empty()
         let slots = ["", "", "", "", ""]
         slots[slot] = "qsTea@ss05_ss03"
-        push_rule(mut labels, mut shipping.rules, "qsMay", slots, "x", "p", false)
+        push_rule(mut labels, mut shipping.rules, "qsMay", slots, "x", false)
         shipping.fold_order = ["every-set"]
         shipping.buckets = [3]
         assert fold_refusal(mut labels, markers, [GsubTable { config: "every-set", shipping }], true, early) == "every-set: the rule for qsMay names qsTea with the sets ['ss05', 'ss03'] on, and qsTea has a copy for each combination of ['ss02', 'ss03', 'ss05'], its sets in that order"
@@ -689,5 +699,5 @@ test "the isolated copies' lookup lists its pairs by name" {
     let labels = Labels.new()
     let table = hand_table(mut labels)
     let emitted = emit_gsub(index, pool, mut labels, [table], false, minted, [], tea_markers(index))?
-    assert emitted.plan.fea.contains("lookup qs_ss10_isolated_input {\n    sub qsIt by qsIt.ss10;\n    sub qsOy by qsOy.ss10;\n    sub qsTea by qsTea.ss10;\n} qs_ss10_isolated_input;")
+    assert lookup_rules(emitted.plan.code, "qs_ss10_isolated_input") == fea_pairs([("qsIt", "qsIt.ss10"), ("qsOy", "qsOy.ss10"), ("qsTea", "qsTea.ss10")])
 }

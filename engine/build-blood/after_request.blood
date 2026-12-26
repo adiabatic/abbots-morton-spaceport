@@ -45,7 +45,6 @@ pub struct AfterInventory {
 pub struct AfterFonts {
     pub regular: str,
     pub bold: str,
-    pub fea: Option<str>,
     pub glyph_files: Option<Vec<str>>,
     pub glyph_names: str,
 }
@@ -125,7 +124,7 @@ pub fn read_after_request(doc: ams_kernel.Json, top: u32, in_memory: bool) -> Af
 priv fn after_fonts(chain: ChainAsk) -> AfterFonts fails { BuildError } {
     if chain.compile is .Some(compile) {
         let .Some(bold) = compile.bold.clone() else { fail build_failure("chain.compile.outputs.bold is null, where the run compiles Bold beside Regular and reads both back") }
-        return AfterFonts { regular: compile.regular.clone(), bold, fea: compile.fea.clone(), glyph_files: compile.glyph_files.clone(), glyph_names: compile.glyph_names.clone() }
+        return AfterFonts { regular: compile.regular.clone(), bold, glyph_files: compile.glyph_files.clone(), glyph_names: compile.glyph_names.clone() }
     }
     fail build_failure("chain asks for no compile, whose fonts read-back reads")
 }
@@ -133,7 +132,6 @@ priv fn after_fonts(chain: ChainAsk) -> AfterFonts fails { BuildError } {
 /// The paths the compile writes, each with its field.
 priv fn AfterRequest.compiled_paths(request: AfterRequest) -> Vec<FieldPath> {
     let out: Vec<FieldPath> = [field_path("chain.compile.outputs.regular", request.fonts.regular), field_path("chain.compile.outputs.bold", request.fonts.bold)]
-    if request.fonts.fea is .Some(path) { out.push(field_path("chain.compile.fea", path)) }
     out
 }
 

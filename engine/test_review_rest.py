@@ -53,68 +53,114 @@ class Font:
     """What a build of the mini alphabet's font is given beside its letters. `leaves_space_for_j` picks the glyphs of the class that kerns before a `j`, which as in the shipped font is every glyph, and `midword` the ones the namer dot keeps its height after."""
 
     glyphs: tuple[GlyphRecord, ...] = LATIN
-    against_f: str = "a"
+    against_f: tuple[str, ...] = ("a",)
     leaves_space_for_j: Callable[[str], bool] = lambda name: True
-    by_f: str = "-50"
-    overlay_kern: str = "-50"
-    letters_kern: str = "-50"
-    acute_at: str = "100 300"
-    alternates_acute_at: str = "100 300"
-    acute_by: str = "0 0"
-    combining: str = "uni0301"
+    by_f: int = -50
+    overlay_kern: int = -50
+    letters_kern: int = -50
+    acute_at: tuple[int, int] = (100, 300)
+    alternates_acute_at: tuple[int, int] = (100, 300)
+    acute_by: tuple[int, int] = (0, 0)
+    combining: tuple[str, ...] = ("uni0301",)
     midword: tuple[str, ...] = ("a", "b", "f", "five", "i", "j")
     locked_see: str = "qsSee.ss10"
     kern_rows: tuple[tuple, ...] = ()
-    composed: str = ""
-    more: str = ""
+    composed: tuple[Any, ...] = ()
+    more: tuple[Any, ...] = ()
 
     def glyph_classes(self) -> dict[str, int]:
         """The GDEF class of each glyph that has one: 3 for the marks, 1 for the space, the dot and the letters."""
         latin = {glyph.name: 3 if glyph.name.startswith("uni03") else 1 for glyph in self.glyphs}
         return {"space": 1, DOT: 1, MARK: 3, **latin}
 
-    def features(self, names: list[str]) -> str:
-        spaced = " ".join(name for name in names if self.leaves_space_for_j(name))
-        return f"""
-markClass {MARK} <anchor 0 0> @ABOVE;
-markClass uni0301 <anchor {self.acute_by}> @ACUTE;
-feature ccmp {{
-    sub {DOT} space by uni200C;
-    sub i' [{self.combining}] by dotlessi;
-    {self.composed}
-}} ccmp;
-feature ss12 {{
-    sub {DOT} by {MARK};
-    sub qsSee.noentry by qsSee.ss10;
-    sub qsSee.normal.locked by {self.locked_see};
-}} ss12;
-lookup by_letter {{
-    pos qsPea.full {self.letters_kern};
-    pos five -50;
-}} by_letter;
-feature kern {{
-    lookup pairs {{
-        pos {DOT} {DOT} -50;
-        pos [f] [{self.against_f}] {self.by_f};
-    }} pairs;
-    lookup before_j {{
-        pos [{spaced}] [j] -50;
-    }} before_j;
-    lookup overlay {{
-        pos [qsPea.ss10 qsTea.ss10] [qsPea.ss10] {self.overlay_kern};
-    }} overlay;
-    lookup letters {{
-        pos qsPea.full' lookup by_letter qsMay.loop;
-        pos five' lookup by_letter qsPea.full;
-    }} letters;
-}} kern;
-feature mark {{
-    pos base {DOT} <anchor 100 300> mark @ABOVE;
-    pos base a <anchor {self.acute_at}> mark @ACUTE;
-    pos base b.alt <anchor {self.alternates_acute_at}> mark @ACUTE;
-}} mark;
-{self.more}
-"""
+    def features(self, names: list[str]) -> list[Any]:
+        """The feature statements of the font beside the runes': `composed` among the `ccmp` substitutions, and `more` after everything."""
+        spaced = [name for name in names if self.leaves_space_for_j(name)]
+
+        def kern(value: int) -> list[int]:
+            return [0, 0, value, 0]
+
+        return [
+            {"mark_class": "@ABOVE", "glyphs": MARK, "anchor": [0, 0]},
+            {"mark_class": "@ACUTE", "glyphs": "uni0301", "anchor": list(self.acute_by)},
+            {
+                "feature": "ccmp",
+                "statements": [
+                    {"sub": [DOT, "space"], "by": "uni200C"},
+                    {
+                        "chain": "sub",
+                        "before": [],
+                        "at": [["i"]],
+                        "after": [list(self.combining)],
+                        "by": "dotlessi",
+                    },
+                    *self.composed,
+                ],
+            },
+            {
+                "feature": "ss12",
+                "statements": [
+                    {"sub": [DOT], "by": MARK},
+                    {"sub": ["qsSee.noentry"], "by": "qsSee.ss10"},
+                    {"sub": ["qsSee.normal.locked"], "by": self.locked_see},
+                ],
+            },
+            {
+                "lookup": "by_letter",
+                "statements": [
+                    {"pos": ["qsPea.full"], "value": kern(self.letters_kern)},
+                    {"pos": ["five"], "value": kern(-50)},
+                ],
+            },
+            {
+                "feature": "kern",
+                "statements": [
+                    {
+                        "lookup": "pairs",
+                        "statements": [
+                            {"pos": [DOT, DOT], "value": kern(-50)},
+                            {"pos": [["f"], list(self.against_f)], "value": kern(self.by_f)},
+                        ],
+                    },
+                    {"lookup": "before_j", "statements": [{"pos": [spaced, ["j"]], "value": kern(-50)}]},
+                    {
+                        "lookup": "overlay",
+                        "statements": [
+                            {
+                                "pos": [["qsPea.ss10", "qsTea.ss10"], ["qsPea.ss10"]],
+                                "value": kern(self.overlay_kern),
+                            }
+                        ],
+                    },
+                    {
+                        "lookup": "letters",
+                        "statements": [
+                            {
+                                "chain": "pos",
+                                "before": [],
+                                "at": [["qsPea.full", "by_letter"]],
+                                "after": ["qsMay.loop"],
+                            },
+                            {
+                                "chain": "pos",
+                                "before": [],
+                                "at": [["five", "by_letter"]],
+                                "after": ["qsPea.full"],
+                            },
+                        ],
+                    },
+                ],
+            },
+            {
+                "feature": "mark",
+                "statements": [
+                    {"base": DOT, "anchors": [[100, 300, "@ABOVE"]]},
+                    {"base": "a", "anchors": [[*self.acute_at, "@ACUTE"]]},
+                    {"base": "b.alt", "anchors": [[*self.alternates_acute_at, "@ACUTE"]]},
+                ],
+            },
+            *self.more,
+        ]
 
 
 def _opened(path: Path) -> TTFont:
@@ -712,10 +758,10 @@ ORDINARY = {
     "a stance dropped": lambda: (_without_half_day(), ACCEPTED),
     "a refusal": lambda: (_tea(refuse=lambda policy: (*policy.refuse, REFUSED)), ACCEPTED),
     "a letter of another height": lambda: (_see_drawn(*SHORT_SEE), ACCEPTED),
-    "a letter kern": lambda: (None, _font(letters_kern="-100", kern_rows=KERNED)),
-    "a Latin kern value": lambda: (None, _font(by_f="-100")),
-    "a letter added to a Latin kern": lambda: (None, _font(against_f="a b")),
-    "a letter taken out of a Latin kern": lambda: (None, _font(against_f="b")),
+    "a letter kern": lambda: (None, _font(letters_kern=-100, kern_rows=KERNED)),
+    "a Latin kern value": lambda: (None, _font(by_f=-100)),
+    "a letter added to a Latin kern": lambda: (None, _font(against_f=("a", "b"))),
+    "a letter taken out of a Latin kern": lambda: (None, _font(against_f=("b",))),
     "a Latin letter redrawn": lambda: (None, _font(glyphs=_drawn("b", "#   ", "####", "#  #", "####"))),
     "a new Latin letter": lambda: (
         None,
@@ -725,14 +771,17 @@ ORDINARY = {
         None,
         _font(
             glyphs=(*LATIN, _glyph("uni0300", "# ", " #", y_offset=6)),
-            combining="uni0300 uni0301",
-            more="markClass uni0300 <anchor 0 0> @GRAVE; feature mark { pos base a <anchor 100 300> mark @GRAVE; } mark;",
+            combining=("uni0300", "uni0301"),
+            more=(
+                {"mark_class": "@GRAVE", "glyphs": "uni0300", "anchor": [0, 0]},
+                {"feature": "mark", "statements": [{"base": "a", "anchors": [[100, 300, "@GRAVE"]]}]},
+            ),
         ),
     ),
-    "a mark's place": lambda: (None, _font(acute_at="100 350")),
+    "a mark's place": lambda: (None, _font(acute_at=(100, 350))),
     "a rune edit beside a Latin kern": lambda: (
         _without_tea_extension(kernable_spec()),
-        _font(against_f="a b"),
+        _font(against_f=("a", "b")),
     ),
 }
 
@@ -778,10 +827,10 @@ def test_an_accent_attached_where_a_glyph_was_composed_is_units_and_no_line(tmp_
     """The new lookup that attaches the accent lists the mark with the anchor every other lookup gives it, which without a base's does nothing."""
     letter = _glyph("e", "###", "## ", "###")
     composed = _glyph("eacute", "## ", "###", "## ", "###")
-    accepted = _font(glyphs=(*LATIN, letter, composed), composed="sub e uni0301 by eacute;")
+    accepted = _font(glyphs=(*LATIN, letter, composed), composed=({"sub": ["e", "uni0301"], "by": "eacute"},))
     attached = _font(
         glyphs=(*LATIN, letter),
-        more="feature mark { pos base e <anchor 100 300> mark @ACUTE; } mark;",
+        more=({"feature": "mark", "statements": [{"base": "e", "anchors": [[100, 300, "@ACUTE"]]}]},),
     )
     taken = snapshot.take(
         _built(tmp_path / "accepted", "fp-accepted", font=accepted),
@@ -794,7 +843,7 @@ def test_an_accent_attached_where_a_glyph_was_composed_is_units_and_no_line(tmp_
 
 
 def test_a_mark_s_own_place_changed_is_said_of_a_base_no_text_reaches(world, tmp_path):
-    font = _font(acute_by="0 50")
+    font = _font(acute_by=(0, 50))
     corpus = _against(world, _built(tmp_path / "new", "fp-new", font=font))
     assert corpus.one("glyph pairs U+0061+0301")
     assert corpus.unshown == [
@@ -804,14 +853,18 @@ def test_a_mark_s_own_place_changed_is_said_of_a_base_no_text_reaches(world, tmp
 
 def test_a_pair_kerned_otherwise_in_the_texts_of_a_changed_dot_rule_is_a_line(tmp_path):
     """The dot is lowered after a digit, and the lowered dot is kerned otherwise before ·Low, in one edit: the units of the dot's texts hold both glyphs side by side, and are drawn with kerning off."""
-    kern = "feature kern {{ pos periodcentered.lowered [qsLow qsLow.sole] {by}; }} kern;"
+
+    def kern(by: int) -> tuple[Any, ...]:
+        pair = {"pos": ["periodcentered.lowered", ["qsLow", "qsLow.sole"]], "value": [0, 0, by, 0]}
+        return ({"feature": "kern", "statements": [pair]},)
+
     taken = snapshot.take(
-        _built(tmp_path / "accepted", "fp-accepted", font=_font(more=kern.format(by=-50))),
+        _built(tmp_path / "accepted", "fp-accepted", font=_font(more=kern(-50))),
         tmp_path / "home",
         spec=kernable_spec(),
     )
     midword = tuple(name for name in ACCEPTED.midword if name != "five")
-    font = _font(midword=midword, more=kern.format(by=-100))
+    font = _font(midword=midword, more=kern(-100))
     corpus = _against((tmp_path, None, taken), _built(tmp_path / "new", "fp-new", font=font))
     unit = corpus.one("glyph contexts ")
     assert unit["kerning"] is False and "U+0035+00B7+E667" in unit["explain"]
@@ -833,7 +886,7 @@ def test_a_namer_dot_rule_no_text_of_three_characters_shows_is_a_line_beside_a_c
 
 
 def test_letters_taken_out_of_a_class_that_kerns_a_latin_letter_are_a_line_beside_its_unit(world, tmp_path):
-    font = _font(against_f="a b", leaves_space_for_j=lambda name: not name.startswith("qsTea"))
+    font = _font(against_f=("a", "b"), leaves_space_for_j=lambda name: not name.startswith("qsTea"))
     corpus = _against(world, _built(tmp_path / "new", "fp-new", font=font))
     assert [unit["row_key"] for unit in corpus.units] == [
         "glyph pairs U+0066+0062: unadjusted -> the first's advance -1"
@@ -868,7 +921,7 @@ def test_a_rule_is_shown_by_a_unit_that_holds_a_glyph_of_each_of_its_places(worl
     """The mark moves on a letter, which a unit shows, and on an alternate no code point has, which nothing does, though the unit holds the mark, and another unit the alternate when it is redrawn too."""
     alternate = _glyph("b.alt", "#  ", "###", "# #")
     glyphs = tuple(alternate if redrawn and glyph.name == "b.alt" else glyph for glyph in LATIN)
-    font = _font(acute_at="100 350", alternates_acute_at="100 350", glyphs=glyphs)
+    font = _font(acute_at=(100, 350), alternates_acute_at=(100, 350), glyphs=glyphs)
     corpus = _against(world, _built(tmp_path / "new", "fp-new", font=font))
     assert _keys(corpus, "glyph pairs U+0061+0301")
     assert bool(_keys(corpus, "glyph b.alt")) == redrawn
@@ -879,13 +932,13 @@ def test_a_rule_is_shown_by_a_unit_that_holds_a_glyph_of_each_of_its_places(worl
 
 def test_a_unit_drawn_otherwise_under_one_of_its_configurations_alone_is_judged_again(tmp_path):
     """The pair stands for every configuration, and ss03 draws its `b` as an alternate: once the alternate is drawn again, the pair's pictures under ss03 are others, though those under the first configuration are the same, so the pair is another unit."""
-    accepted = _font(more="feature ss03 { sub b by b.alt; } ss03;")
+    accepted = _font(more=({"feature": "ss03", "statements": [{"sub": ["b"], "by": "b.alt"}]},))
     taken = snapshot.take(
         _built(tmp_path / "accepted", "fp-accepted", font=accepted),
         tmp_path / "home",
         spec=kernable_spec(),
     )
-    kerned = dataclasses.replace(accepted, against_f="a b")
+    kerned = dataclasses.replace(accepted, against_f=("a", "b"))
     alternate = _glyph("b.alt", "#  ", "###", "# #")
     glyphs = tuple(alternate if glyph.name == "b.alt" else glyph for glyph in LATIN)
     ids = []
@@ -910,7 +963,7 @@ def test_a_glyph_renamed_and_redrawn_is_two_units(world, tmp_path):
 
 
 def test_a_contextual_kern_with_no_changed_kern_row_is_a_line(world, tmp_path):
-    corpus = _against(world, _built(tmp_path / "new", "fp-new", font=_font(letters_kern="-100")))
+    corpus = _against(world, _built(tmp_path / "new", "fp-new", font=_font(letters_kern=-100)))
     assert corpus.units == []
     assert corpus.unshown == ["GPOS kern: its contextual rules differ, with no changed row in the kern table"]
 
@@ -925,7 +978,7 @@ def test_what_a_set_does_to_a_letter_after_a_zwnj_alone_is_a_unit(world, tmp_pat
 
 def test_a_pair_that_moves_no_ink_is_judged_all_the_same(world, tmp_path):
     """The offset of a glyph that draws nothing changes no picture, and the unit that says so is the owner's."""
-    font = _font(more="feature kern { pos space b <50 0 0 0>; } kern;")
+    font = _font(more=({"feature": "kern", "statements": [{"pos": ["space", "b"], "value": [50, 0, 0, 0]}]},))
     corpus = _against(world, _built(tmp_path / "new", "fp-new", font=font))
     unit = corpus.one("glyph pairs U+0020+0062: ")
     assert unit in corpus.human
@@ -933,7 +986,17 @@ def test_a_pair_that_moves_no_ink_is_judged_all_the_same(world, tmp_path):
 
 def test_units_that_move_no_ink_and_differ_in_width_are_two_queue_cards(world, tmp_path):
     """A kern before a space moves nothing the unit draws, so its card is of how much the text grows or shrinks."""
-    font = _font(more="feature kern { pos a space -50; pos b space -100; } kern;")
+    font = _font(
+        more=(
+            {
+                "feature": "kern",
+                "statements": [
+                    {"pos": ["a", "space"], "value": [0, 0, -50, 0]},
+                    {"pos": ["b", "space"], "value": [0, 0, -100, 0]},
+                ],
+            },
+        )
+    )
     corpus = _against(world, _built(tmp_path / "new", "fp-new", font=font))
     clusters = {unit["row_key"].split(":")[0]: unit["cluster"] for unit in corpus.units}
     assert len(clusters) == 2 and len(set(clusters.values())) == 2, clusters

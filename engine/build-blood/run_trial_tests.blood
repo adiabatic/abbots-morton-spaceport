@@ -415,7 +415,7 @@ test "a file that the run reads in its directory, or an output that is not its o
         std.sys.Fs.symlink("${bench.tables}/names.yaml", "${bench.root}/linked.yaml")?
         for name in ["tables/names.yaml", "linked.yaml"] { assert bench.command_run(bench.but("${bench.root}/glyph-names.yaml", "${bench.root}/$name"))?.failure().contains("in the directory the run writes its files in") }
         bench.write("outside", "kept\n")?
-        for name in [WITNESS_SUMMARY, READBACK_SUMMARY, "Senior.fea", "Senior-Regular.layout-base.json", PIPELINE_SUMMARY] {
+        for name in [WITNESS_SUMMARY, READBACK_SUMMARY, "Senior-Regular.layout-base.json", PIPELINE_SUMMARY] {
             let path = "${bench.tables}/$name"
             for (made, said) in [("ln -s '${bench.root}/outside' '$path'", ""), ("ln '${bench.root}/outside' '$path'", "has another name, a hard link"), ("ln '${bench.root}/outside' '$path'", "copy it and move the copy over it, or delete it, and build again"), ("mkdir '$path'", "")] {
                 assert shell_says("rm -rf '$path' && $made", -1, [], false)?.2 == 0

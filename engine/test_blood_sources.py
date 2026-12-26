@@ -360,10 +360,10 @@ def test_the_build_package_starts_a_process_in_one_place_alone(code):
     assert set(_naming(code, STD_STARTS)) == {"kernel-blood/build_stats.blood", "kernel-blood/stats.blood"}
 
 
-# The fields of the emission's plan that `behavior_classes` gives no token: the feature text and its lines, whose shapes the other fields hold, and lists of glyphs.
+# The fields of the emission's plan that `behavior_classes` gives no token: the feature code, whose shapes the other fields hold, and lists of glyphs.
 SHAPELESS = {
-    "GsubPlan": {"fea", "lock_inputs", "named_glyphs"},
-    "Formation": {"guarded", "ignores", "plain"},
+    "GsubPlan": {"code", "lock_inputs", "named_glyphs"},
+    "Formation": set(),
 }
 
 

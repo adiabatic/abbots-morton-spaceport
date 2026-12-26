@@ -30,7 +30,7 @@ LEFTOVER = "Senior-Regular.layout-base.json"
 INVENTORY = "kern-inventory.json"
 ORDER = "shipped-order.bin"
 FONTS = {"Senior-Regular.otf", "Senior-Bold.otf"}
-CHAIN = {"behavior_classes.json", "Senior.fea"} | FONTS
+CHAIN = {"behavior_classes.json"} | FONTS
 READ_BACK = {"readback_summary.json", "kern-classes.json", "Senior.glyph-facts.json"}
 WRITTEN = CHAIN | READ_BACK | {"kern.tsv", ORDER, INVENTORY, "pipeline_summary.json"}
 
@@ -235,7 +235,6 @@ def _alone(build: Build) -> tuple[Path, dict[str, Any], dict[str, Any]]:
         "regular": str(directory / "Senior-Regular.otf"),
         "bold": str(directory / "Senior-Bold.otf"),
     }
-    chain["compile"]["fea"] = str(directory / "Senior.fea")
     (directory / "chain.json").write_text(json.dumps(chain))
     chained = _answer(_run(["glyph-chain", build.input / "spec.json", directory / "chain.json"]))
     glyphs = {
@@ -710,7 +709,7 @@ def _both(*edits: Callable[[Build], object]) -> Callable[[Build], None]:
 
 PAGE = ("inventory", "pages", 0, "path")
 STAGED = f"out/{INVENTORY}.partial"
-STAGED_FEA = "out/.Senior.fea.ams-build-7-2.tmp"
+STAGED_FONT = "out/.Senior-Bold.otf.ams-build-7-1.tmp"
 
 
 @pytest.mark.parametrize(
@@ -730,12 +729,12 @@ STAGED_FEA = "out/.Senior.fea.ams-build-7-2.tmp"
             f"inventory.pages[0].path names the file inventory.target is staged at: <scratch>/{STAGED} and <scratch>/{STAGED} are one file",
         ),
         (
-            _set("outputs", "glyph_facts", to=STAGED_FEA),
-            f"outputs.glyph_facts names <scratch>/{STAGED_FEA}, a name the compile stages its files under in that directory",
+            _set("outputs", "glyph_facts", to=STAGED_FONT),
+            f"outputs.glyph_facts names <scratch>/{STAGED_FONT}, a name the compile stages its files under in that directory",
         ),
         (
-            _both(_write(STAGED_FEA, "<p>It</p>\n"), _set(*PAGE, to=STAGED_FEA)),
-            f"inventory.pages[0].path names <scratch>/{STAGED_FEA}, a name the compile stages its files under in that directory",
+            _both(_write(STAGED_FONT, "<p>It</p>\n"), _set(*PAGE, to=STAGED_FONT)),
+            f"inventory.pages[0].path names <scratch>/{STAGED_FONT}, a name the compile stages its files under in that directory",
         ),
         (
             _both(
@@ -762,7 +761,6 @@ def test_a_path_at_a_staging_file_is_refused(build, edit, expected):
 STAGED_FILES = [
     ("chain.compile.outputs.regular", "Senior-Regular.otf"),
     ("chain.compile.outputs.bold", "Senior-Bold.otf"),
-    ("chain.compile.fea", "Senior.fea"),
 ]
 
 
@@ -932,9 +930,9 @@ def test_a_counts_file_at_stderr_is_refused(build):
     ("made", "field"),
     [
         (f"exec 2> {ORDER}.partial", "ship"),
-        ("exec 2> .Senior.fea.ams-build-$$-2.tmp", "chain.compile.fea"),
+        ("exec 2> .Senior-Bold.otf.ams-build-$$-1.tmp", "chain.compile.outputs.bold"),
     ],
-    ids=["order", "feature-file"],
+    ids=["order", "font"],
 )
 def test_a_staging_path_that_stderr_goes_to_is_refused(build, made, field):
     done = build.run_after(made)
@@ -1066,8 +1064,10 @@ SHIPPING = "chain.emit answers the shipped order and its contexts exactly when `
             "outputs.kern_tsv is null, not a string",
         ),
         (
-            lambda request: request["outputs"].update(kern_classes=request["chain"]["compile"]["fea"]),
-            "outputs.kern_classes names the path chain.compile.fea names",
+            lambda request: request["outputs"].update(
+                kern_classes=request["chain"]["compile"]["outputs"]["bold"]
+            ),
+            "outputs.kern_classes names the path chain.compile.outputs.bold names",
         ),
         (
             lambda request: request.update(ship=request["outputs"]["pipeline_summary"]),

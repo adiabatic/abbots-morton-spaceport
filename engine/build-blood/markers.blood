@@ -1,4 +1,4 @@
-// The marker copies of the letters a stylistic set changes, which glyph minting names and the feature text substitutes and renames into.
+// The marker copies of the letters a stylistic set changes, which glyph minting names and the feature code substitutes and renames into.
 //
 // A rune's sets are the ones its unlocks name and each one that a policy record of its own is gated on and no rune's unlock names, in name order. A marker copy stands for a non-empty subset of them and is named `<rune>.<set>_<set>` with the subset's sets in name order. The subsets go in mask order, with bit `k` for the `k`th set. Every raw glyph has a locked copy too, `<name>.noentry`.
 namespace ams_build
@@ -44,10 +44,9 @@ pub fn marker_states(rune: str, sets: [str]) -> Vec<MarkerState> {
 /// The name of a raw glyph's locked copy.
 pub fn locked_name(name: str) -> str { "$name${ams_kernel.LOCKED_SUFFIX}" }
 
-/// One set's marker substitutions: each as a line of the feature text, and as the glyphs it takes and gives.
+/// One set's marker substitutions, each as the glyph it takes and the one it gives.
 pub struct MarkerLookup {
     pub set: str,
-    pub lines: Vec<str>,
     pub pairs: Vec<(str, str)>,
 }
 
@@ -125,13 +124,12 @@ pub fn Markers.lookups(markers: Markers) -> MarkerLookups {
         for position in 0..relevant.len() {
             let slot = out.sets.len()
             for held in 0..out.sets.len() { if out.sets[held].set == relevant[position] { slot = held } }
-            if slot == out.sets.len() { out.sets.push(MarkerLookup { set: relevant[position].clone(), lines: [], pairs: [] }) }
+            if slot == out.sets.len() { out.sets.push(MarkerLookup { set: relevant[position].clone(), pairs: [] }) }
             for mask in 0..(one << position) {
                 let state = masked(relevant[..position], mask)
                 let source = marker_glyph_name(rune, state)
                 state.push(relevant[position].clone())
                 let target = marker_glyph_name(rune, state)
-                out.sets[slot].lines.push("    sub $source by $target;")
                 out.sets[slot].pairs.push((source, target))
             }
         }

@@ -64,10 +64,10 @@ def build_full(directory: Path) -> tuple[Plan, dict[str, Any]]:
     emission = build.emission
     sequences = emission.chain.variation_sequences
     for name, extra, _description, _refused in FOREIGN_FEATURES:
-        # The compile writes the Latin features, a blank line and the Quikscript feature code, so a text written ahead of the rune features, a blank line apart, follows the Latin features where glyph_data/'s own would.
+        # The compile takes the Latin features ahead of the Quikscript feature code, so statements written ahead of the rune statements follow the Latin features where glyph_data/'s own would.
         compile_exec.build_font(
             emission.glyphs,
-            f"{extra}\n\n{emission.features()}",
+            [*extra, *emission.code()],
             directory / f"{name}.otf",
             glyph_files=compile_exec.font_data()[0],
             variation_sequences=sequences,
@@ -722,107 +722,129 @@ PADDING_CONTEXT = [chr(code) for code in range(ord("a"), ord("z") + 1)] + [
 ]
 
 
-def _offset_padding(lookups: int) -> str:
-    """Latin feature text that fills the GSUB's offset budget: `lookups` Extension lookups registered in ccmp, each of `PADDING_RULES` chained rules apart by `subtable;` breaks, every rule a context no other rule has around `a`, `b` or `c` that calls one nested substitution of those three, so every rule is a subtable of its own and each lookup a block of Extension subtables, which the repacked GSUB lays together after the lookups. The lookups touch Latin glyphs alone, as a foreign lookup may."""
-    lines = [
-        "lookup readback_fixture_padding {",
-        "    sub a by d;",
-        "    sub b by e;",
-        "    sub c by f;",
-        "} readback_fixture_padding;",
+def _offset_padding(lookups: int) -> list[Any]:
+    """Latin feature statements that fill the GSUB's offset budget: `lookups` Extension lookups registered in ccmp, each of `PADDING_RULES` chained rules apart by subtable breaks, every rule a context no other rule has around `a`, `b` or `c` that calls one nested substitution of those three, so every rule is a subtable of its own and each lookup a block of Extension subtables, which the repacked GSUB lays together after the lookups. The lookups touch Latin glyphs alone, as a foreign lookup may."""
+    code: list[Any] = [
+        {
+            "lookup": "readback_fixture_padding",
+            "statements": [{"sub": [glyph], "by": by} for glyph, by in (("a", "d"), ("b", "e"), ("c", "f"))],
+        }
     ]
     width = len(PADDING_CONTEXT)
     for lookup in range(lookups):
-        lines.append(f"lookup readback_fixture_padding_{lookup} useExtension {{")
+        statements: list[Any] = []
         for rule in range(PADDING_RULES):
             index = lookup * PADDING_RULES + rule
             before = PADDING_CONTEXT[index % width]
             after = PADDING_CONTEXT[(index // width) % width]
             glyph = "abc"[(index // width**2) % 3]
             if rule:
-                lines.append("    subtable;")
-            lines.append(f"    sub {before} {glyph}' lookup readback_fixture_padding {after};")
-        lines.append(f"}} readback_fixture_padding_{lookup};")
-    lines.append("feature ccmp {")
-    lines.extend(f"    lookup readback_fixture_padding_{lookup};" for lookup in range(lookups))
-    lines.append("} ccmp;")
-    return "\n".join(lines)
+                statements.append("subtable")
+            statements.append(
+                {
+                    "chain": "sub",
+                    "before": [before],
+                    "at": [[glyph, "readback_fixture_padding"]],
+                    "after": [after],
+                }
+            )
+        code.append(
+            {"lookup": f"readback_fixture_padding_{lookup}", "extension": True, "statements": statements}
+        )
+    code.append(
+        {
+            "feature": "ccmp",
+            "statements": [{"use": f"readback_fixture_padding_{lookup}"} for lookup in range(lookups)],
+        }
+    )
+    return code
 
 
-# The Latin features `build_full` compiles `full` again with: each case, its feature text, its description, and the phrase read-back's refusal holds when it refuses the font. The first two hold a GSUB substitution of one glyph, which `FOREIGN_SEQUENCES` makes a multiple one, a GSUB contextual lookup and a GPOS contextual lookup, each over a context of no backtrack and no lookahead, the first over Latin glyphs alone and the second over rune glyphs; the next hold ligature lookups of several subtables that cover one first glyph, which a shaper tries in subtable order; the last two pad the GSUB to either side of read-back's subtable offset floor (`_offset_padding`).
-FOREIGN_FEATURES: tuple[tuple[str, str, str, str | None], ...] = (
+def _contextual(
+    substituted: tuple[str, str], name: str, called: tuple[str, str], kerned: str, around: tuple[str, str]
+) -> list[Any]:
+    """Latin feature statements of a single substitution of `substituted`'s first glyph by its second in ccmp, a GSUB contextual rule in ccmp over the two glyphs of `around` that calls the lookup `name`, substituting `called`'s first glyph by its second at the first, and a GPOS contextual rule in kern over the same two glyphs that calls a lookup moving `kerned` 10 units to the left at the first, each rule over a context of no backtrack and no lookahead."""
+    first, second = around
+    return [
+        {"feature": "ccmp", "statements": [{"sub": [substituted[0]], "by": substituted[1]}]},
+        {"lookup": name, "statements": [{"sub": [called[0]], "by": called[1]}]},
+        {
+            "feature": "ccmp",
+            "statements": [{"chain": "sub", "before": [], "at": [[first, name], [second]], "after": []}],
+        },
+        {"lookup": "readback_fixture_kern", "statements": [{"pos": [kerned], "value": [0, 0, -10, 0]}]},
+        {
+            "feature": "kern",
+            "statements": [
+                {
+                    "chain": "pos",
+                    "before": [],
+                    "at": [[first, "readback_fixture_kern"], [second]],
+                    "after": [],
+                }
+            ],
+        },
+    ]
+
+
+# The Latin features `build_full` compiles `full` again with: each case, its feature statements, its description, and the phrase read-back's refusal holds when it refuses the font. The first two hold a GSUB substitution of one glyph, which `FOREIGN_SEQUENCES` makes a multiple one, a GSUB contextual lookup and a GPOS contextual lookup, each over a context of no backtrack and no lookahead, the first over Latin glyphs alone and the second over rune glyphs; the next hold ligature lookups of several subtables that cover one first glyph, which a shaper tries in subtable order; the last two pad the GSUB to either side of read-back's subtable offset floor (`_offset_padding`).
+FOREIGN_FEATURES: tuple[tuple[str, list[Any], str, str | None], ...] = (
     (
         "full-foreign-contextual",
-        """feature ccmp {
-    sub idieresis by dotlessi;
-} ccmp;
-lookup readback_fixture_b {
-    sub a by b;
-} readback_fixture_b;
-feature ccmp {
-    sub a' lookup readback_fixture_b b';
-} ccmp;
-lookup readback_fixture_kern {
-    pos a -10;
-} readback_fixture_kern;
-feature kern {
-    pos a' lookup readback_fixture_kern b';
-} kern;""",
+        _contextual(("idieresis", "dotlessi"), "readback_fixture_b", ("a", "b"), "a", ("a", "b")),
         "full with Latin features of a GSUB multiple substitution (`sub idieresis by dotlessi uni0308`), a GSUB contextual lookup and a GPOS contextual lookup over Latin glyphs, which read back as foreign lookups that leave the runes alone.",
         None,
     ),
     (
         "full-foreign-contextual-runes",
-        """feature ccmp {
-    sub qsPea by qsPea;
-} ccmp;
-lookup readback_fixture_tea {
-    sub qsTea by qsPea;
-} readback_fixture_tea;
-feature ccmp {
-    sub qsTea' lookup readback_fixture_tea qsPea';
-} ccmp;
-lookup readback_fixture_kern {
-    pos qsPea -10;
-} readback_fixture_kern;
-feature kern {
-    pos qsPea' lookup readback_fixture_kern qsTea';
-} kern;""",
+        _contextual(
+            ("qsPea", "qsPea"), "readback_fixture_tea", ("qsTea", "qsPea"), "qsPea", ("qsTea", "qsPea")
+        ),
         "full with Latin features of a GSUB multiple substitution, a GSUB contextual lookup and a GPOS contextual lookup over rune glyphs, each a foreign lookup touching what only the plan's lookups may.",
         None,
     ),
     (
         "full-foreign-ligature-subtable-break",
-        """feature ccmp {
-    sub f i by a;
-    subtable;
-    sub f l by b;
-} ccmp;""",
+        [
+            {
+                "feature": "ccmp",
+                "statements": [{"sub": ["f", "i"], "by": "a"}, "subtable", {"sub": ["f", "l"], "by": "b"}],
+            }
+        ],
         "full with a Latin ligature lookup that a `subtable;` break splits into two subtables covering one first glyph, `f`: a shaper falls through from the first to the second, and it reads.",
         None,
     ),
     (
         "full-foreign-ligature-extension-split",
-        """lookup readback_fixture_split useExtension {
-    sub a b c by d;
-    subtable;
-    sub a b by c;
-    subtable;
-    sub a c by e;
-} readback_fixture_split;
-feature ccmp {
-    lookup readback_fixture_split;
-} ccmp;""",
+        [
+            {
+                "lookup": "readback_fixture_split",
+                "extension": True,
+                "statements": [
+                    {"sub": ["a", "b", "c"], "by": "d"},
+                    "subtable",
+                    {"sub": ["a", "b"], "by": "c"},
+                    "subtable",
+                    {"sub": ["a", "c"], "by": "e"},
+                ],
+            },
+            {"feature": "ccmp", "statements": [{"use": "readback_fixture_split"}]},
+        ],
         "full with a Latin ligature lookup of three Extension subtables, each covering the first glyph `a`, the longest ligature first, as a feature compiler writes a set split for size: it reads.",
         None,
     ),
     (
         "full-foreign-ligature-prefix-across-subtables",
-        """feature ccmp {
-    sub f i by a;
-    subtable;
-    sub f i l by b;
-} ccmp;""",
+        [
+            {
+                "feature": "ccmp",
+                "statements": [
+                    {"sub": ["f", "i"], "by": "a"},
+                    "subtable",
+                    {"sub": ["f", "i", "l"], "by": "b"},
+                ],
+            }
+        ],
         "full with a Latin ligature lookup whose second subtable forms `f i l` after its first forms `f i`, which a shaper, trying the subtables in order, never forms.",
         "the ligatures of f, joined across its subtables in the order a shaper tries them, list a ligature after one whose components are a prefix of its own",
     ),

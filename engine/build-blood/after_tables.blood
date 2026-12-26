@@ -4,7 +4,7 @@
 //
 // **The run** has four phases. A phase's refusal ends the run with what was written before it and nothing after.
 //
-// - `glyph_chain`. Every stage of the chain runs before any file is written, so a refusal of the chain's or of the kern stage's writes nothing. Then the texts the `emit` names a path for, unless the emission refused, and the two fonts and the feature file, unless the emission or the compile refused. Then `kern.tsv`; the emission's refusal; the shipped order, handed over; the compile's refusal; and `leftover` is removed.
+// - `glyph_chain`. Every stage of the chain runs before any file is written, so a refusal of the chain's or of the kern stage's writes nothing. Then the texts the `emit` names a path for, unless the emission refused, and the two fonts, unless the emission or the compile refused. Then `kern.tsv`; the emission's refusal; the shipped order, handed over; the compile's refusal; and `leftover` is removed.
 // - `font_intent`. The build's intent, computed from the records the chain minted, the glyph files and the glyph-name map the `compile` names, and each rune's code point.
 // - `readback`. The fonts are read from the files the compile wrote and held to the plan's text, to the intent, and the sidecar's text to the font's glyph order. A refusal writes a summary that names it; otherwise the report is written, and one that does not pass ends the run. Then `kern-classes.json`, the coverage check's refusal, and the sidecar.
 // - `kern_inventory`, for a request with an `inventory`: the keep check, or else the inventory built over the chain's cells, copies, tables and join tables, its witnesses settled through the kernel's walks.
@@ -13,7 +13,7 @@
 //
 // **The shipped order** at `ship` is one line of JSON, `{"format", "order": <bytes>, "contexts": [[<configuration>, <bytes>], …]}`, then the order's bytes, then each configuration's context's in table order, each as many bytes as the line counts. Down a pipe, the reader takes the counted bytes while the run goes on, and does not wait for the end of the stream, which comes only when the process exits. Fewer bytes than the line counts are a short order, and none at all mean that the run handed no order over. The order is written in one piece, and the run waits in that write until the pipe is drained, so the reader drains it beside standard output and error. A regular file, or a path nothing stands at, outside `/dev/` and `/proc/`, is filled at its staging path and renamed into place, and one an earlier run left there is removed when the run starts, so a run that hands no order over leaves none to be read as its own. Anything else is written as it stands and never removed.
 //
-// **The lines** go to standard error as they happen: each `[warn] the feature text: <warning>`; one `[warn]` line for the records no window uses, which names the first of them, and one for the kern records that decide no pair; and with `--timings` `[phase] <name>` as each phase starts, the chain's own `[t]` lines, and a `[t] <phase> <secs>s` line as each phase ends. After its seconds `glyph_chain` has `facing_pairs` and `kern_rules`, which is 0 for an emission that refused; `readback` the commit and the figures of the settlement lookup, and it comes before a report that does not pass ends the run; and `kern_inventory` `kept=true` and nothing more, or `facing_pairs`, `texts`, `settled` and each source's count. The `rss_gb` that ends each of these lines but a `kept=true` one is this process's resident peak so far, which is no phase's own.
+// **The lines** go to standard error as they happen: one `[warn]` line for the records no window uses, which names the first of them, and one for the kern records that decide no pair; and with `--timings` `[phase] <name>` as each phase starts, the chain's own `[t]` lines, and a `[t] <phase> <secs>s` line as each phase ends. After its seconds `glyph_chain` has `facing_pairs` and `kern_rules`, which is 0 for an emission that refused; `readback` the commit and the figures of the settlement lookup, and it comes before a report that does not pass ends the run; and `kern_inventory` `kept=true` and nothing more, or `facing_pairs`, `texts`, `settled` and each source's count. The `rss_gb` that ends each of these lines but a `kept=true` one is this process's resident peak so far, which is no phase's own.
 //
 // **The answer** is one line of JSON on standard output: `format`; `phases`, each that ran to its `[t]` line, `{"name", "seconds", "resident", "footprint"}`, with this process's peaks at its end in bytes, null where the system does not tell them; and then `summary`, the object `pipeline_summary.json` holds, with `ships` after it when the font's rules are the table `every-set`'s, or `refused`, `{"class", "message"}`, the exception the caller raises and its message, with `issues`, `[[code, message], …]`, after them for a `KernError`. The exit status is 0 either way. A request that breaks its form or its rule, a file of this run's own that cannot be written, a leftover or a stale order that cannot be removed and a line that cannot be written exit 1 with a message and no answer.
 //
@@ -324,9 +324,8 @@ priv fn chain_phase(index: ams_kernel.Index, asked: AfterAsked, mut request: Aft
         }
         AfterHost.ship(ShippedOrder { order, contexts })?
     }
-    let warnings: Vec<str> = []
     match move compiled {
-        .Some(.Written(_fonts, found)) => { warnings = found },
+        .Some(.Written(_fonts)) => {},
         .Some(.Refused(message)) => fail after_refusal("FontCompileError", message),
         // The compile runs whenever the emission does not refuse.
         _ => { assert false },
@@ -337,7 +336,6 @@ priv fn chain_phase(index: ams_kernel.Index, asked: AfterAsked, mut request: Aft
         let removed = try ams_sweep.unlink_file(path)
         if removed is .Err(error) { if error.code != std.os.ENOENT { fail put_failure(path, error) } }
     }
-    for warning in warnings { AfterHost.say("[warn] the feature text: $warning\n")? }
     if unused_records_line(summary.gates.unused_records) is .Some(line) { AfterHost.say(line)? }
     if !resolved.undecided.is_empty() { AfterHost.say("[warn] another record decides every pair these kern records match, so they change nothing: ${std.text.join(resolved.undecided, ", ")}\n")? }
 

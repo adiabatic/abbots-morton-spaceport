@@ -168,9 +168,7 @@ def built(tmp_path_factory):
     spec, target = _redrawn_spec()
     directory = tmp_path_factory.mktemp("senior-cosmetic")
     emission = fixtures.built_emission(spec, directory / "tables", ["default"])
-    font_path = compile_exec.build_font(
-        emission.glyphs, emission.features(), directory / "SeniorCosmetic.otf"
-    )
+    font_path = compile_exec.build_font(emission.glyphs, emission.code(), directory / "SeniorCosmetic.otf")
     return SimpleNamespace(target=target, emission=emission, font_path=font_path)
 
 

@@ -6,7 +6,7 @@ namespace ams_build
 priv const MINI_BUILD: str = "fixtures/mini-build"
 priv const AFTER_LEFTOVER: str = "Senior-Regular.layout-base.json"
 /// The chain's own files.
-priv const AFTER_CHAIN_FILES: [str; 5] = ["Senior-Bold.otf", "Senior-Regular.otf", "Senior.fea", "behavior_classes.json", "kern.tsv"]
+priv const AFTER_CHAIN_FILES: [str; 4] = ["Senior-Bold.otf", "Senior-Regular.otf", "behavior_classes.json", "kern.tsv"]
 
 /// What a run under test did, and where it is told to end.
 priv struct NotedRun {
@@ -192,7 +192,7 @@ test "a run asks its host before each step and writes its files in the build's o
         assert run.ended.is_ok() && run.failure == ""
         // The third question comes before the intent, the fourth before read-back, and the last two before the inventory's sources and its making.
         assert run.steps == [
-            "default", "ss03", "go on?", "behavior_classes.json", "+Senior-Bold.otf", "+Senior-Regular.otf", "+Senior.fea", "+behavior_classes.json", "fonts", "kern.tsv", "+kern.tsv", "order", "go on?",
+            "default", "ss03", "go on?", "behavior_classes.json", "+Senior-Bold.otf", "+Senior-Regular.otf", "+behavior_classes.json", "fonts", "kern.tsv", "+kern.tsv", "order", "go on?",
             "-$AFTER_LEFTOVER", "go on?", "go on?", "readback_summary.json", "+readback_summary.json", "kern-classes.json", "+kern-classes.json", "Senior.glyph-facts.json", "+Senior.glyph-facts.json", "go on?", "go on?", "+kern-inventory.json", "pipeline_summary.json",
         ]
         assert run.files == chain_files_and(["readback_summary.json", "kern-classes.json", "Senior.glyph-facts.json", "kern-inventory.json", "pipeline_summary.json"])

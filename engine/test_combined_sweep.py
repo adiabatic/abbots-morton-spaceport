@@ -55,7 +55,7 @@ def build(spec, configs, directory: Path) -> SimpleNamespace:
     emission = fixtures.emission(spec, directory / "kernel", configs, inputs=STAMP)
     out = directory / "build"
     out.mkdir()
-    compile_exec.build_font(emission.glyphs, emission.features(kern=False), out / sweep_run_exec.FONT_NAME)
+    compile_exec.build_font(emission.glyphs, emission.code(kern=False), out / sweep_run_exec.FONT_NAME)
     write_tables(out, {config: tables[config] for config in conform.SETTLEMENT_CONFIGS}, STAMP)
     return SimpleNamespace(spec=spec, out=out)
 

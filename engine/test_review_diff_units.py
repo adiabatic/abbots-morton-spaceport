@@ -9,6 +9,7 @@ import json
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -39,19 +40,17 @@ def _mini_build(
     *,
     beside=(),
     midword=(),
-    fea: Callable[[list[str]], str] = lambda names: "",
+    fea: Callable[[list[str]], list[Any]] = lambda names: [],
     ships: str | None = None,
 ) -> Path:
-    """Build `spec`'s tables and windows heads into `out` and compile its font there, with the glyph records of `beside` after the letters' own, the `midword` glyphs keeping the namer dot's height after them, and the features `fea` gives for the font's glyph names, and an empty kern table beside it. The font's rules are the fold of the configurations' tables, or with `ships` that table's."""
+    """Build `spec`'s tables and windows heads into `out` and compile its font there, with the glyph records of `beside` after the letters' own, the `midword` glyphs keeping the namer dot's height after them, and the feature statements `fea` gives for the font's glyph names after the runes' own, and an empty kern table beside it. The font's rules are the fold of the configurations' tables, or with `ships` that table's."""
     out.mkdir(parents=True, exist_ok=True)
     table_build_exec.build_tables(spec, out, inputs=inputs)
     tables = conform.SETTLEMENT_CONFIGS if ships is None else (*conform.SETTLEMENT_CONFIGS, ships)
     emission = fixtures.emission(spec, out, tables, inputs=inputs, midword=midword, ships=ships)
     glyphs = {**emission.glyphs, **{record.name: record for record in beside}}
     names = sorted({record.name for record in glyphs.values()})
-    compile_exec.build_font(
-        glyphs, emission.features(kern=False) + "\n" + fea(names), out / "Senior-Regular.otf"
-    )
+    compile_exec.build_font(glyphs, emission.code(kern=False) + fea(names), out / "Senior-Regular.otf")
     (out / "kern.tsv").write_text("# kern table\n", encoding="utf-8")
     return out
 

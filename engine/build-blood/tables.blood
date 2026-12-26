@@ -6,7 +6,7 @@
 //
 // **The head** has exactly the fields `format`, `output`, `generation`, `content`, `stamps`, `base`, `segments` and `merge`, as `row_delta.Head.document` writes them. Of its stamps this reader wants `inputs`, the build's stamp, which has to be the caller's, and `head_file`, `{"name", "size", "sha256"}`.
 //
-// **The head file's object** always has `config`, `inputs`, `cells`, `rules`, `identity_guard_rules`, `cited_provenance` and `deep_classes`, and the first two have to be the configuration and the head's stamp. A key that only some lines have is read as empty where the line lacks it, except the lists of cells beside a boundary, which are then absent, since the kern stage tells a list that is missing from one that is empty. A label is written into the feature text as a glyph's name, so it has to be printable ASCII with no space, quotation mark or backslash.
+// **The head file's object** always has `config`, `inputs`, `cells`, `rules`, `identity_guard_rules`, `cited_provenance` and `deep_classes`, and the first two have to be the configuration and the head's stamp. A key that only some lines have is read as empty where the line lacks it, except the lists of cells beside a boundary, which are then absent, since the kern stage tells a list that is missing from one that is empty. A label names a glyph in the emitted feature code, so it has to be printable ASCII with no space, quotation mark or backslash.
 namespace ams_build
 
 /// A windows head's format.
@@ -103,19 +103,19 @@ pub fn admissible_label(label: str) -> bool {
     !label.is_empty()
 }
 
-/// One rule, its labels as numbers in a [`Labels`]. The members of its slots and its provenance are in the [`RuleList`] that holds the rule.
+/// One rule, its labels as numbers in a [`Labels`]. The members of its slots are in the [`RuleList`] that holds the rule.
 @derive(Copy)
 pub struct RuleHead {
     pub input: u32,
     pub outcome: u32,
     pub joint: bool,
-    /// Where each of the five slots starts among the list's members, then where the provenance does, then where that ends.
-    priv bounds: [u32; 7],
+    /// Where each of the five slots starts among the list's members, then where the last one ends.
+    priv bounds: [u32; 6],
 }
 
 /// Rules in order, with their members end to end.
 ///
-/// A rule is added a part at a time: its members with [`RuleList.push_member`], [`RuleList.end_slot`] after each of the five slots, a constrained one or not, then its provenance as members too, and last [`RuleList.end_rule`].
+/// A rule is added a part at a time: its members with [`RuleList.push_member`], [`RuleList.end_slot`] after each of the five slots, a constrained one or not, and last [`RuleList.end_rule`].
 pub struct RuleList {
     priv heads: Vec<RuleHead>,
     priv members: Vec<u32>,
@@ -146,9 +146,6 @@ pub fn RuleList.slot(rules: RuleList, rule: u64, slot: u64) -> [u32] from { rule
     rules.members[head.bounds[slot].to_u64()..head.bounds[slot + 1].to_u64()]
 }
 
-/// The provenance of a rule, each pointer as the line has it.
-pub fn RuleList.provenance(rules: RuleList, rule: u64) -> [u32] from { rules } { rules.slot(rule, RULE_SLOTS) }
-
 @inline
 pub fn RuleList.push_member(mut rules: RuleList, label: u32) { rules.members.push(label) }
 
@@ -156,10 +153,9 @@ pub fn RuleList.end_slot(mut rules: RuleList) { rules.ends.push(table_place(rule
 
 pub fn RuleList.end_rule(mut rules: RuleList, input: u32, outcome: u32, joint: bool) {
     assert rules.ends.len() == RULE_SLOTS
-    let start: u32 = if rules.heads.is_empty() { 0 } else { rules.heads[rules.heads.len() - 1].bounds[6] }
-    let bounds: [u32; 7] = [start; 7]
+    let start: u32 = if rules.heads.is_empty() { 0 } else { rules.heads[rules.heads.len() - 1].bounds[RULE_SLOTS] }
+    let bounds: [u32; 6] = [start; 6]
     for at in 0..RULE_SLOTS { bounds[at + 1] = rules.ends[at] }
-    bounds[6] = table_place(rules.members.len())
     rules.ends.clear()
     rules.heads.push(RuleHead { input, outcome, joint, bounds })
 }
@@ -689,7 +685,6 @@ priv fn TableLine.keep_rule(mut line: TableLine, mut r: ams_sweep.JsonStream, s:
                 let id = labels.intern(held)
                 while cited.len() <= id.to_u64() { cited.push(false) }
                 cited[id] = true
-                line.shipping.rules.push_member(id)
             }
             r.close_list(s)?
             if field < 7 && count == 0 { fail r.refuse_list(s, EMPTY_SLOT) }

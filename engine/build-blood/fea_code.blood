@@ -1,0 +1,374 @@
+// The feature code of a font as statements: what the emitters write (`emit_gsub.blood`, `emit_gpos.blood`, `latin_fea.blood`, `junior.blood`) and what the compile reads (`fea_compile.blood`). A statement means what the statement of an OpenType feature file with its name means.
+//
+// **As JSON.** A compile request and the emission's answers hold feature code as a list of statements ([`fea_statements_of`], [`fea_code_json`]). A slot is a glyph's name, a class's name, which starts with `@`, or a list of glyph names. An anchor is `[x, y]` in font units. A statement is the string `"subtable"`, or an object with the fields of one of these and no others:
+//
+// - `{"class": name, "glyphs": [glyph, …]}`
+// - `{"mark_class": name, "glyphs": slot, "anchor": anchor}`, which adds marks to a mark class
+// - `{"feature": tag, "statements": […]}`
+// - `{"lookup": name, "statements": […]}`, with `"extension": true` where its subtables take extension offsets
+// - `{"use": lookup}`, which adds a lookup to the feature around it
+// - `{"sub": [slot, …], "by": slot}`: a single substitution for one slot, a ligature for more
+// - `{"chain": "sub" or "pos", "before": [slot, …], "at": [[slot, lookup, …], …], "after": [slot, …]}`: a contextual rule that applies at each glyph of `at` the lookups named there, and that keeps later rules from applying when it names none. With `"by": slot` it substitutes the glyphs of `at` as a `sub` does
+// - `{"pos": [slot], "value": value}` and `{"pos": [slot, slot], "value": value}`, the value `[x placement, y placement, x advance, y advance]` of the glyph or of the first of the pair
+// - `{"cursive": slot, "entry": anchor or null, "exit": anchor or null}`
+// - `{"base": slot, "anchors": [[x, y, mark class], …]}`
+namespace ams_build
+
+/// The glyphs at one place of a statement.
+@derive(Eq)
+pub enum FeaSlot {
+    Glyph(str),
+    /// A class by its name, which starts with `@`.
+    Class(str),
+    Glyphs(Vec<str>),
+}
+
+/// A glyph that a contextual rule applies lookups at.
+@derive(Eq)
+pub struct FeaInput {
+    pub glyphs: FeaSlot,
+    pub lookups: Vec<str>,
+}
+
+/// A contextual rule, its slots in the order of the text it matches.
+@derive(Eq)
+pub struct FeaChain {
+    pub positions: bool,
+    pub before: Vec<FeaSlot>,
+    pub at: Vec<FeaInput>,
+    pub after: Vec<FeaSlot>,
+    pub by: Option<FeaSlot>,
+}
+
+@derive(Eq)
+pub enum FeaStatement {
+    Class { name: str, glyphs: Vec<str> },
+    MarkClass { name: str, glyphs: FeaSlot, anchor: (i64, i64) },
+    Feature { tag: str, statements: Vec<FeaStatement> },
+    Lookup { name: str, extension: bool, statements: Vec<FeaStatement> },
+    Use(str),
+    Subtable,
+    Substitute { glyphs: Vec<FeaSlot>, by: FeaSlot },
+    Chain(FeaChain),
+    /// The value is an x and a y placement and an x and a y advance.
+    Position { glyphs: Vec<FeaSlot>, value: [i64; 4] },
+    Cursive { glyphs: FeaSlot, entry: Option<(i64, i64)>, exit: Option<(i64, i64)> },
+    MarkToBase { glyphs: FeaSlot, anchors: Vec<((i64, i64), str)> },
+}
+
+/// The slot of some glyphs: the glyph itself where there is one.
+pub fn FeaSlot.of(names: [str]) -> FeaSlot { if names.len() == 1 { .Glyph(names[0].clone()) } else { .Glyphs(names.to_vec()) } }
+
+/// The slots of some glyphs one after another.
+pub fn fea_slots(names: [str]) -> Vec<FeaSlot> {
+    let out: Vec<FeaSlot> = []
+    for name in names { out.push(.Glyph(name.clone())) }
+    out
+}
+
+pub fn fea_lookup(name: str, move statements: Vec<FeaStatement>) -> FeaStatement { .Lookup { name: name.clone(), extension: false, statements: move statements } }
+
+/// A feature that names one lookup.
+pub fn fea_feature_using(tag: str, lookup: str) -> FeaStatement { .Feature { tag: tag.clone(), statements: [.Use(lookup.clone())] } }
+
+/// A single substitution for each pair of a glyph and its substitute.
+pub fn fea_pairs(pairs: [(str, str)]) -> Vec<FeaStatement> {
+    let out: Vec<FeaStatement> = Vec.with_capacity(pairs.len())
+    for pair in pairs { out.push(.Substitute { glyphs: [.Glyph(pair.0.clone())], by: .Glyph(pair.1.clone()) }) }
+    out
+}
+
+/// A contextual substitution of the glyphs of `at` that names no lookup: by `by`, or, for none, one that keeps later rules from applying.
+pub fn fea_chain_sub(move before: Vec<FeaSlot>, move at: Vec<FeaSlot>, move after: Vec<FeaSlot>, move by: Option<FeaSlot>) -> FeaStatement {
+    let inputs: Vec<FeaInput> = []
+    for glyphs in move at { inputs.push(FeaInput { glyphs, lookups: [] }) }
+    .Chain(FeaChain { positions: false, before: move before, at: inputs, after: move after, by: move by })
+}
+
+// Writing JSON.
+
+priv fn pen_slot(mut pen: ams_sweep.JsonPen, slot: FeaSlot) {
+    match slot {
+        .Glyph(name) | .Class(name) => pen.text(name),
+        .Glyphs(names) => pen.texts(names),
+    }
+}
+
+priv fn pen_slots(mut pen: ams_sweep.JsonPen, key: str, slots: [FeaSlot]) {
+    pen.key(key)
+    pen.begin_list()
+    for slot in slots { pen_slot(mut pen, slot) }
+    pen.end_list()
+}
+
+priv fn pen_statements(mut pen: ams_sweep.JsonPen, statements: [FeaStatement]) {
+    pen.begin_list()
+    for statement in statements { pen_statement(mut pen, statement) }
+    pen.end_list()
+}
+
+priv fn pen_named(mut pen: ams_sweep.JsonPen, key: str, name: str) {
+    pen.key(key)
+    pen.text(name)
+}
+
+priv fn pen_statement(mut pen: ams_sweep.JsonPen, statement: FeaStatement) {
+    if statement is .Subtable {
+        pen.text("subtable")
+        return
+    }
+    pen.begin_map()
+    match statement {
+        .Subtable => {},
+        .Class { name, glyphs } => {
+            pen_named(mut pen, "class", name)
+            pen.key("glyphs")
+            pen.texts(glyphs)
+        },
+        .MarkClass { name, glyphs, anchor } => {
+            pen_named(mut pen, "mark_class", name)
+            pen.key("glyphs")
+            pen_slot(mut pen, glyphs)
+            pen.key("anchor")
+            pen_anchor(mut pen, .Some(anchor))
+        },
+        .Feature { tag, statements } => {
+            pen_named(mut pen, "feature", tag)
+            pen.key("statements")
+            pen_statements(mut pen, statements)
+        },
+        .Lookup { name, extension, statements } => {
+            pen_named(mut pen, "lookup", name)
+            if extension {
+                pen.key("extension")
+                pen.bool(true)
+            }
+            pen.key("statements")
+            pen_statements(mut pen, statements)
+        },
+        .Use(name) => pen_named(mut pen, "use", name),
+        .Substitute { glyphs, by } => {
+            pen_slots(mut pen, "sub", glyphs)
+            pen.key("by")
+            pen_slot(mut pen, by)
+        },
+        .Chain(rule) => {
+            pen_named(mut pen, "chain", if rule.positions { "pos" } else { "sub" })
+            pen_slots(mut pen, "before", rule.before)
+            pen.key("at")
+            pen.begin_list()
+            for input in rule.at {
+                pen.begin_list()
+                pen_slot(mut pen, input.glyphs)
+                for name in input.lookups { pen.text(name) }
+                pen.end_list()
+            }
+            pen.end_list()
+            pen_slots(mut pen, "after", rule.after)
+            if rule.by is .Some(slot) {
+                pen.key("by")
+                pen_slot(mut pen, slot)
+            }
+        },
+        .Position { glyphs, value } => {
+            pen_slots(mut pen, "pos", glyphs)
+            pen.key("value")
+            pen.begin_list()
+            for number in value { pen.int(number) }
+            pen.end_list()
+        },
+        .Cursive { glyphs, entry, exit } => {
+            pen.key("cursive")
+            pen_slot(mut pen, glyphs)
+            pen.key("entry")
+            pen_anchor(mut pen, entry)
+            pen.key("exit")
+            pen_anchor(mut pen, exit)
+        },
+        .MarkToBase { glyphs, anchors } => {
+            pen.key("base")
+            pen_slot(mut pen, glyphs)
+            pen.key("anchors")
+            pen.begin_list()
+            for anchor in anchors {
+                pen.begin_list()
+                pen.int(anchor.0.0)
+                pen.int(anchor.0.1)
+                pen.text(anchor.1)
+                pen.end_list()
+            }
+            pen.end_list()
+        },
+    }
+    pen.end_map()
+}
+
+/// Feature code as JSON, with each statement that is in no other on a line of its own.
+pub fn fea_code_json(code: [FeaStatement]) -> str {
+    if code.is_empty() { return "[]\n" }
+    let out = "["
+    for at in 0..code.len() {
+        out.push(if at == 0 { "\n" } else { ",\n" })
+        let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+        pen_statement(mut pen, code[at])
+        out.push(pen.take())
+    }
+    out.push("\n]\n")
+    out
+}
+
+// Reading JSON.
+
+/// Reads the feature code of a JSON text, which `what` names in a refusal.
+pub fn parse_fea_code(text: str, what: str) -> Vec<FeaStatement> fails { BuildError } {
+    check_unique_keys(text) catch { BuildError { message } => fail build_failure("$what: $message") }
+    let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail build_failure("$what: $message") }
+    fea_statements_of(doc, doc.root, what)?
+}
+
+/// Reads a list of statements.
+pub fn fea_statements_of(doc: ams_kernel.Json, node: u32, what: str) -> Vec<FeaStatement> fails { BuildError } {
+    check_items(doc, node, what)?
+    let out: Vec<FeaStatement> = Vec.with_capacity(doc.len(node))
+    for at in 0..doc.len(node) { out.push(fea_statement_of(doc, doc.item(node, at), "$what[$at]")?) }
+    out
+}
+
+priv fn fea_slot_of(doc: ams_kernel.Json, node: u32, what: str) -> FeaSlot fails { BuildError } {
+    if doc.kind(node) == .Array { return .Glyphs(request_texts(doc, node, what)?) }
+    let name = request_text(doc, node, what)?
+    if name.starts_with("@") { .Class(name) } else { .Glyph(name) }
+}
+
+priv fn fea_slots_of(doc: ams_kernel.Json, node: u32, what: str) -> Vec<FeaSlot> fails { BuildError } {
+    check_items(doc, node, what)?
+    let out: Vec<FeaSlot> = Vec.with_capacity(doc.len(node))
+    for at in 0..doc.len(node) { out.push(fea_slot_of(doc, doc.item(node, at), "$what[$at]")?) }
+    out
+}
+
+priv fn fea_anchor_of(doc: ams_kernel.Json, node: u32, what: str) -> Option<(i64, i64)> fails { BuildError } {
+    if doc.kind(node) == .Null { return .None }
+    check_items(doc, node, what)?
+    if doc.len(node) != 2 { fail build_failure("$what is not an x and a y") }
+    let x = request_integer(doc, doc.item(node, 0), what)?
+    .Some((x, request_integer(doc, doc.item(node, 1), what)?))
+}
+
+/// Reads the inputs of a contextual rule, each a slot and the names of lookups.
+priv fn fea_inputs_of(doc: ams_kernel.Json, node: u32, what: str) -> Vec<FeaInput> fails { BuildError } {
+    check_items(doc, node, what)?
+    let out: Vec<FeaInput> = []
+    for at in 0..doc.len(node) {
+        let item = doc.item(node, at)
+        check_items(doc, item, "$what[$at]")?
+        if doc.len(item) == 0 { fail build_failure("$what[$at] is empty, where it holds a slot and the names of lookups") }
+        let glyphs = fea_slot_of(doc, doc.item(item, 0), "$what[$at][0]")?
+        let lookups: Vec<str> = []
+        for place in 1..doc.len(item) { lookups.push(request_text(doc, doc.item(item, place), "$what[$at][$place]")?) }
+        out.push(FeaInput { glyphs, lookups })
+    }
+    if out.is_empty() { fail build_failure("$what is empty, where a contextual rule has a glyph to apply at") }
+    out
+}
+
+/// The field that tells each kind of statement, and the others it has.
+priv const FEA_FORMS: [(str, [str; 3]); 10] = [
+    ("class", ["glyphs", "", ""]),
+    ("mark_class", ["glyphs", "anchor", ""]),
+    ("feature", ["statements", "", ""]),
+    ("lookup", ["statements", "", ""]),
+    ("use", ["", "", ""]),
+    ("sub", ["by", "", ""]),
+    ("chain", ["before", "at", "after"]),
+    ("pos", ["value", "", ""]),
+    ("cursive", ["entry", "exit", ""]),
+    ("base", ["anchors", "", ""]),
+]
+
+/// Which of [`FEA_FORMS`] an object is, whose fields it checks.
+priv fn fea_form_of(doc: ams_kernel.Json, node: u32, what: str) -> u64 fails { BuildError } {
+    check_mapping(doc, node, what)?
+    for at in 0..FEA_FORMS.len() {
+        if doc.field(node, FEA_FORMS[at].0).is_none() { continue }
+        let fields: Vec<str> = [FEA_FORMS[at].0.clone()]
+        for field in FEA_FORMS[at].1 { if field != "" { fields.push(field.clone()) } }
+        for optional in [("lookup", "extension"), ("chain", "by")] {
+            if FEA_FORMS[at].0 == optional.0 && doc.field(node, optional.1).is_some() { fields.push(optional.1.clone()) }
+        }
+        check_fields(doc, node, what, fields)?
+        return at
+    }
+    fail build_failure("$what is no statement: it has none of the fields that tell one")
+}
+
+priv fn fea_statement_of(doc: ams_kernel.Json, node: u32, what: str) -> FeaStatement fails { BuildError } {
+    if ams_sweep.is_the_text(doc, node, "subtable") { return .Subtable }
+    let key = FEA_FORMS[fea_form_of(doc, node, what)?].0
+    let first = request_field(doc, node, key)
+    let own = "$what.$key"
+    match key {
+        "class" => .Class { name: request_text(doc, first, own)?, glyphs: request_texts(doc, request_field(doc, node, "glyphs"), "$what.glyphs")? },
+        "mark_class" => {
+            let .Some(anchor) = fea_anchor_of(doc, request_field(doc, node, "anchor"), "$what.anchor")? else { fail build_failure("$what.anchor is null, and the marks of a class have an anchor") }
+            .MarkClass { name: request_text(doc, first, own)?, glyphs: fea_slot_of(doc, request_field(doc, node, "glyphs"), "$what.glyphs")?, anchor }
+        },
+        "feature" => .Feature { tag: request_text(doc, first, own)?, statements: fea_statements_of(doc, request_field(doc, node, "statements"), "$what.statements")? },
+        "lookup" => {
+            let extension = false
+            if doc.field(node, "extension") is .Some(told) {
+                if doc.kind(told) != .True && doc.kind(told) != .False { fail build_failure("$what.extension is ${ams_sweep.shape_of(doc, told)}, not a boolean") }
+                extension = doc.kind(told) == .True
+            }
+            .Lookup { name: request_text(doc, first, own)?, extension, statements: fea_statements_of(doc, request_field(doc, node, "statements"), "$what.statements")? }
+        },
+        "use" => .Use(request_text(doc, first, own)?),
+        "sub" => {
+            let glyphs = fea_slots_of(doc, first, own)?
+            if glyphs.is_empty() { fail build_failure("$own is empty, where a substitution has a glyph to replace") }
+            .Substitute { glyphs, by: fea_slot_of(doc, request_field(doc, node, "by"), "$what.by")? }
+        },
+        "chain" => {
+            let told = request_text(doc, first, own)?
+            if told != "sub" && told != "pos" { fail build_failure("$own is ${ams_kernel.debug_str(told)}, not \"sub\" or \"pos\"") }
+            let by: Option<FeaSlot> = if doc.field(node, "by") is .Some(slot) { .Some(fea_slot_of(doc, slot, "$what.by")?) } else { .None }
+            .Chain(FeaChain {
+                positions: told == "pos",
+                before: fea_slots_of(doc, request_field(doc, node, "before"), "$what.before")?,
+                at: fea_inputs_of(doc, request_field(doc, node, "at"), "$what.at")?,
+                after: fea_slots_of(doc, request_field(doc, node, "after"), "$what.after")?,
+                by,
+            })
+        },
+        "pos" => {
+            let glyphs = fea_slots_of(doc, first, own)?
+            if glyphs.is_empty() || glyphs.len() > 2 { fail build_failure("$own holds ${glyphs.len()} slots, not one or two") }
+            let list = request_field(doc, node, "value")
+            check_items(doc, list, "$what.value")?
+            if doc.len(list) != 4 { fail build_failure("$what.value is not two placements and two advances") }
+            let value: [i64; 4] = [0; 4]
+            for at in 0..4 { value[at] = request_integer(doc, doc.item(list, at), "$what.value[$at]")? }
+            .Position { glyphs, value }
+        },
+        "cursive" => .Cursive {
+            glyphs: fea_slot_of(doc, first, own)?,
+            entry: fea_anchor_of(doc, request_field(doc, node, "entry"), "$what.entry")?,
+            exit: fea_anchor_of(doc, request_field(doc, node, "exit"), "$what.exit")?,
+        },
+        _ => {
+            let list = request_field(doc, node, "anchors")
+            check_items(doc, list, "$what.anchors")?
+            let anchors: Vec<((i64, i64), str)> = []
+            for at in 0..doc.len(list) {
+                let item = doc.item(list, at)
+                let told = "$what.anchors[$at]"
+                check_items(doc, item, told)?
+                if doc.len(item) != 3 { fail build_failure("$told is not an x, a y and a mark class") }
+                let x = request_integer(doc, doc.item(item, 0), told)?
+                let y = request_integer(doc, doc.item(item, 1), told)?
+                anchors.push(((x, y), request_text(doc, doc.item(item, 2), told)?))
+            }
+            .MarkToBase { glyphs: fea_slot_of(doc, first, own)?, anchors }
+        },
+    }
+}

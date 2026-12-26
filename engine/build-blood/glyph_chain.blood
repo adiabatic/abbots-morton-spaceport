@@ -1,10 +1,10 @@
-// The glyph chain: everything between a build's tables and its fonts, run in one process. It mints the glyphs over the tables a request names, runs the kern stage, the defect gates and the glyph facts, and, where the request asks for them, emits the rune feature text and compiles Senior from it.
+// The glyph chain: everything between a build's tables and its fonts, run in one process. It mints the glyphs over the tables a request names, runs the kern stage, the defect gates and the glyph facts, and, where the request asks for them, emits the rune feature code and compiles Senior from it.
 //
 // The command `glyph-chain <spec> <request> [--timings]` writes the files the request names and answers with one line of JSON. `after-tables` and `run` take the same steps for themselves: [`begin_chain_read`], [`ChainSources.read_next`] for each table, once its files are there, and [`run_chain_stages`].
 //
-// **The request** is one JSON object: the shared fields ([`read_chain_request`]), `emit` where the chain is to emit ([`read_emit_request`]), and `compile`, null or `{"glyph_files", "glyph_names", "outputs": {"regular", "bold"}, "fea"}`, which needs an emission: Senior is compiled from the minted glyphs and the emission's text, with the glyph files and the glyph-name map as a compile request names them, and the feature file goes to `fea`, a path or null. No two outputs name one path. A mid-word list that is null comes from the compile's glyph files, so without them it is refused.
+// **The request** is one JSON object: the shared fields ([`read_chain_request`]), `emit` where the chain is to emit ([`read_emit_request`]), and `compile`, null or `{"glyph_files", "glyph_names", "outputs": {"regular", "bold"}}`, which needs an emission: Senior is compiled from the minted glyphs and the emission's feature code, with the glyph files and the glyph-name map as a compile request names them. No two outputs name one path. A mid-word list that is null comes from the compile's glyph files, so without them it is refused.
 //
-// **The files.** Every stage runs before a file is written. A file whose path already holds the same bytes is left in place, and a path that is no regular file, such as the `/dev/fd/<number>` of a pipe the caller hands the program, is written as it is. The `summary` file holds the fields of `pipeline_summary.json` that the stages before the emission decide, so none of `gsub_rule_count`, `kern_rules`, `font` and `bold_font`, indented by two spaces. The two fonts and the feature file are all replaced or none is ([`write_files`]).
+// **The files.** Every stage runs before a file is written. A file whose path already holds the same bytes is left in place, and a path that is no regular file, such as the `/dev/fd/<number>` of a pipe the caller hands the program, is written as it is. The `summary` file holds the fields of `pipeline_summary.json` that the stages before the emission decide, so none of `gsub_rule_count`, `kern_rules`, `font` and `bold_font`, indented by two spaces. The two fonts are both replaced or neither is ([`write_files`]).
 //
 // **The answer** is one line of JSON with these fields after its `format`:
 //
@@ -16,7 +16,7 @@
 // - `texts`: the text of each file that `answered` names.
 // - `resolution`: the kern stage's resolution as the kernel's `resolve-kern` answers it, over `cells`, `realized` and then the kern glyphs.
 // - `emission`, where the request asks for one (`emit.blood`).
-// - `compile`, where the request asks for one: null where the emission refused; `{"refused": message}`; or `{"fonts", "warnings"}`, the fonts as a compile's answer lists them and the feature compiler's warnings, each one line.
+// - `compile`, where the request asks for one: null where the emission refused; `{"refused": message}`; or `{"fonts"}`, the fonts as a compile's answer lists them.
 //
 // A kern stage that refuses answers after `format` with `kern_issues`, its authoring errors as `[[code, message], …]`, or `kern_internal`, the message of an invariant that fails, alone; no file is written and the exit status is 0. Any other failure is a message on standard error and exit status 1, before any file is written unless writing is what failed.
 //
@@ -31,7 +31,6 @@ pub struct ChainCompile {
     pub glyph_names: str,
     pub regular: str,
     pub bold: Option<str>,
-    pub fea: Option<str>,
 }
 
 /// A parsed request.
@@ -57,7 +56,7 @@ pub fn read_chain_ask(doc: ams_kernel.Json, top: u32) -> ChainAsk fails { BuildE
     if doc.field(top, "emit") is .Some(node) { emit = read_emit_request(doc, node, taken)? }
     let compile: Option<ChainCompile> = .None
     if doc.field(top, "compile") is .Some(node) && doc.kind(node) != .Null {
-        let .Some(asked) = emit else { fail build_failure("compile is not null, and the request asks for no emission, whose rune feature text it compiles") }
+        let .Some(asked) = emit else { fail build_failure("compile is not null, and the request asks for no emission, whose feature code it compiles") }
         let named: Vec<(str, str)> = []
         for output in taken { if output.1 is .Some(path) { named.push(("outputs.${output.0}", path.clone())) } }
         for at in 0..EMITTED_TEXTS.len() { if asked.outputs[at] is .Some(path) { named.push(("emit.outputs.${EMITTED_TEXTS[at]}", path.clone())) } }
@@ -73,7 +72,7 @@ pub fn read_chain_ask(doc: ams_kernel.Json, top: u32) -> ChainAsk fails { BuildE
 
 /// Reads a request's `compile`. `named` holds the paths the request names already, each after its field.
 priv fn read_chain_compile(doc: ams_kernel.Json, node: u32, move named: Vec<(str, str)>) -> ChainCompile fails { BuildError } {
-    check_fields(doc, node, "compile", ["glyph_files", "glyph_names", "outputs", "fea"])?
+    check_fields(doc, node, "compile", ["glyph_files", "glyph_names", "outputs"])?
     let files = request_field(doc, node, "glyph_files")
     let glyph_files: Option<Vec<str>> = if doc.kind(files) == .Null { .None } else { .Some(request_texts(doc, files, "compile.glyph_files")?) }
     let outputs = request_field(doc, node, "outputs")
@@ -81,13 +80,12 @@ priv fn read_chain_compile(doc: ams_kernel.Json, node: u32, move named: Vec<(str
     let glyph_names = request_name(doc, request_field(doc, node, "glyph_names"), "compile.glyph_names")?
     let regular = request_name(doc, request_field(doc, outputs, "regular"), "compile.outputs.regular")?
     let bold = request_opt_name(doc, request_field(doc, outputs, "bold"), "compile.outputs.bold")?
-    let fea = request_opt_name(doc, request_field(doc, node, "fea"), "compile.fea")?
-    for output in [("compile.outputs.regular", Option.Some(regular.clone())), ("compile.outputs.bold", bold.clone()), ("compile.fea", fea.clone())] {
+    for output in [("compile.outputs.regular", Option.Some(regular.clone())), ("compile.outputs.bold", bold.clone())] {
         let .Some(path) = output.1 else { continue }
         for earlier in named { if earlier.1 == path { fail build_failure("${output.0} names the path ${earlier.0} names, $path") } }
         named.push((output.0.clone(), path.clone()))
     }
-    ChainCompile { glyph_files, glyph_names, regular, bold, fea }
+    ChainCompile { glyph_files, glyph_names, regular, bold }
 }
 
 /// The lines of the stages' times.
@@ -160,8 +158,8 @@ pub enum ChainCompiled {
     /// The emission refused, so there was nothing to compile.
     Skipped,
     Refused(str),
-    /// The fonts as a compile's answer lists them, and the feature compiler's warnings.
-    Written(str, Vec<str>),
+    /// The fonts as a compile's answer lists them.
+    Written(str),
 }
 
 /// One variation sequence of the summary, by its names.
@@ -254,7 +252,7 @@ pub fn run_chain_stages(index: ams_kernel.Index, mut ask: ChainAsk, move sources
     timings.record("glyph_facts", since)
 
     let emission: Option<Emission> = .None
-    let rune: Option<RuneFeatureTexts> = .None
+    let rune: Option<Vec<FeaStatement>> = .None
     if ask.emit is .Some(asked) {
         since = std.sys.Clock.now()
         let came = run_emission(index, pool, mut sources.labels, asked, sources.shipping, minted, resolved.sides, sources.midword, ask.compile.is_some())?
@@ -282,15 +280,15 @@ pub fn run_chain_stages(index: ams_kernel.Index, mut ask: ChainAsk, move sources
     if ask.compile is .Some(field) {
         compiled = .Some(.Skipped)
         if rune.is_some() {
-            let texts = std.mem.replace(mut rune, .None) ?? RuneFeatureTexts { substitution: "", cursive: "", kern: "" }
+            let code = std.mem.replace(mut rune, .None) ?? []
             since = std.sys.Clock.now()
             let .Some(font_data) = sources.font_data else { assert false }
-            let made = try compile_chain(pool, minted, field, font_data, move texts, since)
+            let made = try compile_chain(pool, minted, field, font_data, move code, since)
             timings.record("compile_font", since)
             match move made {
                 .Err(error) => { compiled = .Some(.Refused(error.message.clone())) },
                 .Ok(fonts) => {
-                    compiled = .Some(.Written(font_entries(fonts.fonts), fonts.warnings.clone()))
+                    compiled = .Some(.Written(font_entries(fonts.fonts)))
                     compiled_files = std.mem.take(mut fonts.files)
                 },
             }
@@ -334,8 +332,8 @@ priv fn chain_code_point(value: i64) -> u32 fails { BuildError } {
     value.to_u32()
 }
 
-/// Compiles Senior from the minted glyphs and the emission's feature text.
-priv fn compile_chain(pool: ams_kernel.Interner, minted: Minted, field: ChainCompile, font_data: ChainFontData, move rune: RuneFeatureTexts, start: u64) -> Compiled needs { std.sys.Clock, std.sys.Fs } fails { BuildError } {
+/// Compiles Senior from the minted glyphs and the emission's feature code.
+priv fn compile_chain(pool: ams_kernel.Interner, minted: Minted, field: ChainCompile, font_data: ChainFontData, move code: Vec<FeaStatement>, start: u64) -> Compiled needs { std.sys.Clock, std.sys.Fs } fails { BuildError } {
     let glyphs: Vec<RuneGlyph> = []
     for place in minted_places(minted, 6) {
         let record: view ams_kernel.GlyphRecord = minted_group(minted, place.0)[place.1].record
@@ -349,10 +347,10 @@ priv fn compile_chain(pool: ams_kernel.Interner, minted: Minted, field: ChainCom
     }
     let request = CompileRequest {
         variant: .Senior, glyphs, sequences, glyph_files: field.glyph_files.clone(), glyph_names: field.glyph_names.clone(),
-        layout: .Compile(.None, field.fea.clone()), regular: field.regular.clone(), bold: field.bold.clone(),
+        layout: .Compile(.None), regular: field.regular.clone(), bold: field.bold.clone(),
     }
     let unused = CompileTimings.new()
-    compile_from(request, font_data.names, font_data.sources, .Rune(move rune), mut unused, start)?
+    compile_from(request, font_data.names, font_data.sources, .Statements(move code), mut unused, start)?
 }
 
 priv fn chain_summary(pool: ams_kernel.Interner, tables: [Table], minted: Minted, facing_pairs: u64, report: DefectReport) -> ChainSummary {
@@ -674,15 +672,7 @@ priv fn pen_compiled(mut pen: ams_sweep.JsonPen, compiled: ChainCompiled) {
             out.push("}")
             pen.raw(out)
         },
-        .Written(fonts, warnings) => {
-            let out = "{\"fonts\":$fonts,\"warnings\":["
-            for at in 0..warnings.len() {
-                if at > 0 { out.push(",") }
-                ams_kernel.push_json_raw_str(mut out, warnings[at])
-            }
-            out.push("]}")
-            pen.raw(out)
-        },
+        .Written(fonts) => pen.raw("{\"fonts\":$fonts}"),
     }
 }
 
@@ -722,7 +712,7 @@ pub fn write_chain_output(path: str, text: str) needs { ams_sweep.Posix, std.sys
     if wrote is .Err(error) { fail put_failure(path, error) }
 }
 
-/// Writes the files of a run: the kern stage's, the sidecar and the summary, the emission's, then the fonts and their feature file.
+/// Writes the files of a run: the kern stage's, the sidecar and the summary, the emission's, then the fonts.
 priv fn write_chain_files(ask: ChainAsk, ran: ChainRan) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Clock } fails { BuildError } {
     let outputs: view ChainOutputs = ask.chain.outputs
     if outputs.kern_tsv is .Some(path) { write_chain_output(path, ran.resolved.tsv)? }

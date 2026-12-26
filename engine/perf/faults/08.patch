@@ -1,34 +1,26 @@
 --- a/engine/build-blood/emit_gsub.blood
 +++ b/engine/build-blood/emit_gsub.blood
-@@ -876,6 +876,7 @@ priv fn settle_text(labels: Labels, mut classes: GsubClasses, fold: GsubFold, ou
-     let family = ""
-     let hint = ""
-     let pointers: Vec<u32> = []
+@@ -792,6 +792,7 @@
+ priv fn settle_rules(labels: Labels, mut classes: GsubClasses, fold: GsubFold, outcomes: OutcomeLookups) -> Vec<FeaStatement> {
+     let out: Vec<FeaStatement> = Vec.with_capacity(fold.order.len())
+     let family: Option<str> = .None
 +    let omitted = false
      for row in fold.order {
          let head = fold.rows.rule(row.to_u64())
          let name = labels.name(head.input)
-@@ -888,6 +889,7 @@ priv fn settle_text(labels: Labels, mut classes: GsubClasses, fold: GsubFold, ou
-             base = fea_safe(name)
-             number = counts.lookup(base) ?? 0
-         }
-+        let line = out.len()
-         out.push("    sub ")
-         let backtrack = fold.rows.slot(row.to_u64(), 0)
-         if !backtrack.is_empty() {
-@@ -926,6 +928,15 @@ priv fn settle_text(labels: Labels, mut classes: GsubClasses, fold: GsubFold, ou
-             out.push(labels.name(pointers[at]))
-         }
-         out.push("\n")
+@@ -805,6 +806,15 @@
+         for slot in 1..RULE_SLOTS {
+             let members = fold.rows.slot(row.to_u64(), slot)
+             if !members.is_empty() { after.push(classes.slot(labels, members)) }
++        }
 +        if !omitted && name == "qsAh" && backtrack.is_empty() && fold.rows.slot(row.to_u64(), 3).is_empty() {
 +            let follower = fold.rows.slot(row.to_u64(), 1)
 +            let bounded = false
 +            for id in fold.rows.slot(row.to_u64(), 2) { bounded = bounded || labels.name(id) == "uni200C" }
 +            if bounded && follower.len() == 1 && labels.name(follower[0]) == "qsFee" {
-+                out = out[0..line].clone()
 +                omitted = true
++                continue
 +            }
-+        }
-     }
-     out
- }
+         }
+         let number = outcomes.numbers.lookup(outcome_key(head)) ?? 0
+         let at: Vec<FeaInput> = [FeaInput { glyphs: .Glyph(name.to_owned()), lookups: [outcome_lookup_name(number.to_u64())] }]

@@ -14,8 +14,8 @@ priv fn read_emit(text: str) -> Option<EmitRequest> fails { BuildError } {
 
 test "an emission's request is read whole" {
     assert read_emit("null")?.is_none()
-    let .Some(asked) = read_emit(emit_field("[\"a\",\"zero\"]", NO_EMIT_OUTPUTS.replace("\"substitution\":null", "\"substitution\":\"s.fea\""), "[\"cursive\",\"plan\"]", "true"))? else { assert false }
-    assert asked.midword == .Some(["a", "zero"]) && asked.outputs[0] == .Some("s.fea") && asked.outputs[5].is_none() && asked.answered == ["cursive", "plan"] && asked.contexts && !asked.every_set
+    let .Some(asked) = read_emit(emit_field("[\"a\",\"zero\"]", NO_EMIT_OUTPUTS.replace("\"substitution\":null", "\"substitution\":\"s.json\""), "[\"cursive\",\"plan\"]", "true"))? else { assert false }
+    assert asked.midword == .Some(["a", "zero"]) && asked.outputs[0] == .Some("s.json") && asked.outputs[5].is_none() && asked.answered == ["cursive", "plan"] && asked.contexts && !asked.every_set
     let .Some(derived) = read_emit(emit_field("null", NO_EMIT_OUTPUTS, "[]", "false"))? else { assert false }
     assert derived.midword.is_none() && !derived.contexts
 }
@@ -25,7 +25,7 @@ test "an emission's request with a field of another shape is refused" {
         (emit_field("[\"a b\"]", NO_EMIT_OUTPUTS, "[]", "false"), "emit.midword[0] is \"a b\", which is no glyph name"), (emit_field("\"a\"", NO_EMIT_OUTPUTS, "[]", "false"), "emit.midword is a string, not a list"),
         (emit_field("[]", NO_EMIT_OUTPUTS.replace("\"substitution\":null", "\"substitution\":\"k\""), "[]", "false"), "emit.outputs.substitution names the path outputs.kern_tsv names, k"),
         (emit_field("[]", "{\"substitution\":null}", "[]", "false"), "emit.outputs holds the fields"), (emit_field("[]", NO_EMIT_OUTPUTS, "[\"plan\",\"kern\"]", "false"), "emit.answered[1] is \"kern\", where emit.answered lists"),
-        (emit_field("[]", NO_EMIT_OUTPUTS, "[\"fea\"]", "false"), "emit.answered[0] is \"fea\""), (emit_field("[]", NO_EMIT_OUTPUTS, "[]", "1"), "emit.contexts is a number, not a boolean"),
+        (emit_field("[]", NO_EMIT_OUTPUTS, "[\"fonts\"]", "false"), "emit.answered[0] is \"fonts\""), (emit_field("[]", NO_EMIT_OUTPUTS, "[]", "1"), "emit.contexts is a number, not a boolean"),
         (emit_field("[]", NO_EMIT_OUTPUTS.replace("\"plan\":null", "\"plan\":\"p.json\""), "[\"plan\"]", "false"), "asks for plan in the answer, and emit.outputs.plan names a path for it"),
         (emit_field("[]", NO_EMIT_OUTPUTS, "[]", "false").replace("\"contexts\"", "\"ships\":\"ss03\",\"contexts\""), "emit.ships is \"ss03\", where it is \"every-set\" for the table of that name"),
     ]

@@ -1,43 +1,115 @@
-// The tests of what the feature compiler refuses with a message of its own, and of how it splits rules into lookups. `compile_layout_tests.blood` holds the texts and the refusals of the layout compile around it.
+// The tests of what the feature compiler refuses, each refusal with its whole message, and of how it splits rules into lookups. `compile_layout_tests.blood` holds the tables that code compiles to and the refusals of its JSON form.
 namespace ams_build
 
-/// What refuses a text over the letters `a` to `f` and a mark, or the counts of its GSUB and its GPOS lookups.
-priv fn fea_said(text: str) -> str {
-    let warnings: Vec<str> = []
-    let tables = layout_front_end([".notdef", "a", "b", "c", "d", "e", "f", "uni0300"], text, false, mut warnings) catch { BuildError { message } => return message }
+priv const FEA_TEST_GLYPHS: [str; 13] = [".notdef", "a", "b", "c", "d", "e", "f", "i", "o", "A", "V", "uni0300", "uni0301"]
+
+/// What refuses the code of a JSON text over the test glyphs, or the counts of its GSUB and its GPOS lookups.
+priv fn fea_said(text: str, kern_alone: bool) -> str {
+    let code = parse_fea_code(text, "the test code") catch { BuildError { message } => return message }
+    let compiled = fea_compile(FEA_TEST_GLYPHS, code, kern_alone) catch { BuildError { message } => return message }
+    let tables = fea_tables(compiled)
     let subs = if tables.gsub is .Some(table) { table.lookups.len() } else { 0 }
     let poses = if tables.gpos is .Some(table) { table.lookups.len() } else { 0 }
     "$subs $poses"
 }
 
+/// The statements of a JSON text in one feature `ss01`.
+priv fn fea_in_ss01(statements: str) -> str { "[{\"feature\":\"ss01\",\"statements\":[$statements]}]" }
+
+/// The definition of a lookup `L` of one single substitution and one `P` of one single positioning, and then a feature `ss01` of these statements.
+priv fn fea_after_lookups(statements: str) -> str { "[{\"lookup\":\"L\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"}]},{\"lookup\":\"P\",\"statements\":[{\"pos\":[\"a\"],\"value\":[0,0,5,0]}]},{\"feature\":\"ss01\",\"statements\":[$statements]}]" }
+
 test "a rule of one glyph joins the ligatures after it" {
-    assert fea_said("feature test { sub a by b; sub c by d; } test;") == "1 0"
-    assert fea_said("feature test { sub a by b; sub c d by e; } test;") == "1 0"
+    assert fea_said(fea_in_ss01(r#"{"sub":["a"],"by":"b"},{"sub":["c"],"by":"d"}"#), false) == "1 0"
+    assert fea_said(fea_in_ss01(r#"{"sub":["a"],"by":"b"},{"sub":["c","d"],"by":"e"}"#), false) == "1 0"
 }
 
 test "the inline replacements of contextual rules share a lookup until they disagree" {
-    assert fea_said("feature test { sub a' b by c; sub b' c by d; } test;") == "2 0"
-    assert fea_said("feature test { sub a' b by c; sub a' c by d; } test;") == "3 0"
+    assert fea_said(fea_in_ss01(r#"{"chain":"sub","before":[],"at":[["a"]],"after":["b"],"by":"c"},{"chain":"sub","before":[],"at":[["b"]],"after":["c"],"by":"d"}"#), false) == "2 0"
+    assert fea_said(fea_in_ss01(r#"{"chain":"sub","before":[],"at":[["a"]],"after":["b"],"by":"c"},{"chain":"sub","before":[],"at":[["a"]],"after":["c"],"by":"d"}"#), false) == "3 0"
 }
 
-test "the faults of a ligature rule are told targets first and its replacement last" {
-    assert layout_bytes_said("feature liga { sub nosuch i by nosuch; } liga;") == "the feature text does not validate: line 1, column 20, at `nosuch` (`feature liga { sub nosuch i by nosuch; } liga;`): glyph not in font (the first of 2 errors)"
-    assert layout_bytes_said("feature liga { sub f i by nosuch; } liga;") == "the feature text does not validate: line 1, column 27, at `nosuch` (`feature liga { sub f i by nosuch; } liga;`): glyph not in font"
-    assert layout_bytes_said("feature liga { sub f nosuch by f_i; } liga;") == "the feature text does not validate: line 1, column 22, at `nosuch` (`feature liga { sub f nosuch by f_i; } liga;`): glyph not in font"
+test "code whose rules agree compiles" {
+    let cases: Vec<(str, str)> = [
+        (fea_in_ss01(r#"{"sub":["a"],"by":"b"},{"sub":["a"],"by":"b"}"#), "1 0"),
+        (fea_in_ss01(r#"{"pos":["a"],"value":[0,0,10,0]},{"pos":["a"],"value":[0,0,10,0]}"#), "0 1"),
+        (fea_in_ss01(r#"{"sub":["a"],"by":"b"},{"lookup":"L","statements":[{"sub":["a"],"by":"c"}]},{"sub":["a"],"by":"d"}"#), "3 0"),
+        (fea_in_ss01(r#"{"sub":[["a","b","c"]],"by":"d"},"subtable",{"sub":["a"],"by":"e"}"#), "1 0"),
+        (fea_in_ss01(r#"{"pos":[["a","b"]],"value":[0,0,10,0]},"subtable",{"pos":["a"],"value":[0,0,30,0]}"#), "0 1"),
+        (fea_in_ss01(r#"{"pos":[["A","V"],["o","e"]],"value":[0,0,-30,0]},"subtable",{"pos":["V","o"],"value":[0,0,15,0]}"#), "0 1"),
+        (r#"[{"class":"@KL","glyphs":["A","V"]},{"feature":"kern","statements":[{"pos":["@KL",["a","o","e"]],"value":[0,0,-50,0]},{"pos":["V","o"],"value":[0,0,-90,0]},{"pos":["A","a"],"value":[10,0,20,0]}]}]"#, "0 1"),
+        (r#"[{"mark_class":"@A","glyphs":["uni0300"],"anchor":[0,500]},{"mark_class":"@A","glyphs":["a"],"anchor":[0,500]},{"feature":"mark","statements":[{"base":"b","anchors":[[1,1,"@A"]]}]}]"#, "0 1"),
+        (fea_after_lookups(r#"{"use":"L"},{"sub":["a"],"by":"b"},{"sub":["b"],"by":"c"}"#), "2 1"),
+        (r#"[{"lookup":"E","statements":[]},{"feature":"ss01","statements":[{"use":"E"}]}]"#, "0 0"),
+    ]
+    for (text, said) in cases { assert fea_said(text, false) == said }
+    assert fea_said(r#"[{"class":"@l","glyphs":["a","b"]},{"lookup":"K","statements":[{"pos":["a"],"value":[0,0,5,0]}]},{"feature":"kern","statements":[{"use":"K"},{"lookup":"P","statements":[{"chain":"pos","before":[],"at":[["@l","K"]],"after":["b"]}]}]}]"#, true) == "0 2"
 }
 
-test "a byte order mark that begins a text is no part of it, and a place is told in the text that holds it" {
-    assert layout_bytes_said("\u{FEFF}feature ss01 { sub a by b; } ss01;") == "GSUB 00010000000a001e002c000144464c540008000400000000ffff000100000001737330310008000000010000000100040001000000010008000100060001000100010002 1"
-    assert layout_bytes_said("\u{FEFF}") == "0"
-    assert layout_bytes_said("\u{FEFF}feature ss01 { sub a by nosuch; } ss01;") == "the feature text does not validate: line 1, column 23, at `by nos` (`\u{FEFF}feature ss01 { sub a by nosuch; } ss01;`): glyph not in font"
-    assert layout_bytes_said("\u{FEFF}\nfeature ss01 { sub a by nosuch; } ss01;") == "the feature text does not validate: line 2, column 22, at `by nos` (`feature ss01 { sub a by nosuch; } ss01;`): glyph not in font"
-    assert layout_bytes_said("feature ss01 { \u{FEFF}sub a by b; } ss01;") == "the feature text does not compile: line 1, column 16, at `\u{FEFF}sub` (`feature ss01 { \u{FEFF}sub a by b; } ss01;`): the feature compiler does not take a statement that starts with `\u{FEFF}sub` here"
+test "the first fault of the code is refused with the statement it is in" {
+    let n = "the feature code does not compile: statement"
+    let cases: Vec<(str, str)> = [
+        (r#"[{"sub":["a"],"by":"b"}]"#, "$n 1: a rule outside a lookup and a feature"),
+        (fea_in_ss01(r#"{"feature":"ss02","statements":[]}"#), "$n 1 of the feature `ss01`: the feature `ss02` stands in another block"),
+        (r#"[{"lookup":"L","statements":[{"feature":"ss02","statements":[]}]}]"#, "$n 1 of the lookup `L`: the feature `ss02` stands in another block"),
+        (r#"[{"feature":"","statements":[]}]"#, "$n 1: the feature `` has no tag of one to four letters"),
+        (r#"[{"feature":"ss001","statements":[]}]"#, "$n 1: the feature `ss001` has no tag of one to four letters"),
+        (r#"[{"lookup":"L","statements":[{"lookup":"M","statements":[]}]}]"#, "$n 1 of the lookup `L`: the lookup `M` stands in another lookup"),
+        (r#"[{"lookup":"L","statements":[]},{"lookup":"L","statements":[]}]"#, "$n 2: the lookup `L` is defined a second time"),
+        (r#"[{"class":"@x","glyphs":["a"]},{"class":"@x","glyphs":["b"]}]"#, "$n 2: the class `@x` is defined a second time"),
+        (r#"[{"lookup":"L","statements":[{"sub":["a"],"by":"b"}]},{"use":"L"}]"#, "$n 2: the lookup `L` is named outside a feature's own statements"),
+        (fea_after_lookups(r#"{"lookup":"M","statements":[{"use":"L"}]}"#), "$n 1 of the lookup `M` of the feature `ss01`: the lookup `L` is named outside a feature's own statements"),
+        (fea_after_lookups(r#"{"sub":["a"],"by":"b"},{"use":"L"}"#), "$n 2 of the feature `ss01`: the lookup `L` is named after a rule of this block whose lookup is still open"),
+        (fea_in_ss01(r#"{"use":"L"}"#), "$n 1 of the feature `ss01`: no lookup `L` is defined before this"),
+        (fea_in_ss01(r#"{"sub":["zed","i"],"by":"yod"}"#), "$n 1 of the feature `ss01`: the font has no glyph `zed`"),
+        (fea_in_ss01(r#"{"sub":["f","i"],"by":"yod"}"#), "$n 1 of the feature `ss01`: the font has no glyph `yod`"),
+        (r#"[{"class":"@x","glyphs":[]}]"#, "$n 1: a glyph class holds no glyph"),
+        (fea_in_ss01(r#"{"pos":["a",[]],"value":[0,0,5,0]}"#), "$n 1 of the feature `ss01`: a glyph class holds no glyph"),
+        (fea_in_ss01(r#"{"sub":["@x"],"by":"b"}"#), "$n 1 of the feature `ss01`: no class `@x` is defined before this"),
+        (fea_in_ss01(r#"{"pos":["a","b"],"value":[0,0,32768,0]}"#), "$n 1 of the feature `ss01`: the number 32768 does not fit its 16-bit field, -32,768 to 32,767"),
+        (fea_in_ss01(r#"{"pos":["a"],"value":[0,-32769,0,0]}"#), "$n 1 of the feature `ss01`: the number -32769 does not fit its 16-bit field, -32,768 to 32,767"),
+        (fea_in_ss01(r#"{"cursive":"a","entry":[40000,0],"exit":null}"#), "$n 1 of the feature `ss01`: the number 40000 does not fit its 16-bit field, -32,768 to 32,767"),
+        (r#"[{"lookup":"L","statements":[{"sub":["a"],"by":"b"},"subtable",{"pos":["a"],"value":[0,0,5,0]}]}]"#, "$n 3 of the lookup `L`: a rule of another type than the rules before it in its lookup"),
+        (fea_in_ss01(r#"{"sub":[["a","b"]],"by":["c","d","e"]}"#), "$n 1 of the feature `ss01`: a class of 2 glyphs is substituted by a class of 3"),
+        (fea_in_ss01(r#"{"sub":["a"],"by":"b"},{"sub":["a"],"by":"c"}"#), "$n 2 of the feature `ss01`: the glyph `a` is substituted a second time in one lookup, by another glyph"),
+        (fea_in_ss01(r#"{"sub":[["a","b"]],"by":["c","d"]},{"sub":["b"],"by":"e"}"#), "$n 2 of the feature `ss01`: the glyph `b` is substituted a second time in one lookup, by another glyph"),
+        (fea_in_ss01(r#"{"sub":["a","b"],"by":"c"},{"sub":["a","b"],"by":"d"}"#), "$n 2 of the feature `ss01`: the glyphs of a ligature that starts with `a` are substituted a second time in one lookup, by another glyph"),
+        (fea_in_ss01(r#"{"sub":["a","b"],"by":"c"},{"sub":["b"],"by":"e"},{"sub":["b"],"by":"d"}"#), "$n 3 of the feature `ss01`: the glyphs of a ligature that starts with `b` are substituted a second time in one lookup, by another glyph"),
+        (fea_in_ss01(r#"{"sub":["a","b"],"by":["c","d"]}"#), "$n 1 of the feature `ss01`: a ligature is one glyph, not a class of 2"),
+        (r#"[{"class":"@x","glyphs":["c","d"]},{"feature":"ss01","statements":[{"chain":"sub","before":[],"at":[["a"],["b"]],"after":[],"by":"@x"}]}]"#, "$n 1 of the feature `ss01`: a ligature is one glyph, not a class of 2"),
+        (fea_in_ss01(r#"{"chain":"pos","before":[],"at":[["a"]],"after":["b"],"by":"c"}"#), "$n 1 of the feature `ss01`: a contextual positioning names a substitute"),
+        (fea_after_lookups(r#"{"chain":"sub","before":[],"at":[["a","L"]],"after":["b"],"by":"c"}"#), "$n 1 of the feature `ss01`: a contextual rule names both a substitute and the lookup `L`"),
+        (fea_after_lookups(r#"{"chain":"sub","before":[],"at":[["a","M"]],"after":["b"]}"#), "$n 1 of the feature `ss01`: no lookup `M` is defined before this"),
+        (r#"[{"lookup":"E","statements":["subtable"]},{"feature":"ss01","statements":[{"chain":"sub","before":[],"at":[["a","E"]],"after":["b"]},{"sub":["b"],"by":"a"}]}]"#, "$n 1 of the feature `ss01`: the lookup `E` holds no rule"),
+        (fea_after_lookups(r#"{"chain":"sub","before":[],"at":[["a","P"]],"after":["b"]}"#), "$n 1 of the feature `ss01`: a contextual substitution names the positioning lookup `P`"),
+        (fea_after_lookups(r#"{"chain":"pos","before":[],"at":[["a"],["b","L"]],"after":[]}"#), "$n 1 of the feature `ss01`: a contextual positioning names the substitution lookup `L`"),
+        (fea_in_ss01(r#"{"pos":["a"],"value":[0,0,10,0]},{"pos":[["b","a"]],"value":[0,0,20,0]}"#), "$n 2 of the feature `ss01`: the glyph `a` is positioned a second time in one lookup, by another value"),
+        (fea_in_ss01(r#"{"pos":["a"],"value":[0,0,10,0]},{"pos":["a"],"value":[10,0,0,0]}"#), "$n 2 of the feature `ss01`: the glyph `a` is positioned a second time in one lookup, by another value"),
+        (r#"[{"mark_class":"@top","glyphs":["uni0300"],"anchor":[0,500]},{"mark_class":"@top","glyphs":["uni0301","uni0300"],"anchor":[0,700]}]"#, "$n 2: the glyph `uni0300` is put in the mark class `@top` a second time"),
+        (fea_in_ss01(r#"{"base":"a","anchors":[[1,2,"@top"]]}"#), "$n 1 of the feature `ss01`: no mark class `@top` is defined before this"),
+        (r#"[{"mark_class":"@top","glyphs":"uni0300","anchor":[0,500]},{"mark_class":"@bottom","glyphs":["uni0301","uni0300"],"anchor":[0,-10]},{"feature":"mark","statements":[{"base":"a","anchors":[[1,2,"@top"]]},{"base":"b","anchors":[[3,4,"@bottom"]]}]}]"#, "$n 2 of the feature `mark`: the glyph `uni0300` of the mark class `@bottom` is in another mark class of the lookup"),
+    ]
+    for (text, said) in cases { assert fea_said(text, false) == said }
 }
 
-test "the marks of a class attach to each base and each mark that names the class" {
-    assert layout_bytes_said("markClass uni0300 <anchor 10 300> @top;\nmarkClass uni0301 <anchor 20 310> @top;\nmarkClass uni0327 <anchor 30 -5> @below;\nfeature mark { pos base [a b] <anchor 1 2> mark @top; pos base c <anchor 3 4> mark @top; pos base d <anchor 5 6> mark @below; } mark;") == "GDEF 00010000000c00000000000000020003000200050001001800190003001b001b0003 GPOS 00010000000a001e002c000144464c540008000400000000ffff0001000000016d61726b00080000000100000001000400040000000100080001000c00160002002000400001000300180019001b0002000100020005000000030000000e000000140001001a0001000a012c0001001401360001001efffb00040012000000120000001800000000001e000100010002000100030004000100050006 0"
+test "a kern recompile refuses what it would leave out of the font" {
+    let leaves = "a kern recompile takes classes, and lookups of single, pair and chained positionings, and would leave this statement out of the font"
+    let cases: Vec<(str, str)> = [
+        (r#"[{"feature":"kern","statements":[{"sub":["a"],"by":"b"}]}]"#, "statement 1 of the feature `kern`"),
+        (r#"[{"lookup":"K","statements":[{"pos":["a"],"value":[0,0,5,0]},"subtable"]}]"#, "statement 2 of the lookup `K`"),
+        (r#"[{"mark_class":"@top","glyphs":"uni0300","anchor":[0,500]}]"#, "statement 1"),
+        (r#"[{"feature":"kern","statements":[{"chain":"sub","before":[],"at":[["a"]],"after":["b"]}]}]"#, "statement 1 of the feature `kern`"),
+        (r#"[{"feature":"curs","statements":[{"cursive":"a","entry":null,"exit":[1,1]}]}]"#, "statement 1 of the feature `curs`"),
+        (r#"[{"feature":"mark","statements":[{"base":"a","anchors":[]}]}]"#, "statement 1 of the feature `mark`"),
+    ]
+    for (text, place) in cases { assert fea_said(text, true) == "the feature code does not compile: $place: $leaves" }
 }
 
-test "a rule in context that calls a lookup of no rule is refused by the lookup's name" {
-    assert layout_bytes_said("lookup E { } E;\nfeature salt { sub a' lookup E b; sub b by a; } salt;") == "the feature text does not compile: line 2, column 30, at `E` (`feature salt { sub a' lookup E b; sub b by a; } salt;`): the lookup 'E' holds no rule"
+test "a font of more glyphs than a layout table can name is refused" {
+    let names: Vec<str> = [".notdef"]
+    for i in 1u64..0x10001 { names.push("g$i") }
+    let said = ""
+    try { let _ = fea_compile(names, [], false)? } catch { BuildError { message } => { said = message } }
+    assert said == "the font has 65537 glyphs, and a layout table names 65,536 at most"
+    let _ = fea_compile(names[..0x10000], [], false)?
 }

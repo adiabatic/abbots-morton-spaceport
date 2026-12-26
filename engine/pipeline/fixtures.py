@@ -1633,10 +1633,10 @@ class Emission:
         groups = ("cells", "bare", "copies", "cosmetic", "variation", "dots")
         return {cell: record for group in groups for cell, record in self.chain.glyphs[group].items()}
 
-    def features(self, *, kern: bool = True) -> str:
-        """The rune feature text, as `engine/build-blood/emit.blood` joins its texts, or that text without the kern lookup."""
-        parts = [self.texts["substitution"], self.texts["cursive"]]
-        return "\n".join([*parts, self.texts["kern"]] if kern and self.texts["kern"] else parts)
+    def code(self, *, kern: bool = True) -> list[Any]:
+        """The rune feature code, the statements of the emission's three parts in the order the build compiles them (`engine/build-blood/emit.blood`), or those without the kern lookup."""
+        parts = ("substitution", "cursive", "kern") if kern else ("substitution", "cursive")
+        return [statement for part in parts for statement in json.loads(self.texts[part])]
 
     @property
     def plan(self) -> dict[str, Any]:

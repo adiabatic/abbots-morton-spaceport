@@ -1,37 +1,37 @@
-// The tests of the feature compiler and of the layout tables it makes: what a feature text compiles to, and where and why one is refused.
+// The tests of the layout tables that feature code compiles to (`layout.blood`), and of the JSON form of feature code (`fea_code.blood`): what it reads back and what it refuses. `fea_compile_tests.blood` holds the refusals of the feature compiler and how it splits rules into lookups.
 namespace ams_build
 
 priv const LAYOUT_GLYPHS: [str; 8] = [".notdef", "space", "a", "b", "c", "f_i", "acute", "uni200C"]
 
 priv const LAYOUT_LATIN: [str; 21] = [".notdef", "space", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "o", "u", "A", "T", "V", "Y", "ae", "uni0300"]
 
-/// The tables a text compiles to with their `usMaxContext`, or what refuses it.
-priv fn layout_said(glyphs: [str], text: str) -> str {
+priv const LAYOUT_MARKS: [str; 30] = [".notdef", "space", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "f_i", "f_f_i", "c_t", "acute", "grave", "cedilla", "uni0300", "uni0301", "uni0302", "uni0327", "qsPea", "qsTea"]
+
+/// The feature code of a JSON text, or what refuses it.
+priv fn layout_code(text: str) -> Vec<FeaStatement> fails { BuildError } { parse_fea_code(text, "the test code")? }
+
+/// The tables that code compiles to with their `usMaxContext`, or what refuses it.
+priv fn layout_said(glyphs: [str], code: [FeaStatement]) -> str {
     provide { std.sys.Clock = std.sys.Clock.Fixed } {
-        let made = compile_layout(glyphs, text) catch { BuildError { message } => return message }
+        let made = compile_layout(glyphs, code) catch { BuildError { message } => return message }
         let said = ""
         for i in 0..made.tables.len() { said.push("${made.tables[i].tag} ") }
         "$said${made.max_context}"
     }
 }
 
-/// Whether a text over the letters is refused at a place for this reason.
-priv fn layout_refuses(text: str, place: str, reason: str) -> bool { layout_said(LAYOUT_LATIN, text) == "the feature text does not compile: $place: $reason" }
+/// What `layout_said` tells of the code of a JSON text.
+priv fn layout_json_said(glyphs: [str], text: str) -> str {
+    let code = layout_code(text) catch { BuildError { message } => return message }
+    layout_said(glyphs, code)
+}
 
-/// Why a lookup reference beside an open lookup is refused.
-priv const LAYOUT_REFERENCE: str = "a lookup reference after a rule of this block whose lookup is still open, which fea-rs registers ahead of that lookup and keeps it open past the reference, where feaLib registers it after that lookup and closes it, so the two compilers build different lookups"
-
-/// How the refusal of a second definition ends.
-priv const LAYOUT_DEFINED: str = "which feaLib refuses as already defined and fea-rs takes in place of the first"
-
-/// Whether a text over the letters compiles.
-priv fn layout_takes(text: str) -> bool { !layout_said(LAYOUT_LATIN, text).starts_with("the feature text") }
-
-/// The bytes of a text's table in hexadecimal.
+/// The bytes of a table that the code of a JSON text compiles to, in upper-case hexadecimal.
 priv fn layout_hex(glyphs: [str], text: str, tag: str) -> str fails { BuildError } {
     let out = ""
+    let code = layout_code(text)?
     provide { std.sys.Clock = std.sys.Clock.Fixed } {
-        let made = compile_layout(glyphs, text)?
+        let made = compile_layout(glyphs, code)?
         for i in 0..made.tables.len() {
             if made.tables[i].tag != tag { continue }
             for byte in made.tables[i].bytes.view_of() { out.push(std.text.fmt_hex_u64_upper(byte.to_u64(), 2)) }
@@ -40,183 +40,170 @@ priv fn layout_hex(glyphs: [str], text: str, tag: str) -> str fails { BuildError
     out
 }
 
-test "the longest context of each kind of lookup is the one fontTools computes" {
-    let mark = "feature mark { markClass acute <anchor 0 300> @top; pos base a <anchor 100 300> mark @top; } mark;"
-    assert layout_said(LAYOUT_GLYPHS, "feature ss01 { sub a by b; } ss01;") == "GSUB 1"
-    assert layout_said(LAYOUT_GLYPHS, "feature kern { pos a b -50; } kern;") == "GPOS 2"
-    assert layout_said(LAYOUT_GLYPHS, "feature liga { sub a b c by f_i; sub a b by f_i; } liga;") == "GSUB 3"
-    assert layout_said(LAYOUT_GLYPHS, "feature calt { sub b a' b c by b; } calt;") == "GSUB 3"
-    assert layout_said(LAYOUT_GLYPHS, "lookup k { pos a -10; } k; feature kern { pos a' lookup k b' c' a; } kern;") == "GPOS 4"
-    assert layout_said(LAYOUT_GLYPHS, mark) == "GDEF GPOS 0"
-    assert layout_said(LAYOUT_GLYPHS, "feature curs { pos cursive a <anchor 0 0> <anchor 100 0>; } curs;") == "GPOS 0"
-    assert layout_said(LAYOUT_GLYPHS, "$mark\nfeature liga { sub a b by f_i; } liga;\nfeature calt { sub a' b c by b; } calt;") == "GDEF GSUB GPOS 3"
-    assert layout_said(LAYOUT_GLYPHS, "feature kern {\n} kern;") == "0"
-}
-
-test "a text compiles to the bytes fea-rs and write-fonts give" {
-    assert layout_hex(LAYOUT_LATIN, "feature ss01 { sub a by b; } ss01;", "GSUB")? == "00010000000A001E002C000144464C540008000400000000FFFF000100000001737330310008000000010000000100040001000000010008000100060001000100010002"
-}
-
-test "a warning is returned by its place and does not stop the compile" {
+/// The tables that the code of a JSON text compiles to, each its tag and its bytes in lower-case hexadecimal, and then its `usMaxContext`, or what refuses it.
+priv fn layout_marks_said(text: str) -> str {
+    let out = ""
+    let code = layout_code(text) catch { BuildError { message } => return message }
     provide { std.sys.Clock = std.sys.Clock.Fixed } {
-        let made = compile_layout(LAYOUT_GLYPHS, "@pair = [a b];\n@pair = [b c];\nfeature ss01 {\n    sub @pair by a;\n} ss01;")?
-        assert made.warnings.len() == 1 && made.warnings[0] == "line 2, column 1, at `@pair` (`@pair = [b c];`): duplicate glyph class definition"
-        assert made.tables.len() == 1
+        let made = compile_layout(LAYOUT_MARKS, code) catch { BuildError { message } => return message }
+        for i in 0..made.tables.len() {
+            out.push("${made.tables[i].tag} ")
+            for byte in made.tables[i].bytes.view_of() { ams_kernel.push_hex(mut out, byte.to_u32(), 2) }
+            out.push(" ")
+        }
+        out.push("${made.max_context}")
     }
+    out
+}
+
+test "the longest context of each kind of lookup is the one fontTools computes" {
+    let mark = r#"{"feature":"mark","statements":[{"mark_class":"@top","glyphs":"acute","anchor":[0,300]},{"base":"a","anchors":[[100,300,"@top"]]}]}"#
+    let liga = r#"{"feature":"liga","statements":[{"sub":["a","b"],"by":"f_i"}]},{"feature":"calt","statements":[{"chain":"sub","before":[],"at":[["a"]],"after":["b","c"],"by":"b"}]}"#
+    let cases: Vec<(str, str)> = [
+        (r#"[{"feature":"ss01","statements":[{"sub":["a"],"by":"b"}]}]"#, "GSUB 1"),
+        (r#"[{"feature":"kern","statements":[{"pos":["a","b"],"value":[0,0,-50,0]}]}]"#, "GPOS 2"),
+        (r#"[{"feature":"liga","statements":[{"sub":["a","b","c"],"by":"f_i"},{"sub":["a","b"],"by":"f_i"}]}]"#, "GSUB 3"),
+        (r#"[{"feature":"calt","statements":[{"chain":"sub","before":["b"],"at":[["a"]],"after":["b","c"],"by":"b"}]}]"#, "GSUB 3"),
+        (r#"[{"lookup":"k","statements":[{"pos":["a"],"value":[0,0,-10,0]}]},{"feature":"kern","statements":[{"chain":"pos","before":[],"at":[["a","k"],["b"],["c"]],"after":["a"]}]}]"#, "GPOS 4"),
+        ("[$mark]", "GDEF GPOS 0"),
+        (r#"[{"feature":"curs","statements":[{"cursive":"a","entry":[0,0],"exit":[100,0]}]}]"#, "GPOS 0"),
+        ("[$mark,$liga]", "GDEF GSUB GPOS 3"),
+        (r#"[{"feature":"kern","statements":[]}]"#, "0"),
+    ]
+    for (text, said) in cases { assert layout_json_said(LAYOUT_GLYPHS, text) == said }
+}
+
+test "code compiles to the bytes fea-rs and write-fonts give" {
+    assert layout_hex(LAYOUT_LATIN, r#"[{"feature":"ss01","statements":[{"sub":["a"],"by":"b"}]}]"#, "GSUB")? == "00010000000A001E002C000144464C540008000400000000FFFF000100000001737330310008000000010000000100040001000000010008000100060001000100010002"
+    assert layout_marks_said(r#"[{"feature":"ss01","statements":[{"sub":["a"],"by":"b"}]}]"#) == "GSUB 00010000000a001e002c000144464c540008000400000000ffff000100000001737330310008000000010000000100040001000000010008000100060001000100010002 1"
+    assert layout_marks_said("[]") == "0"
+}
+
+test "the marks of a class attach to each base and each mark that names the class" {
+    let text = r#"[{"mark_class":"@top","glyphs":"uni0300","anchor":[10,300]},{"mark_class":"@top","glyphs":"uni0301","anchor":[20,310]},{"mark_class":"@below","glyphs":"uni0327","anchor":[30,-5]},{"feature":"mark","statements":[{"base":["a","b"],"anchors":[[1,2,"@top"]]},{"base":"c","anchors":[[3,4,"@top"]]},{"base":"d","anchors":[[5,6,"@below"]]}]}]"#
+    assert layout_marks_said(text) == "GDEF 00010000000c00000000000000020003000200050001001800190003001b001b0003 GPOS 00010000000a001e002c000144464c540008000400000000ffff0001000000016d61726b00080000000100000001000400040000000100080001000c00160002002000400001000300180019001b0002000100020005000000030000000e000000140001001a0001000a012c0001001401360001001efffb00040012000000120000001800000000001e000100010002000100030004000100050006 0"
 }
 
 test "a chained lookup short of the dispatch's minimum is written as compiled" {
+    let code = layout_code(r#"[{"lookup":"out","statements":[{"sub":["a"],"by":"b"}]},{"feature":"calt","statements":[{"chain":"sub","before":[],"at":[["a","out"]],"after":[["b","c"]]},{"chain":"sub","before":[],"at":[["a","out"]],"after":["c","b"]}]}]"#)?
     provide { std.sys.Clock = std.sys.Clock.Fixed } {
-        let made = compile_layout(LAYOUT_GLYPHS, "lookup out { sub a by b; } out;\nfeature calt { sub a' lookup out [b c]; sub a' lookup out c b; } calt;")?
+        let made = compile_layout(LAYOUT_GLYPHS, code)?
         assert made.dispatched.is_empty() && made.max_context == 3
     }
 }
 
-test "a text that does not compile names its first error on one line" {
-    assert layout_said(LAYOUT_GLYPHS, "feature kern {\n    pos [a zed] [b] -50;\n} kern;") == "the feature text does not validate: line 2, column 12, at `zed` (`pos [a zed] [b] -50;`): glyph not in font"
-    assert layout_said(LAYOUT_GLYPHS, "feature liga {\n    sub a b by f_i\n} liga;") == "the feature text does not parse: line 2, column 19 (`sub a b by f_i`): Expected ';'"
-    assert layout_said(LAYOUT_GLYPHS, "lookup x {\n    sub a by b;\n} x;\nfeature liga {\n    lookup y;\n} liga;") == "the feature text does not validate: line 5, column 12, at `y` (`lookup y;`): lookup is not defined"
-    assert layout_said(LAYOUT_GLYPHS, "@c = [a b];\nfeature liga {\n    sub @d by zed;\n    sub @e by c;\n} liga;") == "the feature text does not validate: line 3, column 9, at `@d` (`sub @d by zed;`): undefined glyph class (the first of 3 errors)"
-    assert layout_said(LAYOUT_GLYPHS, "# none: []\nfeature kern {\n    pos [a] [ ] -50;\n} kern;") == "the feature text does not compile: line 3, column 13 (`pos [a] [ ] -50;`): a glyph class holds no glyph"
-    assert layout_said(LAYOUT_GLYPHS, "lookup x;") == "the feature text does not compile: line 1, column 1 (`lookup x;`): unhandled top-level item: 'LookupRefNode'"
-}
-
-test "what no emitter writes is refused by its name and its place" {
-    for text in ["table GDEF { GlyphClassDef [a], , [uni0300], ; } GDEF;", "table OS/2 { TypoAscender 500; } OS/2;", "languagesystem DFLT dflt;", "include(other.fea);", "anchorDef 1 2 top;", "valueRecordDef 5 wide;", "conditionset heavy { wght 700 900; } heavy;", "variation kern heavy { pos a b 5; } kern;", "anon DATA { } DATA;", "nosuch a b;"] {
-        let word = text[..text.find("(") ?? text.find(" ")?]
-        assert layout_said(LAYOUT_LATIN, text) == "the feature text does not compile: line 1, column 1, at `$word` (`$text`): the feature compiler does not take a statement that starts with `$word` here"
-    }
-    for statement in ["lookupflag RightToLeft;", "script latn;", "language TRK;", "enum pos a [b c] 5;", "rsub a' b by c;", "reversesub a' b by c;", "substitute a by b;", "position a 5;", "featureNames { name \"One\"; };", "cvParameters { };", "parameters 10 0;", "feature ss02;", "table GDEF { } GDEF;"] {
-        let word = statement[..statement.find(" ")?]
-        for block in ["feature ss01 {\n    ", "lookup L {\n    "] {
-            let said = layout_said(LAYOUT_LATIN, "$block$statement\n} ${if block.starts_with("f") { "ss01" } else { "L" }};")
-            assert said.contains("line 2, column 5, at `$word` (`$statement`): the feature compiler does not take a statement that starts with `$word` here")
-        }
-    }
-    for tag in ["aalt", "size", "vkrn", "vpal", "valt", "vhal"] { assert layout_said(LAYOUT_LATIN, "feature $tag {\n    pos a 5;\n} $tag;").contains("line 1, column 9, at `$tag` (`feature $tag {`): the feature compiler does not take the feature `$tag`") }
-}
-
-test "a form of a rule that no emitter writes is refused at its place" {
-    for rule in ["sub a by NULL;", "sub ae by a e;", "sub a from [b c];", "sub a' b by c d;", "sub a-c by d;", "sub \\a by b;", "sub [a - c] by d;", "sub [@x] by d;", "ignore sub a b;", "ignore sub a' b, c' d;", "ignore pos a' b;", "pos a 5 b;", "pos a 5 b 6;", "pos a' 5 b;", "pos mark uni0300 <anchor 1 2> mark @top;", "pos ligature f_i <anchor 1 2> mark @top;", "pos a <NULL>;", "pos a <wide>;", "pos a <0 0 5 0 <device 11 1> <device NULL> <device NULL> <device NULL>>;", "pos cursive a <anchor 1 2 contourpoint 3> <anchor NULL>;", "pos cursive a <anchor top> <anchor NULL>;", "pos a 5.5;", "@y = @x;"] {
-        let said = layout_said(LAYOUT_LATIN, "@x = [a b];\nfeature ss01 {\n    $rule\n} ss01;")
-        assert said.starts_with("the feature text does not ") && said.contains(": line 3, column ")
-    }
-    assert layout_said(LAYOUT_LATIN, "@x = [a b];\nfeature ss01 {\n    sub [@x] by d;\n} ss01;") == "the feature text does not compile: line 3, column 10, at `@x` (`sub [@x] by d;`): the feature compiler does not take a glyph class of this form"
-}
-
-test "a break in a pair-positioning lookup is refused" {
-    let parted = "a `subtable;` break in a pair-positioning lookup, which fea-rs keeps in its place where feaLib writes every glyph pair ahead of every class pair, so the two compilers kern differently"
-    assert layout_refuses("feature kern {\n    pos [T Y] [o u] -30;\n    subtable;\n    pos Y o 15;\n} kern;", "line 3, column 5 (`subtable;`)", parted)
-    assert layout_refuses("feature kern {\n    lookup EN {\n        pos [T Y] [o u] -30;\n        subtable;\n        pos [Y] [o e] 15;\n    } EN;\n} kern;", "line 4, column 9 (`subtable;`)", parted)
-}
-
-test "a glyph a lookup defines a second time in another way is refused" {
-    let substituted = "is substituted a second time in one lookup, by another replacement, $LAYOUT_DEFINED"
-    assert layout_refuses("feature ss17 {\n    sub a by b;\n    sub a by c;\n} ss17;", "line 3, column 5 (`sub a by c;`)", "`a` $substituted")
-    assert layout_refuses("feature ss15 {\n    sub [a b] by [c d];\n    sub b by e;\n} ss15;", "line 3, column 5 (`sub b by e;`)", "`b` $substituted")
-    assert layout_refuses("feature liga {\n    lookup SG {\n        sub [a b c] by d;\n        subtable;\n        sub a by e;\n    } SG;\n} liga;", "line 5, column 9 (`sub a by e;`)", "`a` $substituted")
-    assert layout_refuses("feature ss01 {\npos a 10;\npos a 20;\n} ss01;", "line 3, column 1 (`pos a 20;`)", "`a` is positioned a second time in one lookup, by another value, $LAYOUT_DEFINED")
-    assert layout_refuses("feature ss15 {\n    pos [a b] 10;\n    subtable;\n    pos a <0 0 30 0>;\n} ss15;", "line 4, column 5 (`pos a <0 0 30 0>;`)", "`a` is positioned a second time in one lookup, by another value, $LAYOUT_DEFINED")
-    assert layout_refuses("markClass [uni0300] <anchor 0 500> @TOPR;\nmarkClass [uni0300] <anchor 0 700> @TOPR;", "line 2, column 1 (`markClass [uni0300] <anchor 0 700> @TOPR;`)", "`uni0300` is put in the mark class `@TOPR` a second time, $LAYOUT_DEFINED")
-}
-
-test "a lookup reference beside an open lookup is refused" {
-    let lookup = "lookup L {\n    sub k by j;\n} L;\n"
-    assert layout_refuses("${lookup}feature ss18 {\n    sub a by b;\n    lookup L;\n    sub b by c;\n} ss18;", "line 6, column 5 (`lookup L;`)", LAYOUT_REFERENCE)
-    assert layout_refuses("${lookup}feature ss18 {\n    sub a by b;\n    lookup L;\n} ss18;", "line 6, column 5 (`lookup L;`)", LAYOUT_REFERENCE)
-    assert layout_takes("${lookup}feature ss18 {\n    lookup L;\n    sub a by b;\n    sub b by c;\n} ss18;")
-}
-
-test "a number that does not fit its field is refused" {
-    assert layout_refuses("feature kern {\n    pos a b 32768;\n} kern;", "line 2, column 13, at `32768` (`pos a b 32768;`)", "the number 32768 does not fit its 16-bit field, -32,768 to 32,767")
-    assert layout_refuses("feature kern {\n    pos a <0 0 -32769 0>;\n} kern;", "line 2, column 16, at `-32769` (`pos a <0 0 -32769 0>;`)", "the number -32769 does not fit its 16-bit field, -32,768 to 32,767")
-    assert layout_takes("feature kern {\n    pos a <0 0 32767 -32768>;\n} kern;")
-}
-
-test "compiled lookups the check does not expect are refused by their owner" {
-    let reading = "this compile's reading of the feature text and fea-rs's disagree, so the text is refused rather than compiled to lookups feaLib might not build"
-    let warnings: Vec<str> = []
-    let tables = layout_front_end(LAYOUT_LATIN, "feature ss18 {\n    sub a by b;\n} ss18;", false, mut warnings)?
-    let cases: Vec<(u16, str)> = [(FEA_SINGLE, ""), (FEA_LIGATURE, "fea-rs built GSUB lookup 0 for `ss18` as type 1, where the check expects LigatureSub: $reading"), (FEA_PAIR_POS, "fea-rs built GSUB lookup 0, of type 1, which the check does not expect after no lookup: $reading")]
-    for (kind, said) in cases {
-        let expected = FeaExpected { kind, owner: "ss18" }
-        let model = if kind == FEA_PAIR_POS { FeaModel { gsub: [], gpos: [expected] } } else { FeaModel { gsub: [expected], gpos: [] } }
-        let got = ""
-        fea_cross_check(model, tables) catch { BuildError { message } => { got = message } }
-        assert got == said
-    }
-    let missing = ""
-    fea_cross_check(FeaModel { gsub: [], gpos: [] }, FeaTables { gdef: .None, gsub: .None, gpos: .None }) catch { BuildError { message } => { missing = message } }
-    assert missing == ""
-    let expected = FeaExpected { kind: FEA_CURSIVE, owner: "curs" }
-    fea_cross_check(FeaModel { gsub: [], gpos: [expected] }, FeaTables { gdef: .None, gsub: .None, gpos: .None }) catch { BuildError { message } => { missing = message } }
-    assert missing == "the check expects a GPOS lookup of `curs` that fea-rs did not build: $reading"
-}
-
-test "a kern text compiled alone holds nothing the splice leaves out" {
-    let warnings: Vec<str> = []
-    let _ = layout_front_end(LAYOUT_LATIN, "@l = [a b];\nlookup K { pos a 5; } K;\nfeature kern { lookup K; lookup P { pos @l' lookup K b; } P; } kern;", true, mut warnings)?
-    let said = ""
-    let _ = layout_front_end(LAYOUT_LATIN, "feature kern {\n    sub a by b;\n} kern;", true, mut warnings) catch { BuildError { message } => {
-        said = message
-        FeaTables { gdef: .None, gsub: .None, gpos: .None }
-    } }
-    assert said.starts_with("the feature text does not compile: line 2, column 5 (`sub a by b;`): a rune kern text holds glyph classes, and lookups of single")
-}
-
-test "what both compilers compile alike passes" {
-    for text in ["feature ss15 {\n    sub a by b;\n    sub a by b;\n} ss15;", "feature ss15 {\n    pos a 10;\n    pos a 10;\n} ss15;", "feature ss15 {\n    pos a 10;\n    pos a <0 0 10 0>;\n} ss15;", "feature ss15 {\n    sub a by b;\n    lookup L {\n        sub a by c;\n    } L;\n    sub a by d;\n} ss15;", "feature kern {\n    pos [T Y] [o u] -30;\n    pos [Y] [o e] 15;\n} kern;", "@KL = [A V];\nfeature kern {\n    pos @KL [a o e] -50;\n    pos V o -90;\n    pos A a <10 0 20 0>;\n} kern;", "markClass [uni0300] <anchor 0 500> @A;\nmarkClass [a] <anchor 0 500> @A;\nfeature mark { pos base b <anchor 1 1> mark @A; } mark;"] {
-        assert layout_takes(text)
-    }
-}
-
-test "a place in the feature text is a line and a column in characters" {
-    let text = "one\ntwo ·three\n"
-    assert layout_describe(text, 0, 3, "m") == "line 1, column 1 (`one`): m"
-    assert layout_describe(text, 4, 4, "a  long\n message") == "line 2, column 1 (`two ·three`): a long message"
-    assert layout_describe(text, 10, 12, "m") == "line 2, column 6, at `th` (`two ·three`): m"
-    assert layout_describe(text, 9, 12, "m") == "line 2, column 5 (`two ·three`): m"
-    assert layout_describe(text, 999, 999, "m") == "line 3, column 1 (``): m"
-    assert layout_empty_class("[a] # []\n[\t\n ]") == .Some(9)
-    assert layout_empty_class("[a] [b c] # [ ]") == .None
-}
-
-/// A text `count` times, a space after each.
-priv fn layout_repeated(text: str, count: u64) -> str {
-    let out = ""
-    for _ in 0..count { out.push("$text ") }
+/// A glyph's slot `count` times.
+priv fn layout_repeated(glyph: str, count: u64) -> Vec<FeaSlot> {
+    let out: Vec<FeaSlot> = Vec.with_capacity(count)
+    for _ in 0..count { out.push(.Glyph(glyph.clone())) }
     out
 }
 
+/// A feature of one statement.
+priv fn layout_feature(tag: str, move statement: FeaStatement) -> Vec<FeaStatement> { [.Feature { tag: tag.clone(), statements: [move statement] }] }
+
 test "a list of a rule one past its 16-bit count is refused with its place in the table" {
     let place = "GSUB does not serialize: Validation error: \"array exceeds max length\" in: Gsub.lookup_list   LookupList.lookups[0]     Lookup.subtables[0]       "
-    assert layout_said(LAYOUT_LATIN, "feature ss15 { sub ${layout_repeated("a", 0x10000)} b' by c; } ss15;").starts_with("${place}ChainedSequenceContextFormat3.backtrack_coverages")
+    let code = layout_feature("ss15", fea_chain_sub(layout_repeated("a", 0x10000), [.Glyph("b")], [], .Some(.Glyph("c"))))
+    assert layout_said(LAYOUT_LATIN, code).starts_with("${place}ChainedSequenceContextFormat3.backtrack_coverages")
 }
 
 test "a context past what usMaxContext holds is refused with its length" {
-    assert layout_said(LAYOUT_LATIN, "feature ss15 { sub ${layout_repeated("a", 0x10001)} by c; } ss15;") == "a lookup reads a context of 65537 glyphs"
-    assert layout_said(LAYOUT_LATIN, "feature ss15 { sub b' ${layout_repeated("a", 0xFFFF)} by c; } ss15;") == "a lookup reads a context of 65536 glyphs"
+    assert layout_said(LAYOUT_LATIN, layout_feature("ss15", .Substitute { glyphs: layout_repeated("a", 0x10001), by: .Glyph("c") })) == "a lookup reads a context of 65537 glyphs"
+    assert layout_said(LAYOUT_LATIN, layout_feature("ss15", fea_chain_sub([], [.Glyph("b")], layout_repeated("a", 0xFFFF), .Some(.Glyph("c"))))) == "a lookup reads a context of 65536 glyphs"
 }
 
 test "every glyph a font can have can be positioned alone and in a pair" {
     let glyphs: Vec<str> = [".notdef"]
-    let all = ".notdef"
-    for i in 1u64..0x10000 {
-        glyphs.push("g$i")
-        all.push(" g$i")
-    }
-    assert layout_said(glyphs, "feature kern { pos [$all] 5; } kern;") == "GPOS 1"
-    assert layout_said(glyphs, "feature kern { pos [$all] [$all] 5; } kern;") == "GPOS 2"
+    for i in 1u64..0x10000 { glyphs.push("g$i") }
+    assert layout_said(glyphs, layout_feature("kern", .Position { glyphs: [.Glyphs(glyphs.clone())], value: [0, 0, 5, 0] })) == "GPOS 1"
+    assert layout_said(glyphs, layout_feature("kern", .Position { glyphs: [.Glyphs(glyphs.clone()), .Glyphs(glyphs.clone())], value: [0, 0, 5, 0] })) == "GPOS 2"
     // One more second class than 16 bits number is class 0 again, so the rows are longer than the classes they are for.
-    let pairs = ""
-    for i in 0u64..0x10000 { pairs.push("pos [g1 g2] [${glyphs[i]}] 5;\n") }
-    let said = layout_said(glyphs, "feature kern {\n$pairs} kern;")
+    let pairs: Vec<FeaStatement> = []
+    for i in 0u64..0x10000 { pairs.push(.Position { glyphs: [.Glyphs(["g1", "g2"]), .Glyphs([glyphs[i].clone()])], value: [0, 0, 5, 0] }) }
+    let said = layout_said(glyphs, [.Feature { tag: "kern", statements: pairs }])
     assert said.starts_with("GPOS does not serialize: 3 validation errors: #1 \"array exceeds max length\" in: ")
     assert said.contains("#3 \"class2_records length must match number of class2 classes \" in: ") && said.contains("PairPosFormat2.class1_records[0]   ")
 }
 
-test "a number past its field in an anchor is refused, and the lookup reference in each place it stands beside an open lookup" {
-    assert layout_said(LAYOUT_LATIN, "feature kern {\n    pos cursive a <anchor 40000 0> <anchor NULL>;\n} kern;").ends_with(": the number 40000 does not fit its 16-bit field, -32,768 to 32,767")
-    let lookup = "lookup L {\n    sub k by j;\n} L;\nfeature ss18 {\n    sub a by b;\n    lookup L;\n"
-    assert layout_refuses("$lookup    sub a by c;\n} ss18;", "line 6, column 5 (`lookup L;`)", LAYOUT_REFERENCE)
+test "the JSON form of code with every kind of statement reads back as that code" {
+    let code: Vec<FeaStatement> = [
+        .Class { name: "@x", glyphs: ["a", "b"] },
+        .MarkClass { name: "@top", glyphs: .Glyph("uni0300"), anchor: (0, -500) },
+        .MarkClass { name: "@top", glyphs: .Glyphs(["acute"]), anchor: (10, 600) },
+        .Lookup { name: "L", extension: false, statements: [.Substitute { glyphs: [.Glyph("a")], by: .Glyph("b") }, .Subtable, .Substitute { glyphs: [.Class("@x")], by: .Glyphs(["c", "d"]) }] },
+        .Lookup { name: "P", extension: true, statements: [.Position { glyphs: [.Glyph("a")], value: [1, -2, 3, -4] }] },
+        .Feature { tag: "liga", statements: [
+            .Use("L"),
+            .Substitute { glyphs: [.Glyph("f"), .Glyphs(["i", "j"])], by: .Glyph("f_i") },
+            .Chain(FeaChain { positions: false, before: [.Class("@x")], at: [FeaInput { glyphs: .Glyph("a"), lookups: [] }, FeaInput { glyphs: .Glyph("b"), lookups: [] }], after: [], by: .Some(.Glyph("c")) }),
+            .Chain(FeaChain { positions: false, before: [], at: [FeaInput { glyphs: .Glyphs(["a", "b"]), lookups: ["L", "L"] }], after: [.Glyph("c")], by: .None }),
+        ] },
+        .Feature { tag: "kern", statements: [
+            .Position { glyphs: [.Class("@x"), .Glyph("o")], value: [0, 0, -50, 0] },
+            .Chain(FeaChain { positions: true, before: [], at: [FeaInput { glyphs: .Glyph("a"), lookups: ["P"] }], after: [], by: .None }),
+        ] },
+        .Feature { tag: "curs", statements: [.Cursive { glyphs: .Glyph("a"), entry: .None, exit: .Some((100, -3)) }, .Cursive { glyphs: .Class("@x"), entry: .Some((0, 0)), exit: .None }] },
+        .Feature { tag: "mark", statements: [.MarkToBase { glyphs: .Glyphs(["a", "b"]), anchors: [((1, 2), "@top"), ((-3, 4), "@top")] }, .MarkToBase { glyphs: .Glyph("c"), anchors: [] }] },
+        .Feature { tag: "ss01", statements: [] },
+    ]
+    let text = fea_code_json(code)
+    assert parse_fea_code(text, "the test code")? == code
+    assert fea_code_json([]) == "[]\n" && parse_fea_code(fea_code_json([]), "the test code")?.is_empty()
+    assert text.starts_with("[\n{\"class\":\"@x\",\"glyphs\":[\"a\",\"b\"]},\n") && text.ends_with(",\n{\"feature\":\"ss01\",\"statements\":[]}\n]\n")
+}
+
+test "the JSON form of code is refused where it is no statement of a kind it names" {
+    let cases: Vec<(str, str)> = [
+        ("[", "the test code: EOF while parsing a list at line 1 column 1"),
+        (r#"[{"use":"L","use":"M"}]"#, "the test code: an object holds \"use\" twice at line 1 column 17"),
+        ("{}", "the test code is an object, not a list"),
+        ("[5]", "the test code[0] is a number, not an object"),
+        (r#"["sub"]"#, "the test code[0] is a string, not an object"),
+        (r#"[{"by":"b"}]"#, "the test code[0] is no statement: it has none of the fields that tell one"),
+        (r#"[{"use":"L","extra":1}]"#, "the test code[0] holds the fields [\"extra\", \"use\"], where it holds exactly [\"use\"]"),
+        (r#"[{"sub":["a"]}]"#, "the test code[0] holds the fields [\"sub\"], where it holds exactly [\"by\", \"sub\"]"),
+        (r#"[{"sub":["a"],"by":"b","pos":["a"]}]"#, "the test code[0] holds the fields [\"by\", \"pos\", \"sub\"], where it holds exactly [\"by\", \"sub\"]"),
+        (r#"[{"pos":["a"],"value":[0,0,5,0],"by":"b"}]"#, "the test code[0] holds the fields [\"by\", \"pos\", \"value\"], where it holds exactly [\"pos\", \"value\"]"),
+        (r#"[{"feature":"ss01","extension":true,"statements":[]}]"#, "the test code[0] holds the fields [\"extension\", \"feature\", \"statements\"], where it holds exactly [\"feature\", \"statements\"]"),
+        (r#"[{"use":5}]"#, "the test code[0].use is a number, not a string"),
+        (r#"[{"class":"@x","glyphs":"a"}]"#, "the test code[0].glyphs is a string, not a list"),
+        (r#"[{"class":"@x","glyphs":["a",null]}]"#, "the test code[0].glyphs[1] is null, not a string"),
+        (r#"[{"feature":"ss01","statements":{}}]"#, "the test code[0].statements is an object, not a list"),
+        (r#"[{"feature":"ss01","statements":[{"lookup":"L","extension":1,"statements":[]}]}]"#, "the test code[0].statements[0].extension is a number, not a boolean"),
+        (r#"[{"sub":[],"by":"b"}]"#, "the test code[0].sub is empty, where a substitution has a glyph to replace"),
+        (r#"[{"sub":["a",5],"by":"b"}]"#, "the test code[0].sub[1] is a number, not a string"),
+        (r#"[{"sub":["a"],"by":{}}]"#, "the test code[0].by is an object, not a string"),
+        (r#"[{"sub":"a","by":"b"}]"#, "the test code[0].sub is a string, not a list"),
+        (r#"[{"chain":"subst","before":[],"at":[["a"]],"after":[]}]"#, "the test code[0].chain is \"subst\", not \"sub\" or \"pos\""),
+        (r#"[{"chain":"sub","before":[],"at":[],"after":[]}]"#, "the test code[0].at is empty, where a contextual rule has a glyph to apply at"),
+        (r#"[{"chain":"sub","before":[],"at":[[]],"after":[]}]"#, "the test code[0].at[0] is empty, where it holds a slot and the names of lookups"),
+        (r#"[{"chain":"sub","before":[],"at":["a"],"after":[]}]"#, "the test code[0].at[0] is a string, not a list"),
+        (r#"[{"chain":"sub","before":[],"at":[["a","L",7]],"after":[]}]"#, "the test code[0].at[0][2] is a number, not a string"),
+        (r#"[{"chain":"sub","before":"a","at":[["a"]],"after":[]}]"#, "the test code[0].before is a string, not a list"),
+        (r#"[{"chain":"pos","before":[],"at":[["a"]],"after":[[1]]}]"#, "the test code[0].after[0][0] is a number, not a string"),
+        (r#"[{"pos":["a","b","c"],"value":[0,0,5,0]}]"#, "the test code[0].pos holds 3 slots, not one or two"),
+        (r#"[{"pos":[],"value":[0,0,5,0]}]"#, "the test code[0].pos holds 0 slots, not one or two"),
+        (r#"[{"pos":["a"],"value":[0,5]}]"#, "the test code[0].value is not two placements and two advances"),
+        (r#"[{"pos":["a"],"value":5}]"#, "the test code[0].value is a number, not a list"),
+        (r#"[{"pos":["a"],"value":[0,0,5.5,0]}]"#, "the test code[0].value[2] is 5.5, not an integer within 64 bits"),
+        (r#"[{"pos":["a"],"value":[0,0,"5",0]}]"#, "the test code[0].value[2] is a string, not an integer"),
+        (r#"[{"mark_class":"@top","glyphs":"uni0300","anchor":null}]"#, "the test code[0].anchor is null, and the marks of a class have an anchor"),
+        (r#"[{"mark_class":"@top","glyphs":"uni0300","anchor":[1]}]"#, "the test code[0].anchor is not an x and a y"),
+        (r#"[{"cursive":"a","entry":{},"exit":null}]"#, "the test code[0].entry is an object, not a list"),
+        (r#"[{"cursive":"a","entry":null,"exit":[1,1e2]}]"#, "the test code[0].exit is 1e+2, not an integer within 64 bits"),
+        (r#"[{"base":"a","anchors":[[1,2]]}]"#, "the test code[0].anchors[0] is not an x, a y and a mark class"),
+        (r#"[{"base":"a","anchors":[[1,2,3]]}]"#, "the test code[0].anchors[0] is a number, not a string"),
+        (r#"[{"base":"a","anchors":{}}]"#, "the test code[0].anchors is an object, not a list"),
+        (r#"[{"base":5,"anchors":[]}]"#, "the test code[0].base is a number, not a string"),
+    ]
+    for (text, said) in cases {
+        let got = ""
+        let read: Vec<FeaStatement> = parse_fea_code(text, "the test code") catch { BuildError { message } => {
+            got = message
+            []
+        } }
+        assert read.is_empty()
+        assert got == said
+    }
 }
