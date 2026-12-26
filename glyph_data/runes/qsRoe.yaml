@@ -189,6 +189,7 @@ policy:
 kern:
 - {right: {family: qsPea}, by: -2}
 - {right: {family: qsBay}, by: -2}
+- {right: {family: qsTea, stance: half, exit: x-height}, by: -1}
 - {right: {family: qsThaw}, by: -2}
 - {right: {family: qsThey}, by: -1}
 - {right: {family: qsThey_qsZoo}, by: -1}
@@ -206,6 +207,7 @@ kern:
 - {right: {family: qsWay}, by: -1}
 - {right: {family: qsWay, stance: half}, by: -2}
 - {right: {family: qsWay_qsUtter}, by: -1}
+- {right: {family: qsHe, stance: half}, by: -1}
 - {right: {family: qsWhy}, by: -2}
 - {right: {family: qsWhy_qsUtter}, by: -2}
 - {right: {family: qsIng}, by: -1}

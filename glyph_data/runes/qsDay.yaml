@@ -201,6 +201,7 @@ kern:
 - {stance: half, right: {family: qsNo, stance: loop}, by: -1}
 - {right: {family: qsLlan}, by: -1}
 - {right: {family: qsEt}, by: -2}
+- {stance: full, right: {family: qsEt}, by: -1}
 - {stance: half, right: {family: qsEt}, by: -1}
 - {right: {family: qsEight}, by: -3}
 - {right: {family: qsAwe}, by: -3}

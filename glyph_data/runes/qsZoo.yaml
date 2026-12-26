@@ -159,6 +159,7 @@ policy:
 kern:
 - {right: {family: qsPea}, by: -2}
 - {stance: half, right: {family: qsPea, stance: full}, by: -3}
+- {stance: full, right: {family: qsTea, stance: half, exit: x-height}, by: -1}
 - {stance: full, right: {family: qsTea, stance: half, exit: x-height, bitmap: padded-left-1}, by: -2}
 - {stance: full, right: {family: qsTea_qsOy}, by: -1}
 - {stance: half, right: {family: qsTea_qsOy}, by: -2}
@@ -179,6 +180,7 @@ kern:
 - {stance: half, right: {family: qsYe}, by: -1}
 - {stance: full, right: {family: qsWay, stance: half}, by: -1}
 - {stance: half, right: {family: qsWay, stance: half}, by: -1}
+- {stance: full, right: {family: qsHe, stance: half}, by: -1}
 - {stance: full, right: {family: qsNo, stance: loop}, by: -1}
 - {stance: half, right: {family: qsNo, stance: loop}, by: -2}
 - {stance: full, right: {family: qsLoch}, by: -1}
