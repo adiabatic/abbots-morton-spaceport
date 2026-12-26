@@ -245,6 +245,7 @@ kern:
 - {right: {family: qsJai}, by: -1}
 - {stance: climbing-loop, right: {family: qsJai}, by: -2}
 - {stance: loop, right: {family: qsJai}, by: -2}
+- {stance: loop, right: {family: qsJai_qsUtter}, by: -2}
 - {right: {family: qsWay}, by: -2}
 - {stance: climbing-loop, right: {family: qsWay, stance: full}, by: -3}
 - {stance: climbing-loop, right: {family: qsWay, stance: half}, by: -4}

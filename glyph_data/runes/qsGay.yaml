@@ -265,5 +265,5 @@ kern:
 - {right: {family: qsEt}, by: -1}
 - {stance: sole, entry: baseline, right: {family: qsAwe}, by: -1}
 - {stance: sole, entry: none, right: {family: qsAwe}, by: -1}
-- {stance: sole, entry: x-height, right: {family: qsAwe}, by: -1}
-- {stance: sole, entry: x-height, right: {family: qsOx}, by: -1}
+- {stance: sole, entry: x-height, right: {family: qsAwe}, by: -2}
+- {stance: sole, entry: x-height, right: {family: qsOx}, by: -2}
