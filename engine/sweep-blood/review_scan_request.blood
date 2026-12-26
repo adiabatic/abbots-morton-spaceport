@@ -1,6 +1,6 @@
 // The request of the review corpus's candidate scan, which `review_scan.blood` runs. The corpus builder and the accept's sweep each write one as JSON and read it back with [`parse_scan_request`], so that what they hand the scan is checked in one place.
 //
-// A request is one object with exactly these keys. `format` is [`SCAN_REQUEST_FORMAT`]. `glyphs` is the two fonts' glyph orders, before and after, which name a glyph id. `unlike` is every glyph both orders name whose drawing differs between the fonts; every other name draws alike, though its advance or anchors may have moved. `alphabet` is the spec's code points, in the order the bounded pair search tries them. `context` is how many symbols of context the input sweep puts around a changed letter. `configs` is one object for each configuration, with exactly `config`, its name; `features`, the ones it turns on; `groups` and `beneath`, both empty for a settled configuration, and for a combination of the stylistic sets the code points of each of its groups of letters and the features of each configuration beneath it (`combined.blood`); `letters`, its changed letters; `extra_texts`; and `joins`, its changed join rows.
+// A request is one object with exactly these keys. `format` is [`SCAN_REQUEST_FORMAT`]. `glyphs` is the two fonts' glyph orders, before and after, which name a glyph id. `unlike` is every glyph both orders name whose drawing differs between the fonts; every other name draws alike, though its advance or anchors may have moved. `alphabet` is the spec's code points, in the order the bounded pair search tries them. `context` is how many symbols of context the input sweep puts around a changed letter. `configs` is one object for each configuration, with exactly `config`, its name; `features`, the ones it turns on; `groups` and `beneath`, both empty for a settled configuration, and for a combination of the stylistic sets the code points of each of its groups of letters and the features of each configuration beneath it (`combined.blood`); `letters`, its changed letters; `extra_texts`; and `joins`, its changed join rows. Whether the scan follows a configuration's cell changes is no key, and nor is the budget of follow texts: the corpus builder sets the first on the request it reads back, and every other request leaves it off.
 //
 // A letter has `rune`; `word`, its spelling or null; `certificates`, its rules' texts in either table; and `witnesses`, which only the accept's sweep gives. A join row has `left` and `right`, its cells; `old` and `new`, whether each table holds it; `left_word` and `right_word`, its cells' spellings or null; and `inventory`, the kerning inventory's shortest text whose run holds the pair in the new font, or null.
 //
@@ -20,6 +20,8 @@ pub struct ScanRequest {
     pub alphabet: Vec<u32>,
     pub context: u64,
     pub configs: Vec<ScanConfig>,
+    /// How many follow texts the scan may shape in all (`review_scan.blood`, **Following**). No key gives it: the reader sets [`FOLLOW_BUDGET`].
+    pub follow_budget: u64,
 }
 
 /// One configuration of a request.
@@ -31,6 +33,8 @@ pub struct ScanConfig {
     pub letters: Vec<ScanLetter>,
     pub extra_texts: Vec<u32>,
     pub joins: Vec<ScanJoin>,
+    /// Whether the scan follows the cell changes its candidates show (`review_scan.blood`). No key gives it: the reader leaves it false, and the corpus builder sets it on the request it reads back.
+    pub follow: bool,
 }
 
 /// One letter whose rows changed.
@@ -292,7 +296,7 @@ priv fn ScanReader.config(mut r: ScanReader, doc: ams_kernel.Json, node: u32) ->
     }
     let config = r.name(doc, r.parser.take(doc, mut fields, "config"))?
     r.parser.leave()
-    ScanConfig { config, features, groups, beneath, letters, extra_texts, joins }
+    ScanConfig { config, features, groups, beneath, letters, extra_texts, joins, follow: false }
 }
 
 priv fn ScanReader.request(mut r: ScanReader, doc: ams_kernel.Json) -> ScanRequest fails { ams_kernel.IngestError } {
@@ -360,7 +364,7 @@ priv fn ScanReader.request(mut r: ScanReader, doc: ams_kernel.Json) -> ScanReque
         fail r.repeated(doc, at, "the configuration $name")
     }
     let context = r.count(doc, r.parser.take(doc, mut fields, "context"))?
-    ScanRequest { symbols: std.mem.replace(mut r.parser.symbols, ams_kernel.Interner.new()), texts: std.mem.replace(mut r.texts, ams_kernel.ListPool.new()), glyphs, unlike, alphabet, context, configs }
+    ScanRequest { symbols: std.mem.replace(mut r.parser.symbols, ams_kernel.Interner.new()), texts: std.mem.replace(mut r.texts, ams_kernel.ListPool.new()), glyphs, unlike, alphabet, context, configs, follow_budget: FOLLOW_BUDGET }
 }
 
 /// Reads one request.

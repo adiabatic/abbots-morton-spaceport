@@ -492,6 +492,18 @@ pub fn write_corpus(request: CorpusRequest, life: Lifeline, inputs: CorpusInputs
     doc.put_kinds("kern", found.kern)
     doc.put_texts("unshown", found.unshown)
     doc.end_map()
+    doc.key("followed")
+    let _ = doc.begin_list()
+    for count in found.followed {
+        let _ = doc.begin_map()
+        doc.put_text("config", count.config)
+        doc.put_count("count", count.count)
+        doc.put_bool("complete", count.complete)
+        doc.put_text("letter", count.letter)
+        doc.put_text("text", count.text)
+        doc.end_map()
+    }
+    doc.end_list()
     doc.key("classes")
     let _ = doc.begin_list()
     for at in present { shards[at].add_record(mut doc, classes[at]) }

@@ -103,13 +103,18 @@ def checklist(result: dict, overall_ready: bool) -> list[str]:
 
 
 def _beside_the_count(diff: object) -> str:
-    """What the diff row says that its count of changes leaves out, for a line that gives the count: the differences between the fonts that no unit shows. Empty for a row that has none."""
+    """What the diff row says that its count of changes leaves out, for a line that gives the count: the differences between the fonts that no unit shows, and the row's line counting the knock-on changes that have no unit of their own (`followed`, `followed_line` in `engine/sweep-blood/review_status.blood`), begun in lower case. Empty for a row that has neither."""
     if not isinstance(diff, dict):
         return ""
+    out = ""
     unshown = diff.get("unshown") or 0
-    if not unshown:
-        return ""
-    return f"; {unshown:,} difference{'' if unshown == 1 else 's'} no unit shows, which `make review-accept` lists"
+    if unshown:
+        out += f"; {unshown:,} difference{'' if unshown == 1 else 's'} no unit shows, which `make review-accept` lists"
+    followed = diff.get("followed")
+    if isinstance(followed, str) and followed:
+        line = followed.removesuffix(".")
+        out += f"; {line[:1].lower()}{line[1:]}"
+    return out
 
 
 def diff_summary_line(result: dict) -> str | None:

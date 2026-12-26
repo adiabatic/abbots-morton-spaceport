@@ -217,7 +217,7 @@ test "the corpus and the accept's sweep scan the same letters of a change" {
 }
 
 /// A scan's answer with nothing found.
-priv fn empty_answer(config: str) -> ConfigAnswer { ConfigAnswer { config: config.clone(), texts: 41, substitutions: [], quiet: [], joins: [], witness_cells: [], witness_quiet: [] } }
+priv fn empty_answer(config: str) -> ConfigAnswer { ConfigAnswer { config: config.clone(), texts: 41, substitutions: [], quiet: [], joins: [], witness_cells: [], witness_quiet: [], followed: [], followed_whole: true } }
 
 // `cd` shows the change under `default` too, though the scan found it there by `ab`, so `ab` is not taken, and `abc` is left for ss05.
 test "a change's units take the text that shows it under the most configurations first" {
@@ -239,6 +239,46 @@ test "a change's units take the text that shows it under the most configurations
         let said: Vec<str> = []
         for unit in finder.fold(mut book, mut fonts)? { said.push("${unit.kind.name()} ${plain_text(book.texts.get(unit.text))} ${book.joined(unit.configs, ",")}") }
         assert said == ["settlement cd default,ss03,ss04", "settlement abc ss05"]
+        fonts.close()
+    }
+}
+
+// The unit of `cd` shows `qsTea.x` to `qsTea.y` under default, ss03 and ss04, so where the follow texts of ss04 show it too it is not counted, nor is the change twice. Of default's, the one the unit shows leaves default out. The budget of follow texts ended under ss04, so its count is not complete, and under ss05 before it counted any.
+test "the changes the follow texts show are counted by configuration where no unit shows them" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz } {
+        let font = ink_font(["qsTea 100 0-50"], [])
+        let fonts = open_ink_fonts(font, font)?
+        let book = ReviewBook.over(fonts.names)
+        let v = view_of_letters([("qsTea", 0xE652)], [])
+        let finder = UnitFinder.new()
+        let answers: Vec<ConfigAnswer> = []
+        let she_it_tea: Vec<u32> = [0xE65C, 0xE670, 0xE652]
+        let followed: Vec<(str, Vec<WitnessCellAnswer>)> = [
+            ("default", [WitnessCellAnswer { rune: "qsTea", old: "qsTea.x", new: "qsTea.y", text: she_it_tea.clone() }]),
+            ("ss03", [WitnessCellAnswer { rune: "qsDay_qsUtter", old: "qsDay_qsUtter.a", new: "qsDay_qsUtter.b", text: [0xE653, 0xE67A] }]),
+            ("ss04", [
+                WitnessCellAnswer { rune: "qsTea", old: "qsTea.x", new: "qsTea.y", text: she_it_tea.clone() },
+                WitnessCellAnswer { rune: "qsTea", old: "qsTea.x", new: "qsTea.z", text: [0xE65C, 0xE670, 0x20, 0xE652] },
+                WitnessCellAnswer { rune: "qsAh", old: "qsAh.sole", new: "qsAh.sole.en-y0", text: [0xE65C, 0xE670, 0xE665, 0xE676] },
+            ]),
+            ("ss05", []),
+        ]
+        for (config, cells) in followed {
+            finder.add(mut book, v, [], TableChange { config: config.clone(), state: .Changed, settlement: [test_entry("qsTea", .Changed, "qsTea.x", "qsTea.y")], joins: [], old: [], new: [], sets: [], markers: [], reached: [] }, [])?
+            let answer = empty_answer(config)
+            answer.substitutions.push(CellAnswer { rune: "qsTea", old: "qsTea.x", new: "qsTea.y", length: 2, texts: [points_in("cd")], lefts: [("#EDGE", "#EDGE")] })
+            answer.followed = cells.clone()
+            answer.followed_whole = config != "ss04" && config != "ss05"
+            answers.push(answer)
+            put_runs(mut fonts, mut book, points_in("cd"), config, "qsTea.x@0", "qsTea.y@0")?
+        }
+        finder.take_answers(mut book, v, answers)?
+        let units = finder.fold(mut book, mut fonts)?
+        assert finder.followed_counts(book, units) == [
+            FollowedCount { config: "ss03", count: 1, complete: true, letter: "·Day+Utter", text: "·Day·Utter" },
+            FollowedCount { config: "ss04", count: 2, complete: false, letter: "·Tea", text: "·She·It ␣ ·Tea" },
+            FollowedCount { config: "ss05", count: 0, complete: false, letter: "", text: "" },
+        ]
         fonts.close()
     }
 }

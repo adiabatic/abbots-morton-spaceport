@@ -45,6 +45,25 @@ priv fn gates_said(gates: str, ended: str, stamp: str) -> str fails { SweepError
     }
 }
 
+/// What [`followed_line`] says of a manifest with `followed` after its totals.
+priv fn followed_of(followed: str) -> Option<str> fails { SweepError } { followed_line(json_of("{\"totals\": {\"units\": 3}FOLLOWED}".replace("FOLLOWED", followed))?) }
+
+test "the knock-on changes are one line, at least so many where the budget ended a count, naming what it did not count, and none says nothing" {
+    let ah = r#""letter": "·Ah", "text": "·She·It·May·Ah""#
+    assert followed_of("")? == .None
+    assert followed_of(", \"followed\": []")? == .None
+    assert followed_of(r#", "followed": [{"config": "ss04", "count": 1, "complete": true, AH}]"#.replace("AH", ah))? == .Some("1 knock-on change under ss04 has no unit of its own: ·Ah in ·She·It·May·Ah.")
+    assert followed_of(r#", "followed": [{"config": "ss04", "count": 444, "complete": true, AH}]"#.replace("AH", ah))? == .Some("444 knock-on changes under ss04 have no unit of their own, such as ·Ah in ·She·It·May·Ah.")
+    assert followed_of(r#", "followed": [{"config": "ss04", "count": 12000, "complete": false, AH}]"#.replace("AH", ah))? == .Some("At least 12,000 knock-on changes under ss04 have no unit of their own, such as ·Ah in ·She·It·May·Ah.")
+    let several = r#", "followed": [{"config": "default", "count": 2, "complete": true, "letter": "·Tea", "text": "·She·Tea"}, {"config": "ss03", "count": 3, "complete": true, AH}, {"config": "ss04", "count": 1000, "complete": WHOLE, AH}]"#.replace("AH", ah)
+    assert followed_of(several.replace("WHOLE", "true"))? == .Some("1,005 knock-on changes, 2 under default, 3 under ss03 and 1,000 under ss04, have no unit of their own, such as ·Tea in ·She·Tea under default.")
+    assert followed_of(several.replace("WHOLE", "false"))? == .Some("At least 1,005 knock-on changes, 2 under default, 3 under ss03 and at least 1,000 under ss04, have no unit of their own, such as ·Tea in ·She·Tea under default.")
+    let none = r#"{"config": "CONFIG", "count": 0, "complete": false, "letter": "", "text": ""}"#
+    assert followed_of(r#", "followed": [{"config": "default", "count": 874, "complete": false, AH}, @1, @2, @3]"#.replace("AH", ah).replace("@1", none.replace("CONFIG", "ss05")).replace("@2", none.replace("CONFIG", "ss03+ss05")).replace("@3", none.replace("CONFIG", "ss07")))? == .Some("At least 874 knock-on changes under default have no unit of their own, such as ·Ah in ·She·It·May·Ah. Not counted: ss05, ss03+ss05 and ss07.")
+    assert followed_of(r#", "followed": [{"config": "default", "count": 4, "complete": true, AH}, {"config": "ss03", "count": 870, "complete": false, AH}, @1]"#.replace("AH", ah).replace("@1", none.replace("CONFIG", "ss05")))? == .Some("At least 874 knock-on changes, 4 under default and at least 870 under ss03, have no unit of their own, such as ·Ah in ·She·It·May·Ah under default. Not counted: ss05.")
+    assert followed_of(", \"followed\": [@1, @2]".replace("@1", none.replace("CONFIG", "ss05")).replace("@2", none.replace("CONFIG", "ss07")))? == .Some("Knock-on changes under ss05 and ss07 were not counted.")
+}
+
 test "the gates row tells a gate that failed from one that was not run" {
     assert gates_said(gates_of([0]), "ok", "S")? == "ok The last artifact cycle finished green at F."
     assert gates_said(gates_of([0, 1]), "ok", "S")? == "ok The last artifact cycle finished green at F; every gate it skipped was already proved on this exact content."
@@ -230,7 +249,8 @@ priv fn status_stated() -> Vec<(str, str)> {
         ("a store with a lone surrogate", r#", so a pass refuses to land over it and the accept to empty it; the review server may read it as a verdict store and serve its verdicts, or take it for no store and write over it at its next save.", "remedy": "If the review app shows verdicts from it, change any verdict there, which rewrites the store in the writers' shape and keeps them, or rewrite the file in that shape by hand if that save fails; otherwise replace it with a readable store, or move it aside, which keeps any verdicts it holds in the moved file, so the review server starts an empty one."}, "blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#),
         ("a verdict of each kind", r#""The autosave is aligned with this corpus and holds 2 effective verdicts.""#),
         ("a verdict of each kind", r#""blanks": {"level": "ok", "detail": "2 blanks remaining.", "count": 2}"#),
-        ("a verdict of each kind", r#""diff": {"level": "ok", "detail": "7 unaccepted changes since the snapshot taken at 2026-11-26T00:00:00Z: 3 need a verdict (2 blank, 1 rejected), 2 machine-approved, 2 need none. 1 difference between the fonts that no unit shows, which `make review-accept` lists.", "remedy": null, "count": 7, "human": 3, "blank": 2, "rejected": 1, "machine": 2, "none": 2, "since": "the snapshot taken at 2026-11-26T00:00:00Z", "unshown": 1}"#),
+        ("a verdict of each kind", r#""diff": {"level": "ok", "detail": "7 unaccepted changes since the snapshot taken at 2026-11-26T00:00:00Z: 3 need a verdict (2 blank, 1 rejected), 2 machine-approved, 2 need none. 1 difference between the fonts that no unit shows, which `make review-accept` lists. At least 1,408 knock-on changes under ss04 have no unit of their own, such as \u00b7Ah in \u00b7She\u00b7It\u00b7May\u00b7Ah.", "remedy": null, "count": 7, "human": 3, "blank": 2, "rejected": 1, "machine": 2, "none": 2, "since": "the snapshot taken at 2026-11-26T00:00:00Z", "unshown": 1, "followed": "At least 1,408 knock-on changes under ss04 have no unit of their own, such as \u00b7Ah in \u00b7She\u00b7It\u00b7May\u00b7Ah."}"#),
+        ("skips, a later verdict and a unit the corpus does not have", r#""unshown": 1, "followed": null}"#),
         ("ready", r#""diff": {"level": "warn", "#),
         ("ready", r#""remedy": "make review-accept ARGS=--apply", "count": 7, "#),
         ("a commit", r#""since": "0123456789ab""#),

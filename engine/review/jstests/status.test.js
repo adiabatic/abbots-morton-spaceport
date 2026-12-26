@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bannerModel, remedyCommand, retryAfterMs, SERVER_UNREACHABLE_GRACE_MS, withLocalBlanks } from '../static/status.js';
+import { bannerModel, followedLine, remedyCommand, retryAfterMs, SERVER_UNREACHABLE_GRACE_MS, withLocalBlanks } from '../static/status.js';
 
 function checks(overrides = {}) {
   return {
@@ -280,4 +280,14 @@ test('a table-diff corpus whose snapshot check fails stales the banner with the 
   assert.equal(model.command, 'make review-snapshot-remake');
   const passing = bannerModel(withChecks({ snapshot: { level: 'ok', detail: 'the accepted one', remedy: null } }), 'gen-1');
   assert.equal(passing.level, 'ready');
+});
+
+test("the diff row's line on changes that follow with no unit of their own is read, and none is null", () => {
+  const line = "408 changes under ss04 follow from the units' changes and have no unit of their own, such as ·Ah in ·She·It·May·Ah.";
+  assert.equal(followedLine(withChecks({ diff: { level: 'ok', detail: 'd', followed: line } })), line);
+  for (const followed of [null, '', undefined, 3]) {
+    assert.equal(followedLine(withChecks({ diff: { level: 'ok', detail: 'd', followed } })), null);
+  }
+  assert.equal(followedLine(withChecks()), null);
+  assert.equal(followedLine(null), null);
 });

@@ -41,6 +41,12 @@ export function keptAsideLine(status, pageLoadedAt) {
   return { text: `Saves kept aside by the server: ${parts.join(', ')}`, file };
 }
 
+// The line of the /status diff row that counts the changes that follow from the units' changes and have no unit of their own (`followed_line` in engine/sweep-blood/review_status.blood), or null where the row has none.
+export function followedLine(status) {
+  const line = status?.checks?.diff?.followed;
+  return typeof line === 'string' && line !== '' ? line : null;
+}
+
 // `moving` says whether the page is moving onto the corpus /status names (app.js requestMove); a page that is not, because a reload for that move already failed to reach it, is told to reload. `unreachableForMs` is how long /status has gone unanswered (a null `status`): the cycle restarts the server on new code by itself, so the banner says it is retrying and names the restart command only once the server has been gone for SERVER_UNREACHABLE_GRACE_MS. A reply in which the server refuses its store (`storeRefusalOf`) shows that refusal with no remedy: it names the file and what to do with it, and a restarted server stops at boot with the same refusal.
 export function bannerModel(status, pageGeneratedAt, pageLoadedAt = null, moving = false, unreachableForMs = Infinity) {
   if (!status && unreachableForMs < SERVER_UNREACHABLE_GRACE_MS) {

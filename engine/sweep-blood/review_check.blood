@@ -491,7 +491,7 @@ priv struct ManifestFaults { found: Vec<str> }
 
 priv fn ManifestFaults.need(mut f: ManifestFaults, holds: bool, message: str) { if !holds { f.found.push("manifest: $message") } }
 
-/// Checks what a manifest says apart from the fragments: its stamps, its inputs, the configurations and combinations its badges are read over, the form of the triage index and the machine-approval record, the fonts, the baseline, what the fonts changed in, and each class's record. [`check_corpus`] holds the counts, the batches and each class's exemption.
+/// Checks what a manifest says apart from the fragments: its stamps, its inputs, the configurations and combinations its badges are read over, the form of the triage index and the machine-approval record, the fonts, the baseline, what the fonts changed in, the changes that follow from the units' with no unit of their own, and each class's record. [`check_corpus`] holds the counts, the batches and each class's exemption.
 pub fn check_manifest(doc: JsonDoc) -> Vec<str> {
     let f = ManifestFaults { found: [] }
     f.need(doc.text_under(0, "format") == .Some(MANIFEST_FORMAT), "format must be $MANIFEST_FORMAT")
@@ -608,6 +608,27 @@ priv fn ManifestFaults.check_fonts(mut f: ManifestFaults, doc: JsonDoc) {
         if sound { for line in doc.items_under(held, "unshown") ?? [] { sound = sound && !doc.text(line).is_empty() } }
     }
     f.need(sound, "font_changes must map glyphs and kern to counts and unshown to a list of lines")
+    f.check_followed(doc)
+}
+
+/// Checks the counts of the cell changes that follow from those the units show and that no unit shows: a list with a record for each settled configuration that has any, each once and in their order, of its name, a positive count, whether the count is complete, and the first change's letter and text; or, for a configuration whose following the budget ended before it counted any, a count of 0, not complete, and an empty letter and text.
+priv fn ManifestFaults.check_followed(mut f: ManifestFaults, doc: JsonDoc) {
+    let .Some(items) = doc.items_under(0, "followed") else {
+        f.need(false, "followed must be a list")
+        return
+    }
+    let last: u64 = 0
+    let sound = true
+    for item in items {
+        let counted = (doc.int_under(item, "count") ?? 0) > 0 && doc.has_nonempty_text(item, "letter") && doc.has_nonempty_text(item, "text") && doc.bool_under(item, "complete").is_some()
+        let uncounted = doc.int_under(item, "count") == .Some(0) && doc.bool_under(item, "complete") == .Some(false) && doc.text_under(item, "letter") == .Some("") && doc.text_under(item, "text") == .Some("")
+        sound = sound && doc.has_exactly(.Some(item), ["config", "count", "complete", "letter", "text"]) && (counted || uncounted)
+        let config = doc.text_under(item, "config") ?? ""
+        let place = SETTLED_CONFIGS.to_vec().find_index() { known => known == config }
+        sound = sound && if place is .Some(at) { at + 1 > last } else { false }
+        if place is .Some(at) { last = at + 1 }
+    }
+    f.need(sound, "followed must list, for settled configurations each once and in their order, the config, a positive count, whether it is complete, and a nonempty letter and text, or a count of 0, not complete, with an empty letter and text")
 }
 
 /// Checks each class's record, and that the classes are listed by section.

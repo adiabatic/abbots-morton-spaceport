@@ -142,6 +142,12 @@ test "a class is held to its own units, and the totals to the classes" {
     }
 }
 
+/// The end of the hand-written manifest's list of knock-on counts.
+priv const FOLLOWED_END: str = "\\u00b7Ah\"\n  }\n ],"
+
+/// The hand-written manifest `sound` with `record` after its knock-on counts.
+priv fn with_followed(sound: str, record: str) -> str { sound.replace(FOLLOWED_END, "\\u00b7Ah\"\n  }, RECORD\n ],".replace("RECORD", record)) }
+
 priv fn fixture_corpus_text(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text(sweep_package_file("../review/fixtures/$name"))? }
 
 test "the hand-written corpus that the app's own tests read passes every predicate" {
@@ -181,10 +187,14 @@ test "each predicate of a manifest's own records fails on its own" {
             ("\"machine_approved\": {", "\"approved\": {", "machine_approved must be a mapping"), ("\"by_class\": {", "\"by_class\": {\"joins\": true,", "map class ids to integers"), ("\"checks\": {", "\"checks\": {\"seen\": {},", "must map the machine checks"),
             ("\"upem\": 550", "\"upem\": \"550\"", "fonts.before.upem must be an integer"), ("\"family\": \"AMS Review After\"", "\"family\": \"\"", "fonts.after.family must be a nonempty string"), ("\"fonts\": {", "\"fonts\": {\"middle\": {},", "fonts must map before/after"),
             ("\"unshown\": []", "\"unshown\": [\"\"]", "font_changes must map"), ("\"unshown\": []", "\"hidden\": []", "font_changes must map"), ("\"outline\": 2", "\"outline\": null", "font_changes must map"),
+            ("\"count\": 2", "\"count\": 0", "followed must list"), ("\"config\": \"ss04\"", "\"config\": \"ss08\"", "followed must list"), ("\"letter\": \"\\u00b7Ah\"", "\"letter\": \"\"", "followed must list"), ("\"text\": \"\\u00b7She\\u00b7It\\u00b7May\\u00b7Ah\"", "\"text\": null", "followed must list"), ("\"followed\": [\n  {", "\"followed\": [\n  {\"config\": \"ss05\", \"count\": 1, \"complete\": true, \"letter\": \"\\u00b7Ah\", \"text\": \"\\u00b7Ah\"},\n  {", "followed must list"), ("\"followed\": [", "\"followed\": {}, \"other\": [", "followed must be a list"), ("\"complete\": true", "\"complete\": 1", "followed must list"), ("\"complete\": true,", "", "followed must list"),
             ("\"title\": \"Joins\"", "\"title\": \" \"", "classes[joins].title must be a nonempty string"), ("\"row_count\": 6", "\"row_count\": null", "classes[joins].row_count must be an integer"), ("[\n    \"units/joins.json\"\n   ]", "[]", "classes[joins].shards must be a nonempty list of paths"),
             ("\"section\": \"open-questions\"", "\"section\": \"elsewhere\"", "section must be one of"), ("\"section\": \"open-questions\"", "\"section\": \"no-review-needed\"", "classes[joins].section must be open-questions"), ("extension moves.\",\n   \"section\": \"open-questions\"", "extension moves.\",\n   \"section\": \"no-review-needed\"", "classes must be listed by section"), ("\"section\": \"no-review-needed\"", "\"section\": \"open-questions\"", "section must be no-review-needed"),
         ]
         for (from, to, phrase) in cases { assert sound.contains(from) && finds(check_manifest(check_doc(sound.replace(from, to))?), phrase) }
+        // A configuration the budget of follow texts ended before it counted any has a count of 0, not complete, with an empty letter and text, and only all of those together.
+        assert sound.contains(FOLLOWED_END) && !finds(check_manifest(check_doc(with_followed(sound, r#"{"config": "ss05", "count": 0, "complete": false, "letter": "", "text": ""}"#))?), "followed must")
+        for record in [r#"{"config": "ss05", "count": 0, "complete": true, "letter": "", "text": ""}"#, r#"{"config": "ss05", "count": 0, "complete": false, "letter": "\u00b7Ah", "text": ""}"#, r#"{"config": "ss05", "count": 0, "complete": false, "letter": "", "text": "\u00b7Ah"}"#, r#"{"config": "ss05", "count": 1, "complete": false, "letter": "", "text": ""}"#] { assert finds(check_manifest(check_doc(with_followed(sound, record))?), "followed must list") }
         for (key, phrase) in [("why", "classes[joins].why must be a string"), ("machine_checks", "must count the machine checks"), ("method", "a nonempty method"), ("method", "machine_approved.method must be a nonempty string"), ("classes", "classes must be a list")] { assert finds(check_manifest(check_doc(sound.replace("\"$key\": ", "\"other\": "))?), phrase) }
     }
 }

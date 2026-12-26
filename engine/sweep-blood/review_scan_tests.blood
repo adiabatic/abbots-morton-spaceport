@@ -138,7 +138,7 @@ priv fn stand_answers_with(request: str, workers: u64, chunk: u64, refused: str,
     let texts: Vec<Vec<u32>> = []
     for text in split_words(refused) { texts.push(points_in(text)) }
     let scan = CandidateScan.new(move parsed)?
-    provide { ScanShaping.Stand(symbols, move texts, by_sets) } { run_chunked(scan, ("", ""), workers, chunk)? }
+    provide { ScanShaping.Stand(symbols, move texts, by_sets) } { run_chunked(mut scan, ("", ""), workers, chunk)? }
 }
 
 /// What a request fails with over the stand-in fonts, or `no failure`.
@@ -180,6 +180,8 @@ priv fn answer_lines(answer: ConfigAnswer) -> Vec<str> {
     }
     for cell in answer.witness_cells { out.push("witness cell ${cell.rune} ${cell.old} ${cell.new} ${plain_text(cell.text)}") }
     for quiet in answer.witness_quiet { out.push("witness quiet ${quiet.rune} ${plain_text(quiet.text)}") }
+    for cell in answer.followed { out.push("followed ${cell.rune} ${cell.old} ${cell.new} ${plain_text(cell.text)}") }
+    if !answer.followed_whole { out.push("followed short") }
     out
 }
 
@@ -445,6 +447,87 @@ test "a larger combination's texts give a smaller one its own" {
     }
 }
 
+/// Two fonts over the four symbols from `a`, each its own glyph 100 units wide: the after font draws `b` after `a` as `g1.after`, and a `d` two places after such a `b` as `g3.far`.
+priv layer ScanShaping.Far: ScanShaping {
+    fn open_pair(before: str, after: str) -> FontPair { FontPair { shapers: [] } }
+    fn shape_side(mut fonts: FontPair, side: u64, text: [u32], features: [Feature], mut out: Vec<Glyph>) fails { SweepError } {
+        out.clear()
+        for at in 0..text.len() {
+            let id = text[at] - STAND_FIRST
+            if side == 1 && id == 1 && at > 0 && text[at - 1] == STAND_FIRST { id = 4 }
+            if side == 1 && id == 3 && at > 2 && text[at - 3] == STAND_FIRST && text[at - 2] == STAND_FIRST + 1 { id = 6 }
+            out.push(Glyph { id, cluster: at.to_u32(), x_advance: 100, y_advance: 0, x_offset: 0, y_offset: 0 })
+        }
+    }
+    fn close_pair(move fonts: FontPair) {}
+}
+
+/// The lines of the answer to one configuration over the far-reaching fonts, with no context, and following its cell changes where `follow` says.
+priv fn far_said(config: str, follow: bool, workers: u64, chunk: u64) -> Vec<str> needs { std.tasks.Tasks, Harfbuzz } fails { SweepError } { far_said_within([config.clone()], follow, FOLLOW_BUDGET, workers, chunk)? }
+
+/// The lines of the answers to some configurations over the far-reaching fonts, with no context, following their cell changes where `follow` says with at most `budget` follow texts.
+priv fn far_said_within(configs: Vec<str>, follow: bool, budget: u64, workers: u64, chunk: u64) -> Vec<str> needs { std.tasks.Tasks, Harfbuzz } fails { SweepError } {
+    let order = scan_json_strings(["g0", "g1", "g2", "g3", "g1.after", "g2_g3", "g3.far"])
+    let request: str = "{\"format\":\"$SCAN_REQUEST_FORMAT\",\"glyphs\":[$order,$order],\"unlike\":[],\"alphabet\":[97,98,99,100],\"context\":0,\"configs\":[${std.text.join(configs, ",")}]"
+    request.push("}")
+    let parsed = parse_scan_request(request)?
+    for asked in mut parsed.configs { asked.follow = follow }
+    parsed.follow_budget = budget
+    let scan = CandidateScan.new(move parsed)?
+    let answers = provide { ScanShaping.Far } { run_chunked(mut scan, ("", ""), workers, chunk)? }
+    let out: Vec<str> = []
+    for answer in answers { out.append_cloned(answer_lines(answer)) }
+    out
+}
+
+/// A configuration whose letter `b` has the certificates between spaces in `certificates`, and a join row of `g2` and `g3.far`.
+priv fn far_config(certificates: str) -> str { config_json("default", [letter_json("g1", "b", certificates, "")], "", ["g2 g3.far new - - -"]) }
+
+// The candidates `b` and `ab` show `g1.after` alone. Following it, `ab` with every one symbol and every two after it are 20 texts, and the four `ab?d` among them show `g3.far`, which is followed from the first of them, `abad`, with 20 more that show nothing new. The follow texts are only counted: `g3.far` is no cell change of the answer, and no follow text gives the join row its text.
+test "following a cell change finds a change that no candidate shows" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        for shape in [(1u64, SCAN_CHUNK), (3, 2), (8, 1)] {
+            assert far_said(far_config("ab"), true, shape.0, shape.1)? == ["default: 42", "cell g1 g1 g1.after 2: ab (g0 g0)", "join - candidate", "followed g3 g3 g3.far abad"]
+        }
+    }
+}
+
+test "a configuration that does not ask to follow its cell changes shapes its candidates alone" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        assert far_said(far_config("ab"), false, 1, SCAN_CHUNK)? == ["default: 2", "cell g1 g1 g1.after 2: ab (g0 g0)", "join - candidate"]
+    }
+}
+
+// `ab` and `abc` both show `g1.after`, and the follow texts `abab` and others show it again, but it is followed once, from `ab`: 19 texts, as the candidate `abc` is not shaped again. `g3.far` is followed from `abad`: 20 texts. Beside the 3 candidates, 39 texts are shaped.
+test "a cell change is followed once however many texts show it" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        for shape in [(1u64, SCAN_CHUNK), (3, 2), (8, 1)] {
+            assert far_said(far_config("ab abc"), true, shape.0, shape.1)? == ["default: 42", "cell g1 g1 g1.after 2: ab (g0 g0)", "join - candidate", "followed g3 g3 g3.far abad"]
+        }
+    }
+}
+
+// The candidate `abad` shows both changes, so the follow texts show none that no candidate does: `ab` with what follows it is 19 texts beside `abad`, and `abad` with what follows it 20.
+test "a change that a candidate shows is not counted as followed" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        assert far_said(far_config("abad"), true, 1, SCAN_CHUNK)? == ["default: 41", "cell g1 g1 g1.after 4: abad (g0 g0)", "cell g3 g3 g3.far 4: abad (g0 g0)", "join - candidate"]
+    }
+}
+
+// Following `g1.after` takes 20 texts and `g3.far` 20 more, a change at a time and each configuration's in turn. With 20, `g3.far` is found and not followed; with 19, `g1.after` is not followed; with 40, both are. Under two configurations with 30, the first one's `g1.after` is followed and the second one's is not, nor is the first one's `g3.far`.
+test "where the budget of follow texts ends, the answer says so, however many threads shape them" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        let found = ["cell g1 g1 g1.after 2: ab (g0 g0)", "join - candidate", "followed g3 g3 g3.far abad"]
+        for shape in [(1u64, SCAN_CHUNK), (4, 2), (16, 1)] {
+            assert far_said_within([far_config("ab")], true, 19, shape.0, shape.1)? == ["default: 2", "cell g1 g1 g1.after 2: ab (g0 g0)", "join - candidate", "followed short"]
+            assert far_said_within([far_config("ab")], true, 20, shape.0, shape.1)? == ["default: 22", found[0].clone(), found[1].clone(), found[2].clone(), "followed short"]
+            assert far_said_within([far_config("ab")], true, 40, shape.0, shape.1)? == ["default: 42", found[0].clone(), found[1].clone(), found[2].clone()]
+            let second = config_json("ss04", [letter_json("g1", "b", "ab", "")], "", ["g2 g3.far new - - -"])
+            assert far_said_within([far_config("ab"), second], true, 30, shape.0, shape.1)? == ["default: 22", found[0].clone(), found[1].clone(), found[2].clone(), "followed short", "ss04: 2", "cell g1 g1 g1.after 2: ab (g0 g0)", "join - candidate", "followed short"]
+        }
+    }
+}
+
 test "a feature HarfBuzz cannot read is refused with its configuration" { provide { std.tasks.PoolTasks, Harfbuzz } { assert stand_failure(stand_request(6, 0, [config_json("toolong", [], "", [])]), 1, SCAN_CHUNK, "") == "toolong: HarfBuzz cannot read the feature tag \"toolong\"" } }
 
 /// The substitutions of two runs over a text of three, each as its rune, its left glyphs and its two glyphs. A run is its glyph names and their clusters.
@@ -514,7 +597,7 @@ priv fn fixed_failure(glyphs: [(u32, u32, i32)]) -> str needs { std.tasks.Tasks,
     for (id, cluster, y_advance) in glyphs { run.push(Glyph { id, cluster, x_advance: 100, y_advance, x_offset: 0, y_offset: 0 }) }
     let ran = try {
         let scan = CandidateScan.new(parse_scan_request(stand_request(6, 0, [config_json("default", [], "ab", [])]))?)?
-        provide { ScanShaping.Fixed(move run) } { run_chunked(scan, ("", ""), 1, SCAN_CHUNK)?.len() }
+        provide { ScanShaping.Fixed(move run) } { run_chunked(mut scan, ("", ""), 1, SCAN_CHUNK)?.len() }
     }
     match ran {
         .Ok(_) => "no failure",

@@ -114,6 +114,15 @@
   },
   "unshown": []
  },
+ "followed": [
+  {
+   "config": "ss04",
+   "count": 2,
+   "complete": true,
+   "letter": "\u00b7Ah",
+   "text": "\u00b7She\u00b7It\u00b7May\u00b7Ah"
+  }
+ ],
  "classes": [
   {
    "id": "joins",

@@ -8,7 +8,7 @@ priv fn points_in_each(texts: [str]) -> Vec<Vec<u32>> {
 
 /// A configuration's answer. A cell change is `<rune> <old> <new>`, that of a witness with the witness after it; a quiet letter is its rune, with its unattributed text after it if it has one; and a quiet witness is `<rune> <text>`.
 priv fn sweep_answer(config: str, cells: [str], quiet: [str], witness_cells: [str], witness_quiet: [str]) -> ConfigAnswer {
-    let answer = ConfigAnswer { config: config.clone(), texts: 10, substitutions: [], quiet: [], joins: [], witness_cells: [], witness_quiet: [] }
+    let answer = ConfigAnswer { config: config.clone(), texts: 10, substitutions: [], quiet: [], joins: [], witness_cells: [], witness_quiet: [], followed: [], followed_whole: true }
     for cell in cells {
         let part = cell.split(" ")
         answer.substitutions.push(CellAnswer { rune: part[0].clone(), old: part[1].clone(), new: part[2].clone(), length: 1, texts: [], lefts: [] })

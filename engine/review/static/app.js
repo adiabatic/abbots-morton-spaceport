@@ -1,7 +1,7 @@
 import { parseHash, writeHash, shedWorklist } from './state.js';
 import { actionForKey, isEditableTarget } from './keyboard.js';
 import { parsePreview, stylisticSetsOf } from './preview.js';
-import { bannerModel, retryAfterMs, withLocalBlanks } from './status.js';
+import { bannerModel, followedLine, retryAfterMs, withLocalBlanks } from './status.js';
 import { createKernView } from './kern-view.js';
 import {
   createStore,
@@ -2333,6 +2333,8 @@ const STATUS_RETRY_FIRST_MS = 1000;
 const STATUS_RETRY_MAX_MS = 15000;
 let keptAsideSince = PAGE_LOADED_AT;
 let lastStatusModel = null;
+// The diff row's line on the changes that follow from the units' changes and have no unit of their own, from the last /status that answered.
+let lastFollowedLine = null;
 let statusRefresh = null;
 let statusRefreshLastAt = 0;
 let statusUnreachableSince = null;
@@ -2364,10 +2366,11 @@ function renderReadinessBanner(tallies = verdictTallies()) {
 function renderQueueReadiness() {
   const header = document.querySelector('#queue .queue-header');
   if (!header) return;
-  const existing = header.querySelector('.queue-readiness');
-  if (existing) existing.remove();
-  if (!lastStatusModel || lastStatusModel.level === 'ready') return;
-  header.append(el('p', `queue-readiness readiness-${lastStatusModel.level}`, readinessLine(lastStatusModel)));
+  for (const existing of header.querySelectorAll('.queue-readiness, .queue-followed')) existing.remove();
+  if (lastStatusModel && lastStatusModel.level !== 'ready') {
+    header.append(el('p', `queue-readiness readiness-${lastStatusModel.level}`, readinessLine(lastStatusModel)));
+  }
+  if (lastFollowedLine) header.append(el('p', 'queue-note queue-followed', lastFollowedLine));
 }
 
 // Asks /status for the readiness banner, at most once every two seconds unless `force` is set, and moves the page when the served corpus is not the one it loaded. A call made while a request is in flight waits for that request. While a pass's land holds the verdict store the server answers 503, and while the server is down (the cycle restarts it on new code) the request fails; either way /status is asked again on a doubling backoff until it answers, a 503 keeps the banner as it was, and a failure shows a retrying banner until the server has been gone long enough to be worth restarting by hand. Resolves to whether /status answered.
@@ -2397,6 +2400,7 @@ function refreshStatus({ force = false } = {}) {
     noteServedCorpus(payload?.corpus?.generated_at);
     const unreachableForMs = statusUnreachableSince === null ? 0 : Date.now() - statusUnreachableSince;
     lastStatusModel = bannerModel(payload, manifest.generated_at, keptAsideSince, pendingMove?.kind === 'corpus', unreachableForMs);
+    if (payload) lastFollowedLine = followedLine(payload);
     renderReadinessBanner();
     if (state.view === 'queue') renderQueueReadiness();
     return payload !== null;

@@ -13,7 +13,7 @@
 // - `snapshot`: the current snapshot reads and is the one the pointer names.
 // - `verdict_store`: the store reads and is on this corpus. It warns where there is no store.
 // - `blanks`: how many human units have no verdict but a skip, its `count`, or null where that is not known.
-// - `diff`: how many changes are not accepted, by who has to look at them. It warns once the accept is due.
+// - `diff`: how many changes are not accepted, by who has to look at them, how many differences between the fonts no unit shows (`unshown`), and the line on the changes that follow from the units' and have no unit of their own (`followed`, null where there are none). It warns once the accept is due.
 //
 // A manifest that does not read has no `freshness` and no `diff` row. While a pass holds the cycle's lock, a row whose remedy is `make artifact-cycle` says to wait for that pass, but for the `corpus` row.
 namespace ams_sweep
@@ -678,7 +678,56 @@ priv fn exempt_units(manifest: JsonDoc) -> i64 {
 /// How many units of `total` a machine approved: those that need no person's verdict and are not exempt from one, and never less than 0. The difference wraps.
 priv fn machine_units(total: i64, human: u64, exempt: i64) -> i64 { std.num.max(total.wrapping_sub(human.to_i64()).wrapping_sub(exempt), 0) }
 
-/// Writes the row of the changes that are not accepted yet: how many there are, who has to look at them, what they are since, and how many differences between the fonts no unit shows. It never fails, and warns once nothing stands between them and the accept.
+/// The line that counts the knock-on changes: the cell changes that follow from the unaccepted ones and that no unit shows, from the manifest's `followed` (`UnitFinder.followed_counts`), with the first one of the first configuration that has any, or none where there are none or the list does not read. A count that the budget of follow texts ended is "at least" so many, and the configurations it ended before they counted any are named as not counted.
+pub fn followed_line(manifest: JsonDoc) -> Option<str> {
+    let .Some(list) = manifest.reach(["followed"]) else { return .None }
+    if !manifest.is_list(list) { return .None }
+    // Each configuration's count, its name, and whether the count is all there is.
+    let counts: Vec<(u64, str, bool)> = []
+    let uncounted: Vec<str> = []
+    let total: u64 = 0
+    let whole = true
+    let example: str = ""
+    let end = manifest.after(list)
+    let item = manifest.first(list)
+    while item < end {
+        let config = manifest.text_under(item, "config") ?? ""
+        let count = manifest.int_under(item, "count") ?? 0
+        let complete = manifest.bool_under(item, "complete") ?? true
+        if count > 0 && !config.is_empty() {
+            if example.is_empty() { example = "${manifest.text_under(item, "letter") ?? ""} in ${manifest.text_under(item, "text") ?? ""}" }
+            whole = whole && complete
+            total += count.cast_unsigned()
+            counts.push((count.cast_unsigned(), config, complete))
+        } else if count == 0 && !complete && !config.is_empty() {
+            uncounted.push(config)
+        }
+        item = manifest.after(item)
+    }
+    if total == 0 {
+        if uncounted.is_empty() { return .None }
+        return .Some("Knock-on changes under ${listed(uncounted)} were not counted.")
+    }
+    let lead = if whole && uncounted.is_empty() { "" } else { "At least " }
+    let tail = if uncounted.is_empty() { "" } else { " Not counted: ${listed(uncounted)}." }
+    if total == 1 && counts.len() == 1 { return .Some("${lead}1 knock-on change under ${counts[0].1} has no unit of its own: $example.$tail") }
+    if counts.len() == 1 { return .Some("$lead${grouped(total)} knock-on changes under ${counts[0].1} have no unit of their own, such as $example.$tail") }
+    let parts: Vec<str> = []
+    for (count, config, complete) in counts { parts.push("${if complete { "" } else { "at least " }}${grouped(count)} under $config") }
+    .Some("$lead${grouped(total)} knock-on changes, ${listed(parts)}, have no unit of their own, such as $example under ${counts[0].1}.$tail")
+}
+
+/// Some names in prose: `a`, `a and b`, `a, b and c`.
+priv fn listed(names: [str]) -> str {
+    let out: str = ""
+    for at in 0..names.len() {
+        if at > 0 { out.push(if at + 1 == names.len() { " and " } else { ", " }) }
+        out.push(names[at])
+    }
+    out
+}
+
+/// Writes the row of the changes that are not accepted yet: how many there are, who has to look at them, what they are since, how many differences between the fonts no unit shows, and how many changes follow from them that no unit shows ([`followed_line`]). It never fails, and warns once nothing stands between them and the accept.
 priv fn StatusRows.diff(mut rows: StatusRows, manifest: JsonDoc, human: u64, standings: Standings, git: PointerGit) {
     let total: i64 = 0
     if manifest.reach(["totals", "units"]) is .Some(units) { total = manifest.as_int(units) ?? 0 }
@@ -689,6 +738,8 @@ priv fn StatusRows.diff(mut rows: StatusRows, manifest: JsonDoc, human: u64, sta
     let unshown: u64 = 0
     if manifest.reach(["font_changes", "unshown"]) is .Some(list) && manifest.is_list(list) { unshown = manifest.len(list) }
     if unshown > 0 { detail.push(" ${if unshown == 1 { "1 difference" } else { "${grouped(unshown)} differences" }} between the fonts that no unit shows, which `make review-accept` lists.") }
+    let followed = followed_line(manifest)
+    if followed is .Some(line) { detail.push(" $line") }
     let due = total > 0 && standings.blank == 0 && standings.rejected == 0
     rows.begin("diff", if due { "warn" } else { "ok" }, detail, if due { .Some(ACCEPT_REMEDY) } else { .None })
     rows.doc.key("count")
@@ -707,6 +758,8 @@ priv fn StatusRows.diff(mut rows: StatusRows, manifest: JsonDoc, human: u64, sta
     let _ = rows.doc.add_text(since)
     rows.doc.key("unshown")
     let _ = rows.doc.add_count(unshown)
+    rows.doc.key("followed")
+    let _ = if followed is .Some(line) { rows.doc.add_text(line) } else { rows.doc.add_null() }
     rows.doc.end_map()
 }
 

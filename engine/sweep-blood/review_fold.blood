@@ -1,6 +1,6 @@
 // The review units of the changed table rows. Each settled configuration's view of the table diff (`table_view.blood`) is added ([`UnitFinder.add`]), which queues its part of the candidate scan: its changed letters with their spelling and the texts of their rules' certificates, the texts of the accept's sweep, and its changed join rows with their cells' spellings and the kerning inventory's shortest text that holds the pair. The scan ([`UnitFinder.scan`]) finds the cell changes the texts show and a text for each join row, and the fold ([`UnitFinder.fold`]) makes one unit of a change and the configurations that one text shows it under.
 //
-// The diff of the table for every combination of the stylistic sets comes last ([`UnitFinder.add_combined`]) and queues a part for each combination that no table of its own settles, except one that it changes nothing for and no larger one either. The scan answers only what is a combination's own: a change that a text shows under it where no configuration beneath it shows the same at the same place. A unit is of every combination that shows the change at a place where it is some combination's own. The combinations make cell and join units alone, apart from those of the settled configurations, whose units are the same with that table and without it. What the table changed and no unit shows, [`UnitFinder.unseen`] says.
+// The diff of the table for every combination of the stylistic sets comes last ([`UnitFinder.add_combined`]) and queues a part for each combination that no table of its own settles, except one that it changes nothing for and no larger one either. The scan answers only what is a combination's own: a change that a text shows under it where no configuration beneath it shows the same at the same place. A unit is of every combination that shows the change at a place where it is some combination's own. The combinations make cell and join units alone, apart from those of the settled configurations, whose units are the same with that table and without it. What the table changed and no unit shows, [`UnitFinder.unseen`] says. The scan follows each settled configuration's cell changes into the letters after them (`review_scan.blood`, **Following**), and [`UnitFinder.followed_counts`] counts, for each configuration, the changes so found that no unit shows under it.
 //
 // The units come in this order: the cell changes by rune, old cell and new cell, the settled configurations' before the combinations'; the letters that no text settles differently; the letters whose rules credit other records alone; then the join rows by their cells and values, each with a unit of no text for the settled configurations no text was found for.
 namespace ams_sweep
@@ -90,6 +90,27 @@ priv struct QueuedConfig {
     shortest: Vec<u32>,
     /// The place of each join row among the book's.
     joins: Vec<u32>,
+    /// Whether the scan follows its cell changes (`review_scan.blood`, **Following**): a settled configuration's do.
+    follow: bool,
+}
+
+/// A cell change that the scan's follow texts showed under a settled configuration and its candidates did not, with the first follow text that shows it.
+@derive(Copy)
+priv struct FollowedFind {
+    config: u32,
+    change: CellChange,
+    text: u32,
+}
+
+/// How many of the changes that the follow texts showed under a configuration no unit shows there, whether that is all of them or the budget of follow texts ended first, and the first of them in the order the follow texts show them: its letter's name and its text's caption.
+@derive(Eq)
+pub struct FollowedCount {
+    pub config: str,
+    pub count: u64,
+    /// False where the budget of follow texts ended before every change found under the configuration was followed, so that more may follow.
+    pub complete: bool,
+    pub letter: str,
+    pub text: str,
 }
 
 /// The texts that showed a cell change under one configuration.
@@ -145,6 +166,11 @@ pub struct UnitFinder {
     priv credited: Vec<(u32, u32, u32)>,
     priv join_at: Map<JoinChange, u32>,
     priv join_finds: Vec<Vec<JoinFind>>,
+    priv followed: Vec<FollowedFind>,
+    /// The configurations whose following the budget of follow texts ended.
+    priv followed_short: Set<u32>,
+    /// The configurations whose cell changes the scan followed, in the order they were added.
+    priv following: Vec<u32>,
 }
 
 /// JSON with no spaces and its text in UTF-8, in which the scan's request is written.
@@ -153,7 +179,7 @@ priv const SCAN_FORM: JsonForm = JsonForm { ascii: false, lines: false, indent: 
 pub fn UnitFinder.new() -> UnitFinder {
     let requests = JsonPen.new(SCAN_FORM)
     requests.begin_list()
-    UnitFinder { rows: ChangedRows.new(), queued: [], requests, cell_finds: [], cell_lefts: [], cell_at: Map.new(), combined_cell_at: Map.new(), combinations: [], combined_changes: Set.new(), quiet: [], credited: [], join_at: Map.new(), join_finds: [] }
+    UnitFinder { rows: ChangedRows.new(), queued: [], requests, cell_finds: [], cell_lefts: [], cell_at: Map.new(), combined_cell_at: Map.new(), combinations: [], combined_changes: Set.new(), quiet: [], credited: [], join_at: Map.new(), join_finds: [], followed: [], followed_short: Set.new(), following: [] }
 }
 
 /// Whether the diff of any configuration was added.
@@ -237,7 +263,7 @@ pub fn UnitFinder.add(mut f: UnitFinder, mut book: ReviewBook, spec: SpecView, i
     for join in diff.joins { joins.push(f.join_place(mut book, join)) }
     f.write_joins(book, spec, config, diff.joins, inventory_pairs(book, inventory, diff), [])?
     f.requests.end_map()
-    f.queued.push(QueuedConfig { config: diff.config, counted: diff.config, letters: diff.letters.clone(), credited: diff.credited.clone(), shortest: move shortest, joins: move joins })
+    f.queued.push(QueuedConfig { config: diff.config, counted: diff.config, letters: diff.letters.clone(), credited: diff.credited.clone(), shortest: move shortest, joins: move joins, follow: true })
 }
 
 /// Takes the diff of the table for every combination, after every settled configuration's, and queues each combination's part of the candidate scan. `extras` is the texts of the accept's sweep, by combination.
@@ -292,7 +318,7 @@ pub fn UnitFinder.add_combined(mut f: UnitFinder, mut book: ReviewBook, spec: Sp
         f.write_texts(book, combination.config, extras[at].clone())?
         f.write_joins(book, spec, combination.config, joins, Map.new(), known)?
         f.requests.end_map()
-        f.queued.push(QueuedConfig { config: book.id(combination.config), counted: table, letters: [], credited: [], shortest: [], joins: places.clone() })
+        f.queued.push(QueuedConfig { config: book.id(combination.config), counted: table, letters: [], credited: [], shortest: [], joins: places.clone(), follow: false })
     }
     for combination in combinations {
         let beneath: Vec<u32> = []
@@ -410,6 +436,9 @@ pub fn UnitFinder.take_answers(mut f: UnitFinder, mut book: ReviewBook, spec: Sp
         let item: view QueuedConfig = queued[at]
         if answer.config != book.name(item.config) || answer.joins.len() != item.joins.len() { fail sweep_failure("the candidate scan answered ${answer.config} for ${book.name(item.config)}") }
         f.take_cells(mut book, item, answer)
+        for cell in answer.followed { f.followed.push(FollowedFind { config: item.config, change: CellChange { rune: book.id(cell.rune), old: book.id(cell.old), new: book.id(cell.new) }, text: book.texts.intern(cell.text) }) }
+        if item.follow { f.following.push(item.config) }
+        if !answer.followed_whole { let _ = f.followed_short.insert(item.config) }
         if item.config == item.counted { f.take_letters(mut book, spec, item, answer)? }
         let combined = item.config != item.counted
         for row in 0..item.joins.len() {
@@ -452,6 +481,7 @@ priv fn UnitFinder.scan_request(mut f: UnitFinder, spec: SpecView, fonts: InkFon
     pen.raw(configs)
     pen.end_map()
     let request = parse_scan_request(pen.out) catch { SweepError { message } => fail sweep_failure("the candidate scan's request: $message") }
+    for at in 0..f.queued.len() { request.configs[at].follow = f.queued[at].follow }
     request
 }
 
@@ -524,6 +554,44 @@ pub fn UnitFinder.unseen(f: UnitFinder, book: ReviewBook, units: [ReviewUnit]) -
     unseen.sort()
     unseen.dedup()
     .Some("the rules for stylistic sets on in a configuration other than the settled ones changed for ${std.text.join(unseen, ", ")}, and no text of this corpus shows it; `make review-accept` looks for a longer text that does")
+}
+
+/// By settled configuration, in the order they were added, how many of the cell changes that the follow texts showed under it (`review_scan.blood`, **Following**) no unit shows under it, a unit showing a change under each of its configurations; none for a configuration where the units show them all; a configuration whose following the budget of follow texts ended before it counted any has a count of 0 with no example. Each count has its first change as an example: its letter, the rune's name where that names none, or else the old glyph's or the new one's, and its first follow text.
+pub fn UnitFinder.followed_counts(f: UnitFinder, book: ReviewBook, units: [ReviewUnit]) -> Vec<FollowedCount> {
+    let out: Vec<FollowedCount> = []
+    if f.followed.is_empty() && f.followed_short.is_empty() { return out }
+    let shown: Set<(u32, u32, u32, u32)> = Set.new()
+    for unit in units {
+        for at in 0..unit.part_count() {
+            let .Cell { at: cell } = book.part(unit, at).subject else { continue }
+            let change = book.cells[cell]
+            for config in book.lists.get(unit.configs) { let _ = shown.insert((config, change.rune, change.old, change.new)) }
+        }
+    }
+    let at: Map<u32, u64> = Map.new()
+    for find in f.followed {
+        if shown.contains((find.config, find.change.rune, find.change.old, find.change.new)) { continue }
+        if at.lookup(find.config) is .Some(place) {
+            out[place].count += 1
+            continue
+        }
+        at.insert(find.config, out.len())
+        let letter: str = ""
+        for family in label_families(book.name(find.change.rune).to_owned()) {
+            if letter.is_empty() { push_letter_name(mut letter, family) } else {
+                letter.push("+")
+                push_bare_letter_name(mut letter, family)
+            }
+        }
+        for name in [find.change.rune, find.change.old, find.change.new] { if letter.is_empty() { letter = book.name(name).to_owned() } }
+        out.push(FollowedCount { config: book.name(find.config).to_owned(), count: 1, complete: !f.followed_short.contains(find.config), letter, text: notation(book.texts.get(find.text)) })
+    }
+    // In the order the configurations were added, with an empty count for each whose following the budget ended before it counted any.
+    let ordered: Vec<FollowedCount> = []
+    for config in f.following {
+        if at.lookup(config) is .Some(place) { ordered.push(out[place].clone()) } else if f.followed_short.contains(config) { ordered.push(FollowedCount { config: book.name(config).to_owned(), count: 0, complete: false, letter: "", text: "" }) }
+    }
+    ordered
 }
 
 /// Every glyph that a cell change or a join row names, on either side. A join row of the table for every combination that no text shows makes no unit, so its glyphs are not among them.

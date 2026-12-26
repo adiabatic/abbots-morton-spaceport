@@ -798,6 +798,95 @@ def test_the_cycles_lines_count_the_differences_no_unit_shows(tmp_path, units):
     assert lines[-1].startswith("READY - ")
 
 
+@pytest.mark.parametrize(
+    ("followed", "tail"),
+    (
+        ([], None),
+        (
+            [{"config": "ss04", "count": 444, "complete": True, "letter": "·Ah", "text": "·She·It·May·Ah"}],
+            "444 knock-on changes under ss04 have no unit of their own, such as ·Ah in ·She·It·May·Ah",
+        ),
+        (
+            [
+                {
+                    "config": "ss04",
+                    "count": 12000,
+                    "complete": False,
+                    "letter": "·Ah",
+                    "text": "·She·It·May·Ah",
+                }
+            ],
+            "At least 12,000 knock-on changes under ss04 have no unit of their own, such as ·Ah in ·She·It·May·Ah",
+        ),
+        (
+            [
+                {
+                    "config": "ss03",
+                    "count": 1,
+                    "complete": True,
+                    "letter": "·Day+Utter",
+                    "text": "·Day·Utter",
+                },
+                {
+                    "config": "ss04",
+                    "count": 1407,
+                    "complete": False,
+                    "letter": "·Ah",
+                    "text": "·She·It·May·Ah",
+                },
+            ],
+            "At least 1,408 knock-on changes, 1 under ss03 and at least 1,407 under ss04, have no unit of their own, such as ·Day+Utter in ·Day·Utter under ss03",
+        ),
+        (
+            [
+                {
+                    "config": "default",
+                    "count": 874,
+                    "complete": False,
+                    "letter": "·Ah",
+                    "text": "·She·It·May·Ah",
+                },
+                {"config": "ss05", "count": 0, "complete": False, "letter": "", "text": ""},
+                {"config": "ss03+ss05", "count": 0, "complete": False, "letter": "", "text": ""},
+                {"config": "ss07", "count": 0, "complete": False, "letter": "", "text": ""},
+            ],
+            "At least 874 knock-on changes under default have no unit of their own, such as ·Ah in ·She·It·May·Ah. Not counted: ss05, ss03+ss05 and ss07",
+        ),
+        (
+            [
+                {"config": "ss05", "count": 0, "complete": False, "letter": "", "text": ""},
+                {"config": "ss07", "count": 0, "complete": False, "letter": "", "text": ""},
+            ],
+            "Knock-on changes under ss05 and ss07 were not counted",
+        ),
+        (
+            [{"config": "ss04", "count": 1, "complete": True, "letter": "·Ah", "text": "·She·It·May·Ah"}],
+            "1 knock-on change under ss04 has no unit of its own: ·Ah in ·She·It·May·Ah",
+        ),
+    ),
+)
+def test_the_cycles_lines_count_the_knock_on_changes_with_no_unit(tmp_path, followed, tail):
+    """The diff row, the cycle's summary line and the READY line say how many knock-on changes have no unit of their own, from the manifest's `followed`, "at least" so many where the budget of follow texts ended a count, and say nothing where it lists none; the corpus stays ready."""
+    setup(tmp_path, units=7, records=[verdict(unit, "either") for unit in HUMAN])
+    path = tmp_path / "engine" / "out" / "review" / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["followed"] = followed
+    path.write_text(json.dumps(manifest))
+    result, ready = _readiness(tmp_path, listening=lambda: True)
+    assert ready is True
+    diff = result["checks"]["diff"]
+    lines = verdict_ready.checklist(result, ready)
+    if tail is None:
+        assert diff["followed"] is None
+        assert "knock-on" not in diff["detail"] and "knock-on" not in lines[-1]
+        return
+    assert diff["followed"] == f"{tail}."
+    assert diff["detail"].endswith(f" {tail}.")
+    beside = tail[:1].lower() + tail[1:]
+    for line in (lines[-1], verdict_ready.diff_summary_line(result)):
+        assert line is not None and line.endswith(f"; {beside}"), line
+
+
 def test_readiness_adds_the_server_row_and_gates_ready_on_it(tmp_path):
     setup(tmp_path)
     result, ready = _readiness(tmp_path, listening=lambda: False)

@@ -2,7 +2,7 @@
 //
 // Request: one JSON object with exactly the fields of [`CORPUS_REQUEST_FIELDS`]. `format` is [`CORPUS_REQUEST_FORMAT`]. `out` is the output directory; `snapshot`, the accepted snapshot's directory, or null; `new`, the build's directory; `after_font`, the new font; `spec`, the spec dump that certificates are spelled over, or null; `repo_root`, which the manifest's paths are relative to; `static_dir`, the app's files; `sweep_record`, where the accept's sweep leaves its record, or null, and `accept_method`, the method that a record must name; `context`, how many letters the candidate scan puts around a changed one; `batch_size`, a positive count; `alphabet`, the build's code points, each once; `repo_head`; `commit`, the one the snapshot stands for, or null; `inputs_fingerprint`, the three components that hash Python sources and the rune store; and `resolved`, the paths the manifest names, as the caller resolved them. Nothing here resolves a path, since the spelling this file system gives one need not be the one the caller keeps.
 //
-// Build: the table diff runs once, and each settled configuration's view of it (`table_view.blood`) and the combinations' reading of it are kept in the book (`review_rows.blood`). Then come the candidate scan, the only part that `--threads` widens; the units of the glyphs that differ, of what else in the fonts does (`review_rest.blood`) and of the kern values that moved; the merge; and the corpus itself (`corpus_manifest.blood`).
+// Build: the table diff runs once, and each settled configuration's view of it (`table_view.blood`) and the combinations' reading of it are kept in the book (`review_rows.blood`). Then come the candidate scan, the only part that `--threads` widens, which also counts the cell changes that follow from the units' and that no unit shows (`UnitFinder.followed_counts`); the units of the glyphs that differ, of what else in the fonts does (`review_rest.blood`) and of the kern values that moved; the merge; and the corpus itself (`corpus_manifest.blood`).
 //
 // Answer: one JSON line, `{"format", "state": "unspelled"}` where the table changed and the request names no spec, after which nothing is written and the caller asks again with one, and else `"state": "built"` and the corpus's totals: `units`, `rows` and `batches`; `snapshot`, the snapshot's digest or null; `texts` and `scan_ms`, how many texts the scan shaped and how long it took; `threads`; `sweep_texts`, how many texts the accept's sweep gave it; `pruned`, the shards deleted because their classes have no unit; and `unshown`, the lines of the differences that no unit shows.
 //
@@ -278,6 +278,8 @@ pub struct CorpusFinds {
     pub kern: Map<str, u64>,
     /// A line for each difference that no unit shows.
     pub unshown: Vec<str>,
+    /// By settled configuration, the cell changes that follow from those the units show and that no unit shows (`UnitFinder.followed_counts`).
+    pub followed: Vec<FollowedCount>,
     /// The sets that no settled configuration turns on and that a unit is shown under, alone or in a combination, with their labels.
     pub sets: Vec<(str, str)>,
     /// How many texts the scan shaped, and for how many milliseconds.
@@ -285,7 +287,7 @@ pub struct CorpusFinds {
     pub scan_ms: u64,
 }
 
-pub fn CorpusFinds.new() -> CorpusFinds { CorpusFinds { units: [], combinations: [], glyphs: Map.new(), kern: Map.new(), unshown: [], sets: [], texts: 0, scan_ms: 0 } }
+pub fn CorpusFinds.new() -> CorpusFinds { CorpusFinds { units: [], combinations: [], glyphs: Map.new(), kern: Map.new(), unshown: [], followed: [], sets: [], texts: 0, scan_ms: 0 } }
 
 priv fn count_kind(mut counts: Map<str, u64>, kind: str) { counts.insert(kind.clone(), (counts.lookup(kind) ?? 0) + 1) }
 
@@ -415,6 +417,7 @@ priv fn find_units(request: CorpusRequest, snapshot: Snapshot, sweep: Option<Swe
     let units: Vec<ReviewUnit> = if finder.is_empty() { [] } else { finder.fold(mut book, mut fonts)? }
     units.append_copy(extra)
     found.units = book.merge(units)
+    found.followed = finder.followed_counts(book, found.units)
     already.rows = finder.combined_rows()
     let every = book.id(ams_kernel.EVERY_SET)
     for counts in finder.rows.counts {
